@@ -5,6 +5,18 @@ import { Layout } from "./layout";
 import { homeJsonLd } from "./seo";
 import { GITHUB_URL, PRODUCT_NAME, SITE_DESCRIPTION } from "./site-config";
 import { PUBLIC_SITE_URL } from "../../src/lib/public-site";
+import { formatChangelogDate } from "../../src/lib/changelog";
+
+/** A changelog entry as the homepage shows it: summary already reduced to plain text. */
+export interface WhatsNewItem {
+  id: string;
+  date: string;
+  title: string;
+  summary: string;
+}
+
+/** How many of the latest changelog entries the homepage shows. */
+export const WHATS_NEW_COUNT = 3;
 
 function Shot({ prefix, name, alt, className, eager }: { prefix: string; name: string; alt: string; className?: string; eager?: boolean }) {
   const rootPath = `screenshots/${name}.png`;
@@ -67,7 +79,28 @@ const MORE = [
   { title: "OpenTelemetry", body: "Traces, metrics and logs with GenAI conventions: every agent run, tool call and proxy request." },
 ];
 
-export function Home({ prefix, analytics }: { prefix: string; analytics: boolean }) {
+function WhatsNew({ prefix, items }: { prefix: string; items: WhatsNewItem[] }) {
+  if (items.length === 0) return null;
+  return (
+    <section id="whats-new" className="whats-new">
+      <div className="whats-new-head">
+        <h2>What&apos;s new</h2>
+        <a className="more" href={`${prefix}changelog/`}>All changes →</a>
+      </div>
+      <div className="whats-new-list">
+        {items.map((item) => (
+          <a key={item.id} className="card whats-new-card" href={`${prefix}changelog/#${item.id}`}>
+            <time dateTime={item.date}>{formatChangelogDate(item.date)}</time>
+            <h3>{item.title}</h3>
+            <p>{item.summary}</p>
+          </a>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+export function Home({ prefix, analytics, whatsNew }: { prefix: string; analytics: boolean; whatsNew: WhatsNewItem[] }) {
   return (
     <Layout title={`${PRODUCT_NAME}: coding agents on the subscriptions you already have`} description={SITE_DESCRIPTION} prefix={prefix} path="" active="home" jsonLd={homeJsonLd()} analytics={analytics}>
       <main>
@@ -213,6 +246,8 @@ export function Home({ prefix, analytics }: { prefix: string; analytics: boolean
             ))}
           </div>
         </section>
+
+        <WhatsNew prefix={prefix} items={whatsNew.slice(0, WHATS_NEW_COUNT)} />
 
         <section className="install">
           <div>

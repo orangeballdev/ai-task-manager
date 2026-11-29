@@ -159,6 +159,24 @@ pre:hover .copy, pre .copy:focus { opacity: 1; }
 .install-alt { margin: 14px 0 0 !important; font-size: 14px; color: var(--faint) !important; }
 .install-alt code { font-size: 0.85em; }
 
+/* ---------- what's new (homepage section + changelog page) ---------- */
+.whats-new { max-width: 1200px; margin: 0 auto; padding: 72px 24px 0; }
+.whats-new-head { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; margin: 0 0 28px; }
+.whats-new-head h2 { font-size: clamp(26px, 3vw, 34px); letter-spacing: -0.02em; margin: 0; }
+.whats-new-list { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+.whats-new-card { display: block; color: inherit; transition: border-color 0.15s; }
+.whats-new-card:hover { text-decoration: none; border-color: var(--border-strong); }
+.whats-new-card time, .changelog-date { display: block; margin: 0 0 8px; color: var(--accent); font-size: 13px; font-weight: 600; letter-spacing: 0.04em; }
+.whats-new-card p { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+
+.changelog { max-width: 920px; margin: 0 auto; padding: 56px 24px 0; }
+.changelog-lede { color: var(--muted) !important; margin: 0 0 40px; }
+.changelog-entry { display: grid; grid-template-columns: 170px minmax(0, 1fr); gap: 32px; padding: 32px 0; border-top: 1px solid var(--border); scroll-margin-top: 80px; }
+.changelog-date { padding-top: 6px; }
+.changelog-date:hover { text-decoration: none; color: var(--link); }
+.changelog-body > h2 { margin: 0 0 12px; padding: 0; }
+.changelog-body > :last-child { margin-bottom: 0; }
+
 /* ---------- docs ---------- */
 .docs {
   max-width: 1360px; margin: 0 auto; padding: 0 24px;
@@ -201,11 +219,13 @@ pre:hover .copy, pre .copy:focus { opacity: 1; }
   .docs { grid-template-columns: 210px minmax(0, 1fr); }
   .docs-toc { display: none; }
   .grid { grid-template-columns: repeat(2, 1fr); }
+  .whats-new-list { grid-template-columns: 1fr; }
 }
 @media (max-width: 860px) {
   .feature, .feature.flip { grid-template-columns: 1fr; gap: 32px; padding: 56px 0; }
   .feature.flip .feature-text { order: 0; }
   .install { grid-template-columns: 1fr; margin: 72px 24px 0; padding: 28px; }
+  .changelog-entry { grid-template-columns: 1fr; gap: 4px; }
   .docs { grid-template-columns: 1fr; gap: 0; }
   .docs-nav { display: none; position: static; max-height: none; padding: 8px 0 16px; border-bottom: 1px solid var(--border); }
   .docs-nav-open .docs-nav { display: block; }
@@ -218,7 +238,7 @@ pre:hover .copy, pre .copy:focus { opacity: 1; }
 }
 @media (max-width: 560px) {
   .topbar nav { gap: 18px; }
-  .topbar nav a[href$="#features"] { display: none; }
+  .topbar nav a[href$="#features"], .topbar nav a[href$="github.com/orangeballdev/ai-task-manager"] { display: none; }
   .grid { grid-template-columns: 1fr; }
   .hero { padding-top: 56px; }
 }

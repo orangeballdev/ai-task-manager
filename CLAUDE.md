@@ -17,6 +17,17 @@ npm run db:generate  # Regenerate Prisma client (after schema changes)
 
 Both `dev` and `worker` must run simultaneously for the full system to work. The worker polls the DB every 5s for pending tasks.
 
+## Changelog (required for customer-facing changes)
+
+**If a change is customer-facing, add an entry to `CHANGELOG.md` in the same commit/PR.** Customer-facing means something a user of the app, its API/MCP/proxy, the installer or the public site would notice: a new feature or option, a changed behaviour or default, a user-visible fix, a new integration. Pure refactors, tests, CI, internal tooling and docs-only typo fixes don't get an entry.
+
+The changelog is published on the public website: it's the "What's new" page (`/changelog/`), the latest three entries appear in the homepage's "What's new" section, and it's served as an Atom feed (`changelog.xml`) — see "Public website" below. So write for users, not developers:
+
+- Format: `## YYYY-MM-DD · Title` (today's date), newest entry at the top, below the file's intro. The site build fails on a malformed heading, an invalid date, an empty entry or a duplicate (`parseChangelog()` in `src/lib/changelog.ts`, unit-tested).
+- The **first paragraph** is the summary shown on the homepage card and in the feed: one or two plain sentences saying what the user can now do and why it matters. No file names, function names or internal jargon.
+- Optional detail after it: a short bullet list, and a link to the relevant guide as a root path (`/docs/teams`); the build checks those links like the docs'.
+- Several related changes on the same day can share one entry; edit an existing same-day entry rather than adding near-duplicates.
+
 ## Architecture
 
 This is a task queue that runs Claude agents against Git repos. The system has two runtime processes:
@@ -55,7 +66,7 @@ This is a task queue that runs Claude agents against Git repos. The system has t
 
 ### Public website (`site/`)
 
-The marketing page and public docs are a static site, separate from the Next.js app: `npm run site:build` (`scripts/site/build.tsx`, React SSR to plain HTML) writes `site/dist`, and `.github/workflows/pages.yml` deploys it to GitHub Pages (`PUBLIC_SITE_URL` in `src/lib/public-site.ts`, which the nav's "Docs" link points at). Guides are markdown in `site/content/docs/`; the REST API, API proxy and MCP reference pages are rendered from `src/lib/docs-content/*`, so the in-app /docs and the site never drift. In markdown, link site pages and images as root paths (`/docs/teams`, `/screenshots/board.png`); the build rewrites them relative and fails on broken ones. Screenshots in `site/public/screenshots/` are committed and regenerated with `npm run demo:seed && npm run demo:screenshots`: the seed builds a fictional `data/demo.db` (never the real DB), and the screenshot script starts `next dev` on :3100 against it with `NEXT_DIST_DIR=.next-demo` (so it runs beside a normal dev server) and never starts the worker. When a UI change affects a screenshot, update the seed or the `SHOTS` list there.
+The marketing page and public docs are a static site, separate from the Next.js app: `npm run site:build` (`scripts/site/build.tsx`, React SSR to plain HTML) writes `site/dist`, and `.github/workflows/pages.yml` deploys it to GitHub Pages (`PUBLIC_SITE_URL` in `src/lib/public-site.ts`, which the nav's "Docs" link points at). Guides are markdown in `site/content/docs/`; the REST API, API proxy and MCP reference pages are rendered from `src/lib/docs-content/*`, so the in-app /docs and the site never drift. The root `CHANGELOG.md` (see "Changelog" above) becomes the "What's new" page `changelog/` (nav + footer link), the homepage's "What's new" section (latest `WHATS_NEW_COUNT` entries, `scripts/site/home.tsx`; hidden when the changelog is empty), the Atom feed `changelog.xml` (`changelogFeed()` in `seo.ts`) and `changelog.md` for LLM tools. In markdown, link site pages and images as root paths (`/docs/teams`, `/screenshots/board.png`); the build rewrites them relative and fails on broken ones. Screenshots in `site/public/screenshots/` are committed and regenerated with `npm run demo:seed && npm run demo:screenshots`: the seed builds a fictional `data/demo.db` (never the real DB), and the screenshot script starts `next dev` on :3100 against it with `NEXT_DIST_DIR=.next-demo` (so it runs beside a normal dev server) and never starts the worker. When a UI change affects a screenshot, update the seed or the `SHOTS` list there.
 
 ### Authentication
 
