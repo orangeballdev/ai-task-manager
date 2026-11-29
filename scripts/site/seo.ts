@@ -122,9 +122,50 @@ export function llmsTxt(docs: LlmsDoc[], installCommand: string): string {
     "",
     "## Optional",
     "",
+    `- [What's new](${absoluteUrl("changelog.md")}): the changelog of customer-facing changes, newest first`,
     `- [docker-compose.yml](${absoluteUrl("docker-compose.yml")}): run the published image with Docker Compose`,
     `- [install.sh](${absoluteUrl("install.sh")}): the installer script`,
     `- [GitHub repository](${GITHUB_URL}): source code, issues and README`,
     "",
   ].join("\n");
+}
+
+export interface FeedEntry {
+  id: string;
+  date: string; // YYYY-MM-DD
+  title: string;
+  summary: string; // plain text
+  /** Root-relative link to the entry, "changelog/#2026-11-29-…". */
+  rootPath: string;
+}
+
+function xmlEscape(s: string): string {
+  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
+/** changelog.xml: an Atom feed of the "What's new" entries, for feed readers. */
+export function changelogFeed(entries: FeedEntry[]): string {
+  const updated = entries[0] ? `${entries[0].date}T00:00:00Z` : "1970-01-01T00:00:00Z";
+  const items = entries
+    .map(
+      (e) => `  <entry>
+    <id>${xmlEscape(absoluteUrl(e.rootPath))}</id>
+    <title>${xmlEscape(e.title)}</title>
+    <link href="${xmlEscape(absoluteUrl(e.rootPath))}"/>
+    <updated>${e.date}T00:00:00Z</updated>
+    <summary>${xmlEscape(e.summary)}</summary>
+  </entry>`,
+    )
+    .join("\n");
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <id>${xmlEscape(absoluteUrl("changelog/"))}</id>
+  <title>${xmlEscape(`${PRODUCT_NAME}: what's new`)}</title>
+  <link href="${xmlEscape(absoluteUrl("changelog/"))}"/>
+  <link rel="self" href="${xmlEscape(absoluteUrl("changelog.xml"))}"/>
+  <updated>${updated}</updated>
+  <author><name>${xmlEscape(OWNER_NAME)}</name></author>
+${items}
+</feed>
+`;
 }

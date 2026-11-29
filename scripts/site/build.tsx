@@ -9,6 +9,8 @@
 //   site/content/docs/*.md        hand-written guides (front matter: title, description)
 //   src/lib/docs-content/*        the in-app /docs reference pages (REST API, API proxy, MCP),
 //                                 rendered here too so the two never drift apart
+//   CHANGELOG.md                  customer-facing changes → changelog/ ("What's new"), the
+//                                 homepage's latest entries, changelog.xml (Atom) and changelog.md
 //   site/public/                  copied as-is (styles, screenshots from `npm run demo:screenshots`);
 //                                 each screenshot also gets a lossless .webp copy
 //
@@ -29,9 +31,10 @@ import remarkGfm from "remark-gfm";
 import { Home, INSTALL_SNIPPET } from "./home";
 import { Picture, prepareImages } from "./images";
 import { Layout } from "./layout";
-import { absoluteUrl, docJsonLd, llmsTxt, robotsTxt, sitemapXml } from "./seo";
+import { absoluteUrl, changelogFeed, docJsonLd, llmsTxt, robotsTxt, sitemapXml } from "./seo";
 import { GITHUB_URL, IMAGE, PRODUCT_NAME, SITE_ANALYTICS, SITE_DESCRIPTION } from "./site-config";
 import { PUBLIC_SITE_URL } from "../../src/lib/public-site";
+import { changelogPlainText, formatChangelogDate, parseChangelog, type ChangelogEntry } from "../../src/lib/changelog";
 
 const ROOT = path.resolve(__dirname, "../..");
 const SITE = path.join(ROOT, "site");
@@ -200,6 +203,34 @@ function DocsPageView({ page, pages, prefix }: { page: DocPage; pages: DocPage[]
   );
 }
 
+function ChangelogPageView({ entries, prefix }: { entries: ChangelogEntry[]; prefix: string }) {
+  return (
+    <main className="changelog prose">
+      <h1>What&apos;s new</h1>
+      <p className="changelog-lede">
+        New features and improvements in {PRODUCT_NAME}, newest first. Update with <code>docker compose pull &amp;&amp; docker compose up -d</code>, or
+        follow along in a feed reader with <a href={`${prefix}changelog.xml`}>changelog.xml</a>.
+      </p>
+      {entries.map((e) => (
+        <article key={e.id} id={e.id} className="changelog-entry">
+          <a className="changelog-date" href={`#${e.id}`}>
+            <time dateTime={e.date}>{formatChangelogDate(e.date)}</time>
+          </a>
+          <div className="changelog-body">
+            <h2>{e.title}</h2>
+            <MarkdownBody markdown={e.body} prefix={prefix} />
+          </div>
+        </article>
+      ))}
+    </main>
+  );
+}
+
+/** CHANGELOG.md as markdown for LLM tools: the entries only, without the file's authoring notes. */
+function changelogMarkdown(entries: ChangelogEntry[]): string {
+  return [`# ${PRODUCT_NAME}: what's new`, ...entries.map((e) => `## ${e.date} · ${e.title}\n\n${e.body}`)].join("\n\n");
+}
+
 // ---------- build ----------
 
 /**
@@ -313,19 +344,50 @@ async function main() {
     ...(await referencePages()),
   ];
 
+  const changelog = parseChangelog(fs.readFileSync(path.join(ROOT, "CHANGELOG.md"), "utf8"));
+
   // Fail the build on a link to a docs page or screenshot that doesn't exist.
   const slugs = new Set(pages.map((p) => p.slug));
-  for (const p of pages) {
-    for (const m of p.markdown.matchAll(/\]\((\/[^)\s#]*)/g)) {
+  const checkLinks = (where: string, markdown: string) => {
+    for (const m of markdown.matchAll(/\]\((\/[^)\s#]*)/g)) {
       const target = m[1];
       const ok = target.startsWith("/docs")
         ? slugs.has(target.replace(/^\/docs\/?/, "").replace(/\/$/, ""))
-        : fs.existsSync(path.join(DIST, target));
-      if (!ok) throw new Error(`Broken link in docs/${p.slug || "index"}: ${target}`);
+        : target.replace(/\/$/, "") === "/changelog" || fs.existsSync(path.join(DIST, target));
+      if (!ok) throw new Error(`Broken link in ${where}: ${target}`);
     }
-  }
+  };
+  for (const p of pages) checkLinks(`docs/${p.slug || "index"}`, p.markdown);
+  for (const e of changelog) checkLinks(`CHANGELOG.md (${e.date} · ${e.title})`, e.body);
 
-  write("index.html", <Home prefix="" analytics={analytics} />);
+  const whatsNew = changelog.map((e) => ({ id: e.id, date: e.date, title: e.title, summary: changelogPlainText(e.summary) }));
+  write("index.html", <Home prefix="" analytics={analytics} whatsNew={whatsNew} />);
+
+  {
+    const out = "changelog/index.html";
+    const prefix = prefixFor(out);
+    const description = `New features and improvements in ${PRODUCT_NAME}, newest first.`;
+    write(
+      out,
+      <Layout
+        title={`What's new · ${PRODUCT_NAME}`}
+        description={description}
+        prefix={prefix}
+        path="changelog/"
+        active="changelog"
+        jsonLd={[]}
+        markdownPath="changelog.md"
+        analytics={analytics}
+      >
+        <ChangelogPageView entries={changelog} prefix={prefix} />
+      </Layout>,
+    );
+    fs.writeFileSync(path.join(DIST, "changelog.md"), absoluteMarkdown(changelogMarkdown(changelog)).trim() + "\n");
+    fs.writeFileSync(
+      path.join(DIST, "changelog.xml"),
+      changelogFeed(whatsNew.map((e) => ({ ...e, rootPath: `changelog/#${e.id}` }))),
+    );
+  }
   for (const page of pages) {
     const { rootPath, mdPath } = docPaths(page.slug);
     const out = `${rootPath}index.html`;
@@ -350,7 +412,7 @@ async function main() {
   }
 
   // For search engines and LLM tools.
-  fs.writeFileSync(path.join(DIST, "sitemap.xml"), sitemapXml(["", ...pages.map((p) => docPaths(p.slug).rootPath)]));
+  fs.writeFileSync(path.join(DIST, "sitemap.xml"), sitemapXml(["", "changelog/", ...pages.map((p) => docPaths(p.slug).rootPath)]));
   fs.writeFileSync(path.join(DIST, "robots.txt"), robotsTxt());
   fs.writeFileSync(
     path.join(DIST, "llms.txt"),
@@ -366,7 +428,7 @@ async function main() {
       ...pages.map((p) => `<!-- ${absoluteUrl(docPaths(p.slug).rootPath)} -->\n\n${absoluteMarkdown(p.markdown).trim()}`),
     ].join("\n\n---\n\n") + "\n",
   );
-  console.log(`Built ${pages.length + 1} pages into ${path.relative(ROOT, DIST)}/`);
+  console.log(`Built ${pages.length + 2} pages into ${path.relative(ROOT, DIST)}/`);
   process.exit(0); // the Prisma client imported for the MCP tool list keeps the loop alive
 }
 
