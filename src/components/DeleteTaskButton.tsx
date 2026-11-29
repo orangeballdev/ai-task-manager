@@ -4,7 +4,8 @@ import { useState } from "react";
 import { Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
-import { confirm } from "@/components/ui/confirm-dialog";
+import { confirmWithOption } from "@/components/ui/confirm-dialog";
+import { deleteOutputsOption } from "@/components/delete-outputs-option";
 
 export function DeleteTaskButton({ taskId }: { taskId: string }) {
   const router = useRouter();
@@ -14,18 +15,19 @@ export function DeleteTaskButton({ taskId }: { taskId: string }) {
   const endDelete = () => setDeleting(false);
 
   async function handleDelete() {
-    const ok = await confirm({
+    const { confirmed, checked: deleteOutputs } = await confirmWithOption({
       title: "Delete task",
       description: "Are you sure you want to delete this task? This cannot be undone.",
       confirmLabel: "Delete",
       variant: "destructive",
+      option: deleteOutputsOption({ ids: [taskId] }, 1),
     });
-    if (!ok) {
+    if (!confirmed) {
       return;
     }
     beginDelete();
     try {
-      const res = await fetch(`/api/tasks/${taskId}`, { method: "DELETE" });
+      const res = await fetch(`/api/tasks/${taskId}${deleteOutputs ? "?deleteOutputs=1" : ""}`, { method: "DELETE" });
       if (res.ok) {
         router.push("/tasks");
       } else {

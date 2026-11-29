@@ -6,7 +6,7 @@ export const PRODUCT_NAME = "AI Task Manager";
 /** Published by .github/workflows/images.yml on every push to main. */
 export const IMAGE = "ghcr.io/orangeballdev/ai-task-manager";
 export const SITE_DESCRIPTION =
-  "Self-hosted coding agents that run on the Claude and ChatGPT subscriptions you already pay for, plus an OpenAI- and Anthropic-compatible API proxy for them.";
+  "Self-hosted AI agents for coding, design and video work that run on the Claude and ChatGPT subscriptions you already pay for, plus an OpenAI- and Anthropic-compatible API proxy for them.";
 /**
  * ObiStack user analytics for the public site (pageviews, clicks, page leaves, web vitals,
  * errors). The key is a public, write-only ingest key, so it's fine in the page.

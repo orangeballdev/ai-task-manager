@@ -40,6 +40,10 @@ password `changeme` and change it right away.
 
 ## Notes
 
+- **Ingress body size.** File uploads go up in chunks of up to 8 MB, so the
+  chart sets `nginx.ingress.kubernetes.io/proxy-body-size: 16m` (ingress-nginx
+  allows 1 MB by default). For another controller, raise its request-size limit
+  to at least 10 MB; uploads also fall back to smaller chunks when refused.
 - **Data** lives on one PVC (`/data` for the DB and attachments, `/workspaces`
   for task workspaces, `~/.claude` for the CLI login). Workspaces grow with
   the repos you clone, so size `persistence.size` for that. The PVC is kept on
@@ -51,3 +55,11 @@ password `changeme` and change it right away.
   about 128Mi.
 - The pod gets no service account token, because agents run arbitrary
   commands in it.
+- **Workload plugins:** `plugins` (passed on as `AI_TASK_MANAGER_PLUGINS`)
+  lists optional plugins, e.g. `--set plugins=video`. For a fresh install it
+  sets which plugins start enabled (ignored once Settings → Plugins has been
+  saved once). Listing `video` also applies `worker.mediaResources` (bigger
+  CPU/memory than `worker.resources`) to the worker. Every container runs the
+  same image: a plugin's extra tools (FFmpeg, speech-to-text, motion graphics
+  for video) are downloaded from Settings → Plugins into `/data/tools` on the
+  PVC, so they survive upgrades. The worker needs outbound HTTPS to fetch them.

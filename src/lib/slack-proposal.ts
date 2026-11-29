@@ -15,6 +15,8 @@
 
 import { type ProposedTask, normalizeGitUrl } from "./chat";
 import { normalizeMaxRuns } from "./max-runs";
+import { DEFAULT_WORKLOAD, enabledWorkloads as enabledWorkloadPlugins, shouldShowWorkloadPicker } from "../plugins/registry";
+import type { WorkloadManifest } from "../plugins/types";
 
 export interface SlackProposedTask extends ProposedTask {
   providerId?: string;
@@ -73,6 +75,27 @@ export function applyGitMode(proposed: SlackProposedTask, mode: GitMode) {
   proposed.createPR = mode === "pr";
   proposed.pushToMain = mode === "main";
   if (mode !== "target") proposed.targetBranch = undefined;
+}
+
+/** The workload selected on the proposal, falling back to the create path's default. */
+export function workloadOf(proposed: SlackProposedTask): string {
+  return proposed.workload || DEFAULT_WORKLOAD;
+}
+
+export function applyWorkload(proposed: SlackProposedTask, workload: string) {
+  proposed.workload = workload || undefined;
+}
+
+/**
+ * Whether the form should show a workload picker at all — same rule as the new-task form:
+ * not when only the core plugins (coding + general) are enabled, since "coding" already
+ * covers that by default.
+ */
+export { shouldShowWorkloadPicker };
+
+/** Enabled plugins, in registry order — the options offered by the proposal's workload select. */
+export function enabledWorkloadOptions(enabled: Record<string, boolean>): WorkloadManifest[] {
+  return enabledWorkloadPlugins(enabled);
 }
 
 /**
@@ -370,5 +393,27 @@ export function option(text: string, value: string) {
   return {
     text: { type: "plain_text" as const, text: text.length > 75 ? `${text.slice(0, 74)}…` : text },
     value,
+  };
+}
+
+/**
+ * The "Workload" select, offered only when more than the core plugins are enabled (see
+ * `shouldShowWorkloadPicker`) — options are enabled plugins only, so the task created from
+ * this form can never name a disabled one.
+ */
+export function workloadSelectBlock(threadTs: string, selected: string, plugins: readonly WorkloadManifest[]) {
+  const selectedPlugin = plugins.find((p) => p.id === selected);
+  return {
+    type: "actions",
+    block_id: blockId("workload", threadTs),
+    elements: [
+      {
+        type: "static_select",
+        action_id: "select_task_workload",
+        placeholder: { type: "plain_text", text: "Workload" },
+        ...(selectedPlugin ? { initial_option: option(selectedPlugin.label, selectedPlugin.id) } : {}),
+        options: plugins.map((p) => option(p.label, p.id)),
+      },
+    ],
   };
 }

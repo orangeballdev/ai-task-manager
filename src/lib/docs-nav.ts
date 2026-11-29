@@ -7,6 +7,8 @@ export interface DocsNavItem {
   href: string;
   /** Optional in-page anchor for sub-navigation within a single long page (e.g. an endpoint). */
   anchor?: string;
+  /** Only listed while this workload plugin is enabled (Settings → Plugins). */
+  plugin?: string;
 }
 
 export interface DocsNavSection {
@@ -55,6 +57,23 @@ export const DOCS_NAV: DocsNavSection[] = [
       { title: "Errors", href: "/docs/llm-gateway", anchor: "errors" },
     ],
   },
+  {
+    title: "Workloads & Storage",
+    items: [
+      { title: "Workload plugins", href: "/docs/workloads" },
+      { title: "Storage connections", href: "/docs/storage" },
+      { title: "Files", href: "/docs/files" },
+      { title: "Design workflow", href: "/docs/design-workflow", plugin: "design" },
+      { title: "Video workflow", href: "/docs/video-workflow", plugin: "video" },
+    ],
+  },
   // Add future documentation sections here, e.g.:
   // { title: "Guides", items: [{ title: "Self-hosting", href: "/docs/guides/self-hosting" }] },
 ];
+
+/** DOCS_NAV without the items of disabled workload plugins (and sections left empty by that). */
+export function docsNavFor(enabled: Record<string, boolean>): DocsNavSection[] {
+  return DOCS_NAV
+    .map((section) => ({ ...section, items: section.items.filter((i) => !i.plugin || enabled[i.plugin]) }))
+    .filter((section) => section.items.length > 0);
+}

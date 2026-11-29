@@ -15,6 +15,10 @@
 //     variant: "destructive",
 //   });
 //
+// With a checkbox (e.g. "Also delete its output files"), use confirmWithOption(), which
+// resolves to { confirmed, checked }. The option's `hint` may be a promise (a size that's
+// still being looked up); it shows once it resolves, and is hidden if it rejects.
+//
 // <ConfirmDialogHost /> must be mounted once near the root of the app (it
 // lives in src/app/layout.tsx next to <Toaster />). It renders whichever
 // confirmation is currently pending, backed by a small module-level store
@@ -40,9 +44,17 @@ export interface ConfirmOptions {
   variant?: "default" | "destructive";
 }
 
+export interface ConfirmCheckboxOption {
+  label: React.ReactNode;
+  /** Extra detail under the label; a promise shows once it resolves (null = nothing to add). */
+  hint?: React.ReactNode | Promise<React.ReactNode>;
+  defaultChecked?: boolean;
+}
+
 interface ConfirmState extends ConfirmOptions {
   open: boolean;
-  resolve?: (value: boolean) => void;
+  option?: ConfirmCheckboxOption;
+  resolve?: (value: boolean, checked: boolean) => void;
 }
 
 type Listener = (state: ConfirmState) => void;
@@ -62,12 +74,53 @@ function setState(next: Partial<ConfirmState>) {
 export function confirm(options: ConfirmOptions | string): Promise<boolean> {
   const opts = typeof options === "string" ? { description: options } : options;
   return new Promise<boolean>((resolve) => {
-    setState({ ...opts, open: true, resolve });
+    setState({ ...opts, option: undefined, open: true, resolve: (value) => resolve(value) });
   });
+}
+
+/** confirm() with a checkbox; resolves to whether it was confirmed and whether the box was ticked. */
+export function confirmWithOption(
+  options: ConfirmOptions & { option: ConfirmCheckboxOption },
+): Promise<{ confirmed: boolean; checked: boolean }> {
+  return new Promise((resolve) => {
+    setState({ ...options, open: true, resolve: (confirmed, checked) => resolve({ confirmed, checked: confirmed && checked }) });
+  });
+}
+
+/** The checkbox row: keeps its own checked state and resolves a promised hint. */
+function OptionCheckbox({ option, checked, onChange }: { option: ConfirmCheckboxOption; checked: boolean; onChange: (v: boolean) => void }) {
+  const [hint, setHint] = React.useState<React.ReactNode>(option.hint instanceof Promise ? null : option.hint);
+  React.useEffect(() => {
+    if (!(option.hint instanceof Promise)) return;
+    let live = true;
+    option.hint.then((h) => { if (live) setHint(h); }, () => { if (live) setHint(null); });
+    return () => { live = false; };
+  }, [option.hint]);
+  return (
+    <label className="flex cursor-pointer items-start gap-2.5 rounded-md border border-border px-3 py-2.5 text-sm">
+      <input
+        type="checkbox"
+        className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--destructive)]"
+        checked={checked}
+        onChange={(e) => onChange(e.target.checked)}
+      />
+      <span className="min-w-0">
+        <span className="font-medium">{option.label}</span>
+        {hint ? <span className="mt-0.5 block text-xs text-muted-foreground">{hint}</span> : null}
+      </span>
+    </label>
+  );
 }
 
 export function ConfirmDialogHost() {
   const [local, setLocal] = React.useState<ConfirmState>(state);
+  const [checked, setChecked] = React.useState(false);
+  // Reset the checkbox for each new confirmation (adjusting state while rendering, not in an effect).
+  const [shownFor, setShownFor] = React.useState<ConfirmState["resolve"]>(undefined);
+  if (local.open && local.resolve !== shownFor) {
+    setShownFor(() => local.resolve);
+    setChecked(!!local.option?.defaultChecked);
+  }
 
   React.useEffect(() => {
     listeners.add(setLocal);
@@ -77,7 +130,7 @@ export function ConfirmDialogHost() {
   }, []);
 
   function settle(value: boolean) {
-    local.resolve?.(value);
+    local.resolve?.(value, checked);
     setState({ open: false, resolve: undefined });
   }
 
@@ -93,6 +146,7 @@ export function ConfirmDialogHost() {
           <DialogTitle>{local.title ?? "Are you sure?"}</DialogTitle>
           <DialogDescription>{local.description}</DialogDescription>
         </DialogHeader>
+        {local.option && <OptionCheckbox option={local.option} checked={checked} onChange={setChecked} />}
         <DialogFooter>
           <Button type="button" variant="ghost" onClick={() => settle(false)}>
             {local.cancelLabel ?? "Cancel"}

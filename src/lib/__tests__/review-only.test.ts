@@ -251,3 +251,9 @@ test("parseGhPrView reads the PR state like an agent PR's", () => {
   assert.deepEqual(merged, { number: 2, title: "t", state: "merged", mergeableState: null, ciStatus: "none" });
   assert.equal(parseGhPrView("not json"), null);
 });
+
+test("runnableTaskWhere only filters by workload when a list is given", () => {
+  const now = new Date();
+  assert.equal(runnableTaskWhere(now, []).workload, undefined);
+  assert.deepEqual(runnableTaskWhere(now, [], ["coding", "general"]).workload, { in: ["coding", "general"] });
+});

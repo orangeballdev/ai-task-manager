@@ -22,11 +22,12 @@ import { SortableContext, verticalListSortingStrategy, arrayMove, useSortable } 
 import { CSS } from "@dnd-kit/utilities";
 import { AlertTriangle, ArrowRight, Bot, Check, CheckSquare, ChevronDown, ChevronRight, CircleDashed, Copy, ExternalLink, Eye, EyeOff, Filter, FolderOpen, GitBranch, GitFork, GitMerge, Loader2, MessageSquarePlus, MinusCircle, Pause, PlayCircle, RefreshCw, RotateCcw, Search, Settings2, Square, Tag, Trash2, X } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { confirm } from "@/components/ui/confirm-dialog";
+import { confirm, confirmWithOption } from "@/components/ui/confirm-dialog";
+import { deleteOutputsOption } from "@/components/delete-outputs-option";
 import { Drawer, DrawerContent, DrawerHeader, DrawerTitle } from "@/components/ui/drawer";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
@@ -39,6 +40,10 @@ import { getCheckoutCommand, getCommitUrl, getCompareUrl, parseCommitShas, parse
 import { copyToClipboard } from "@/lib/clipboard";
 import { getDisplayStatus } from "@/lib/types";
 import { isFileBasedOutput, getTaskFilesHref } from "@/lib/output-type";
+import { workloadBadge } from "@/lib/workloads";
+import { DEFAULT_WORKLOAD, getWorkloadPlugin, WORKLOAD_PLUGINS } from "@/plugins/registry";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { waitingBadge } from "@/lib/capabilities";
 import { useIsMobile } from "@/hooks/useIsMobile";
 import { toggleKanbanColumnCollapsed, useCollapsedKanbanColumns } from "@/lib/use-layout-preferences";
 import type { Task } from "@/lib/types";
@@ -172,11 +177,14 @@ const FILTERS_KEY = "kanban-filters";
 
 interface KanbanFilters {
   repoFilter: string | null;
+  /** Workload plugin id (coding, general, design, video…); null = all. */
+  workloadFilter: string | null;
   searchQuery: string;
 }
 
 const DEFAULT_FILTERS: KanbanFilters = {
   repoFilter: null,
+  workloadFilter: null,
   searchQuery: "",
 };
 
@@ -395,6 +403,33 @@ function NoChangesBadge() {
     >
       <MinusCircle className="size-3" />
       No changes
+    </span>
+  );
+}
+
+// Small pill naming a task's non-default workload (video/design/general); nothing for coding.
+function WorkloadBadge({ workload }: { workload?: string | null }) {
+  const label = workloadBadge(workload);
+  if (!label) return null;
+  return (
+    <span className="inline-flex items-center gap-1 text-xs bg-violet-500/10 text-violet-400 px-1.5 py-0.5 rounded-full border border-violet-500/20">
+      {label}
+    </span>
+  );
+}
+
+// Why a queued task can't run right now for workload reasons (disabled plugin, no worker
+// with the required capability) — see explainWhyNotRunnable()/waitingBadge() in capabilities.ts.
+function WaitingReasonBadge({ reason }: { reason?: string | null }) {
+  const label = waitingBadge(reason ?? null);
+  if (!label) return null;
+  return (
+    <span
+      title={reason ?? undefined}
+      className="inline-flex items-center gap-1 text-xs bg-amber-500/10 text-amber-500 px-1.5 py-0.5 rounded-full border border-amber-500/20"
+    >
+      <AlertTriangle className="size-3" />
+      {label}
     </span>
   );
 }
@@ -935,6 +970,8 @@ function KanbanCard({ task, column: col, onRequestChange, onUpdateStatus, onReba
               )}
               {task.hasConflict && !hasConflicts && <ConflictBadge message={task.conflictMessage} />}
               {task.noChanges && <NoChangesBadge />}
+              <WorkloadBadge workload={task.workload} />
+              {!reviewOnly && <WaitingReasonBadge reason={task.waitingReason} />}
               <PriorityBadge priority={task.priority} />
               {reviewOnly ? (
                 <span
@@ -1428,6 +1465,7 @@ export function KanbanBoard({ tasks: initialTasks }: { tasks: Task[] }) {
   const [deletingIds, setDeletingIds] = useState<Set<string>>(new Set());
   const [refreshing, setRefreshing] = useState(false);
   const [repoFilter, setRepoFilter] = useState<string | null>(null);
+  const [workloadFilter, setWorkloadFilter] = useState<string | null>(null);
   const [repoMenuOpen, setRepoMenuOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
@@ -1539,13 +1577,14 @@ export function KanbanBoard({ tasks: initialTasks }: { tasks: Task[] }) {
     setSettings(loadSettings());
     const savedFilters = loadKanbanFilters();
     setRepoFilter(savedFilters.repoFilter);
+    setWorkloadFilter(savedFilters.workloadFilter);
     setSearchQuery(savedFilters.searchQuery);
   }, []);
 
   // Persist filters to localStorage whenever they change
   useEffect(() => {
-    saveKanbanFilters({ repoFilter, searchQuery });
-  }, [repoFilter, searchQuery]);
+    saveKanbanFilters({ repoFilter, workloadFilter, searchQuery });
+  }, [repoFilter, workloadFilter, searchQuery]);
 
   const handleSettingsChange = (next: KanbanSettings) => {
     setSettings(next);
@@ -1939,10 +1978,21 @@ export function KanbanBoard({ tasks: initialTasks }: { tasks: Task[] }) {
     ).values()
   ).sort((a, b) => a.alias.localeCompare(b.alias));
 
-  // Apply repo filter and search query before grouping into columns
+  // Workloads present on the board, in registry order (unknown ids last). The filter is
+  // only offered once there's more than one, or while one is selected.
+  const taskWorkload = (t: Task) => t.workload || DEFAULT_WORKLOAD;
+  const boardWorkloads = Array.from(new Set(tasks.map(taskWorkload))).sort((a, b) => {
+    const ia = WORKLOAD_PLUGINS.findIndex((p) => p.id === a);
+    const ib = WORKLOAD_PLUGINS.findIndex((p) => p.id === b);
+    return (ia === -1 ? Infinity : ia) - (ib === -1 ? Infinity : ib) || a.localeCompare(b);
+  });
+  const workloadLabel = (id: string) => getWorkloadPlugin(id)?.label ?? id;
+
+  // Apply repo/workload filters and search query before grouping into columns
   const searchLower = searchQuery.trim().toLowerCase();
   const matchingTasks = tasks.filter((t) => {
     if (repoFilter && !t.repos.some((r) => r.alias === repoFilter)) return false;
+    if (workloadFilter && taskWorkload(t) !== workloadFilter) return false;
     if (searchLower) {
       const titleMatch = t.title.toLowerCase().includes(searchLower);
       const descMatch = (t.description ?? "").toLowerCase().includes(searchLower);
@@ -2062,13 +2112,14 @@ export function KanbanBoard({ tasks: initialTasks }: { tasks: Task[] }) {
   const clearDone = async () => {
     const doneIds = grouped.done.map((t) => t.id);
     if (doneIds.length === 0) return;
-    const ok = await confirm({
+    const { confirmed, checked: deleteOutputs } = await confirmWithOption({
       title: "Delete done tasks",
       description: `Delete ${doneIds.length} done task${doneIds.length === 1 ? "" : "s"}? This cannot be undone.`,
       confirmLabel: "Delete",
       variant: "destructive",
+      option: deleteOutputsOption({ ids: doneIds }, doneIds.length),
     });
-    if (!ok) return;
+    if (!confirmed) return;
     setClearingDone(true);
     setDeletingIds(new Set(doneIds));
     beginDelete();
@@ -2078,7 +2129,7 @@ export function KanbanBoard({ tasks: initialTasks }: { tasks: Task[] }) {
       const res = await fetch(`/api/tasks/clear-done`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ids: doneIds }),
+        body: JSON.stringify({ ids: doneIds, deleteOutputs }),
       });
       if (res.ok) {
         const { count } = await res.json();
@@ -2232,6 +2283,42 @@ export function KanbanBoard({ tasks: initialTasks }: { tasks: Task[] }) {
               </Button>
             )}
           </div>
+          {/* Workload filter — only once the board holds more than one workload (or one is selected) */}
+          {(boardWorkloads.length > 1 || workloadFilter) && (
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                className={`${buttonVariants({ variant: "outline", size: "sm" })} gap-1 shrink-0`}
+                title="Filter by workload"
+              >
+                <Filter className="size-3.5 shrink-0" />
+                <span className="truncate">{workloadFilter ? workloadLabel(workloadFilter) : "Workload"}</span>
+                {workloadFilter ? (
+                  <span
+                    role="button"
+                    className="ml-0.5 shrink-0 hover:text-foreground text-muted-foreground"
+                    onPointerDown={(e) => { e.stopPropagation(); e.preventDefault(); }}
+                    onClick={(e) => { e.stopPropagation(); e.preventDefault(); setWorkloadFilter(null); }}
+                    aria-label="Clear workload filter"
+                  >
+                    <X className="size-3" />
+                  </span>
+                ) : <ChevronDown className="size-3 shrink-0" />}
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="min-w-[180px]">
+                <DropdownMenuItem onClick={() => setWorkloadFilter(null)} className="justify-between">
+                  All workloads
+                  {workloadFilter === null && <Check className="size-3.5 text-primary" />}
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                {boardWorkloads.map((id) => (
+                  <DropdownMenuItem key={id} onClick={() => setWorkloadFilter(id)} className="justify-between">
+                    {workloadLabel(id)}
+                    {workloadFilter === id && <Check className="size-3.5 text-primary" />}
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
           {/* Repo filter dropdown — only shown when tasks have repos attached (git/code tasks) */}
           {allRepos.length > 0 && (
             <div className="relative" ref={repoMenuRef}>

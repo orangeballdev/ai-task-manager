@@ -13,6 +13,10 @@ import { PromptBuilderModal } from "@/components/PromptBuilderModal";
 import { TaskFormContent, RepoUrlInput, deriveAlias, type Repo, type RepoTestState, type RepoHistory } from "@/components/TaskFormContent";
 import type { AdvancedOptionField } from "@/components/AdvancedOptions";
 import type { OutputType } from "@/components/OutputTypeSelector";
+import { WorkloadPicker } from "@/components/WorkloadPicker";
+import { DEFAULT_WORKLOAD, workloadPluginOrDefault } from "@/plugins/registry";
+import type { WorkloadOptions } from "@/plugins/types";
+import type { StorageInputSpec, StorageOutputSpec } from "@/lib/storage";
 import { DEFAULT_PRIORITY, normalizePriority } from "@/lib/priority";
 import { normalizeEffort } from "@/lib/effort";
 import { normalizeToolAccess, type ToolAccessMap } from "@/lib/agent-tools";
@@ -642,6 +646,8 @@ interface DraftState {
   gitMode: "branch" | "target" | "main" | "pr";
   targetBranch: string;
   outputType: OutputType;
+  workload?: string;
+  workloadOptions?: WorkloadOptions;
   priority: string;
   effort: string | null;
   toolAccess?: ToolAccessMap;
@@ -706,6 +712,28 @@ function NewTaskPageContent() {
   const [createValidationTask, setCreateValidationTask] = useState(false);
   const [allowSubtasks, setAllowSubtasks] = useState(false);
   const [outputType, setOutputType] = useState<OutputType>("repository");
+  const [workload, setWorkload] = useState<string>(DEFAULT_WORKLOAD);
+  const [workloadOptions, setWorkloadOptions] = useState<WorkloadOptions>({});
+  const [storageInputs, setStorageInputs] = useState<StorageInputSpec[]>([]);
+  const [storageOutput, setStorageOutput] = useState<StorageOutputSpec>({ mode: "local" });
+  const plugin = workloadPluginOrDefault(workload);
+  const repoMode = plugin.repoMode(outputType);
+  // Once the user (or a restored draft) has picked a workload, a repo's saved default
+  // workload no longer overrides it — same convention as gitModeTouchedRef/teamTouchedRef.
+  const workloadTouchedRef = useRef(false);
+  function applyWorkload(id: string, touched: boolean) {
+    if (touched) workloadTouchedRef.current = true;
+    setWorkload(id);
+    const next = workloadPluginOrDefault(id);
+    // Each plugin's workloadOptions use entirely different keys, so there's nothing
+    // worth keeping across a switch (unlike attachments/context files/team, which the
+    // next workload might still use — those stay in state and are just omitted from
+    // the payload when the current plugin's sections don't include them).
+    setWorkloadOptions({});
+    setOutputType((prev) => ((next.outputTypes as string[]).includes(prev) ? prev : next.defaultOutputType));
+    if (!next.storage?.inputs) setStorageInputs([]);
+    if (!next.storage?.output) setStorageOutput({ mode: "local" });
+  }
   const [draftRestored, setDraftRestored] = useState(false);
   const [fromFileName, setFromFileName] = useState<string | null>(null);
   const [fromFolderName, setFromFolderName] = useState<string | null>(null);
@@ -802,6 +830,11 @@ function NewTaskPageContent() {
           if (draft.gitMode !== "pr") gitModeTouchedRef.current = true;
         }
         if (draft.targetBranch) setTargetBranch(draft.targetBranch);
+        if (draft.workload) {
+          workloadTouchedRef.current = true;
+          setWorkload(draft.workload);
+          if (draft.workloadOptions) setWorkloadOptions(draft.workloadOptions);
+        }
         if (draft.outputType) setOutputType(draft.outputType);
         if (draft.priority) setPriority(normalizePriority(draft.priority));
         if (draft.effort) setEffort(normalizeEffort(draft.effort));
@@ -849,6 +882,8 @@ function NewTaskPageContent() {
         gitMode,
         targetBranch,
         outputType,
+        workload,
+        workloadOptions,
         priority,
         effort,
         toolAccess,
@@ -879,6 +914,8 @@ function NewTaskPageContent() {
     gitMode,
     targetBranch,
     outputType,
+    workload,
+    workloadOptions,
     priority,
     effort,
     toolAccess,
@@ -1128,6 +1165,9 @@ function NewTaskPageContent() {
     // Default team: switches "Use a team" on with the repo's team, unless the
     // user already chose (or turned off) a team for this task.
     if (entry.defaultTeamId && !teamTouchedRef.current) setTeamId(entry.defaultTeamId);
+    // Default workload: prefills the workload picker when this repo is picked, unless
+    // the user already chose one for this task.
+    if (entry.defaultWorkload && !workloadTouchedRef.current) applyWorkload(entry.defaultWorkload, false);
   }
 
   // Fired by the "Use previous run settings" button: prepopulate the branch
@@ -1200,6 +1240,7 @@ function NewTaskPageContent() {
           model: taskModel || undefined,
           dependsOnTaskId: previousId || undefined,
           outputType,
+          workload,
           priority,
           effort,
           toolAccess,
@@ -1227,6 +1268,24 @@ function NewTaskPageContent() {
     router.push(homePage === "/tasks/new" ? "/tasks" : homePage);
   }
 
+  // Workload-specific part of the create payload. Sections the current plugin doesn't
+  // show are sent as "unset" so hidden state from a previous workload never leaks in.
+  function workloadPayload() {
+    const has = (section: string) => (plugin.sections as string[]).includes(section);
+    return {
+      workload,
+      workloadOptions: plugin.fields && plugin.fields.length > 0 ? workloadOptions : undefined,
+      storageInputs: plugin.storage?.inputs && has("storageInput") && storageInputs.length > 0 ? storageInputs : undefined,
+      storageOutput: plugin.storage?.output && has("storageOutput") && storageOutput.mode !== "local" ? storageOutput : undefined,
+      ...(has("gitMode") ? {} : { pushToMain: false, targetBranch: null, createPR: false }),
+      ...(has("team") ? {} : { teamId: null }),
+      ...(has("attachments") ? {} : { attachments: undefined, attachmentsFolder: undefined }),
+      ...(has("contextFiles") ? {} : { contextFiles: undefined }),
+      ...(has("subtasks") ? {} : { allowSubtasks: undefined }),
+      ...(has("validationTask") ? {} : { createValidationTask: undefined }),
+    };
+  }
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (providerConfigured && !providerConfigured.configured) {
@@ -1241,7 +1300,7 @@ function NewTaskPageContent() {
       toast.error("Enter a branch name");
       return;
     }
-    if (outputType === "repository" && repos.filter((r) => r.url.trim()).length === 0) {
+    if ((outputType === "repository" || repoMode === "required") && repos.filter((r) => r.url.trim()).length === 0) {
       toast.error("Add at least one Git repository, it's required for \"Commit to repository\" tasks");
       return;
     }
@@ -1330,7 +1389,10 @@ function NewTaskPageContent() {
           createValidationTask: clearedIfTouched("createValidationTask", createValidationTask || undefined),
           allowSubtasks: clearedIfTouched("allowSubtasks", allowSubtasks || undefined),
           outputType,
-          repos: repos.filter((r) => r.url).map((r) => ({ url: r.url, alias: deriveAlias(r.url), branch: r.branch || undefined })),
+          // Only the current workload's fields go in the payload: anything a previously
+          // picked workload left in state (storage, team, git mode…) is dropped here.
+          ...workloadPayload(),
+          repos: repoMode === "hidden" ? [] : repos.filter((r) => r.url).map((r) => ({ url: r.url, alias: deriveAlias(r.url), branch: r.branch || undefined })),
         }),
       });
       if (!res.ok) throw new Error(await res.text());
@@ -1424,6 +1486,11 @@ function NewTaskPageContent() {
               gitModeTouchedRef.current = false;
               setTargetBranch("");
               setOutputType("repository");
+              setWorkload(DEFAULT_WORKLOAD);
+              workloadTouchedRef.current = false;
+              setWorkloadOptions({});
+              setStorageInputs([]);
+              setStorageOutput({ mode: "local" });
               setPriority(DEFAULT_PRIORITY);
               setEffort(null);
               setToolAccess({});
@@ -1502,7 +1569,21 @@ function NewTaskPageContent() {
       </div>
 
       <form onSubmit={handleSubmit} className={`flex flex-col gap-6 ${tab !== "manual" ? "hidden" : ""}`}>
+          <WorkloadPicker value={workload} onChange={(id) => applyWorkload(id, true)} />
           <TaskFormContent
+            workload={workload}
+            sections={plugin.sections}
+            allowedOutputTypes={plugin.outputTypes}
+            repoMode={repoMode}
+            descriptionPlaceholder={plugin.descriptionPlaceholder}
+            workloadFields={plugin.fields}
+            workloadOptions={workloadOptions}
+            onWorkloadOptionsChange={setWorkloadOptions}
+            storageAllowed={plugin.storage}
+            storageInputs={storageInputs}
+            onStorageInputsChange={setStorageInputs}
+            storageOutput={storageOutput}
+            onStorageOutputChange={setStorageOutput}
             title={form.title}
             description={form.description}
             context={form.context}

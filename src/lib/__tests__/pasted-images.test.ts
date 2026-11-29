@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { extractImageFiles, pastedImageName } from "../pasted-images";
+import { extractImageFiles, extractOtherFiles, extractTransferFiles, pastedImageName } from "../pasted-images";
 
 const png = { name: "image.png", type: "image/png" };
 const pdf = { name: "doc.pdf", type: "application/pdf" };
@@ -33,4 +33,22 @@ test("pastedImageName renames generic clipboard names", () => {
   assert.equal(pastedImageName(png, now, 1), "screenshot-2026-10-29-090507-2.png");
   assert.equal(pastedImageName({ name: "", type: "image/jpeg" }, now), "screenshot-2026-10-29-090507.jpg");
   assert.equal(pastedImageName({ name: "mockup.png", type: "image/png" }, now), "mockup.png");
+});
+
+test("extractOtherFiles returns non-image files such as videos", () => {
+  const mov = { name: "clip.MOV", type: "video/quicktime" };
+  const png = { name: "a.png", type: "image/png" };
+  assert.deepEqual(extractOtherFiles({ files: [mov, png] }), [mov]);
+  assert.deepEqual(extractOtherFiles({ files: [png] }), []);
+  assert.deepEqual(extractOtherFiles({ items: [{ kind: "file", type: "video/quicktime", getAsFile: () => mov }] }), [mov]);
+  assert.deepEqual(extractOtherFiles(null), []);
+});
+
+test("extractTransferFiles keeps a text paste with a bundled image as text, but takes other files", () => {
+  const mov = { name: "clip.mov", type: "video/quicktime" };
+  const shot = { name: "image.png", type: "image/png" };
+  const withText = (files: { name: string; type: string }[]) => ({ files, getData: () => "hello" });
+  assert.deepEqual(extractTransferFiles(withText([shot])), []);
+  assert.deepEqual(extractTransferFiles(withText([mov])), [mov]);
+  assert.deepEqual(extractTransferFiles({ files: [shot, mov] }), [shot, mov]);
 });

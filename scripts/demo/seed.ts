@@ -170,6 +170,8 @@ async function main() {
     task_board_enabled: "true",
     smart_provider_picker: "true",
     concurrent_tasks: "3",
+    // Show every workload in the demo (Video is off by default on a real install).
+    workload_plugins: JSON.stringify({ design: true, video: true }),
     git_user_name: "Acme Bot",
     git_user_email: "bot@acme.dev",
     app_host: "tasks.acme.dev",
@@ -187,6 +189,44 @@ async function main() {
   for (const [key, value] of Object.entries(settings)) {
     await prisma.setting.upsert({ where: { key }, create: { key, value }, update: { value } });
   }
+
+  // ---------- storage & workers (video workload) ----------
+  const footage = await prisma.storageConnection.create({
+    data: {
+      name: "Footage (R2)",
+      bucket: "acme-footage",
+      region: "auto",
+      endpoint: "https://0123456789abcdef.r2.cloudflarestorage.com",
+      forcePathStyle: true,
+      accessKeyId: "demo-access-key",
+      secretAccessKey: "demo-secret-key",
+      defaultPrefix: "deliveries/",
+      writable: true,
+    },
+  });
+  // A worker that has downloaded FFmpeg and speech-to-text (not motion graphics), so Video
+  // shows as ready with one optional tool left to download. Seen "in the future" so it still
+  // counts as live (HEARTBEAT_STALE_MS) however long after seeding the screenshots are taken.
+  const installedAt = ago(2 * 24 * 60 * MIN).toISOString();
+  await prisma.setting.upsert({
+    where: { key: "plugin_components" },
+    create: { key: "plugin_components", value: JSON.stringify({ ffmpeg: { requestedAt: installedAt }, whisper: { requestedAt: installedAt, option: "small.en" } }) },
+    update: {},
+  });
+  await prisma.workerHeartbeat.create({
+    data: {
+      id: "demo-worker-1",
+      hostname: "worker-1",
+      imageTag: "latest",
+      capabilities: JSON.stringify(["ffmpeg", "ffprobe", "whisper"]),
+      components: JSON.stringify({
+        ffmpeg: { state: "installed", version: "7.0.2", installedAt, sizeBytes: 82_000_000 },
+        whisper: { state: "installed", version: "faster-whisper 1.2.1", option: "small.en", options: ["small.en"], installedAt, sizeBytes: 640_000_000 },
+      }),
+      startedAt: ago(3 * 24 * 60 * MIN),
+      lastSeenAt: new Date(NOW + 24 * 60 * MIN),
+    },
+  });
 
   // ---------- tasks ----------
   interface TaskSeed {
@@ -211,11 +251,16 @@ async function main() {
     scheduledIn?: number;
     position?: number;
     useSmartProvider?: boolean;
+    workload?: string;
+    outputType?: string;
+    workloadOptions?: Record<string, unknown>;
+    storageInputs?: unknown[];
+    storageOutput?: Record<string, unknown>;
     logs?: { member?: string; level?: string; content: string; agoMs: number }[];
   }
 
   async function createTask(t: TaskSeed) {
-    const repoUrl = REPOS[t.repos[0]].url.replace("git@github.com:", "https://github.com/").replace(/\.git$/, "");
+    const repoUrl = (t.repos[0] ? REPOS[t.repos[0]].url : "https://github.com/acme/none").replace("git@github.com:", "https://github.com/").replace(/\.git$/, "");
     const slug = t.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40);
     const task = await prisma.task.create({
       data: {
@@ -242,6 +287,11 @@ async function main() {
         estimatedCost: t.estimatedCost ?? null,
         scheduledFor: t.scheduledIn ? new Date(NOW + t.scheduledIn) : null,
         position: t.position ?? 0,
+        workload: t.workload ?? "coding",
+        outputType: t.outputType ?? "repository",
+        workloadOptions: t.workloadOptions ? JSON.stringify(t.workloadOptions) : null,
+        storageInputs: t.storageInputs ? JSON.stringify(t.storageInputs) : null,
+        storageOutput: t.storageOutput ? JSON.stringify(t.storageOutput) : null,
         createdAt: ago(t.createdAgo),
         updatedAt: ago(t.updatedAgo ?? Math.max(0, t.createdAgo - 20 * MIN)),
         repos: { create: t.repos.map((r) => ({ alias: REPOS[r].alias, url: REPOS[r].url, branch: REPOS[r].branch })) },
@@ -387,6 +437,9 @@ async function main() {
     },
   });
   await createTask({ title: "Null pointer in invoice PDF when VAT id is missing", description: "Sentry: TypeError in renderInvoice when customer.vatId is undefined.", repos: ["api"], status: "completed", reviewStatus: "in_review", priority: "high", labels: ["bug"], teamId: bugTeam.id, createdAgo: 11 * HOUR, updatedAgo: 9 * HOUR, inputTokens: 156_000, outputTokens: 9_800, pr: 1281, ciStatus: "pending" });
+  // Non-coding workloads, so the board shows workload badges and the new-task form its picker.
+  await createTask({ title: "Mock up the new onboarding flow", description: "Three-step onboarding for new workspaces: name the workspace, invite teammates, connect a repo. Match the existing web app's look.", repos: ["web"], status: "completed", reviewStatus: "in_review", labels: ["design"], workload: "design", outputType: "design", workloadOptions: { fidelity: "hi-fi", variants: 2, brand: "Acme design system: Inter, indigo-600 primary, 8px radius." }, createdAgo: 7 * HOUR, updatedAgo: 6 * HOUR, inputTokens: 72_400, outputTokens: 18_900 });
+  await createTask({ title: "Cut the launch keynote into a 3-minute recap", description: "Edit the keynote recording into a 3-minute highlights video with lower thirds for each speaker, plus subtitles and YouTube chapters.", repos: [], status: "pending", labels: ["marketing"], workload: "video", outputType: "video", workloadOptions: { creativeNotes: "Upbeat, keep the product demos, cut the Q&A." }, storageInputs: [{ local: [{ id: "6f1d2c3b-4a59-4e8f-9c7d-1b2a3c4d5e6f", name: "keynote-cam-a.mp4", size: 4_831_838_208 }, { id: "7a2e3d4c-5b6a-4f9e-8d7c-2c3b4d5e6f70", name: "keynote-slides.mp4", size: 1_288_490_189 }] }], storageOutput: { mode: "remote", connectionId: footage.id, prefix: "launch/{date}/{slug}" }, createdAgo: 25 * MIN, position: 3 });
   await createTask({ title: "Write the v2 webhooks guide", description: "Document signature verification and retries for the v2 webhooks.", repos: ["docs"], status: "completed", reviewStatus: "in_review", labels: ["docs"], providerId: providers.anthropic.id, model: "claude-sonnet-5-5", createdAgo: 20 * HOUR, updatedAgo: 18 * HOUR, inputTokens: 88_000, outputTokens: 14_200, estimatedCost: 0.48, pr: 212, ciStatus: "passing" });
 
   // Recurring template

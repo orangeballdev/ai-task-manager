@@ -57,3 +57,5 @@ next-env.d.ts
 # Personal Claude Code settings
 .claude/settings.local.json
 /data/demo.json
+/data/sandbox-logins/
+__pycache__/

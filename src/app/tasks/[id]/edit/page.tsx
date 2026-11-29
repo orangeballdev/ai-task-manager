@@ -13,6 +13,9 @@ import { DEFAULT_PRIORITY, normalizePriority } from "@/lib/priority";
 import { normalizeEffort } from "@/lib/effort";
 import { normalizeToolAccess, type ToolAccessMap } from "@/lib/agent-tools";
 import { ReviewTaskForm, reviewFormValuesFromTask } from "@/components/ReviewTaskForm";
+import { workloadPluginOrDefault } from "@/plugins/registry";
+import type { WorkloadOptions } from "@/plugins/types";
+import { readStoredStorageSpec, type StorageInputSpec, type StorageOutputSpec } from "@/lib/storage";
 
 function toLocalDatetimeValue(iso: string | null | undefined): string {
   if (!iso) return "";
@@ -59,6 +62,15 @@ function EditTaskPageContent({ id }: { id: string }) {
   const [createValidationTask, setCreateValidationTask] = useState(false);
   const [allowSubtasks, setAllowSubtasks] = useState(false);
   const [outputType, setOutputType] = useState<OutputType>("repository");
+  // The workload is fixed once a task exists (the edit form shows it read-only); its
+  // plugin decides which sections are shown and which fields are sent back.
+  const [workload, setWorkload] = useState<string>("coding");
+  const [workloadOptions, setWorkloadOptions] = useState<WorkloadOptions>({});
+  const [storageInputs, setStorageInputs] = useState<StorageInputSpec[]>([]);
+  const [storageOutput, setStorageOutput] = useState<StorageOutputSpec>({ mode: "local" });
+  const plugin = workloadPluginOrDefault(workload);
+  const repoMode = plugin.repoMode(outputType);
+  const hasSection = (section: string) => (plugin.sections as string[]).includes(section);
   const [autoApplyPreviousRunSettings, setAutoApplyPreviousRunSettings] = useState(false);
 
   function refreshRepoHistory() {
@@ -155,6 +167,16 @@ function EditTaskPageContent({ id }: { id: string }) {
         setCreateValidationTask(Boolean((t as { createValidationTask?: boolean }).createValidationTask));
         setAllowSubtasks(Boolean((t as { allowSubtasks?: boolean }).allowSubtasks));
         setOutputType(normalizeOutputType((t as { outputType?: string }).outputType));
+        setWorkload(t.workload || "coding");
+        if (t.workloadOptions) {
+          try {
+            const parsed = JSON.parse(t.workloadOptions) as WorkloadOptions;
+            if (parsed && typeof parsed === "object") setWorkloadOptions(parsed);
+          } catch { /* ignore */ }
+        }
+        const storage = readStoredStorageSpec(t);
+        setStorageInputs(storage.inputs);
+        setStorageOutput(storage.output);
         setLoading(false);
       })
       .catch(() => {
@@ -233,7 +255,7 @@ function EditTaskPageContent({ id }: { id: string }) {
       toast.error("Enter a branch name");
       return;
     }
-    if (outputType === "repository" && repos.filter((r) => r.url.trim()).length === 0) {
+    if ((outputType === "repository" || repoMode === "required") && repos.filter((r) => r.url.trim()).length === 0) {
       toast.error("Add at least one Git repository, it's required for \"Commit to repository\" tasks");
       return;
     }
@@ -272,6 +294,12 @@ function EditTaskPageContent({ id }: { id: string }) {
           createValidationTask: createValidationTask || false,
           allowSubtasks: allowSubtasks || false,
           outputType,
+          // Workload-specific fields: only what this workload's plugin shows is sent.
+          ...(plugin.fields.length > 0 ? { workloadOptions } : {}),
+          ...(plugin.storage?.inputs && hasSection("storageInput") ? { storageInputs } : {}),
+          ...(plugin.storage?.output && hasSection("storageOutput") ? { storageOutput } : {}),
+          ...(hasSection("gitMode") ? {} : { pushToMain: false, targetBranch: null, createPR: false }),
+          ...(repoMode === "hidden" ? { repos: [] } : {}),
         }),
       });
       if (!res.ok) throw new Error(await res.text());
@@ -320,6 +348,20 @@ function EditTaskPageContent({ id }: { id: string }) {
 
       <form onSubmit={handleSubmit} className="flex flex-col gap-6">
         <TaskFormContent
+          workload={workload}
+          workloadLabel={plugin.label}
+          sections={plugin.sections}
+          allowedOutputTypes={plugin.outputTypes}
+          repoMode={repoMode}
+          descriptionPlaceholder={plugin.descriptionPlaceholder}
+          workloadFields={plugin.fields}
+          workloadOptions={workloadOptions}
+          onWorkloadOptionsChange={setWorkloadOptions}
+          storageAllowed={plugin.storage}
+          storageInputs={storageInputs}
+          onStorageInputsChange={setStorageInputs}
+          storageOutput={storageOutput}
+          onStorageOutputChange={setStorageOutput}
           title={form.title}
           description={form.description}
           context={form.context}

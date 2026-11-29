@@ -17,7 +17,8 @@ import { TaskCard } from "./TaskCard";
 import { Button } from "@/components/ui/button";
 import type { Task } from "@/lib/types";
 import { toast } from "sonner";
-import { confirm } from "@/components/ui/confirm-dialog";
+import { confirm, confirmWithOption } from "@/components/ui/confirm-dialog";
+import { deleteOutputsOption } from "@/components/delete-outputs-option";
 import { getAnalytics } from "@/components/WebAnalytics";
 
 const ACTIVE_STATUSES = new Set(["pending", "running", "paused", "throttled", "awaiting_approval"]);
@@ -350,13 +351,14 @@ export function TaskList({ initialTasks, viewMode = "list" }: { initialTasks: Ta
       status === "failed" ? "all failed tasks" :
       status === "killed" ? "all killed tasks" :
       "all timed-out tasks";
-    const ok = await confirm({
+    const { confirmed, checked: deleteOutputs } = await confirmWithOption({
       title: "Delete tasks",
       description: `Delete ${label}? This cannot be undone.`,
       confirmLabel: "Delete",
       variant: "destructive",
+      option: deleteOutputsOption({ status }, 2),
     });
-    if (!ok) return;
+    if (!confirmed) return;
     setClearing(true);
     setClearMenuOpen(false);
     beginDelete();
@@ -364,7 +366,7 @@ export function TaskList({ initialTasks, viewMode = "list" }: { initialTasks: Ta
       const res = await fetch("/api/tasks/delete-by-status", {
         method: "DELETE",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ status }),
+        body: JSON.stringify({ status, deleteOutputs }),
       });
       const data = await res.json() as { ok: boolean; count?: number; error?: string };
       if (!res.ok || !data.ok) {

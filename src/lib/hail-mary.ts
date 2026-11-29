@@ -13,6 +13,7 @@
  */
 
 import type { OAuthUsageMetrics, HealthCheckCache, ProviderHealthStatus } from "./health-check";
+import { templateWorkloadFields } from "./workloads";
 import { isProviderUsable } from "./smart-provider";
 
 // ---------------------------------------------------------------------------
@@ -297,6 +298,7 @@ export async function runProviderBurst(
           allowSubtasks: Boolean(tpl.allowSubtasks),
           position: (maxPos._max.position ?? -1) + 1 + created,
           recurringTemplateId: tpl.id,
+          ...templateWorkloadFields(tpl),
           repos: {
             create: tpl.repos.map((r: { alias: string; url: string; branch?: string | null }) => ({
               alias: r.alias,

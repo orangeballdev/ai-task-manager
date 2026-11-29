@@ -7,6 +7,8 @@
 // This deliberately mirrors OpenAPI's shape (params/requestBody/responses) without
 // pulling in a dependency — swap it for a real OpenAPI doc later if this grows.
 
+import { uploadCurlScript } from "./upload-script";
+
 export interface ApiParam {
   name: string;
   type: string;
@@ -18,7 +20,7 @@ export interface ApiParam {
 export interface ApiEndpoint {
   /** Also used as the in-page anchor id and DOCS_NAV target. */
   id: string;
-  method: "GET" | "POST" | "PATCH";
+  method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE";
   /** Path template, e.g. "/api/v1/tasks/{id}". */
   path: string;
   summary: string;
@@ -31,9 +33,18 @@ export interface ApiEndpoint {
   successStatus: number;
   /** Pretty-printed JSON string shown as the example response. */
   responseExample: string;
+  /** An extra code sample shown after the description (e.g. a shell script). */
+  codeExample?: { title: string; language: string; code: string };
 }
 
 export const API_BASE_PATH = "/api/v1";
+
+const UPLOAD_SCRIPT_EXAMPLE = uploadCurlScript({
+  uploadUrl: "https://tasks.example.com/api/v1/uploads/8f0c2b1e-4d5a-4c3b-9e2f-1a2b3c4d5e6f",
+  uploadToken: "tm_upl_…",
+  filePath: "interview.mp4",
+  chunkBytes: 8388608,
+});
 
 export const API_ENDPOINTS: ApiEndpoint[] = [
   {
@@ -56,8 +67,12 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
       { name: "description", type: "string", required: true, description: "What the agent should do. The only required field." },
       { name: "title", type: "string", description: "Short title. Derived from the description when omitted." },
       { name: "context", type: "string", description: "Extra background/instructions kept separate from the description." },
-      { name: "repos", type: "array", description: "Repos to check out: [{ alias, url, branch? }]. Required unless outputType is 'file', 'design' or 'result'." },
-      { name: "outputType", type: "string", description: "'repository' (default), 'file', 'design', or 'result' (agent's answer shown inline on the task page — no files or commits)." },
+      { name: "workload", type: "string", description: "Workload plugin id: 'coding' (default), 'general', or an enabled optional plugin such as 'design' or 'video'. Omit it to keep the old behaviour: a task with no repos and outputType 'file'/'result' becomes 'general', 'design' becomes 'design', everything else 'coding'. A disabled plugin is a 400 (\"The video workload is disabled. Enable it in Settings → Plugins.\")." },
+      { name: "repos", type: "array", description: "Repos to check out: [{ alias, url, branch? }]. Required for coding tasks that commit to a repository; optional read-only context for design; not allowed for video." },
+      { name: "outputType", type: "string", description: "How the result is delivered, validated against the workload: 'repository' (default for coding), 'file', 'design', 'video', or 'result' (agent's answer shown inline on the task page — no files or commits)." },
+      { name: "workloadOptions", type: "object", description: "Plugin-specific fields, e.g. design { target, fidelity, variants, brand } or video { creativeNotes }. Unknown keys and bad values are a 400 naming the field." },
+      { name: "storageInputs", type: "array", description: "Workloads with storage only (general, video): files copied into input/ before the run. Each entry is { connectionId, keys: [...] } or { connectionId, prefix } for a storage connection (Settings → Storage), or { local: [{ id, name, size }] } for files you uploaded (see Upload an input file; its response has the entry ready to use)." },
+      { name: "storageOutput", type: "object", description: "Workloads with storage only: where output/ goes, { mode: 'local' | 'remote' | 'both', connectionId?, prefix? }. 'both' uploads and also keeps everything in the Files section. The prefix supports {taskId}, {date} and {slug}." },
       { name: "priority", type: "string", description: "'low' | 'normal' (default) | 'high' | 'urgent'." },
       { name: "effort", type: "string", description: "'low' | 'medium' | 'high' | 'xhigh' | 'max'. Omit to use the provider default." },
       { name: "model", type: "string", description: "Override model id. Omit to use the configured default." },
@@ -279,5 +294,79 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
       null,
       2
     ),
+  },
+  {
+    id: "create-upload",
+    method: "POST",
+    path: "/api/v1/uploads",
+    summary: "Upload an input file",
+    description:
+      "Starts an upload of a file from your machine (footage, audio, a document) for a task to use as input. " +
+      "The response has an `uploadUrl` and an `uploadToken`: send the bytes to that URL in chunks with " +
+      "`PUT {uploadUrl}?offset=N` (raw body, `Authorization: Bearer {uploadToken}`, at most 9 MB per chunk; " +
+      "`chunkSize` is a good default), each at the offset the server has reached so far. The token only works " +
+      "for this one upload and expires after 24 hours, so you can hand it to a script that doesn't hold your API key. " +
+      "When `received` equals `size`, create the task with `storageInputs: [storageInput]`; the worker copies the " +
+      "file into the task's `input/` folder before the agent starts.\n\n" +
+      "Behind a reverse proxy that limits request size (ingress-nginx and nginx allow 1 MB by default), use smaller " +
+      "chunks or raise the limit. The shell loop below does all of this, and resumes after a dropped connection.\n\n" +
+      "Files are deleted when the last task using them is deleted; a file no task uses is deleted after a day.",
+    bodyParams: [
+      { name: "name", type: "string", required: true, description: "File name, as the agent will see it under input/." },
+      { name: "size", type: "number", required: true, description: "Size in bytes (up to 50 GB)." },
+    ],
+    bodyExample: JSON.stringify({ name: "interview.mp4", size: 734003200 }, null, 2),
+    codeExample: { title: "Send the file (resumable)", language: "sh", code: UPLOAD_SCRIPT_EXAMPLE },
+    successStatus: 201,
+    responseExample: JSON.stringify(
+      {
+        id: "8f0c2b1e-4d5a-4c3b-9e2f-1a2b3c4d5e6f",
+        name: "interview.mp4",
+        size: 734003200,
+        uploadUrl: "https://tasks.example.com/api/v1/uploads/8f0c2b1e-4d5a-4c3b-9e2f-1a2b3c4d5e6f",
+        uploadToken: "tm_upl_…",
+        tokenExpiresAt: "2026-08-02T12:00:00.000Z",
+        chunkSize: 8388608,
+        storageInput: { local: [{ id: "8f0c2b1e-4d5a-4c3b-9e2f-1a2b3c4d5e6f", name: "interview.mp4", size: 734003200 }] },
+      },
+      null,
+      2
+    ),
+  },
+  {
+    id: "upload-chunk",
+    method: "PUT",
+    path: "/api/v1/uploads/{id}",
+    summary: "Send an upload chunk",
+    description:
+      "Appends the raw request body to the upload. `offset` must equal the bytes received so far; anything else is " +
+      "a 409 (`offset_mismatch`) naming the expected offset, so a retried chunk can't be written twice. Takes the " +
+      "upload token or an API key.",
+    pathParams: [{ name: "id", type: "string", required: true, description: "Upload id." }],
+    queryParams: [{ name: "offset", type: "number", required: true, description: "Byte offset of this chunk.", example: "0" }],
+    successStatus: 200,
+    responseExample: JSON.stringify({ id: "8f0c2b1e-4d5a-4c3b-9e2f-1a2b3c4d5e6f", name: "interview.mp4", size: 734003200, received: 8388608, complete: false }, null, 2),
+  },
+  {
+    id: "get-upload",
+    method: "GET",
+    path: "/api/v1/uploads/{id}",
+    summary: "Check an upload",
+    description: "How many bytes have arrived. Use `received` as the next offset to resume an interrupted upload. Takes the upload token or an API key.",
+    pathParams: [{ name: "id", type: "string", required: true, description: "Upload id." }],
+    successStatus: 200,
+    responseExample: JSON.stringify({ id: "8f0c2b1e-4d5a-4c3b-9e2f-1a2b3c4d5e6f", name: "interview.mp4", size: 734003200, received: 734003200, complete: true }, null, 2),
+  },
+  {
+    id: "delete-upload",
+    method: "DELETE",
+    path: "/api/v1/uploads/{id}",
+    summary: "Delete an upload",
+    description:
+      "Deletes an uploaded file. Refused with 409 (`upload_in_use`) while a task still uses it, since that task would " +
+      "fail when it next runs; delete or edit the task first. Needs an API key.",
+    pathParams: [{ name: "id", type: "string", required: true, description: "Upload id." }],
+    successStatus: 200,
+    responseExample: JSON.stringify({ ok: true }, null, 2),
   },
 ];

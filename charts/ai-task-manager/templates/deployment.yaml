@@ -129,7 +129,12 @@ spec:
             {{- if .Values.ssh.existingSecret }}
             - { name: ssh, mountPath: /home/appuser/.ssh }
             {{- end }}
-          resources: {{- toYaml .Values.worker.resources | nindent 12 }}
+          resources:
+            {{- if include "atm.mediaWorker" . }}
+            {{- toYaml .Values.worker.mediaResources | nindent 12 }}
+            {{- else }}
+            {{- toYaml .Values.worker.resources | nindent 12 }}
+            {{- end }}
         {{- if .Values.integrations.enabled }}
         - name: integrations
           image: {{ include "atm.image" . }}

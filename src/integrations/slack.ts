@@ -13,7 +13,7 @@ import {
   providerOptionLabel,
   resolveConfiguredModel,
 } from "../lib/slack-provider";
-import { type ChatMessage, type ProposedTask, normalizeGitUrl, normalizeProposedTask, writeCliCredentials } from "../lib/chat";
+import { type ChatMessage, type ProposedTask, normalizeGitUrl, normalizeProposedTask, workloadGuidance, writeCliCredentials } from "../lib/chat";
 import {
   type GitMode,
   type ScheduleMode,
@@ -26,27 +26,35 @@ import {
   applyFormState,
   applyGitMode,
   applyScheduleMode,
+  applyWorkload,
   blockId,
   decodeBlockId,
+  enabledWorkloadOptions,
   gitModeOf,
   option,
   removeRepo,
   sanitizeProposal,
   scheduleModeOf,
   scheduledForParts,
+  shouldShowWorkloadPicker,
   summariseProposal,
   textInputBlock,
   threadTsFromBlockId,
   validateProposal,
+  workloadOf,
+  workloadSelectBlock,
 } from "../lib/slack-proposal";
 import { ANTHROPIC_MODELS, OPENAI_MODELS, DEFAULT_ASSISTANT_MODEL, latestVersionsOnly } from "../lib/models";
 import { runCodexText } from "../lib/providers/codex-exec";
 import { normalizeMaxRuns } from "../lib/max-runs";
-import { resolveDefaultPriorityForRepos } from "../lib/repos";
+import { resolveDefaultPriorityForRepos, resolveRepoDefaults } from "../lib/repos";
 import { normalizePriority } from "../lib/priority";
 import { claudeCliText, reportAnthropicUsage, reportOpenAIUsage } from "../lib/llm-usage-context";
 import { traceLlmCall } from "../lib/gen-ai-otel";
 import { DEFAULT_APP_HOST } from "../lib/app-host";
+import { getEnabledPlugins } from "../lib/workload-settings";
+import { resolveTaskWorkload, workloadColumns } from "../lib/task-actions";
+import type { WorkloadSummary } from "../lib/chat";
 
 async function getAppUrl(): Promise<string> {
   const settings = await prisma.setting.findMany();
@@ -114,6 +122,12 @@ async function getRepoHistory(): Promise<{ url: string; alias: string }[]> {
     orderBy: { id: "desc" },
     take: 20,
   });
+}
+
+/** Enabled workload plugins, summarised for the assistant's system prompt and tool schema. */
+async function getEnabledWorkloadSummaries(): Promise<WorkloadSummary[]> {
+  const enabled = await getEnabledPlugins(prisma);
+  return enabledWorkloadOptions(enabled).map((p) => ({ id: p.id, label: p.label, description: p.description }));
 }
 
 interface SlackProviderResolution {
@@ -193,10 +207,11 @@ pending, running, paused, completed, failed, killed
 | GET | /api/providers | List AI providers (id, name, type, isDefault, isEnabled, model). |
 `;
 
-function buildSlackSystemPrompt(repoHistory?: { url: string; alias: string }[]): string {
+function buildSlackSystemPrompt(repoHistory?: { url: string; alias: string }[], enabledWorkloads?: WorkloadSummary[]): string {
   const repoSection = repoHistory && repoHistory.length > 0
     ? `\n\n## Previously used repositories\n\nIf the task involves one of these, suggest it and use the exact URL — do not ask the user to repeat it.\n\n${repoHistory.map((r) => `- ${r.alias}: ${r.url}`).join("\n")}`
     : "";
+  const workloadSection = workloadGuidance(enabledWorkloads);
 
   return `You are an assistant for an AI task manager. You help users create tasks and manage existing ones.
 
@@ -224,7 +239,7 @@ Don't interrogate the user about every setting: fill in what they've told you an
 
 Many tasks have nothing to do with code (research, analysis, writing, data processing, etc.) — do not ask about repos or git output unless the task clearly involves modifying a codebase.
 For repos: clone URLs must end in .git. Append .git if missing.
-For scheduling: ISO datetime for one-time, 5-field cron for recurring.${repoSection}
+For scheduling: ISO datetime for one-time, 5-field cron for recurring.${repoSection}${workloadSection}
 
 ${APP_API_REFERENCE}
 
@@ -233,38 +248,52 @@ Keep responses concise. Use Slack formatting: *bold*, \`code\`, newlines.`;
 
 // --- Tool definitions ---
 
-const PROPOSE_TASK_SCHEMA = {
-  name: "propose_task",
-  description: "Propose a new task for the AI agent to execute. Call this once you have gathered enough details. IMPORTANT: This shows an approval message with 'Create Task' and 'Cancel' buttons. The task is NOT created until the user clicks 'Create Task'. Use this for ALL task creation — never use call_api to POST /api/tasks directly.",
-  input_schema: {
-    type: "object" as const,
-    properties: {
-      title: { type: "string", description: "Short descriptive title" },
-      description: { type: "string", description: "Detailed instructions for the AI agent" },
-      context: { type: "string", description: "Additional context or constraints (optional)" },
-      repos: {
-        type: "array",
-        description: "Repositories the agent needs (optional)",
-        items: {
-          type: "object",
-          properties: {
-            url: { type: "string", description: "Git clone URL ending in .git" },
-            branch: { type: "string", description: "Branch to check out (omit for default)" },
+/**
+ * `propose_task`'s schema, built per-call so the `workload` field only appears — and only
+ * offers an enum of enabled plugins — when more than the core ones are on. A disabled
+ * plugin must never show up as a choice the model can offer the user.
+ */
+function proposeTaskSchema(enabledWorkloads: WorkloadSummary[]) {
+  return {
+    name: "propose_task",
+    description: "Propose a new task for the AI agent to execute. Call this once you have gathered enough details. IMPORTANT: This shows an approval message with 'Create Task' and 'Cancel' buttons. The task is NOT created until the user clicks 'Create Task'. Use this for ALL task creation — never use call_api to POST /api/tasks directly.",
+    input_schema: {
+      type: "object" as const,
+      properties: {
+        title: { type: "string", description: "Short descriptive title" },
+        description: { type: "string", description: "Detailed instructions for the AI agent" },
+        context: { type: "string", description: "Additional context or constraints (optional)" },
+        ...(enabledWorkloads.length > 1 ? {
+          workload: {
+            type: "string",
+            enum: enabledWorkloads.map((w) => w.id),
+            description: `Which workload plugin runs the task: ${enabledWorkloads.map((w) => `'${w.id}' (${w.label}) — ${w.description}`).join("; ")}. Omit for the default ('coding').`,
           },
-          required: ["url"],
+        } : {}),
+        repos: {
+          type: "array",
+          description: "Repositories the agent needs (optional)",
+          items: {
+            type: "object",
+            properties: {
+              url: { type: "string", description: "Git clone URL ending in .git" },
+              branch: { type: "string", description: "Branch to check out (omit for default)" },
+            },
+            required: ["url"],
+          },
         },
+        targetBranch: { type: "string", description: "Push changes to this existing branch (optional)" },
+        pushToMain: { type: "boolean", description: "Push directly to main/master (optional)" },
+        createPR: { type: "boolean", description: "Open a pull request after the agent finishes (optional)" },
+        scheduledFor: { type: "string", description: "ISO datetime for one-time scheduling (optional)" },
+        isRecurring: { type: "boolean", description: "Whether this is a recurring task" },
+        cronExpression: { type: "string", description: "Cron expression for recurring tasks (optional)" },
+        maxRuns: { type: "integer", description: "Maximum number of times a recurring task runs before stopping. Omit for unlimited (the default)." },
       },
-      targetBranch: { type: "string", description: "Push changes to this existing branch (optional)" },
-      pushToMain: { type: "boolean", description: "Push directly to main/master (optional)" },
-      createPR: { type: "boolean", description: "Open a pull request after the agent finishes (optional)" },
-      scheduledFor: { type: "string", description: "ISO datetime for one-time scheduling (optional)" },
-      isRecurring: { type: "boolean", description: "Whether this is a recurring task" },
-      cronExpression: { type: "string", description: "Cron expression for recurring tasks (optional)" },
-      maxRuns: { type: "integer", description: "Maximum number of times a recurring task runs before stopping. Omit for unlimited (the default)." },
+      required: ["title", "description"],
     },
-    required: ["title", "description"],
-  },
-};
+  };
+}
 
 const LIST_TASKS_SCHEMA = {
   name: "list_tasks",
@@ -340,25 +369,32 @@ const CALL_API_SCHEMA = {
 
 // cache_control on the last tool caches all tools + the system prompt together,
 // giving ~90% discount on those tokens for repeated requests in the same conversation.
-const SLACK_TOOLS_ANTHROPIC: Anthropic.Tool[] = [
-  PROPOSE_TASK_SCHEMA,
-  LIST_TASKS_SCHEMA,
-  GET_TASK_STATUS_SCHEMA,
-  GET_TASK_OUTPUT_SCHEMA,
-  GET_THREAD_TASK_STATUS_SCHEMA,
-  START_TASK_SCHEMA,
-  { ...CALL_API_SCHEMA, cache_control: { type: "ephemeral" } },
-];
+// Built per-call (not a module-level const) because propose_task's schema depends on
+// which workload plugins are currently enabled.
+function slackToolsAnthropic(enabledWorkloads: WorkloadSummary[]): Anthropic.Tool[] {
+  return [
+    proposeTaskSchema(enabledWorkloads),
+    LIST_TASKS_SCHEMA,
+    GET_TASK_STATUS_SCHEMA,
+    GET_TASK_OUTPUT_SCHEMA,
+    GET_THREAD_TASK_STATUS_SCHEMA,
+    START_TASK_SCHEMA,
+    { ...CALL_API_SCHEMA, cache_control: { type: "ephemeral" } },
+  ];
+}
 
-const SLACK_TOOLS_OPENAI: OpenAI.ChatCompletionTool[] = [
-  { type: "function", function: { name: PROPOSE_TASK_SCHEMA.name, description: PROPOSE_TASK_SCHEMA.description, parameters: PROPOSE_TASK_SCHEMA.input_schema } },
-  { type: "function", function: { name: LIST_TASKS_SCHEMA.name, description: LIST_TASKS_SCHEMA.description, parameters: LIST_TASKS_SCHEMA.input_schema } },
-  { type: "function", function: { name: GET_TASK_STATUS_SCHEMA.name, description: GET_TASK_STATUS_SCHEMA.description, parameters: GET_TASK_STATUS_SCHEMA.input_schema } },
-  { type: "function", function: { name: GET_TASK_OUTPUT_SCHEMA.name, description: GET_TASK_OUTPUT_SCHEMA.description, parameters: GET_TASK_OUTPUT_SCHEMA.input_schema } },
-  { type: "function", function: { name: GET_THREAD_TASK_STATUS_SCHEMA.name, description: GET_THREAD_TASK_STATUS_SCHEMA.description, parameters: GET_THREAD_TASK_STATUS_SCHEMA.input_schema } },
-  { type: "function", function: { name: START_TASK_SCHEMA.name, description: START_TASK_SCHEMA.description, parameters: START_TASK_SCHEMA.input_schema } },
-  { type: "function", function: { name: CALL_API_SCHEMA.name, description: CALL_API_SCHEMA.description, parameters: CALL_API_SCHEMA.input_schema } },
-];
+function slackToolsOpenai(enabledWorkloads: WorkloadSummary[]): OpenAI.ChatCompletionTool[] {
+  const proposeTask = proposeTaskSchema(enabledWorkloads);
+  return [
+    { type: "function", function: { name: proposeTask.name, description: proposeTask.description, parameters: proposeTask.input_schema } },
+    { type: "function", function: { name: LIST_TASKS_SCHEMA.name, description: LIST_TASKS_SCHEMA.description, parameters: LIST_TASKS_SCHEMA.input_schema } },
+    { type: "function", function: { name: GET_TASK_STATUS_SCHEMA.name, description: GET_TASK_STATUS_SCHEMA.description, parameters: GET_TASK_STATUS_SCHEMA.input_schema } },
+    { type: "function", function: { name: GET_TASK_OUTPUT_SCHEMA.name, description: GET_TASK_OUTPUT_SCHEMA.description, parameters: GET_TASK_OUTPUT_SCHEMA.input_schema } },
+    { type: "function", function: { name: GET_THREAD_TASK_STATUS_SCHEMA.name, description: GET_THREAD_TASK_STATUS_SCHEMA.description, parameters: GET_THREAD_TASK_STATUS_SCHEMA.input_schema } },
+    { type: "function", function: { name: START_TASK_SCHEMA.name, description: START_TASK_SCHEMA.description, parameters: START_TASK_SCHEMA.input_schema } },
+    { type: "function", function: { name: CALL_API_SCHEMA.name, description: CALL_API_SCHEMA.description, parameters: CALL_API_SCHEMA.input_schema } },
+  ];
+}
 
 // --- Tool execution (direct DB access) ---
 
@@ -491,11 +527,11 @@ function trimHistory(messages: ChatMessage[]): ChatMessage[] {
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-async function runSlackWithApi(messages: ChatMessage[], provider: any, threadTs: string, repoHistory?: { url: string; alias: string }[]): Promise<{ reply: string; proposedTask?: ProposedTask }> {
+async function runSlackWithApi(messages: ChatMessage[], provider: any, threadTs: string, repoHistory?: { url: string; alias: string }[], enabledWorkloads: WorkloadSummary[] = []): Promise<{ reply: string; proposedTask?: ProposedTask }> {
   const apiKey = provider.apiKey;
   if (!apiKey) throw new Error(`No API key configured for provider "${provider.name}". Add one in Settings → AI.`);
   const client = new Anthropic({ apiKey, ...(provider.baseUrl ? { baseURL: provider.baseUrl } : {}) });
-  const systemPrompt = buildSlackSystemPrompt(repoHistory);
+  const systemPrompt = buildSlackSystemPrompt(repoHistory, enabledWorkloads);
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const apiMessages: any[] = trimHistory(messages).map((m) => ({ role: m.role, content: m.content }));
@@ -507,7 +543,7 @@ async function runSlackWithApi(messages: ChatMessage[], provider: any, threadTs:
       model: provider.model ?? DEFAULT_ASSISTANT_MODEL,
       ...assistantRequestOptions(provider.model ?? DEFAULT_ASSISTANT_MODEL, 1024, "medium"),
       system: [{ type: "text", text: systemPrompt, cache_control: { type: "ephemeral" } }],
-      tools: SLACK_TOOLS_ANTHROPIC,
+      tools: slackToolsAnthropic(enabledWorkloads),
       messages: apiMessages,
     });
     reportAnthropicUsage(response);
@@ -551,11 +587,11 @@ async function runSlackWithApi(messages: ChatMessage[], provider: any, threadTs:
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-async function runSlackWithOpenAI(messages: ChatMessage[], provider: any, threadTs: string, repoHistory?: { url: string; alias: string }[]): Promise<{ reply: string; proposedTask?: ProposedTask }> {
+async function runSlackWithOpenAI(messages: ChatMessage[], provider: any, threadTs: string, repoHistory?: { url: string; alias: string }[], enabledWorkloads: WorkloadSummary[] = []): Promise<{ reply: string; proposedTask?: ProposedTask }> {
   const apiKey = provider.apiKey;
   if (!apiKey) throw new Error(`No API key configured for provider "${provider.name}". Add one in Settings → AI.`);
   const client = new OpenAI({ apiKey, ...(provider.baseUrl ? { baseURL: provider.baseUrl } : {}) });
-  const systemPrompt = buildSlackSystemPrompt(repoHistory);
+  const systemPrompt = buildSlackSystemPrompt(repoHistory, enabledWorkloads);
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const apiMessages: any[] = [
@@ -569,7 +605,7 @@ async function runSlackWithOpenAI(messages: ChatMessage[], provider: any, thread
     const response = await client.chat.completions.create({
       model: provider.model ?? "gpt-4o",
       max_tokens: 1024,
-      tools: SLACK_TOOLS_OPENAI,
+      tools: slackToolsOpenai(enabledWorkloads),
       messages: apiMessages,
     });
     reportOpenAIUsage(response);
@@ -606,7 +642,11 @@ async function runSlackWithOpenAI(messages: ChatMessage[], provider: any, thread
   return { reply: finalReply, proposedTask };
 }
 
-const CLI_SLACK_TOOL_INSTRUCTIONS = `
+function cliSlackToolInstructions(enabledWorkloads: WorkloadSummary[]): string {
+  const workloadHint = enabledWorkloads.length > 1
+    ? ` "workload" is optional, one of: ${enabledWorkloads.map((w) => `"${w.id}"`).join(", ")} (omit for the default, "coding").`
+    : "";
+  return `
 ## Tool calling
 
 When you need to query or manage tasks, call a tool by outputting ONLY a <tool_call> block, and nothing else — no preamble, no other text before or after it:
@@ -623,8 +663,9 @@ get_task_output  Input: {"query": "name or ID"}
 get_thread_task_status  Input: {}
 start_task       Input: {"query": "name or ID"}
 call_api         Input: {"method": "GET|POST|PATCH|DELETE", "path": "/api/...", "body": {...}}
-propose_task     Input: {"title": "...", "description": "...", "repos": [...], ...}
+propose_task     Input: {"title": "...", "description": "...", "repos": [...], ...}${workloadHint}
 `;
+}
 
 // Hard cap on how long the Claude CLI may run for a single Slack turn. Without
 // this a hung CLI process leaves the Slack placeholder stuck on "Thinking…"
@@ -715,8 +756,8 @@ function stripToolProtocolArtifacts(text: string): string {
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-async function runSlackWithCli(messages: ChatMessage[], provider: any, threadTs: string, repoHistory?: { url: string; alias: string }[]): Promise<{ reply: string; proposedTask?: ProposedTask }> {
-  const systemPrompt = buildSlackSystemPrompt(repoHistory);
+async function runSlackWithCli(messages: ChatMessage[], provider: any, threadTs: string, repoHistory?: { url: string; alias: string }[], enabledWorkloads: WorkloadSummary[] = []): Promise<{ reply: string; proposedTask?: ProposedTask }> {
+  const systemPrompt = buildSlackSystemPrompt(repoHistory, enabledWorkloads);
   const internalMessages = trimHistory(messages).map((m) => ({ role: m.role, content: m.content }));
   let proposedTask: ProposedTask | undefined;
   let finalReply = "";
@@ -725,7 +766,7 @@ async function runSlackWithCli(messages: ChatMessage[], provider: any, threadTs:
     const conversationText = internalMessages
       .map((m) => `${m.role === "user" ? "Human" : "Assistant"}: ${m.content}`)
       .join("\n\n");
-    const fullPrompt = `${systemPrompt}\n${CLI_SLACK_TOOL_INSTRUCTIONS}\n\nConversation:\n${conversationText}\n\nAssistant:`;
+    const fullPrompt = `${systemPrompt}\n${cliSlackToolInstructions(enabledWorkloads)}\n\nConversation:\n${conversationText}\n\nAssistant:`;
 
     const response = await spawnCli(fullPrompt, provider);
     console.log(`[slack/cli] response (iter ${i}):`, response.slice(0, 120));
@@ -769,10 +810,10 @@ async function runSlackWithCli(messages: ChatMessage[], provider: any, threadTs:
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-async function runSlackChat(messages: ChatMessage[], provider: any, threadTs: string, repoHistory?: { url: string; alias: string }[]): Promise<{ reply: string; proposedTask?: ProposedTask }> {
-  if (provider.type === "api") return runSlackWithApi(messages, provider, threadTs, repoHistory);
-  if (provider.type === "openai") return runSlackWithOpenAI(messages, provider, threadTs, repoHistory);
-  return runSlackWithCli(messages, provider, threadTs, repoHistory);
+async function runSlackChat(messages: ChatMessage[], provider: any, threadTs: string, repoHistory?: { url: string; alias: string }[], enabledWorkloads: WorkloadSummary[] = []): Promise<{ reply: string; proposedTask?: ProposedTask }> {
+  if (provider.type === "api") return runSlackWithApi(messages, provider, threadTs, repoHistory, enabledWorkloads);
+  if (provider.type === "openai") return runSlackWithOpenAI(messages, provider, threadTs, repoHistory, enabledWorkloads);
+  return runSlackWithCli(messages, provider, threadTs, repoHistory, enabledWorkloads);
 }
 
 // --- Conversation helpers ---
@@ -905,6 +946,16 @@ async function buildProposalBlocks(reply: string, proposed: SlackProposedTask, t
         text: ":warning: *No AI provider is enabled.* You can still create this task — it will use whichever provider is enabled by the time it runs. Enable one in Settings → AI.",
       },
     });
+  }
+
+  // --- Workload (only shown when more than the core coding+general plugins are enabled —
+  // otherwise "coding" already covers it by default, same rule as the new-task form) ---
+  const enabledPlugins = await getEnabledPlugins(prisma);
+  if (shouldShowWorkloadPicker(enabledPlugins)) {
+    const workloadPlugins = enabledWorkloadOptions(enabledPlugins);
+    blocks.push({ type: "divider" });
+    blocks.push({ type: "section", text: { type: "mrkdwn", text: "*Workload*" } });
+    blocks.push(workloadSelectBlock(threadTs, workloadOf(proposed), workloadPlugins));
   }
 
   // --- Scheduling ---
@@ -1226,10 +1277,11 @@ async function handleMessage(threadTs: string, channelId: string, text: string, 
   messages.push({ role: "user", content: text });
 
   const repoHistory = await getRepoHistory();
+  const enabledWorkloads = await getEnabledWorkloadSummaries();
 
   let result: { reply: string; proposedTask?: ProposedTask };
   try {
-    result = await traceLlmCall({ feature: "slack-chat", provider }, () => runSlackChat(messages, provider, threadTs, repoHistory));
+    result = await traceLlmCall({ feature: "slack-chat", provider }, () => runSlackChat(messages, provider, threadTs, repoHistory, enabledWorkloads));
   } catch (err) {
     const msg = err instanceof Error ? err.message : "Something went wrong";
     console.error(`[slack] runSlackChat failed (provider "${provider.name}", model ${provider.model ?? "default"}):`, msg);
@@ -1397,6 +1449,19 @@ export function registerSlackHandlers(app: App) {
     if (proposed) await rerenderProposal(body, client, threadTs, proposed);
   });
 
+  // Workload dropdown — only rendered when more than coding+general are enabled
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  app.action("select_task_workload", async (args: any) => {
+    const { action, ack, body, client } = args;
+    await ack();
+
+    const threadTs = threadTsFromBlockId(action.block_id as string);
+    const workload = action.selected_option.value as string;
+
+    const proposed = await updateProposal(threadTs, body.state, (p) => applyWorkload(p, workload));
+    if (proposed) await rerenderProposal(body, client, threadTs, proposed);
+  });
+
   // Add a repo typed into the "Add a repository" field
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   app.action("input_new_repo", async (args: any) => {
@@ -1491,6 +1556,20 @@ export function registerSlackHandlers(app: App) {
       await resolveDefaultPriorityForRepos((proposed.repos ?? []).map((r) => r.url))
     );
 
+    // Same workload validation every create path runs: the form only ever offers enabled
+    // plugins, but one could have been disabled between rendering and this click — and the
+    // repo's default workload applies when the user left the (possibly hidden) picker alone.
+    const repoDefaults = await resolveRepoDefaults((proposed.repos ?? []).map((r) => r.url));
+    const wl = await resolveTaskWorkload({
+      workload: proposed.workload,
+      repoCount: proposed.repos?.length ?? 0,
+      repoDefaultWorkload: repoDefaults.defaultWorkload,
+    });
+    if (!wl.ok) {
+      await say({ text: `:warning: ${wl.message}`, thread_ts: threadTs });
+      return;
+    }
+
     const task = await prisma.task.create({
       data: {
         title: `[slack] ${proposed.title}`,
@@ -1498,6 +1577,7 @@ export function registerSlackHandlers(app: App) {
         context: proposed.context ?? null,
         position,
         priority,
+        ...workloadColumns(wl.value),
         scheduledFor: scheduleMode === "scheduled" ? new Date(proposed.scheduledFor as string) : null,
         cronExpression: scheduleMode === "recurring" ? (proposed.cronExpression?.trim() ?? null) : null,
         maxRuns: scheduleMode === "recurring" ? normalizeMaxRuns(proposed.maxRuns) : null,

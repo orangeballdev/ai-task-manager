@@ -5,6 +5,9 @@ import {
   isReadOnlyOutput,
   isResultOutput,
   normalizeOutputType,
+  getTaskFilesHref,
+  nextOutputVersion,
+  outputVersionFolderName,
 } from "../output-type";
 
 describe("output types", () => {
@@ -24,5 +27,30 @@ describe("output types", () => {
     assert.equal(isReadOnlyOutput("design"), true);
     assert.equal(isReadOnlyOutput("repository"), false);
     assert.equal(isReadOnlyOutput(null), false);
+  });
+});
+
+describe("versioned task output folders", () => {
+  it("names the first run after the task and later runs with a version suffix", () => {
+    assert.equal(outputVersionFolderName("Cut the trailer", 1), "Cut the trailer");
+    assert.equal(outputVersionFolderName("Cut the trailer", 2), "Cut the trailer (v2)");
+    assert.equal(outputVersionFolderName("   ", 3), "Output (v3)");
+  });
+
+  it("numbers the next run one past the highest existing version", () => {
+    assert.equal(nextOutputVersion([]), 1);
+    assert.equal(nextOutputVersion(["Cut the trailer"]), 2);
+    assert.equal(nextOutputVersion(["Cut the trailer", "Cut the trailer (v2)"]), 3);
+    // v2 deleted: never reuse v3's name.
+    assert.equal(nextOutputVersion(["Cut the trailer", "Cut the trailer (v3)"]), 4);
+    // Task renamed between runs: the suffix still counts.
+    assert.equal(nextOutputVersion(["Old title", "New title (v2)"]), 3);
+  });
+
+  it("links View files to the latest version folder", () => {
+    assert.equal(getTaskFilesHref([{ id: "a", isFolder: true }, { id: "b", isFolder: true }]), "/files?folder=b");
+    assert.equal(getTaskFilesHref([{ id: "a", isFolder: true }]), "/files?folder=a");
+    assert.equal(getTaskFilesHref([{ id: "a", isFolder: true }, { id: "f", isFolder: false }]), "/files");
+    assert.equal(getTaskFilesHref([]), "/files");
   });
 });

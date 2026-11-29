@@ -254,9 +254,13 @@ export function reviewSearchClauses(query: string): Record<string, unknown>[] {
  * The worker's pick-up filter: the tasks it may start. Kept here (pure) so a test
  * can pin that review-only tasks are never eligible, whatever their status.
  */
-export function runnableTaskWhere(now: Date, runningIds: string[]): Record<string, unknown> {
+export function runnableTaskWhere(now: Date, runningIds: string[], workloads?: string[]): Record<string, unknown> {
   return {
     isRecurringTemplate: false,
+    // Only workloads this worker can run: enabled in Settings → Plugins and every
+    // capability the plugin requires present (runnableWorkloads() in src/lib/capabilities.ts).
+    // Tasks for other workloads stay queued; explainWhyNotRunnable() says why.
+    ...(workloads ? { workload: { in: workloads } } : {}),
     isEnabled: true,
     reviewOnly: false,
     status: { in: ["pending", "paused", "throttled"] },

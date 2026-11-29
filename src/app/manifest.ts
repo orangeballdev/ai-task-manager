@@ -4,7 +4,7 @@ export default function manifest(): MetadataRoute.Manifest {
   return {
     name: "AI Task Manager",
     short_name: "Task Manager",
-    description: "Orchestrate autonomous AI coding agents",
+    description: "Orchestrate autonomous AI agents for coding, design and more",
     start_url: "/",
     display: "standalone",
     orientation: "portrait",

@@ -9,6 +9,92 @@ user-noticeable fixes. Each entry is a `## YYYY-MM-DD · Title` heading, a one-p
 summary (shown on the homepage and in the feed), then optional detail. Link docs pages
 as root paths, e.g. `/docs/teams`.
 
+## 2026-11-30 · Download task outputs from your AI assistant
+
+Assistants connected over MCP (Claude Code, Claude Desktop, Cursor, …) can now download the files a task produced, from the Files section or from remote storage, including large videos and images. When a task has output files, the assistant asks whether you want them downloaded instead of fetching them unasked.
+
+- The new `get_download_url` tool returns a link that works for an hour, plus a ready-to-run `curl` command. Remote outputs get a presigned S3 URL, so the bytes come straight from the bucket.
+- Reading a task's text output now still works after its workspace has been cleaned up, using the copy saved in Files.
+- See [MCP Server](/docs/mcp).
+
+## 2026-11-30 · Re-runs keep their earlier output
+
+Running a task again no longer overwrites what its earlier runs produced in Files. Each run's output is saved as its own version, "Task title", then "Task title (v2)", "(v3)" and so on, so you can compare them or go back to an earlier one.
+
+- **View files** on the task and the board opens the latest version.
+- Handing a design off to a coding task uses its latest version.
+- On the task page, the agent's tool request now starts collapsed once it's settled, and stays open while it's waiting for you or downloading.
+
+## 2026-11-30 · Tidier clean-up when you delete tasks
+
+Deleting a task now lets you delete its output files too, with a checkbox in the delete dialog that shows how much would go. Leave it unticked and the files stay in Files → Task outputs, marked "Task deleted", where one button clears them all out later.
+
+- The checkbox is also on the board's "Clear all" for Done and on the task list's bulk delete. Protected files are never deleted.
+- Images you pasted or attached to a task are now deleted with it (unless another task still uses them), and ones from forms you never submitted are cleared out after a day.
+- Deleting output files now frees their disk space too. Before, large files such as videos stayed on disk after you deleted them in Files.
+- Downloaded agent tools are shared by every task, so deleting a task never removes them.
+
+## 2026-11-30 · Filter the board by workload
+
+When your board mixes coding, general, design and video tasks, a new **Workload** filter in the board header shows just one kind. Like the repository filter, it's remembered between visits.
+
+## 2026-11-30 · Agents ask before installing what they need
+
+When an agent needs a tool, package or model it doesn't have, its task now pauses and asks you, instead of quietly settling for a workaround. Approve it and the download is installed and the task carries on where it stopped; anything you approve stays available to every later task.
+
+- The task page lists what the agent asked for and why, with **Approve & install** and **Continue without**. You can add a note for the agent.
+- If a download fails, you don't have to step in: the agent is handed the error, checks its request for a mistake such as a mistyped link or version, and asks again, asks for an alternative, or carries on without it. Agents also double-check names and links before asking.
+- While it downloads, each item shows what it's doing right now (waiting for a worker, downloading the model, installed) and how long it has been going.
+- A task whose tools are downloading shows **downloading tools** instead of "awaiting approval", and if the agent then asks for something else, the new request appears with its own buttons.
+- Prefer not to be asked? Turn on **Settings → Plugins → Approve agent tool requests automatically**.
+- Agents can ask for a plugin download (such as speech-to-text or the new Voiceover), a Python or npm package, or a model file. System packages are never installed.
+- Works for every workload, and from MCP clients too.
+
+## 2026-11-30 · Task outputs, agent tools and multi-select in Files
+
+Files now opens on two folders: **Task outputs**, holding every task's results, and **Agent tools**, showing everything downloaded for agents (plugin tools, speech and voice models, and packages you approved on a task) as ordinary files you can remove. You can also select many files and folders at once and move, protect or delete them together.
+
+- Select like Finder: click, ⌘/Ctrl-click to add, Shift-click for a range, or drag a box across empty space; double-click opens. The **Actions** menu (or a right-click) works on the whole selection, and dragging a selected item moves all of it.
+- A task's output folder stays in Task outputs after the task is deleted, instead of moving to the top level. Folders left behind by tasks deleted earlier are moved there too.
+- See the new [Files](/docs/files) guide.
+
+## 2026-11-30 · Watch and listen to files in the browser
+
+Videos and audio in Files now play right on the file's page, with seeking, instead of only offering a download. If your browser can't play a file's format (some .mov files, for example), the page says so and offers the download instead.
+
+## 2026-11-30 · One place to add files to a task
+
+Every file you give a task from your computer now goes in one Files area under the description: drop or paste it on the description, or click Attach files. On the General and Video workloads that takes any file, whatever its format or size (.mov, .mp4, .mkv, audio, documents…); before, dropping a video on the description silently did nothing.
+
+- When you have a storage connection, **Attach files** asks whether to add files **From computer** or **From remote storage**, and both kinds are listed together. Without a connection there's nothing extra on the form.
+- On Coding and Design tasks the Files area takes images, and tells you so if you drop anything else. Where those images land in the workspace is still under Advanced Options.
+
+## 2026-11-30 · Download only the tools you need, and a Library for agents
+
+Optional plugins no longer need a different worker image: in **Settings → Plugins**, download just the tools your work needs, such as FFmpeg for video, speech-to-text for subtitles and transcripts, or motion graphics for animated titles. And the new **Settings → Library** lets you upload files once (models, LUTs, fonts, brand assets, reference documents) for agents to use on any task.
+
+- **One image for everything.** The worker downloads the tools you pick into its data volume, so they survive updates, and shows progress on the page. Video needs FFmpeg; speech-to-text and motion graphics are optional.
+- **Pick your speech-to-text model.** The English-only `small.en` is the default; multilingual and larger models are a click away.
+- **Voiceover.** A new Video download reads scripts aloud in a natural AI voice (Kokoro, 50+ voices), for new narration or replacing an existing voiceover.
+- **Agents know what they have.** Each agent is told which tools are installed, and asks you for anything missing instead of installing it or working around it.
+- **Library.** Describe each file so agents know when to use it, and offer it to every workload or only some. Large files are fine, and nothing is copied per task.
+
+See [Workload plugins](/docs/workloads) and the [Video workflow](/docs/video-workflow).
+
+## 2026-11-29 · Design, video and general workloads, plus S3 storage
+
+Tasks aren't just for code any more: choose a workload (Coding, General, Design or Video) when you create a task, and the form, the agent's instructions and the results change to match. Tasks can also read their input files from S3 or an S3-compatible bucket and write their results back there.
+
+- **Workload plugins.** Coding and General are always on. Design is on by default. Video is optional and off unless you turn it on in **Settings → Plugins**, which shows whether a worker can run each one and the exact steps if it can't. Turning a plugin off hides it everywhere and never touches existing tasks.
+- **Design.** Pick a fidelity and number of variants, attach a repo read-only so it matches your UI, and review the mockups live in the Files section. **Implement this design** turns a finished design into a coding task with the mockups attached.
+- **Video.** Edit footage into a rendered cut, a Premiere/Final Cut timeline, subtitles, graphics, YouTube metadata and thumbnails: describe what you want, add creative notes, and upload footage from your computer or pick it from a bucket — or skip the footage and have it make a video from scratch, such as an animated intro or explainer. Play the results inline and approve or request changes one file at a time.
+- **Upload input files.** Send footage or documents straight from your computer as task inputs: from the new-task form, the REST API (`POST /api/v1/uploads`) or MCP (`create_upload`). Large files go up in resumable chunks and are deleted along with the last task that uses them.
+- **Storage connections.** Add an Amazon S3 bucket or one on any S3-compatible service (Cloudflare R2, MinIO, Backblaze B2, Wasabi, DigitalOcean Spaces, …) in **Settings → Storage**, browse them from the new-task form, and send results to local files, the bucket or both. Credentials never reach the agent.
+- **Starter teams.** Turning on Design or Video adds a ready-made team for it, with an approval step before the expensive work starts.
+- Existing tasks, API clients and installs keep working as before.
+
+See [Workload plugins](/docs/workloads), [Storage connections](/docs/storage), the [Design workflow](/docs/design-workflow) and the [Video workflow](/docs/video-workflow).
+
 ## 2026-11-29 · What's new, on the website
 
 There's now a **What's new** page on the website, and the homepage shows the latest

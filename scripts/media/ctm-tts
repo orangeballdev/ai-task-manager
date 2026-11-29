@@ -1,0 +1,70 @@
+#!/usr/bin/env python3
+"""ctm-tts: read text aloud with Kokoro (kokoro-onnx, CPU) and write a WAV file.
+
+    ctm-tts "Text to read" --voice am_michael --out work/tts/line1.wav
+    ctm-tts --file work/script.txt --voice bf_emma --speed 0.95 --out work/tts/vo.wav
+    ctm-tts --voices            # list the available voice ids
+    ctm-tts --check             # exit 0 when kokoro-onnx and the model are usable
+
+Voice ids start with a language/gender prefix: a = US English, b = UK English
+(then f = female, m = male), e.g. af_heart, am_michael, bf_emma, bm_george.
+
+Part of the optional video-editing workload plugin (see src/plugins/video/).
+Settings -> Plugins -> Video -> Voiceover downloads kokoro-onnx and the model and
+puts a wrapper for this script on the worker's PATH (src/plugins/video/install.ts),
+which sets CTM_TTS_MODEL and CTM_TTS_VOICES. Deliberately has no dependency beyond
+kokoro-onnx + soundfile + the standard library.
+"""
+import argparse
+import os
+import sys
+
+
+def load():
+    model = os.environ.get("CTM_TTS_MODEL", "")
+    voices = os.environ.get("CTM_TTS_VOICES", "")
+    if not (os.path.isfile(model) and os.path.isfile(voices)):
+        sys.exit("ctm-tts: the Kokoro model isn't downloaded (CTM_TTS_MODEL / CTM_TTS_VOICES).")
+    from kokoro_onnx import Kokoro  # noqa: imported late so --help works without it
+    return Kokoro(model, voices)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Text-to-speech with Kokoro (CPU).")
+    parser.add_argument("text", nargs="?", help="Text to read (or use --file)")
+    parser.add_argument("--file", help="Read the text from this file")
+    parser.add_argument("--voice", default="af_heart", help="Voice id (see --voices)")
+    parser.add_argument("--speed", type=float, default=1.0, help="Speaking rate, 0.5–2.0")
+    parser.add_argument("--lang", default=None, help="Language code, e.g. en-us, en-gb (default: from the voice)")
+    parser.add_argument("--out", help="Output .wav path")
+    parser.add_argument("--voices", action="store_true", help="List the voice ids")
+    parser.add_argument("--check", action="store_true", help="Only check that Kokoro can load")
+    args = parser.parse_args()
+
+    if args.check:
+        import kokoro_onnx  # noqa: F401
+        import soundfile  # noqa: F401
+        load()
+        return
+
+    kokoro = load()
+    if args.voices:
+        print("\n".join(sorted(kokoro.get_voices())))
+        return
+
+    text = open(args.file, encoding="utf-8").read() if args.file else args.text
+    if not text or not text.strip():
+        sys.exit("ctm-tts: no text given (pass it as an argument or with --file).")
+    if not args.out:
+        sys.exit("ctm-tts: --out is required.")
+    lang = args.lang or ("en-gb" if args.voice.startswith("b") else "en-us")
+
+    import soundfile
+    samples, rate = kokoro.create(text.strip(), voice=args.voice, speed=args.speed, lang=lang)
+    os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
+    soundfile.write(args.out, samples, rate)
+    print(f"{args.out} ({len(samples) / rate:.2f}s, {rate} Hz, voice {args.voice})")
+
+
+if __name__ == "__main__":
+    main()

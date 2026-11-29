@@ -4,6 +4,7 @@ import { resolveTemplate } from "@/lib/webhook-template";
 import { gitFieldsForMode, resolveRepoBranch, resolveRepoDefaults } from "@/lib/repos";
 import { existingTeamId } from "@/lib/teams";
 import { normalizePriority } from "@/lib/priority";
+import { resolveTaskWorkload, workloadColumns } from "@/lib/task-actions";
 
 async function logEvent(webhookId: string, status: string, taskId?: string, errorMessage?: string) {
   try {
@@ -68,6 +69,18 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ slu
       ? gitFieldsForMode(repoDefaults.defaultGitMode, repoDefaults.defaultTargetBranch)
       : {};
 
+    // Same workload validation every create path runs: resolves an omitted workload to
+    // the target repo's default (falling back to today's behaviour), rejects a disabled
+    // plugin with the standard message.
+    const wl = await resolveTaskWorkload({
+      repoCount: repoUrl ? 1 : 0,
+      repoDefaultWorkload: repoDefaults.defaultWorkload,
+    });
+    if (!wl.ok) {
+      await logEvent(webhook.id, "error", undefined, wl.message);
+      return NextResponse.json({ error: wl.message }, { status: wl.status });
+    }
+
     task = await prisma.task.create({
       data: {
         title,
@@ -77,6 +90,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ slu
         model,
         position,
         priority,
+        ...workloadColumns(wl.value),
         ...gitFields,
         teamId: await existingTeamId(repoDefaults.defaultTeamId),
         repos: repoUrl

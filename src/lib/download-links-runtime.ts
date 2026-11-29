@@ -1,0 +1,211 @@
+// Runtime half of download links (DB, fs, S3): finds a task's output files wherever they live
+// and mints a URL for one. Pure rules (signing, paths, the download offer) are in
+// src/lib/download-links.ts. Used by the MCP tools get_task / list_task_files /
+// read_task_file / get_download_url.
+import fs from "fs/promises";
+import { randomBytes } from "crypto";
+import { prisma } from "@/lib/db";
+import { parseRemoteOutputs, type RemoteOutputFile } from "@/lib/storage";
+import { presignDownloadUrl } from "@/lib/storage-runtime";
+import { resolveTaskFilePath } from "@/lib/task-files";
+import { resolveRealWorkspacePath } from "@/lib/api-v1-files";
+import {
+  DOWNLOAD_LINK_TTL_MS,
+  DOWNLOAD_LINK_TTL_SECONDS,
+  DOWNLOAD_SECRET_SETTING_KEY,
+  curlDownloadCommand,
+  downloadFileName,
+  latestOutputFolder,
+  outputRelativePath,
+  savedOutputFiles,
+  signDownloadToken,
+  type DownloadTarget,
+  type SavedFileRow,
+  type SavedOutputFile,
+  type TaskOutputSummary,
+} from "@/lib/download-links";
+
+/** The HMAC key for local download links: a Setting row, generated the first time it's needed. */
+export async function getDownloadSecret(): Promise<string> {
+  const row = await prisma.setting.findUnique({ where: { key: DOWNLOAD_SECRET_SETTING_KEY } });
+  if (row?.value) return row.value;
+  const value = randomBytes(32).toString("base64url");
+  try {
+    await prisma.setting.create({ data: { key: DOWNLOAD_SECRET_SETTING_KEY, value } });
+    return value;
+  } catch {
+    // Another request created it first — use theirs, so both links verify.
+    const again = await prisma.setting.findUnique({ where: { key: DOWNLOAD_SECRET_SETTING_KEY } });
+    if (again?.value) return again.value;
+    throw new Error("Could not create the download link secret");
+  }
+}
+
+export async function localDownloadUrl(origin: string, target: DownloadTarget): Promise<{ url: string; expiresAt: string }> {
+  const expiresAt = Date.now() + DOWNLOAD_LINK_TTL_MS;
+  const token = signDownloadToken(target, await getDownloadSecret(), expiresAt);
+  return { url: `${origin}/api/v1/downloads/${token}`, expiresAt: new Date(expiresAt).toISOString() };
+}
+
+export interface TaskOutputs {
+  /** Name of the newest saved output folder in Files (null when nothing was saved). */
+  savedFolder: string | null;
+  saved: SavedOutputFile[];
+  remote: RemoteOutputFile[];
+}
+
+/** A task's outputs in the Files section (newest run's folder) and in remote storage. */
+export async function getTaskOutputs(taskId: string, remoteOutputsJson?: string | null): Promise<TaskOutputs> {
+  const rows: SavedFileRow[] = await prisma.file.findMany({
+    where: { taskId },
+    select: { id: true, parentId: true, name: true, isFolder: true, size: true, mimeType: true, createdAt: true },
+  });
+  const root = latestOutputFolder(rows);
+  const remoteJson =
+    remoteOutputsJson !== undefined
+      ? remoteOutputsJson
+      : (await prisma.task.findUnique({ where: { id: taskId }, select: { remoteOutputs: true } }))?.remoteOutputs;
+  return {
+    savedFolder: root?.name ?? null,
+    saved: root ? savedOutputFiles(rows, root.id) : [],
+    remote: parseRemoteOutputs(remoteJson)?.files ?? [],
+  };
+}
+
+/** Saved + remote outputs as one list (a file in both places is listed once, as "files"). */
+export function summarizeOutputs(outputs: TaskOutputs): TaskOutputSummary[] {
+  const seen = new Set(outputs.saved.map((f) => f.path));
+  return [
+    ...outputs.saved.map((f) => ({ path: f.path, size: f.size, location: "files" as const })),
+    ...outputs.remote.filter((f) => !seen.has(f.path)).map((f) => ({ path: f.path, size: f.size, location: "remote" as const })),
+  ];
+}
+
+export type DownloadSource = "files" | "remote" | "workspace";
+
+export interface DownloadLink {
+  source: DownloadSource;
+  path: string;
+  name: string;
+  size: number | null;
+  url: string;
+  expiresAt: string;
+  curl: string;
+}
+
+export type DownloadLinkResult = { ok: true; link: DownloadLink } | { ok: false; error: string };
+
+/**
+ * A download URL for one of a task's files. Without `source` it looks in the Files section
+ * (newest saved run), then remote storage, then the live workspace.
+ */
+export async function taskDownloadLink(
+  taskId: string,
+  rawPath: string,
+  origin: string,
+  source?: DownloadSource,
+): Promise<DownloadLinkResult> {
+  const rel = outputRelativePath(rawPath);
+  const outputs = await getTaskOutputs(taskId);
+  const order: DownloadSource[] = source ? [source] : ["files", "remote", "workspace"];
+
+  for (const s of order) {
+    if (s === "files" && rel) {
+      const f = outputs.saved.find((x) => x.path === rel);
+      if (f) {
+        const { url, expiresAt } = await localDownloadUrl(origin, { kind: "file", fileId: f.fileId });
+        return ok("files", f.path, f.size, url, expiresAt);
+      }
+    }
+    if (s === "remote" && rel) {
+      const f = outputs.remote.find((x) => x.path === rel);
+      if (f) {
+        const manifest = parseRemoteOutputs(
+          (await prisma.task.findUnique({ where: { id: taskId }, select: { remoteOutputs: true } }))?.remoteOutputs,
+        );
+        const conn = manifest?.connectionId
+          ? await prisma.storageConnection.findUnique({ where: { id: manifest.connectionId } })
+          : null;
+        if (!conn) return { ok: false, error: `'${f.path}' is in remote storage, but its storage connection no longer exists.` };
+        const url = await presignDownloadUrl(conn, f.key, { filename: downloadFileName(f.path), expiresIn: DOWNLOAD_LINK_TTL_SECONDS });
+        return ok("remote", f.path, f.size, url, new Date(Date.now() + DOWNLOAD_LINK_TTL_MS).toISOString());
+      }
+    }
+    if (s === "workspace") {
+      // Workspace paths are relative to the workspace root (as list_task_files returns them).
+      const wsPath = rawPath.trim().replace(/^\.\//, "");
+      const abs = await resolveRealWorkspacePath(taskId, wsPath);
+      if (abs) {
+        const stat = await fs.stat(abs).catch(() => null);
+        if (stat?.isFile()) {
+          const { url, expiresAt } = await localDownloadUrl(origin, { kind: "workspace", taskId, path: wsPath });
+          return ok("workspace", wsPath, stat.size, url, expiresAt);
+        }
+      }
+    }
+  }
+
+  return {
+    ok: false,
+    error:
+      `No file '${rawPath}' found ${source ? `in ${source}` : "in this task's saved outputs, remote outputs or workspace"}. ` +
+      `get_task lists its outputs; list_task_files lists the workspace.`,
+  };
+}
+
+function ok(source: DownloadSource, path: string, size: number | null, url: string, expiresAt: string): DownloadLinkResult {
+  const name = downloadFileName(path);
+  return { ok: true, link: { source, path, name, size, url, expiresAt, curl: curlDownloadCommand(url, name) } };
+}
+
+/** A download URL for any file in the Files section, by id. */
+export async function fileDownloadLink(fileId: string, origin: string): Promise<DownloadLinkResult> {
+  const file = await prisma.file.findUnique({ where: { id: fileId }, select: { id: true, name: true, isFolder: true, size: true } });
+  if (!file) return { ok: false, error: `No file with id '${fileId}'.` };
+  if (file.isFolder) return { ok: false, error: `'${file.name}' is a folder — download its files one by one.` };
+  const { url, expiresAt } = await localDownloadUrl(origin, { kind: "file", fileId });
+  const name = downloadFileName(file.name);
+  return { ok: true, link: { source: "files", path: file.name, name, size: file.size, url, expiresAt, curl: curlDownloadCommand(url, name) } };
+}
+
+export type SavedReadResult =
+  | { ok: true; content: string; size: number; modifiedAt: string }
+  | { ok: false; reason: "not_found" | "too_large" | "binary"; size?: number };
+
+/**
+ * Reads a text output from the Files section — read_task_file's fallback once the workspace
+ * has been cleaned up. Same limits as the workspace read (maxBytes, text only).
+ */
+export async function readSavedOutput(taskId: string, rawPath: string, maxBytes: number): Promise<SavedReadResult> {
+  const rel = outputRelativePath(rawPath);
+  if (!rel) return { ok: false, reason: "not_found" };
+  const f = (await getTaskOutputs(taskId)).saved.find((x) => x.path === rel);
+  if (!f) return { ok: false, reason: "not_found" };
+  const row = await prisma.file.findUnique({ where: { id: f.fileId } });
+  if (!row) return { ok: false, reason: "not_found" };
+  const modifiedAt = row.updatedAt.toISOString();
+
+  if (row.content !== null && row.content !== undefined) {
+    return { ok: true, content: row.content, size: row.size ?? Buffer.byteLength(row.content), modifiedAt };
+  }
+  let buffer: Buffer;
+  if (row.diskPath) {
+    let abs: string;
+    try {
+      abs = resolveTaskFilePath(row.diskPath);
+    } catch {
+      return { ok: false, reason: "not_found" };
+    }
+    const stat = await fs.stat(abs).catch(() => null);
+    if (!stat) return { ok: false, reason: "not_found" };
+    if (stat.size > maxBytes) return { ok: false, reason: "too_large", size: stat.size };
+    buffer = await fs.readFile(abs);
+  } else if (row.blob) {
+    buffer = Buffer.from(row.blob);
+    if (buffer.length > maxBytes) return { ok: false, reason: "too_large", size: buffer.length };
+  } else {
+    return { ok: true, content: "", size: 0, modifiedAt };
+  }
+  if (buffer.subarray(0, 8000).includes(0)) return { ok: false, reason: "binary", size: buffer.length };
+  return { ok: true, content: buffer.toString("utf-8"), size: buffer.length, modifiedAt };
+}

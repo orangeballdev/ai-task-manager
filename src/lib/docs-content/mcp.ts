@@ -43,7 +43,7 @@ export const MCP_USE_CASES: { id: string; title: string; intro: string; prompts:
     id: "ask",
     title: "Ask questions about tasks",
     intro:
-      "Read-only tokens are enough. The assistant searches with list_tasks, drills in with get_task / get_task_logs, and totals things up with get_task_stats.",
+      "Read-only tokens are enough. The assistant searches with list_tasks, drills in with get_task / get_task_logs, and totals things up with get_task_stats. When a task produced files, get_task lists them and the assistant asks whether you want them downloaded; if you do, get_download_url returns a one-hour link (a presigned S3 URL for remote outputs) and a curl command to fetch it.",
     prompts: [
       "What's currently running, and what's waiting for my review?",
       "Why did the task about the Stripe webhook fail? Show me the error.",
@@ -52,6 +52,7 @@ export const MCP_USE_CASES: { id: string; title: string; intro: string; prompts:
       "Summarise the PR and test plan for task cmw123… in three bullet points.",
       "Find every task labelled \"security\" that hasn't been reviewed yet.",
       "Read the report that task cmw456… produced and give me the key findings.",
+      "Download the video task cmw789… rendered into my Downloads folder.",
     ],
   },
   {

@@ -111,6 +111,7 @@ function readDefaults(body: Record<string, unknown>): RepoSettingsInput {
     "defaultTargetBranch",
     "defaultAllowSubtasks",
     "defaultTeamId",
+    "defaultWorkload",
   ] as const;
   const out: Record<string, unknown> = {};
   for (const key of keys) {
