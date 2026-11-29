@@ -21,7 +21,7 @@ export function Layout({
   prefix: string;
   /** This page's path from the site root ("" for home, "docs/mcp/"): the canonical URL. */
   path: string;
-  active: "home" | "docs";
+  active: "home" | "docs" | "changelog";
   /** schema.org objects, each written as its own JSON-LD script. */
   jsonLd: object[];
   /** Root-relative path of the page's markdown copy (docs pages), advertised to LLM tools. */
@@ -55,6 +55,7 @@ export function Layout({
         <meta name="twitter:description" content={description} />
         <meta name="twitter:image" content={image} />
         <link rel="sitemap" type="application/xml" href={`${prefix}sitemap.xml`} />
+        <link rel="alternate" type="application/atom+xml" title={`${PRODUCT_NAME}: what's new`} href={`${prefix}changelog.xml`} />
         {markdownPath && <link rel="alternate" type="text/markdown" href={`${prefix}${markdownPath}`} />}
         {jsonLd.map((data, i) => (
           <script key={i} type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLdScript(data) }} />
@@ -80,6 +81,7 @@ export function Layout({
             <nav>
               <a href={`${prefix}#features`}>Features</a>
               <a href={`${prefix}docs/`} className={active === "docs" ? "current" : undefined}>Docs</a>
+              <a href={`${prefix}changelog/`} className={active === "changelog" ? "current" : undefined}>What&apos;s new</a>
               <a href={GITHUB_URL} target="_blank" rel="noopener noreferrer">GitHub</a>
             </nav>
           </div>
@@ -94,7 +96,7 @@ export function Layout({
               </span>
             </a>
             <span>
-              <a href={`${prefix}docs/`}>Docs</a> · <a href={GITHUB_URL}>GitHub</a>
+              <a href={`${prefix}docs/`}>Docs</a> · <a href={`${prefix}changelog/`}>What&apos;s new</a> · <a href={GITHUB_URL}>GitHub</a>
             </span>
           </div>
         </footer>
