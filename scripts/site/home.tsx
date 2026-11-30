@@ -238,7 +238,7 @@ export function Home({ prefix, analytics, whatsNew }: { prefix: string; analytic
             flip
             eyebrow="Beyond code"
             title="Research, design and video, on the same board."
-            media={<Shot prefix={prefix} name="new-task-video" alt="A new video task: the brief and creative notes, footage uploaded from this computer, and the result delivered to a storage bucket" className="narrow" />}
+            media={<Shot prefix={prefix} name="new-task-video" alt="A new video task: the brief and creative notes, footage uploaded from this computer, and the result delivered to a storage bucket" />}
           >
             <p>Pick a workload when you create a task. The form, the agent&apos;s instructions and the way you review the result all change to match.</p>
             <ul>
