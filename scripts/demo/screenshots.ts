@@ -43,6 +43,8 @@ interface Shot {
   clip?: string;
   /** Keep only this many CSS px from the top of the viewport. */
   crop?: number;
+  /** Keep the full-width page from the top down to just below the element matching this selector. */
+  cropTo?: string;
   /** Viewport height for this shot (default 900). */
   height?: number;
   /** Runs before capturing (scroll, click, …). */
@@ -97,7 +99,7 @@ const SHOTS: Shot[] = [
     name: "new-task-video",
     path: "/tasks/new",
     height: 2600,
-    clip: "form",
+    cropTo: "form",
     prepare: async (page) => {
       // The first visit compiles the page in dev and may reload it, so allow time.
       await page.getByRole("button", { name: "Manual", exact: true }).click({ timeout: 120_000 });
@@ -243,8 +245,14 @@ async function main() {
         await shot.prepare?.(page);
         await wait(1500); // charts animate in; polling widgets settle
         const file = path.join(OUT, `${shot.name}.png`);
+        let crop = shot.crop;
+        if (shot.cropTo) {
+          const box = await page.locator(shot.cropTo).first().boundingBox();
+          if (!box) throw new Error(`${shot.name}: ${shot.cropTo} isn't visible`);
+          crop = Math.ceil(box.y + box.height + 32);
+        }
         if (shot.clip) await page.locator(shot.clip).first().screenshot({ path: file });
-        else await page.screenshot({ path: file, clip: shot.crop ? { x: 0, y: 0, width: 1440, height: shot.crop } : undefined });
+        else await page.screenshot({ path: file, clip: crop ? { x: 0, y: 0, width: 1440, height: crop } : undefined });
         console.log(`  ${path.relative(ROOT, file)}`);
       }
       await context.close();
