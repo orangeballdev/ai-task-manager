@@ -20,6 +20,7 @@ import {
   type AdvancedOptionsValues,
 } from "@/components/AdvancedOptions";
 import { RepoBranchInput } from "@/components/TaskFormContent";
+import { WORKLOAD_PLUGINS } from "@/plugins/registry";
 import {
   Trash2,
   Plus,
@@ -57,6 +58,7 @@ interface RepoItem {
   defaultTargetBranch?: string;
   defaultAllowSubtasks?: boolean;
   defaultTeamId?: string;
+  defaultWorkload?: string;
   maxConcurrentTasks?: number;
 }
 
@@ -493,6 +495,7 @@ function SavedRepoRow({ repo, onSaved, defaultBaseBranch, teams, teamsLoaded }: 
   const [advanced, setAdvanced] = useState<AdvancedOptionsValues>(() => toAdvancedValues(repo));
   const [git, setGit] = useState<GitDefaultsValues>(() => toGitValues(repo));
   const [teamId, setTeamId] = useState(repo.defaultTeamId ?? "");
+  const [workload, setWorkload] = useState(repo.defaultWorkload ?? "");
   const [saving, setSaving] = useState(false);
   const [removing, setRemoving] = useState(false);
   const panelId = useId();
@@ -504,6 +507,7 @@ function SavedRepoRow({ repo, onSaved, defaultBaseBranch, teams, teamsLoaded }: 
     context !== (repo.defaultContext ?? "") ||
     parseConcurrency(concurrency) !== (repo.maxConcurrentTasks ?? null) ||
     teamId !== (repo.defaultTeamId ?? "") ||
+    workload !== (repo.defaultWorkload ?? "") ||
     JSON.stringify(toDefaultsPayload(advanced)) !== JSON.stringify(toDefaultsPayload(savedAdvanced)) ||
     JSON.stringify(toGitPayload(git)) !== JSON.stringify(toGitPayload(toGitValues(repo)));
   const gitSummary = [
@@ -539,6 +543,7 @@ function SavedRepoRow({ repo, onSaved, defaultBaseBranch, teams, teamsLoaded }: 
     setAdvanced(toAdvancedValues(repo));
     setGit(toGitValues(repo));
     setTeamId(repo.defaultTeamId ?? "");
+    setWorkload(repo.defaultWorkload ?? "");
   }
 
   async function save() {
@@ -569,6 +574,8 @@ function SavedRepoRow({ repo, onSaved, defaultBaseBranch, teams, teamsLoaded }: 
           ...toGitPayload(git),
           // null clears it (tasks run as a single agent).
           defaultTeamId: teamId || null,
+          // null clears it (tasks for this repo are coding tasks unless they say otherwise).
+          defaultWorkload: workload || null,
         }),
       });
       if (!res.ok) {
@@ -595,6 +602,7 @@ function SavedRepoRow({ repo, onSaved, defaultBaseBranch, teams, teamsLoaded }: 
     setAdvanced(toAdvancedValues(repo));
     setGit(toGitValues(repo));
     setTeamId(repo.defaultTeamId ?? "");
+    setWorkload(repo.defaultWorkload ?? "");
   }
 
   async function remove() {
@@ -822,6 +830,29 @@ function SavedRepoRow({ repo, onSaved, defaultBaseBranch, teams, teamsLoaded }: 
             teams={teams}
             teamsLoaded={teamsLoaded}
           />
+
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor={`${panelId}-workload`} className="text-xs">
+              Default workload
+            </Label>
+            <select
+              id={`${panelId}-workload`}
+              value={workload}
+              onChange={(e) => setWorkload(e.target.value)}
+              className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm sm:h-8 sm:w-72"
+            >
+              <option value="">Coding (default)</option>
+              {/* Only workloads that can use a repo at all (video/general hide repos). */}
+              {WORKLOAD_PLUGINS.filter((p) => p.id !== "coding" && p.repoMode(p.defaultOutputType) !== "hidden").map((p) => (
+                <option key={p.id} value={p.id}>{p.label}</option>
+              ))}
+            </select>
+            <p className="text-xs text-muted-foreground">
+              Prefilled into the new-task form when this repo is picked, and used by the API,
+              webhooks and inbound email when a task doesn&apos;t name a workload. A workload
+              that&apos;s disabled in Settings → Plugins is ignored.
+            </p>
+          </div>
 
           <div className="flex flex-col gap-1.5">
             <Label htmlFor={`${panelId}-concurrency`} className="text-xs">

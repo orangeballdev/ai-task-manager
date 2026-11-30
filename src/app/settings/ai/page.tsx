@@ -6,6 +6,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tooltip } from "@/components/ui/tooltip";
+import { Badge } from "@/components/ui/badge";
+import { Cpu } from "lucide-react";
 import { toast } from "sonner";
 import type { AIProvider, AIProviderType } from "@/lib/types";
 import { ANTHROPIC_MODELS, OPENAI_MODELS, CODEX_MODELS, DEFAULT_ASSISTANT_MODEL } from "@/lib/models";
@@ -848,6 +850,86 @@ function HealthCheckSettings() {
   );
 }
 
+interface WorkerHeartbeatRow {
+  id: string;
+  hostname: string;
+  imageTag: string | null;
+  version: string | null;
+  capabilities: string[];
+  lastSeenAt: string;
+  live: boolean;
+}
+
+function workerTimeAgo(iso: string): string {
+  const ms = Date.now() - new Date(iso).getTime();
+  if (ms < 60_000) return "just now";
+  const mins = Math.floor(ms / 60_000);
+  if (mins < 60) return `${mins}m ago`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `${hours}h ago`;
+  return `${Math.floor(hours / 24)}d ago`;
+}
+
+/** Workers capable of running task workloads (vs. the subscription/API providers above),
+ * from their heartbeats — see Settings → Plugins for the plugins they back. */
+function WorkersSection() {
+  const [workers, setWorkers] = useState<WorkerHeartbeatRow[] | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/workloads")
+      .then((r) => r.json())
+      .then((data: { workers: WorkerHeartbeatRow[] }) => { if (!cancelled) setWorkers(data.workers); })
+      .catch(() => { if (!cancelled) setWorkers([]); });
+    return () => { cancelled = true; };
+  }, []);
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle id="workers" className="flex items-center gap-2 text-base scroll-mt-24">
+          <Cpu className="size-4 text-muted-foreground" /> Workers
+        </CardTitle>
+      </CardHeader>
+      <CardContent>
+        <p className="text-sm text-muted-foreground mb-3">
+          Worker processes (<code className="bg-muted px-1 rounded">npm run worker</code>) and the capabilities each
+          one reports — see <a href="/settings/plugins" className="underline">Settings → Plugins</a> for which
+          plugins those capabilities unlock.
+        </p>
+        {workers === null ? (
+          <div className="h-16 bg-muted rounded animate-pulse" />
+        ) : workers.length === 0 ? (
+          <p className="text-sm text-muted-foreground">No worker has reported in yet.</p>
+        ) : (
+          <div className="flex flex-col divide-y divide-border border border-border rounded-md">
+            {workers.map((w) => (
+              <div key={w.id} className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-4 py-3">
+                <div className="flex flex-col gap-0.5 min-w-0">
+                  <span className="text-sm font-medium truncate flex items-center gap-2">
+                    {w.hostname}
+                    {w.imageTag && <Badge variant="secondary">{w.imageTag}</Badge>}
+                    {w.live ? (
+                      <Badge variant="outline" className="text-green-600 border-green-600/30 bg-green-600/10">Live</Badge>
+                    ) : (
+                      <Badge variant="outline" className="text-muted-foreground">Stale</Badge>
+                    )}
+                  </span>
+                  <span className="text-xs text-muted-foreground">
+                    {w.capabilities.length > 0 ? w.capabilities.join(", ") : "No extra capabilities"}
+                    {w.version ? ` · v${w.version}` : ""}
+                  </span>
+                </div>
+                <span className="text-xs text-muted-foreground shrink-0">Last seen {workerTimeAgo(w.lastSeenAt)}</span>
+              </div>
+            ))}
+          </div>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
 function MaxOutputTokensSettings() {
   const [value, setValue] = useState("");
   const [loaded, setLoaded] = useState(false);
@@ -1574,6 +1656,7 @@ export default function AISettingsPage() {
       <AutoSwitchSettings />
       <SmartProviderSettings onEnabledChange={setSmartPickerEnabled} />
       <HealthCheckSettings />
+      <WorkersSection />
       <MaxOutputTokensSettings />
       <AgentDelegationSettings />
       <GlobalAgentInstructions />

@@ -1,5 +1,7 @@
+import { resolveTaskWorkload, workloadColumns } from "@/lib/task-actions";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
+import { deleteOutputRows, planTaskOutputDeletion, releaseTaskResourcesInBackground, resourcesOfTasks } from "@/lib/task-cleanup-store";
 import { cleanWorkspacesInBackground } from "@/lib/workspace";
 import { normalizePriority } from "@/lib/priority";
 import { normalizeEffort } from "@/lib/effort";
@@ -24,7 +26,7 @@ export async function GET(_: NextRequest, { params }: { params: Promise<{ id: st
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const body = await req.json();
-  const { status, position, priority, effort, nextRetryAt, retryCount, isEnabled, isHailMary, title, description, context, cronExpression, maxRuns, resetRunCount, scheduledFor, repos, pushToMain, targetBranch, createPR, tokenBudget, costBudget, attachments, attachmentsFolder, contextFiles, aiProviderId, useSmartProvider, model, dependsOnTaskId, teamId, notes, labels, systemPrompt, createValidationTask, allowSubtasks, reviewStatus, outputType, resetLastScheduledAt, toolAccess, reviewMetadata, hiddenOnBoard } = body;
+  const { status, position, priority, effort, nextRetryAt, retryCount, isEnabled, isHailMary, title, description, context, cronExpression, maxRuns, resetRunCount, scheduledFor, repos, pushToMain, targetBranch, createPR, tokenBudget, costBudget, attachments, attachmentsFolder, contextFiles, aiProviderId, useSmartProvider, model, dependsOnTaskId, teamId, notes, labels, systemPrompt, createValidationTask, allowSubtasks, reviewStatus, outputType, resetLastScheduledAt, toolAccess, reviewMetadata, hiddenOnBoard, workload, workloadOptions, storageInputs, storageOutput } = body;
 
   // Review-only tickets (src/lib/review-only.ts) never run: refuse anything that
   // would queue one, and validate their review metadata.
@@ -61,14 +63,40 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
         }))
     : undefined;
 
-  if (outputType !== undefined && normalizeOutputType(outputType) === "repository") {
+  // Workload fields are validated together against the task's (possibly new) workload,
+  // with anything the caller left out taken from the stored task. Editing a task whose
+  // plugin has since been disabled is allowed as long as the workload doesn't change.
+  let workloadData: ReturnType<typeof workloadColumns> | null = null;
+  const touchesWorkload = [workload, outputType, workloadOptions, storageInputs, storageOutput].some((v) => v !== undefined)
+    || nextRepos !== undefined || teamId !== undefined;
+  if (touchesWorkload) {
+    const current = await prisma.task.findUnique({
+      where: { id },
+      select: { workload: true, outputType: true, workloadOptions: true, storageInputs: true, storageOutput: true, teamId: true, reviewOnly: true },
+    });
+    if (!current) return NextResponse.json({ error: "Not found" }, { status: 404 });
+    const workloadChanged = workload !== undefined && workload !== current.workload;
     const repoCount = nextRepos ? nextRepos.length : await prisma.taskRepo.count({ where: { taskId: id } });
-    if (repoCount === 0) {
+    const wl = await resolveTaskWorkload({
+      workload: workload ?? current.workload,
+      // A changed workload without an explicit output type takes the new plugin's default.
+      outputType: outputType !== undefined ? normalizeOutputType(outputType) : workloadChanged ? undefined : current.outputType,
+      workloadOptions: workloadOptions !== undefined ? workloadOptions : workloadChanged ? undefined : current.workloadOptions,
+      storageInputs: storageInputs !== undefined ? storageInputs : workloadChanged ? undefined : current.storageInputs,
+      storageOutput: storageOutput !== undefined ? storageOutput : workloadChanged ? undefined : current.storageOutput,
+      repoCount,
+      teamId: teamId !== undefined ? (teamId || null) : current.teamId,
+      reviewOnly: current.reviewOnly,
+      existingWorkload: current.workload,
+    });
+    if (!wl.ok) {
+      const classic = /Git repositor/.test(wl.message) && (workload ?? current.workload) === "coding";
       return NextResponse.json(
-        { error: "At least one Git repository is required for \"Commit to repository\" tasks" },
-        { status: 400 }
+        { error: classic ? "At least one Git repository is required for \"Commit to repository\" tasks" : wl.message },
+        { status: 400 },
       );
     }
+    workloadData = workloadColumns(wl.value);
   }
 
   // Disabling a task ("Move to Backlog" / the Kanban Disable toggle) only sets
@@ -146,7 +174,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     ...(createValidationTask !== undefined && { createValidationTask: Boolean(createValidationTask) }),
     ...(allowSubtasks !== undefined && { allowSubtasks: Boolean(allowSubtasks) }),
     ...(reviewStatus !== undefined && { reviewStatus: reviewStatus || null }),
-    ...(outputType !== undefined && { outputType: normalizeOutputType(outputType) }),
+    ...(workloadData ?? {}),
     ...(resetLastScheduledAt && { lastScheduledAt: new Date() }),
     ...(nextRepos && { repos: { deleteMany: {}, create: nextRepos } }),
     ...reviewMeta.columns,
@@ -172,14 +200,21 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   return NextResponse.json(task);
 }
 
-export async function DELETE(_: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+// DELETE /api/tasks/[id][?deleteOutputs=1] — the task's output files in Files are kept unless
+// deleteOutputs is set (protected ones are kept either way); see src/lib/task-cleanup.ts.
+export async function DELETE(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
+  const deleteOutputs = ["1", "true"].includes(req.nextUrl.searchParams.get("deleteOutputs") ?? "");
   try {
+    const resources = await resourcesOfTasks(prisma, { id });
+    if (deleteOutputs) await deleteOutputRows(prisma, await planTaskOutputDeletion(prisma, [id]));
     // Explicitly null out self-referential FKs before deleting to avoid constraint
     // issues with SQLite's foreign key handling in the better-sqlite3 adapter.
     await prisma.task.updateMany({ where: { recurringTemplateId: id }, data: { recurringTemplateId: null } });
     await prisma.task.updateMany({ where: { dependsOnTaskId: id }, data: { dependsOnTaskId: null } });
     await prisma.task.delete({ where: { id } });
+    // Uploaded inputs and image attachments no other task uses.
+    releaseTaskResourcesInBackground(prisma, resources);
     // Don't block the response on removing the on-disk clone — it can take
     // minutes for big repos and the user only cares that the task is gone.
     cleanWorkspacesInBackground([id]);

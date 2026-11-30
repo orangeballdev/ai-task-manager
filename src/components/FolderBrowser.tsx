@@ -20,8 +20,18 @@ import {
   ListPlus,
   Shield,
   ShieldOff,
+  Check,
+  ChevronDown,
+  FolderInput,
 } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import {
   Dialog,
@@ -34,6 +44,10 @@ import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { getFileIcon, getFileExt } from "@/lib/file-icons";
 import { useIsMobile } from "@/hooks/useIsMobile";
+import { AgentToolsPanel } from "@/components/AgentToolsPanel";
+import { AGENT_TOOLS_FOLDER_ID, TASK_OUTPUTS_FOLDER_ID, VIRTUAL_FOLDER_REFUSAL, isVirtualFolderId } from "@/lib/file-tree";
+import { confirm } from "@/components/ui/confirm-dialog";
+import { formatBytes } from "@/lib/storage";
 
 interface FileEntry {
   id: string;
@@ -43,8 +57,12 @@ interface FileEntry {
   size?: number | null;
   taskId: string | null;
   task: { id: string; title: string } | null;
+  /** A task's output folder; with no taskId, its task has been deleted. */
+  taskOutput?: boolean;
   protected: boolean;
   updatedAt: string;
+  /** "Task outputs" / "Agent tools" at the root: open-only (src/lib/file-tree.ts). */
+  virtual?: boolean;
 }
 
 interface FolderNode {
@@ -273,6 +291,21 @@ export function FolderBrowser({ initialFolderId = null }: { initialFolderId?: st
     entry: FileEntry;
   } | null>(null);
 
+  // Selection (Finder-style): click selects one, ⌘/Ctrl-click toggles, Shift-click extends a
+  // range from the last clicked item, and dragging on empty space draws a selection box.
+  // Virtual folders ("Task outputs", "Agent tools") are never selectable.
+  const [selected, setSelected] = useState<Set<string>>(() => new Set());
+  const anchorRef = useRef<string | null>(null);
+  const gridRef = useRef<HTMLDivElement>(null);
+  const tileRefs = useRef(new Map<string, HTMLDivElement>());
+  const [marquee, setMarquee] = useState<{ x0: number; y0: number; x1: number; y1: number } | null>(null);
+  const [showMoveDialog, setShowMoveDialog] = useState(false);
+  const [moveDestination, setMoveDestination] = useState<string | null>(null);
+  const [showBulkDelete, setShowBulkDelete] = useState(false);
+  const [bulkBusy, setBulkBusy] = useState(false);
+  // Items being dragged: the whole selection when the dragged item is part of it.
+  const [draggingIds, setDraggingIds] = useState<string[]>([]);
+
   const loadFiles = useCallback(async (folderId: string | null) => {
     setLoading(true);
     setError(null);
@@ -291,6 +324,40 @@ export function FolderBrowser({ initialFolderId = null }: { initialFolderId?: st
     setFolderTree(await fetchFolderTree());
   }, []);
 
+  // Files → Task outputs: delete the output folders of tasks that have been deleted
+  // (DELETE /api/files/deleted-task-outputs; protected files and their folders stay).
+  const [cleaningOutputs, setCleaningOutputs] = useState(false);
+  const cleanUpDeletedTaskOutputs = async () => {
+    setCleaningOutputs(true);
+    try {
+      const res = await fetch("/api/files/deleted-task-outputs");
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const s = (await res.json()) as { folders: number; files: number; bytes: number; keptProtected: number };
+      if (s.files === 0 && s.keptProtected === 0 && s.folders === 0) {
+        toast.info("There are no outputs of deleted tasks to clean up.");
+        return;
+      }
+      const kept = s.keptProtected > 0 ? ` ${s.keptProtected} protected file${s.keptProtected === 1 ? " is" : "s are"} kept, with the folders that hold them.` : "";
+      const ok = await confirm({
+        title: "Clean up deleted tasks' outputs",
+        description: `Delete the output folders of ${s.folders} deleted task${s.folders === 1 ? "" : "s"} (${s.files} file${s.files === 1 ? "" : "s"}, ${formatBytes(s.bytes)})? This cannot be undone.${kept}`,
+        confirmLabel: "Delete",
+        variant: "destructive",
+      });
+      if (!ok) return;
+      const del = await fetch("/api/files/deleted-task-outputs", { method: "DELETE" });
+      if (!del.ok) throw new Error(`HTTP ${del.status}`);
+      const done = (await del.json()) as { files: number; bytes: number };
+      toast.success(`Deleted ${done.files} file${done.files === 1 ? "" : "s"} (${formatBytes(done.bytes)})`);
+      await loadFiles(currentFolder);
+      void loadFolderTree();
+    } catch (err) {
+      toast.error(`Couldn't clean up: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setCleaningOutputs(false);
+    }
+  };
+
   // Opening another folder shows the loading state straight away (adjusted
   // during render, so the previous folder's error never flashes).
   const [listedFolder, setListedFolder] = useState(currentFolder);
@@ -298,6 +365,7 @@ export function FolderBrowser({ initialFolderId = null }: { initialFolderId?: st
     setListedFolder(currentFolder);
     setLoading(true);
     setError(null);
+    setSelected(new Set());
   }
 
   useEffect(() => {
@@ -362,6 +430,29 @@ export function FolderBrowser({ initialFolderId = null }: { initialFolderId?: st
     window.addEventListener("click", handler);
     return () => window.removeEventListener("click", handler);
   }, []);
+
+  // Keyboard: Esc clears the selection, ⌘/Ctrl+A selects everything here, Delete or
+  // ⌘/Ctrl+Backspace asks to delete the selection — ignored while typing or in a dialog/menu.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (t?.closest("input, textarea, select, [contenteditable=true], [role=dialog], [role=menu]")) return;
+      if (e.key === "Escape") { setSelected(new Set()); return; }
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "a") {
+        if (currentFolder === AGENT_TOOLS_FOLDER_ID) return;
+        e.preventDefault();
+        const list = (searchResults ?? entries).filter((x) => !x.virtual);
+        setSelected(new Set(list.map((x) => x.id)));
+        return;
+      }
+      if ((e.key === "Delete" || (e.key === "Backspace" && (e.metaKey || e.ctrlKey))) && selected.size > 0) {
+        e.preventDefault();
+        setShowBulkDelete(true);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [currentFolder, entries, searchResults, selected]);
 
   // --- Folder creation ---
   const createFolder = async () => {
@@ -463,12 +554,14 @@ export function FolderBrowser({ initialFolderId = null }: { initialFolderId?: st
   // --- Drag and drop (items) ---
   const handleItemDragStart = (e: React.DragEvent, entry: FileEntry) => {
     setDraggingItem(entry);
+    setDraggingIds(selected.has(entry.id) && selected.size > 1 ? [...selected] : [entry.id]);
     e.dataTransfer.setData("text/plain", entry.id);
     e.dataTransfer.effectAllowed = "move";
   };
 
   const handleItemDragEnd = () => {
     setDraggingItem(null);
+    setDraggingIds([]);
     setDragOverFolder(null);
   };
 
@@ -476,6 +569,19 @@ export function FolderBrowser({ initialFolderId = null }: { initialFolderId?: st
     setDragOverFolder(null);
     if (!draggingItem) return;
     if (draggingItem.id === targetFolderId) return;
+    if (draggingItem.virtual) { setDraggingItem(null); return; }
+    if (isVirtualFolderId(targetFolderId)) {
+      toast.error(VIRTUAL_FOLDER_REFUSAL);
+      setDraggingItem(null);
+      return;
+    }
+    if (draggingIds.length > 1) {
+      if (targetFolderId && draggingIds.includes(targetFolderId)) { setDraggingItem(null); return; }
+      await bulkAction("move", draggingIds, targetFolderId);
+      setDraggingItem(null);
+      setDraggingIds([]);
+      return;
+    }
 
     try {
       const res = await fetch(`/api/files/${draggingItem.id}`, {
@@ -495,12 +601,135 @@ export function FolderBrowser({ initialFolderId = null }: { initialFolderId?: st
     }
   };
 
+  // --- Bulk actions on the selection (POST /api/files/bulk) ---
+  async function bulkAction(action: "delete" | "move" | "protect" | "unprotect", ids: string[], parentId?: string | null) {
+    if (ids.length === 0) return false;
+    setBulkBusy(true);
+    try {
+      const res = await fetch("/api/files/bulk", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action, ids, ...(action === "move" ? { parentId: parentId ?? null } : {}) }),
+      });
+      const data = await res.json().catch(() => ({})) as { error?: string };
+      if (!res.ok) throw new Error(data.error ?? `${action} failed`);
+      const n = `${ids.length} item${ids.length === 1 ? "" : "s"}`;
+      toast.success(
+        action === "delete" ? `Deleted ${n}`
+          : action === "move" ? `Moved ${n}`
+            : action === "protect" ? `Protected ${n} from automatic cleanup`
+              : `${n[0]!.toUpperCase()}${n.slice(1)} no longer protected`,
+      );
+      setSelected(new Set());
+      if (isSearchMode) {
+        const q = trimmedQuery;
+        const fresh = await fetch(`/api/files?q=${encodeURIComponent(q)}`).then((r) => r.json() as Promise<{ entries: FileEntry[] }>).catch(() => null);
+        if (fresh) setSearch({ q, entries: fresh.entries });
+      }
+      await loadFiles(currentFolder);
+      await loadFolderTree();
+      return true;
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : `${action} failed`);
+      return false;
+    } finally {
+      setBulkBusy(false);
+    }
+  }
+
+  function selectableEntries(): FileEntry[] {
+    return (searchResults ?? entries).filter((e) => !e.virtual);
+  }
+
+  const handleTileClick = (e: React.MouseEvent, entry: FileEntry) => {
+    if (entry.virtual) { navigate(entry.id); return; }
+    if (e.metaKey || e.ctrlKey) {
+      setSelected((prev) => {
+        const next = new Set(prev);
+        if (next.has(entry.id)) next.delete(entry.id); else next.add(entry.id);
+        return next;
+      });
+      anchorRef.current = entry.id;
+      return;
+    }
+    if (e.shiftKey && anchorRef.current) {
+      const list = selectableEntries();
+      const a = list.findIndex((x) => x.id === anchorRef.current);
+      const b = list.findIndex((x) => x.id === entry.id);
+      if (a !== -1 && b !== -1) {
+        const [from, to] = a < b ? [a, b] : [b, a];
+        setSelected(new Set(list.slice(from, to + 1).map((x) => x.id)));
+        return;
+      }
+    }
+    setSelected(new Set([entry.id]));
+    anchorRef.current = entry.id;
+  };
+
+  const openEntry = (entry: FileEntry) => {
+    if (entry.isFolder) navigate(entry.id);
+    else router.push(`/files/${entry.id}`);
+  };
+
+  const toggleChecked = (entry: FileEntry) => {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(entry.id)) next.delete(entry.id); else next.add(entry.id);
+      return next;
+    });
+    anchorRef.current = entry.id;
+  };
+
+  // Rubber-band selection: mouse down on empty space in the grid, drag to draw a box.
+  const handleGridMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (e.button !== 0 || isMobile) return;
+    if ((e.target as HTMLElement).closest("[data-file-tile], button, a, input")) return;
+    const container = gridRef.current;
+    if (!container) return;
+    e.preventDefault();
+    const origin = container.getBoundingClientRect();
+    const toLocal = (cx: number, cy: number) => ({
+      x: cx - origin.left + container.scrollLeft,
+      y: cy - origin.top + container.scrollTop,
+    });
+    const start = toLocal(e.clientX, e.clientY);
+    const additive = e.metaKey || e.ctrlKey || e.shiftKey;
+    const base = additive ? new Set(selected) : new Set<string>();
+    let moved = false;
+
+    const onMove = (ev: MouseEvent) => {
+      const cur = toLocal(ev.clientX, ev.clientY);
+      if (!moved && Math.abs(cur.x - start.x) < 4 && Math.abs(cur.y - start.y) < 4) return;
+      moved = true;
+      const box = { x0: start.x, y0: start.y, x1: cur.x, y1: cur.y };
+      setMarquee(box);
+      const left = Math.min(box.x0, box.x1), right = Math.max(box.x0, box.x1);
+      const top = Math.min(box.y0, box.y1), bottom = Math.max(box.y0, box.y1);
+      const next = new Set(base);
+      for (const [id, el] of tileRefs.current) {
+        const r = el.getBoundingClientRect();
+        const t = toLocal(r.left, r.top);
+        if (t.x < right && t.x + r.width > left && t.y < bottom && t.y + r.height > top) next.add(id);
+      }
+      setSelected(next);
+    };
+    const onUp = () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+      setMarquee(null);
+      if (!moved && !additive) setSelected(new Set());
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+  };
+
   // Drop on the main area = move to current folder, or upload external files
   const handleDropOnMain = async (e: React.DragEvent) => {
     e.preventDefault();
     setIsDragOverDropZone(false);
 
     if (e.dataTransfer.files.length > 0 && !draggingItem) {
+      if (isVirtualFolderId(currentFolder)) { toast.error(VIRTUAL_FOLDER_REFUSAL); return; }
       await uploadFiles(e.dataTransfer.files);
       return;
     }
@@ -517,6 +746,7 @@ export function FolderBrowser({ initialFolderId = null }: { initialFolderId?: st
     setDragOverFolder(null);
 
     if (e.dataTransfer.files.length > 0 && !draggingItem) {
+      if (entry.virtual) { toast.error(VIRTUAL_FOLDER_REFUSAL); return; }
       await uploadFiles(e.dataTransfer.files, entry.id);
       return;
     }
@@ -528,6 +758,18 @@ export function FolderBrowser({ initialFolderId = null }: { initialFolderId?: st
 
   const displayedEntries = searchResults ?? entries;
   const isSearchMode = searchResults !== null;
+  // Inside "Task outputs" or "Agent tools": nothing can be created, uploaded or moved in.
+  const inVirtualFolder = isVirtualFolderId(currentFolder);
+  const hasDeletedTaskOutputs =
+    currentFolder === TASK_OUTPUTS_FOLDER_ID && entries.some((e) => e.taskOutput && !e.taskId);
+  const showAgentTools = currentFolder === AGENT_TOOLS_FOLDER_ID && !isSearchMode;
+  const selectedEntries = showAgentTools ? [] : displayedEntries.filter((e) => !e.virtual && selected.has(e.id));
+  const selectedIds = selectedEntries.map((e) => e.id);
+  const selectedSingleFolder = selectedEntries.length === 1 && selectedEntries[0]!.isFolder ? selectedEntries[0]! : null;
+  const openMoveDialog = () => {
+    setMoveDestination(null);
+    setShowMoveDialog(true);
+  };
 
   const sidebarBody = (
     <>
@@ -679,8 +921,65 @@ export function FolderBrowser({ initialFolderId = null }: { initialFolderId?: st
             )}
           </div>
 
+          {/* Selection actions */}
+          {selectedEntries.length > 0 && (
+            <div className="flex items-center gap-1 shrink-0">
+              <span className="text-xs text-muted-foreground px-1">{selectedEntries.length} selected</span>
+              <DropdownMenu>
+                <DropdownMenuTrigger className={buttonVariants({ variant: "outline", size: "sm" })} disabled={bulkBusy}>
+                  Actions
+                  <ChevronDown className="size-3.5" />
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  {selectedEntries.length === 1 && (
+                    <DropdownMenuItem onClick={() => openEntry(selectedEntries[0]!)}>
+                      <FolderOpen />
+                      Open
+                    </DropdownMenuItem>
+                  )}
+                  {selectedEntries.length === 1 && !selectedEntries[0]!.isFolder && (
+                    <DropdownMenuItem render={<a href={`/api/files/${selectedEntries[0]!.id}/download`} download={selectedEntries[0]!.name} />}>
+                      <Download />
+                      Download
+                    </DropdownMenuItem>
+                  )}
+                  {selectedSingleFolder && (
+                    <DropdownMenuItem onClick={() => router.push(`/tasks/new?fromFolder=${encodeURIComponent(selectedSingleFolder.id)}`)}>
+                      <ListPlus />
+                      Create task from folder
+                    </DropdownMenuItem>
+                  )}
+                  <DropdownMenuItem onClick={openMoveDialog}>
+                    <FolderInput />
+                    Move to…
+                  </DropdownMenuItem>
+                  {selectedEntries.some((e) => !e.protected) && (
+                    <DropdownMenuItem onClick={() => void bulkAction("protect", selectedIds)}>
+                      <Shield />
+                      Protect from cleanup
+                    </DropdownMenuItem>
+                  )}
+                  {selectedEntries.some((e) => e.protected) && (
+                    <DropdownMenuItem onClick={() => void bulkAction("unprotect", selectedIds)}>
+                      <ShieldOff />
+                      Unprotect
+                    </DropdownMenuItem>
+                  )}
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem variant="destructive" onClick={() => setShowBulkDelete(true)}>
+                    <Trash2 />
+                    {selectedEntries.length === 1 ? "Delete" : `Delete ${selectedEntries.length} items`}
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+              <Button variant="ghost" size="sm" className="px-2" onClick={() => setSelected(new Set())} title="Clear selection (Esc)" aria-label="Clear selection">
+                <X className="size-4" />
+              </Button>
+            </div>
+          )}
+
           {/* Actions */}
-          {!isSearchMode && (
+          {!isSearchMode && selectedEntries.length === 0 && (
             <div className="flex items-center gap-2 shrink-0">
               <Button
                 variant="ghost"
@@ -690,7 +989,20 @@ export function FolderBrowser({ initialFolderId = null }: { initialFolderId?: st
               >
                 <RefreshCw className="size-4" />
               </Button>
-              {currentFolder !== null && (
+              {hasDeletedTaskOutputs && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="px-2 sm:px-3"
+                  onClick={() => void cleanUpDeletedTaskOutputs()}
+                  disabled={cleaningOutputs}
+                  title="Delete the output folders of tasks that have been deleted (protected files are kept)"
+                >
+                  <Trash2 className="size-4 sm:mr-1.5" />
+                  <span className="hidden sm:inline">Clean up deleted tasks&apos; outputs</span>
+                </Button>
+              )}
+              {currentFolder !== null && !inVirtualFolder && (
                 <Button
                   variant="outline"
                   size="sm"
@@ -704,30 +1016,34 @@ export function FolderBrowser({ initialFolderId = null }: { initialFolderId?: st
                   <span className="hidden sm:inline">Create Task</span>
                 </Button>
               )}
-              <Button
-                variant="outline"
-                size="sm"
-                className="px-2 sm:px-3"
-                onClick={() => {
-                  setNewFolderName("");
-                  setShowNewFolderDialog(true);
-                }}
-                title="New Folder"
-              >
-                <FolderPlus className="size-4 sm:mr-1.5" />
-                <span className="hidden sm:inline">New Folder</span>
-              </Button>
-              <Button
-                variant="default"
-                size="sm"
-                className="px-2 sm:px-3"
-                disabled={uploading}
-                onClick={() => fileInputRef.current?.click()}
-                title="Upload"
-              >
-                <Upload className="size-4 sm:mr-1.5" />
-                <span className="hidden sm:inline">{uploading ? "Uploading…" : "Upload"}</span>
-              </Button>
+              {!inVirtualFolder && (
+                <>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="px-2 sm:px-3"
+                    onClick={() => {
+                      setNewFolderName("");
+                      setShowNewFolderDialog(true);
+                    }}
+                    title="New Folder"
+                  >
+                    <FolderPlus className="size-4 sm:mr-1.5" />
+                    <span className="hidden sm:inline">New Folder</span>
+                  </Button>
+                  <Button
+                    variant="default"
+                    size="sm"
+                    className="px-2 sm:px-3"
+                    disabled={uploading}
+                    onClick={() => fileInputRef.current?.click()}
+                    title="Upload"
+                  >
+                    <Upload className="size-4 sm:mr-1.5" />
+                    <span className="hidden sm:inline">{uploading ? "Uploading…" : "Upload"}</span>
+                  </Button>
+                </>
+              )}
               <input
                 ref={fileInputRef}
                 type="file"
@@ -743,19 +1059,36 @@ export function FolderBrowser({ initialFolderId = null }: { initialFolderId?: st
 
         {/* File grid drop zone */}
         <div
+          ref={gridRef}
+          onMouseDown={showAgentTools ? undefined : handleGridMouseDown}
           className={cn(
-            "flex-1 overflow-y-auto p-4 transition-colors",
+            "relative flex-1 overflow-y-auto p-4 transition-colors",
+            marquee && "select-none",
             isDragOverDropZone && "bg-blue-500/5 ring-2 ring-inset ring-blue-400/30",
           )}
           onDragOver={(e) => {
-            if (isSearchMode) return;
+            if (isSearchMode || inVirtualFolder) return;
             e.preventDefault();
             setIsDragOverDropZone(true);
           }}
           onDragLeave={() => setIsDragOverDropZone(false)}
           onDrop={(e) => !isSearchMode && void handleDropOnMain(e)}
         >
-          {loading || searching ? (
+          {marquee && (
+            <div
+              aria-hidden
+              className="pointer-events-none absolute z-10 rounded-sm border border-blue-400/70 bg-blue-500/15"
+              style={{
+                left: Math.min(marquee.x0, marquee.x1),
+                top: Math.min(marquee.y0, marquee.y1),
+                width: Math.abs(marquee.x1 - marquee.x0),
+                height: Math.abs(marquee.y1 - marquee.y0),
+              }}
+            />
+          )}
+          {showAgentTools ? (
+            <AgentToolsPanel />
+          ) : loading || searching ? (
             <div className="flex items-center justify-center h-40 text-muted-foreground text-sm gap-2">
               <RefreshCw className="size-4 animate-spin" />
               Loading…
@@ -775,6 +1108,11 @@ export function FolderBrowser({ initialFolderId = null }: { initialFolderId?: st
                 <p className="text-sm">No files match &ldquo;{query}&rdquo;.</p>
               </div>
             ) : (
+              inVirtualFolder ? (
+                <div className="flex flex-col items-center justify-center h-40 gap-2 text-muted-foreground">
+                  <p className="text-sm">No task has saved any files yet.</p>
+                </div>
+              ) : (
               <div className="flex flex-col items-center justify-center h-40 gap-3 text-muted-foreground">
                 <div className="size-12 rounded-xl border-2 border-dashed border-border flex items-center justify-center">
                   <Upload className="size-5 text-muted-foreground/50" />
@@ -785,14 +1123,18 @@ export function FolderBrowser({ initialFolderId = null }: { initialFolderId?: st
                   <span className="text-xs">to add files to this folder</span>
                 </p>
               </div>
+              )
             )
           ) : (
             <div className="grid grid-cols-[repeat(auto-fill,minmax(105px,1fr))] sm:grid-cols-[repeat(auto-fill,minmax(140px,1fr))] gap-2 sm:gap-3">
               {displayedEntries.map((entry) => {
                 const isImage = !entry.isFolder && isImageFile(entry);
                 const isDragTarget = dragOverFolder === entry.id;
-                const isDragging = draggingItem?.id === entry.id;
-                const href = entry.isFolder ? undefined : `/files/${entry.id}`;
+                const isDragging = draggingItem?.id === entry.id || (draggingItem !== null && draggingIds.includes(entry.id));
+                const isSelected = !entry.virtual && selected.has(entry.id);
+                // On touch, a tap opens (selection is via the checkbox); with a mouse, a click
+                // selects and a double-click opens, like Finder.
+                const href = entry.isFolder || !isMobile ? undefined : `/files/${entry.id}`;
 
                 const inner = (
                   <>
@@ -837,6 +1179,12 @@ export function FolderBrowser({ initialFolderId = null }: { initialFolderId?: st
                       {entry.name}
                     </span>
 
+                    {currentFolder === TASK_OUTPUTS_FOLDER_ID && !isSearchMode && entry.taskOutput && !entry.taskId && (
+                      <span className="text-[10px] text-muted-foreground/70" title="The task that made these outputs has been deleted">
+                        Task deleted
+                      </span>
+                    )}
+
                     {isSearchMode && entry.task && (
                       <span className="text-[10px] text-muted-foreground/70 truncate w-full text-center" title={entry.task.title}>
                         ↳ {entry.task.title}
@@ -855,8 +1203,8 @@ export function FolderBrowser({ initialFolderId = null }: { initialFolderId?: st
                 return (
                   <div
                     key={entry.id}
-                    draggable={!isSearchMode}
-                    onDragStart={(e) => !isSearchMode && handleItemDragStart(e, entry)}
+                    draggable={!isSearchMode && !entry.virtual}
+                    onDragStart={(e) => !isSearchMode && !entry.virtual && handleItemDragStart(e, entry)}
                     onDragEnd={handleItemDragEnd}
                     onDragOver={(e) => {
                       if (!isSearchMode && entry.isFolder) {
@@ -874,21 +1222,37 @@ export function FolderBrowser({ initialFolderId = null }: { initialFolderId?: st
                         ? (e) => void handleDropOnFolderEntry(e, entry)
                         : undefined
                     }
+                    ref={(el) => {
+                      if (el && !entry.virtual) tileRefs.current.set(entry.id, el);
+                      else tileRefs.current.delete(entry.id);
+                    }}
+                    data-file-tile
                     onClick={(e) => {
-                      // Single click opens a folder — there's no separate
-                      // "select" action here, so open-on-click matches how
-                      // files (via the Link wrapper) already behave.
-                      if (!entry.isFolder) return;
                       if ((e.target as HTMLElement).closest("button, a")) return;
-                      navigate(entry.id);
+                      if (isMobile) {
+                        if (entry.isFolder) navigate(entry.id);
+                        return;
+                      }
+                      handleTileClick(e, entry);
+                    }}
+                    onDoubleClick={(e) => {
+                      if (isMobile || entry.virtual) return;
+                      if ((e.target as HTMLElement).closest("button, a")) return;
+                      openEntry(entry);
                     }}
                     onContextMenu={(e) => {
                       e.preventDefault();
+                      if (entry.virtual) return;
+                      if (!selected.has(entry.id)) {
+                        setSelected(new Set([entry.id]));
+                        anchorRef.current = entry.id;
+                      }
                       setContextMenu({ x: e.clientX, y: e.clientY, entry });
                     }}
                     className={cn(
                       "group relative flex flex-col items-center gap-1.5 sm:gap-2 p-2 sm:p-3 rounded-xl border border-transparent transition-all hover:border-border hover:bg-muted/50 select-none",
-                      entry.isFolder ? "cursor-pointer" : "cursor-default",
+                      entry.isFolder || entry.virtual ? "cursor-pointer" : "cursor-default",
+                      isSelected && "border-blue-400/60 bg-blue-500/15 hover:border-blue-400/70 hover:bg-blue-500/20",
                       isDragging && "opacity-40",
                       isDragTarget &&
                         "border-blue-400/60 bg-blue-500/10 ring-2 ring-blue-400/30 scale-105",
@@ -902,6 +1266,30 @@ export function FolderBrowser({ initialFolderId = null }: { initialFolderId?: st
                       inner
                     )}
 
+                    {/* Selection checkbox — shown on hover, whenever something is selected, and
+                        always on touch devices (where it's the only way to select). */}
+                    {!entry.virtual && (
+                      <button
+                        type="button"
+                        role="checkbox"
+                        aria-checked={isSelected}
+                        aria-label={isSelected ? `Deselect ${entry.name}` : `Select ${entry.name}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          toggleChecked(entry);
+                        }}
+                        className={cn(
+                          "absolute top-1.5 left-1.5 size-4 rounded border items-center justify-center transition-colors",
+                          isSelected
+                            ? "flex bg-blue-500 border-blue-500 text-white"
+                            : "border-muted-foreground/50 bg-card/80 hover:border-foreground",
+                          !isSelected && (isMobile || selectedEntries.length > 0 ? "flex" : "hidden group-hover:flex"),
+                        )}
+                      >
+                        {isSelected && <Check className="size-3" strokeWidth={3} />}
+                      </button>
+                    )}
+
                     {/* Item actions — always visible on touch devices (where
                         hover doesn't fire) and on hover for desktop. */}
                     <div
@@ -909,6 +1297,7 @@ export function FolderBrowser({ initialFolderId = null }: { initialFolderId?: st
                         "absolute top-1 right-1 sm:top-1.5 sm:right-1.5 items-center gap-0.5",
                         // On mobile (no hover) always render; on sm+ rely on hover.
                         isMobile ? "flex" : "hidden group-hover:flex",
+                        (entry.virtual || selectedEntries.length > 1) && "!hidden",
                       )}
                     >
                       {entry.isFolder && !isSearchMode && (
@@ -992,17 +1381,63 @@ export function FolderBrowser({ initialFolderId = null }: { initialFolderId?: st
                 ? `${displayedEntries.length} result${displayedEntries.length !== 1 ? "s" : ""}`
                 : `${displayedEntries.length} item${displayedEntries.length !== 1 ? "s" : ""}`}
             </span>
+            {selectedEntries.length > 0 && !draggingItem && (
+              <span>{selectedEntries.length} selected</span>
+            )}
             {draggingItem && (
               <span className="text-blue-400">
-                Dragging &ldquo;{draggingItem.name}&rdquo;, drop on a folder to move
+                {draggingIds.length > 1
+                  ? `Dragging ${draggingIds.length} items, drop on a folder to move`
+                  : <>Dragging &ldquo;{draggingItem.name}&rdquo;, drop on a folder to move</>}
               </span>
             )}
           </div>
         )}
       </div>
 
-      {/* Context menu */}
-      {contextMenu && (
+      {/* Context menu — for a multi-item selection it acts on all of it */}
+      {contextMenu && selectedEntries.length > 1 && selected.has(contextMenu.entry.id) && (
+        <div
+          className="fixed z-50 bg-card border border-border rounded-lg shadow-lg py-1 min-w-36 text-sm"
+          style={{ top: contextMenu.y, left: contextMenu.x }}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div className="px-3 py-1.5 text-xs text-muted-foreground">{selectedEntries.length} items</div>
+          <button
+            type="button"
+            className="w-full flex items-center gap-2 px-3 py-2 hover:bg-muted transition-colors text-left"
+            onClick={() => { setContextMenu(null); openMoveDialog(); }}
+          >
+            <FolderInput className="size-3.5" />
+            Move to…
+          </button>
+          <button
+            type="button"
+            className="w-full flex items-center gap-2 px-3 py-2 hover:bg-muted transition-colors text-left"
+            onClick={() => { setContextMenu(null); void bulkAction("protect", selectedIds); }}
+          >
+            <Shield className="size-3.5" />
+            Protect from cleanup
+          </button>
+          <button
+            type="button"
+            className="w-full flex items-center gap-2 px-3 py-2 hover:bg-muted transition-colors text-left"
+            onClick={() => { setContextMenu(null); void bulkAction("unprotect", selectedIds); }}
+          >
+            <ShieldOff className="size-3.5" />
+            Unprotect
+          </button>
+          <button
+            type="button"
+            className="w-full flex items-center gap-2 px-3 py-2 hover:bg-destructive/10 text-destructive transition-colors text-left"
+            onClick={() => { setContextMenu(null); setShowBulkDelete(true); }}
+          >
+            <Trash2 className="size-3.5" />
+            Delete {selectedEntries.length} items
+          </button>
+        </div>
+      )}
+      {contextMenu && !(selectedEntries.length > 1 && selected.has(contextMenu.entry.id)) && (
         <div
           className="fixed z-50 bg-card border border-border rounded-lg shadow-lg py-1 min-w-36 text-sm"
           style={{ top: contextMenu.y, left: contextMenu.x }}
@@ -1045,6 +1480,18 @@ export function FolderBrowser({ initialFolderId = null }: { initialFolderId?: st
               Create Task
             </button>
           )}
+          <button
+            type="button"
+            className="w-full flex items-center gap-2 px-3 py-2 hover:bg-muted transition-colors text-left"
+            onClick={() => {
+              setSelected(new Set([contextMenu.entry.id]));
+              setContextMenu(null);
+              openMoveDialog();
+            }}
+          >
+            <FolderInput className="size-3.5" />
+            Move to…
+          </button>
           <button
             type="button"
             className="w-full flex items-center gap-2 px-3 py-2 hover:bg-muted transition-colors text-left"
@@ -1166,6 +1613,143 @@ export function FolderBrowser({ initialFolderId = null }: { initialFolderId?: st
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {/* Bulk delete confirmation */}
+      <Dialog open={showBulkDelete} onOpenChange={(open) => !open && setShowBulkDelete(false)}>
+        <DialogContent className="max-w-sm">
+          <DialogHeader>
+            <DialogTitle>
+              Delete {selectedEntries.length === 1 ? `"${selectedEntries[0]?.name}"` : `${selectedEntries.length} items`}?
+            </DialogTitle>
+          </DialogHeader>
+          <div className="text-sm text-muted-foreground py-2 space-y-1">
+            {selectedEntries.some((e) => e.isFolder) && (
+              <p className="text-destructive text-xs">Folders are deleted with everything inside them.</p>
+            )}
+            {selectedEntries.some((e) => e.protected) && (
+              <p className="flex items-center gap-1 text-emerald-400 text-xs">
+                <Shield className="size-3" />
+                Some are protected from automatic cleanup, but deleting them here still removes them.
+              </p>
+            )}
+            <p>This can&apos;t be undone.</p>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" size="sm" onClick={() => setShowBulkDelete(false)} disabled={bulkBusy}>
+              Cancel
+            </Button>
+            <Button
+              variant="destructive"
+              size="sm"
+              disabled={bulkBusy || selectedEntries.length === 0}
+              onClick={async () => {
+                if (await bulkAction("delete", selectedIds)) setShowBulkDelete(false);
+              }}
+            >
+              {bulkBusy ? "Deleting…" : "Delete"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Move-to dialog */}
+      <Dialog open={showMoveDialog} onOpenChange={setShowMoveDialog}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>
+              Move {selectedEntries.length === 1 ? `"${selectedEntries[0]?.name}"` : `${selectedEntries.length} items`} to…
+            </DialogTitle>
+          </DialogHeader>
+          <div className="max-h-80 overflow-y-auto rounded-md border border-border py-1">
+            <MoveTargetRow
+              label="Files"
+              icon={<Home className="size-3.5" />}
+              depth={0}
+              active={moveDestination === null}
+              disabled={false}
+              onPick={() => setMoveDestination(null)}
+            />
+            <MoveTargetTree
+              nodes={folderTree}
+              depth={1}
+              excluded={new Set(selectedIds)}
+              destination={moveDestination}
+              onPick={setMoveDestination}
+            />
+          </div>
+          <DialogFooter>
+            <Button variant="outline" size="sm" onClick={() => setShowMoveDialog(false)} disabled={bulkBusy}>
+              Cancel
+            </Button>
+            <Button
+              size="sm"
+              disabled={bulkBusy || selectedEntries.length === 0}
+              onClick={async () => {
+                if (await bulkAction("move", selectedIds, moveDestination)) setShowMoveDialog(false);
+              }}
+            >
+              {bulkBusy ? "Moving…" : "Move"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
+  );
+}
+
+function MoveTargetRow({ label, icon, depth, active, disabled, onPick }: {
+  label: string;
+  icon: React.ReactNode;
+  depth: number;
+  active: boolean;
+  disabled: boolean;
+  onPick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      onClick={onPick}
+      style={{ paddingLeft: 12 + depth * 16 }}
+      className={cn(
+        "w-full flex items-center gap-2 pr-3 py-1.5 text-sm text-left transition-colors",
+        active ? "bg-blue-500/15 text-foreground" : "hover:bg-muted",
+        disabled && "opacity-40 cursor-not-allowed hover:bg-transparent",
+      )}
+    >
+      {icon}
+      <span className="truncate">{label}</span>
+    </button>
+  );
+}
+
+/** Destination picker for "Move to…": the folder tree, minus the selection itself (and
+ *  anything inside it). "Task outputs" is shown for its children but can't be picked. */
+function MoveTargetTree({ nodes, depth, excluded, destination, onPick }: {
+  nodes: FolderNode[];
+  depth: number;
+  excluded: Set<string>;
+  destination: string | null;
+  onPick: (id: string) => void;
+}) {
+  return (
+    <>
+      {nodes.map((node) => {
+        if (excluded.has(node.id) || node.id === AGENT_TOOLS_FOLDER_ID) return null;
+        return (
+          <div key={node.id}>
+            <MoveTargetRow
+              label={node.name}
+              icon={<Folder className="size-3.5 text-amber-400" />}
+              depth={depth}
+              active={destination === node.id}
+              disabled={isVirtualFolderId(node.id)}
+              onPick={() => onPick(node.id)}
+            />
+            <MoveTargetTree nodes={node.children} depth={depth + 1} excluded={excluded} destination={destination} onPick={onPick} />
+          </div>
+        );
+      })}
+    </>
   );
 }

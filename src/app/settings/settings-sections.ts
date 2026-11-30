@@ -35,6 +35,11 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
         label: "Data",
         description: "Backup & restore, automatic cleanup, file retention and bulk deletion.",
       },
+      {
+        href: "/settings/plugins",
+        label: "Plugins",
+        description: "See which plugins are available and enabled, turn them on or off, and check which workers can run them.",
+      },
     ],
   },
   {
@@ -54,6 +59,16 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
         href: "/settings/tools",
         label: "Agent Tools",
         description: "External CLIs (like the GitHub CLI) agents may use, and their credentials.",
+      },
+      {
+        href: "/settings/library",
+        label: "Library",
+        description: "Files agents can use on any task: models, LUTs, fonts, brand assets and reference documents.",
+      },
+      {
+        href: "/settings/storage",
+        label: "Storage",
+        description: "S3 and S3-compatible buckets tasks can read input files from and write outputs to.",
       },
       {
         href: "/settings/mcp-servers",

@@ -1,9 +1,28 @@
 # syntax=docker/dockerfile:1
-FROM node:20-slim
+#
+# One image serves every service (app, worker, migrate, integrations) and every workload
+# plugin. Plugins' heavier tools — FFmpeg, speech-to-text, motion graphics for the video
+# plugin — aren't baked in: users download the ones they need from Settings -> Plugins, and
+# the worker installs them into TOOLS_PATH on the data volume (src/worker/components.ts).
+# The image only carries the shared system libraries those downloads can't bring themselves
+# as a non-root user (Chromium's, plus xz to unpack FFmpeg), which is a few tens of MB.
+# (There used to be a separate `media` target; it's gone.)
+FROM node:20-slim AS base
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     git openssh-client bash curl ca-certificates ripgrep python3 python3-pip \
-    make g++ gosu \
+    make g++ gosu xz-utils \
+    && rm -rf /var/lib/apt/lists/*
+
+# Shared libraries and fonts headless Chromium needs. The browser itself is downloaded from
+# Settings -> Plugins -> Video -> Motion graphics, but a non-root worker can't apt-install
+# what it links against, so those live here (the same list Playwright installs for Chromium
+# on Debian 12).
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    libasound2 libatk-bridge2.0-0 libatk1.0-0 libatspi2.0-0 libcairo2 libcups2 libdbus-1-3 \
+    libdrm2 libgbm1 libglib2.0-0 libnspr4 libnss3 libpango-1.0-0 libx11-6 libxcb1 \
+    libxcomposite1 libxdamage1 libxext6 libxfixes3 libxkbcommon0 libxrandr2 libxshmfence1 \
+    fonts-liberation fonts-noto-color-emoji \
     && rm -rf /var/lib/apt/lists/*
 
 # Install GitHub CLI (optional — used for PR operations)

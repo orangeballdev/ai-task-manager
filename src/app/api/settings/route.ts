@@ -3,9 +3,10 @@ import { prisma } from "@/lib/db";
 import { OTEL_SECRET_KEYS } from "@/lib/otel-config";
 import { AGENT_TOOL_SECRET_KEYS } from "@/lib/agent-tools";
 import { EMAIL_SECRET_KEYS } from "@/lib/email-transport";
+import { DOWNLOAD_SECRET_SETTING_KEY } from "@/lib/download-links";
 
 // Mask sensitive credentials
-const MASKED_KEYS = ["anthropic_api_key", "openai_api_key", "git_access_token", "git_ssh_key", ...OTEL_SECRET_KEYS, ...AGENT_TOOL_SECRET_KEYS, ...EMAIL_SECRET_KEYS];
+const MASKED_KEYS = ["anthropic_api_key", "openai_api_key", "git_access_token", "git_ssh_key", ...OTEL_SECRET_KEYS, ...AGENT_TOOL_SECRET_KEYS, ...EMAIL_SECRET_KEYS, DOWNLOAD_SECRET_SETTING_KEY];
 
 export async function GET() {
   const settings = await prisma.setting.findMany();

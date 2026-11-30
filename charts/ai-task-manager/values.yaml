@@ -21,6 +21,16 @@ env: {}
 #  APP_URL: https://tasks.example.com
 #  AWS_REGION: us-east-1
 
+# Optional workload plugins (comma-separated ids, e.g. "video"; "none" turns
+# off every optional one), passed to every container as AI_TASK_MANAGER_PLUGINS.
+#   - Which plugins start enabled: initial value only — once Settings ->
+#     Plugins is saved once, the Setting row wins. See src/plugins/registry.ts.
+#   - Listing "video" also gives the worker `worker.mediaResources`.
+# There's one image for every plugin: their extra tools (FFmpeg, speech-to-text,
+# motion graphics) are downloaded from Settings -> Plugins onto the PVC.
+#   --set plugins=video
+plugins: ""
+
 # Secret environment for every container (SLACK_BOT_TOKEN, SLACK_APP_TOKEN,
 # AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, ...).
 # Prefer existingSecret so values never sit in a values file.
@@ -60,6 +70,12 @@ worker:
   resources:
     requests: { cpu: 100m, memory: 512Mi }
     limits: { memory: 2Gi }
+  # Applied instead of `worker.resources` when `plugins` lists video: encoding,
+  # transcription and headless-Chromium rendering want more CPU and memory
+  # than a coding agent typically does. Tune to your workload.
+  mediaResources:
+    requests: { cpu: "2", memory: 4Gi }
+    limits: { memory: 6Gi }
 
 integrations:
   # Slack / inbound email. Disable it if you use neither, to save ~150Mi.
@@ -81,7 +97,10 @@ service:
 ingress:
   enabled: false
   className: ""
-  annotations: {}
+  annotations:
+    # File uploads (task input files) are sent in chunks of up to 8 MB; ingress-nginx
+    # refuses bodies over 1 MB by default. Other controllers ignore this annotation.
+    nginx.ingress.kubernetes.io/proxy-body-size: "16m"
   host: tasks.example.com
   tls: []
   #  - secretName: tasks-tls

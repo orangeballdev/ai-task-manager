@@ -82,9 +82,13 @@ async function referencePages(): Promise<DocPage[]> {
   const { DOCS_TOPICS, renderDocsTopic } = await import("../../src/lib/docs-content/index");
   const { MCP_TOOLS, MCP_PROMPTS } = await import("../../src/lib/mcp/tools");
   const titles: Record<string, string> = { "llm-gateway": "API proxy reference", api: "REST API", mcp: "MCP server" };
+  // Workload/storage topics read as how-to guides rather than API reference, so the site lists
+  // them with the hand-written guides (the in-app /docs shows the same text).
+  const guideTopics = new Set(["workloads", "storage", "files", "design-workflow", "video-workflow"]);
   return DOCS_TOPICS.map((t) => {
     const r = renderDocsTopic(t.id, EXAMPLE_ORIGIN, { tools: MCP_TOOLS, prompts: MCP_PROMPTS })!;
-    return { slug: t.id, title: titles[t.id] ?? t.title, description: t.summary, markdown: publicReference(r.markdown), group: "Reference" as const };
+    const group = guideTopics.has(t.id) ? ("Guides" as const) : ("Reference" as const);
+    return { slug: t.id, title: titles[t.id] ?? t.title, description: t.summary, markdown: publicReference(r.markdown), group };
   });
 }
 
@@ -279,8 +283,13 @@ function releaseCompose(): string {
   const src = fs.readFileSync(path.join(ROOT, "docker-compose.yml"), "utf8");
   const imageLine = `    image: ${IMAGE}:\${AI_TASK_MANAGER_TAG:-latest}`;
   const count = (re: RegExp) => (src.match(re) ?? []).length;
-  const services = src.split("\n").filter((line) => line === imageLine).length;
-  if (services < 2 || count(/^ {4}image: /gm) !== services || count(/^ {4}build: \.$/gm) !== 1) {
+  const lines = src.split("\n");
+  const plainImages = lines.filter((line) => line === imageLine).length;
+  if (
+    plainImages < 2 ||
+    count(/^ {4}image: /gm) !== plainImages ||
+    count(/^ {4}build: \.$/gm) !== 1
+  ) {
     throw new Error("docker-compose.yml no longer matches what releaseCompose() expects; update it in scripts/site/build.tsx");
   }
   const body = src
@@ -294,7 +303,9 @@ function releaseCompose(): string {
     `#`,
     `# Or let the installer do it: curl -fsSL ${PUBLIC_SITE_URL}/install.sh | sh`,
     `# Generated from ${GITHUB_URL}/blob/main/docker-compose.yml by scripts/site/build.tsx.`,
-    `# Env: AI_TASK_MANAGER_PORT (default 3000), AI_TASK_MANAGER_TAG (default latest).`,
+    `# Env: AI_TASK_MANAGER_PORT (default 3000), AI_TASK_MANAGER_TAG (default latest),`,
+    `# AI_TASK_MANAGER_PLUGINS (default none; e.g. video to start with the optional`,
+    `# video-editing plugin on — download its tools in Settings -> Plugins).`,
     body,
   ].join("\n");
 }

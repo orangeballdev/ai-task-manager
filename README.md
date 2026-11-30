@@ -2,13 +2,17 @@
 
 **Website & docs: [aitaskmanager.orangeball.dev](https://aitaskmanager.orangeball.dev/)**
 
-A self-hosted task queue that runs autonomous coding agents against your Git repositories. You describe a task, and a background worker clones the repo, runs an AI agent (Claude Code, Codex, or an API model), commits the result, pushes a branch and can open a pull request. You then review the logs and the diff from a kanban board.
+A self-hosted task queue that runs autonomous AI agents for you. You describe a task, and a background worker runs an AI agent (Claude Code, Codex, or an API model) and delivers the result — a pull request against your Git repository, a design mockup, an edited video, or just an answer. You then review the result, logs included, from a kanban board.
+
+Agents are organised into **workload plugins**: Coding and General are always on; Design (HTML mockups/prototypes) is on by default; Video editing is opt-in: download the tools it needs (FFmpeg, and optionally speech-to-text and motion graphics) and turn it on in **Settings → Plugins**.
 
 ## Features
 
 - **Coding agents on your repos.** The worker clones your repos, runs the agent, commits, pushes a branch and can open a PR.
+- **More than coding.** General research/writing, app/UI design mockups and video editing (cuts, NLE timelines, subtitles, motion graphics) are built-in workload plugins — see [Workload plugins](#workload-plugins) below.
 - **Use your existing subscription.** Runs the `claude` or `codex` CLI with your own login, so no API key is needed. Anthropic and OpenAI API keys work too.
-- **Kanban board and live logs.** Watch agent output stream in real time, message a running agent, approve the result or request changes.
+- **Remote storage.** Connect an S3 (or S3-compatible) bucket so tasks can read inputs and write outputs straight to your own storage — useful for anything producing large files, like video.
+- **Kanban board and live logs.** Watch agent output stream in real time, message a running agent, approve the result or request changes — file by file for tasks with multiple deliverables.
 - **Scheduling.** Run a task once at a set time, or on a cron schedule (e.g. `0 9 * * 1` for every Monday at 9am).
 - **Teams.** Chain several agents (e.g. Planner → Coder → Reviewer), with optional approval gates between them.
 - **Triggers from anywhere.** Webhooks, a REST API (`/api/v1`), an MCP server for Claude Code/Cursor/VS Code, Slack and inbound email.
@@ -41,7 +45,7 @@ Compose runs the database migrations, then starts three containers:
 | `worker` | Picks up tasks and runs the agents |
 | `integrations` | Slack bot and email (idles harmlessly if you don't set them up) |
 
-The database, cloned workspaces and the Claude login are kept in Docker volumes, so they survive restarts and rebuilds.
+The database, cloned workspaces and the Claude login are kept in Docker volumes, so they survive restarts and rebuilds. Every service runs the same image; tools for optional plugins are downloaded from **Settings → Plugins** into the data volume — see [Workload plugins](#workload-plugins).
 
 Then open **http://localhost:3000** and continue with [Getting started](#getting-started) below.
 
@@ -77,6 +81,18 @@ Once the app is running:
 6. **Review.** When the agent finishes, the task moves to **In Review**. Look at the diff or PR, then **Approve** it or **Request changes** to send the agent back with feedback.
 
 Tip: put repo-specific guidance for the agent in a `CLAUDE.md` at the root of your repo. The agent reads it automatically on every run.
+
+### Workload plugins
+
+A task belongs to a **workload**, which decides the form fields, the system prompt and what's allowed (Git repos, remote storage, output type). **Coding** and **General** are core and always on; **Design** (HTML wireframes/mockups/prototypes) is on by default; **Video editing** is off by default.
+
+Turn plugins on or off in **Settings → Plugins**, which also shows whether a live worker has every tool a plugin needs. A plugin's extra tools are downloads you pick there, so you only fetch what your work needs: Video requires **FFmpeg**, and offers **Speech-to-text** (faster-whisper with a Whisper model, `small.en` by default) for subtitles and cutting by dialogue, and **Motion graphics** (HyperFrames + headless Chromium) for animated titles and videos made from scratch. The worker downloads them into `TOOLS_PATH` (`/data/tools` on the Docker volume), shows progress on the page, and tells each agent which tools it has; an agent whose task needs a missing tool tells you which one to download. On bare metal you can install them with your package manager instead (the page lists the commands).
+
+**Settings → Library** holds files agents can use on any task: models, LUTs, fonts, brand assets, reference documents. Each has a description the agent reads and can be offered to every workload or only some; agents get them by absolute path, nothing is copied per task.
+
+### Storage connections
+
+**Settings → Storage** connects an S3 (or S3-compatible: R2, MinIO, Backblaze B2, Wasabi, …) bucket. A task can stage specific objects or a whole prefix into its workspace before it runs, and upload `output/` to the bucket afterwards (locally, remotely, or both) — handy for anything with large deliverables, like video. Credentials are stored in the app's database and are never sent to the agent, the prompt or the logs.
 
 ### Email
 
@@ -141,11 +157,15 @@ All optional. Set them in `.env` (local) or in a `.env` next to `docker-compose.
 | `DATABASE_URL` | `file:./prisma/dev.db` | SQLite database file |
 | `WORKSPACES_PATH` | `/workspaces` (`.env.example` uses `/tmp/claude-task-manager-workspaces`) | Where repos are cloned for each task |
 | `ATTACHMENTS_PATH` | `./data/attachments` | Images attached to tasks. The app and worker must both be able to read it |
+| `TASK_FILES_PATH` | `./data/task-files` | Deliverables workload plugins write (e.g. rendered video, design mockups). The app and worker must both be able to read/write it |
 | `CLAUDE_PATH` | (unset) | Directory containing the `claude` binary, if it's not on `PATH` |
 | `CODEX_PATH` | (unset) | Directory containing the `codex` binary, if it's not on `PATH` |
 | `GH_PATH` | (unset) | Path to the `gh` binary, if it's not in a standard location |
 | `SLACK_BOT_TOKEN` / `SLACK_APP_TOKEN` | (unset) | Slack bot tokens. Usually set in **Settings → Integrations** instead |
-| `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` / `AWS_REGION` | (unset) | Only for Amazon SES email with credentials from the environment (see [Email](#email)) |
+| `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` / `AWS_REGION` | (unset) | Only for Amazon SES email with credentials from the environment (see [Email](#email)), or a storage connection set to "use the worker's environment" |
+| `AI_TASK_MANAGER_PLUGINS` | (unset) | Optional workload plugins (comma-separated ids, e.g. `video`, or `none`). Sets which start enabled — only until **Settings → Plugins** is saved once; see [Workload plugins](#workload-plugins) |
+| `TOOLS_PATH` | `./data/tools` | Where the worker keeps plugin tools downloaded from **Settings → Plugins** (FFmpeg, speech-to-text, …). Put it on persistent storage |
+| `AI_TASK_MANAGER_DEPLOYMENT` | (unset) | `compose`, `helm` or unset (bare metal) — only changes which enable-the-video-plugin instructions **Settings → Plugins** shows |
 
 Docker Compose already sets the paths to its volumes (`/data/dev.db`, `/workspaces`, `/data/attachments`), so you normally don't need a `.env` there.
 
@@ -162,6 +182,14 @@ Docker Compose already sets the paths to its volumes (`/data/dev.db`, `/workspac
 | `npx tsc --noEmit` | Type check |
 | `npm run db:migrate` | Apply/create Prisma migrations (after schema changes) |
 | `npm run db:generate` | Regenerate the Prisma client |
+| `npm run db:sandbox` | Create the sandbox database `data/sandbox.db`: your running Docker Compose deployment's data, or blank if there is none (see below) |
+| `npm run db:sandbox:blank` | Create a blank sandbox database, even if a deployment is running |
+| `npm run dev:sandbox` / `npm run worker:sandbox` | Web app (port 3001) / worker against the sandbox database |
+| `npm run db:migrate:sandbox` | `db:migrate` against the sandbox database |
+
+#### Trying a change in a sandbox
+
+If you self-host with Docker Compose, `npm run db:sandbox` copies the deployment's database into `data/sandbox.db` and applies your checkout's migrations to it. Your deployment is only read, never changed. Then `npm run dev:sandbox` runs the web app on port 3001 next to it, rebuilding as you edit. In the sandbox, queued tasks are marked killed and recurring tasks unscheduled so a local worker can't re-run them, and OpenTelemetry export and required sign-in are turned off. Claude and Codex subscription logins are not copied (their tokens rotate on use, so sharing one would sign the deployment out): sign in again from Settings → AI, and each connection keeps its login under `data/sandbox-logins/`. Other credentials come along, though, so a task you run with `npm run worker:sandbox` really pushes and uses your API keys. Run `db:sandbox` again to start over. Set `SANDBOX_CONTAINER` to pick the container. To start from nothing instead, use `npm run db:sandbox:blank`.
 
 ---
 
@@ -191,7 +219,7 @@ For a deeper tour of the codebase, see [CLAUDE.md](CLAUDE.md).
 
 ## Other deployment options
 
-- **Kubernetes:** a Helm chart is in [charts/ai-task-manager](charts/ai-task-manager/README.md).
+- **Kubernetes:** a Helm chart is in [charts/ai-task-manager](charts/ai-task-manager/README.md); `--set plugins=video` turns the video plugin on for a fresh install and gives the worker more CPU/memory.
 - **Auto-update** (single self-hosted box): `scripts/deploy-on-main-update.sh` fast-forwards the clone to `origin/main` (for compose file changes), pulls the newest image and restarts only the containers whose image changed. Run it from a dedicated deploy clone with a systemd timer or cron job every few minutes; a new image is picked up once `images.yml` has published it.
 
 ---

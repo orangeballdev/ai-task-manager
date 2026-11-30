@@ -215,6 +215,32 @@ export interface TeamResumePlan {
 }
 
 /**
+ * Sends the pipeline back to a named stage with feedback — used when a reviewer requests
+ * changes on a deliverable whose output manifest records the member that produced it
+ * (src/lib/file-review.ts). Marks that stage pending with `revisionFeedback`, which is
+ * exactly what planTeamResume() resumes from on the next run. Null when no completed
+ * stage has that name (the caller then re-runs the whole pipeline with the feedback).
+ */
+export function requestStageRestartByName(p: TeamProgress, memberName: string, feedback: string): { progress: TeamProgress; index: number } | null {
+  const wanted = memberName.trim().toLowerCase();
+  const index = p.stages.findIndex((s) => s.name.trim().toLowerCase() === wanted);
+  const trimmed = feedback.trim();
+  if (index < 0 || !trimmed || p.stages[index].status !== "completed") return null;
+  return {
+    index,
+    progress: withStage(p, index, {
+      status: "pending",
+      startedAt: null,
+      finishedAt: null,
+      approval: null,
+      approvalNote: null,
+      revisionFeedback: truncate(trimmed, MAX_NOTE_CHARS),
+      note: `Changes requested on deliverables — ${trimmed}`.slice(0, 500),
+    }),
+  };
+}
+
+/**
  * Where a team pipeline should pick up, given what a previous run recorded. Only an
  * approval decision makes a run skip ahead: a stage waiting on a revision is re-run,
  * otherwise the stage after the latest approved gate runs next. Everything else (no

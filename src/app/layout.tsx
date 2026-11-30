@@ -47,7 +47,7 @@ export const viewport: Viewport = {
 
 export const metadata: Metadata = {
   title: "AI Task Manager",
-  description: "Orchestrate autonomous AI coding agents",
+  description: "Orchestrate autonomous AI agents for coding, design and more",
   applicationName: "AI Task Manager",
   // iOS Safari ignores manifest.json for "Add to Home Screen" and instead
   // relies on these apple-specific tags plus the apple-icon.png convention.

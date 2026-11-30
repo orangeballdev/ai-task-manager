@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
+import { AGENT_TOOLS_FOLDER_ID, TASK_OUTPUTS_FOLDER_ID, VIRTUAL_FOLDERS, VIRTUAL_FOLDER_REFUSAL, isVirtualFolderId } from "@/lib/file-tree";
 
 const fileSelect = {
   id: true,
@@ -9,6 +10,8 @@ const fileSelect = {
   size: true,
   taskId: true,
   task: { select: { id: true, title: true } },
+  // With taskId null: an output folder whose task was deleted (Files → Task outputs labels it).
+  taskOutput: true,
   parentId: true,
   protected: true,
   createdAt: true,
@@ -18,16 +21,33 @@ const fileSelect = {
 async function breadcrumbsFor(parentId: string | null) {
   const trail: { id: string; name: string }[] = [];
   let current = parentId;
+  let topHasTask = false;
   while (current) {
-    const folder: { id: string; name: string; parentId: string | null } | null = await prisma.file.findUnique({
+    const folder: { id: string; name: string; parentId: string | null; taskId: string | null; taskOutput: boolean } | null = await prisma.file.findUnique({
       where: { id: current },
-      select: { id: true, name: true, parentId: true },
+      select: { id: true, name: true, parentId: true, taskId: true, taskOutput: true },
     });
     if (!folder) break;
     trail.unshift({ id: folder.id, name: folder.name });
+    topHasTask = folder.taskId !== null || folder.taskOutput;
     current = folder.parentId;
   }
+  // A task's output folder sits at the root in the DB but is shown inside "Task outputs".
+  if (trail.length > 0 && topHasTask) trail.unshift({ id: TASK_OUTPUTS_FOLDER_ID, name: "Task outputs" });
   return trail;
+}
+
+// Task output folders: still linked to their task, or marked as one (kept after the task
+// was deleted, when taskId is nulled).
+const TASK_OUTPUT_ROOTS = { parentId: null, OR: [{ taskId: { not: null } }, { taskOutput: true }] };
+
+/** The root's virtual folders, shaped like File rows (see src/lib/file-tree.ts). */
+function virtualEntries() {
+  const epoch = new Date(0).toISOString();
+  return VIRTUAL_FOLDERS.map((f) => ({
+    id: f.id, name: f.name, isFolder: true, virtual: true, mimeType: null, size: null, taskId: null, task: null,
+    parentId: null, protected: false, createdAt: epoch, updatedAt: epoch,
+  }));
 }
 
 // GET /api/files?parentId=<id>            -> contents of a folder (root if omitted)
@@ -63,6 +83,18 @@ export async function GET(req: NextRequest) {
   }
 
   const parentId = url.searchParams.get("parentId") || null;
+  if (parentId === TASK_OUTPUTS_FOLDER_ID) {
+    const entries = await prisma.file.findMany({
+      where: TASK_OUTPUT_ROOTS,
+      orderBy: [{ isFolder: "desc" }, { createdAt: "desc" }],
+      select: fileSelect,
+    });
+    return NextResponse.json({ entries, breadcrumbs: [{ id: TASK_OUTPUTS_FOLDER_ID, name: "Task outputs" }], parentId });
+  }
+  if (parentId === AGENT_TOOLS_FOLDER_ID) {
+    // Rendered from GET /api/agent-tools, not File rows.
+    return NextResponse.json({ entries: [], breadcrumbs: [{ id: AGENT_TOOLS_FOLDER_ID, name: "Agent tools" }], parentId });
+  }
   if (parentId) {
     const parent = await prisma.file.findUnique({ where: { id: parentId } });
     if (!parent || !parent.isFolder) {
@@ -70,11 +102,13 @@ export async function GET(req: NextRequest) {
     }
   }
 
-  const entries = await prisma.file.findMany({
-    where: { parentId },
+  // At the root, task output folders are grouped under the virtual "Task outputs" folder.
+  const rows = await prisma.file.findMany({
+    where: parentId ? { parentId } : { parentId: null, taskId: null, taskOutput: false },
     orderBy: [{ isFolder: "desc" }, { name: "asc" }],
     select: fileSelect,
   });
+  const entries = parentId ? rows : [...virtualEntries(), ...rows];
   const breadcrumbs = await breadcrumbsFor(parentId);
   return NextResponse.json({ entries, breadcrumbs, parentId });
 }
@@ -86,6 +120,9 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Folder name is required" }, { status: 400 });
   }
 
+  if (isVirtualFolderId(parentId)) {
+    return NextResponse.json({ error: VIRTUAL_FOLDER_REFUSAL }, { status: 400 });
+  }
   if (parentId) {
     const parent = await prisma.file.findUnique({ where: { id: parentId } });
     if (!parent || !parent.isFolder) {

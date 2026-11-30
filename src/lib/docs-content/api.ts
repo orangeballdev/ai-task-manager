@@ -49,6 +49,7 @@ export function apiDocsMarkdown(origin: string): string {
           `## ${e.summary}`,
           `\`${e.method} ${e.path}\``,
           e.description,
+          e.codeExample && `**${e.codeExample.title}**\n\n${mdCode(e.codeExample.code, e.codeExample.language)}`,
           paramsTable("Path parameters", e.pathParams),
           paramsTable("Query parameters", e.queryParams),
           paramsTable("Body parameters", e.bodyParams),

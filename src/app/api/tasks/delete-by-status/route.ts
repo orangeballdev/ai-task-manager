@@ -1,21 +1,24 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
+import { deleteOutputRows, planTaskOutputDeletion, releaseTaskResourcesInBackground, resourcesOfTasks } from "@/lib/task-cleanup-store";
+import { cleanWorkspacesInBackground } from "@/lib/workspace";
+import { deleteByStatusWhere, isDeleteByStatusChoice } from "@/lib/task-cleanup";
 
-const ALLOWED_STATUSES = ["all", "failed", "killed", "completed", "no_changes", "timedout"] as const;
-type AllowedStatus = (typeof ALLOWED_STATUSES)[number];
-
+// Body: { status, deleteOutputs? } — deleteOutputs also deletes their output files (protected ones stay).
 export async function DELETE(req: NextRequest) {
-  const { status } = await req.json() as { status: AllowedStatus };
+  const { status, deleteOutputs } = await req.json() as { status?: unknown; deleteOutputs?: boolean };
 
-  if (!ALLOWED_STATUSES.includes(status)) {
+  if (!isDeleteByStatusChoice(status)) {
     return NextResponse.json({ error: "Invalid status" }, { status: 400 });
   }
 
-  const where =
-    status === "all"
-      ? { isRecurringTemplate: false }
-      : { isRecurringTemplate: false, status };
+  const where = deleteByStatusWhere(status);
 
-  const { count } = await prisma.task.deleteMany({ where });
+  const ids: string[] = (await prisma.task.findMany({ where, select: { id: true } })).map((t: { id: string }) => t.id);
+  const resources = await resourcesOfTasks(prisma, { id: { in: ids } });
+  if (deleteOutputs === true) await deleteOutputRows(prisma, await planTaskOutputDeletion(prisma, ids));
+  const { count } = await prisma.task.deleteMany({ where: { id: { in: ids } } });
+  cleanWorkspacesInBackground(ids);
+  releaseTaskResourcesInBackground(prisma, resources);
   return NextResponse.json({ ok: true, count });
 }

@@ -39,6 +39,7 @@
  * caller left out; see {@link resolveRepoBranch} and {@link gitFieldsForMode}.
  */
 
+import { isKnownWorkload } from "../plugins/registry";
 import { prisma } from "./db";
 import { normalizeScope } from "./knowledge";
 import { isTaskPriority, priorityWeight, type TaskPriority } from "./priority";
@@ -130,6 +131,12 @@ export interface RepoTaskDefaults {
    * src/lib/teams.ts) rather than failing the task.
    */
   defaultTeamId?: string;
+  /**
+   * Workload plugin id (src/plugins/registry.ts) for tasks created against this repo
+   * when the caller names none. Repos mostly imply coding, so this is usually absent —
+   * e.g. "design" for a repo that's mainly used as design reference.
+   */
+  defaultWorkload?: string;
 }
 
 export interface SavedRepo extends RepoTaskDefaults {
@@ -226,6 +233,7 @@ function normalizeDefaults(rec: Record<string, unknown>): RepoTaskDefaults {
     defaultTargetBranch: normalizeText(rec.defaultTargetBranch),
     defaultAllowSubtasks: normalizeFlag(rec.defaultAllowSubtasks),
     defaultTeamId: normalizeText(rec.defaultTeamId),
+    defaultWorkload: isKnownWorkload(rec.defaultWorkload) ? rec.defaultWorkload : undefined,
   };
   // A target branch only means something for "push to branch", and "push to
   // branch" means nothing without one — so neither survives without the other.
@@ -342,6 +350,7 @@ export interface RepoDefaultsInput {
   defaultTargetBranch?: string | null;
   defaultAllowSubtasks?: boolean | null;
   defaultTeamId?: string | null;
+  defaultWorkload?: string | null;
 }
 
 /**
@@ -369,6 +378,7 @@ const DEFAULT_KEYS = [
   "defaultTargetBranch",
   "defaultAllowSubtasks",
   "defaultTeamId",
+  "defaultWorkload",
 ] as const satisfies readonly (keyof RepoTaskDefaults)[];
 
 /**

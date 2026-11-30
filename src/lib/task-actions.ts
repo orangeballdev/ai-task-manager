@@ -14,7 +14,9 @@ import { serializeToolAccess } from "@/lib/agent-tools";
 import { normalizeOutputType } from "@/lib/output-type";
 import { gitFieldsForMode, resolveRepoBranches, resolveRepoDefaults } from "@/lib/repos";
 import { existingTeamId } from "@/lib/teams";
-import { AWAITING_APPROVAL_STATUS, approveStage, parseTeamProgress, requestStageRevision, serializeTeamProgress } from "@/lib/team-progress";
+import { AWAITING_APPROVAL_STATUS, approveStage, parseTeamProgress, requestStageRestartByName, requestStageRevision, serializeTeamProgress } from "@/lib/team-progress";
+import { applyFileReviews, fileChangesContext, parseFileReviews, resumeStageForChanges, type FileReviewInput } from "@/lib/file-review";
+import { readStoredManifest } from "@/lib/output-manifest";
 import {
   REVIEW_ONLY_CHANGES_REFUSAL,
   REVIEW_ONLY_RUN_REFUSAL,
@@ -22,6 +24,10 @@ import {
   planReviewOnlyCreate,
 } from "@/lib/review-only";
 import type { Task, TaskRepo } from "@/generated/prisma/client";
+import { validateWorkloadTask, type ValidatedWorkloadTask } from "@/lib/workloads";
+import { loadWorkloadContext } from "@/lib/workload-settings";
+import { parseToolRequestState, type ToolRequestState } from "@/lib/agent-packages";
+import { approveToolRequest } from "@/lib/tool-request-approval";
 
 export type ActionResult<T> =
   | { ok: true; value: T }
@@ -33,7 +39,69 @@ function fail(status: number, code: string, message: string): { ok: false; statu
 
 const FINISHED_STATUSES = new Set(["completed", "no_changes", "failed", "killed", "timedout"]);
 
-export interface CreateTaskInput {
+
+export interface WorkloadFieldsInput {
+  workload?: unknown;
+  outputType?: unknown;
+  workloadOptions?: unknown;
+  storageInputs?: unknown;
+  storageOutput?: unknown;
+}
+
+/**
+ * The one workload check every create path runs (POST /api/tasks, POST /api/v1/tasks, MCP
+ * create_task, webhooks, inbound email, Slack, recurring templates): resolves an omitted
+ * workload (the repos' `defaultWorkload`, else inferred from outputType/repos so existing
+ * clients keep today's behaviour), rejects disabled plugins with "Enable it in Settings →
+ * Workloads", and validates output type, repos, plugin fields, storage and team against
+ * the plugin via the pure validateWorkloadTask(). Errors name the field.
+ */
+export async function resolveTaskWorkload(
+  input: WorkloadFieldsInput & {
+    repoCount: number;
+    repoDefaultWorkload?: string;
+    teamId?: string | null;
+    reviewOnly?: boolean;
+    /** Set on updates: the task's current workload (a disabled plugin doesn't block editing it). */
+    existingWorkload?: string | null;
+  },
+): Promise<ActionResult<ValidatedWorkloadTask>> {
+  const team = input.teamId
+    ? await prisma.team.findUnique({ where: { id: input.teamId }, select: { id: true, workload: true } })
+    : null;
+  const ctx = await loadWorkloadContext(prisma, input.existingWorkload);
+  const workload = input.workload === undefined || input.workload === null || input.workload === ""
+    ? (input.repoDefaultWorkload ?? input.workload)
+    : input.workload;
+  const v = validateWorkloadTask(
+    {
+      workload,
+      outputType: input.outputType,
+      repoCount: input.repoCount,
+      workloadOptions: input.workloadOptions,
+      storageInputs: input.storageInputs,
+      storageOutput: input.storageOutput,
+      team: team ? { id: team.id, workload: team.workload ?? null } : null,
+      reviewOnly: input.reviewOnly,
+    },
+    ctx,
+  );
+  if (!v.ok) return fail(400, "invalid_request", v.message);
+  return { ok: true, value: v.value };
+}
+
+/** The Task columns a validated workload writes. */
+export function workloadColumns(v: ValidatedWorkloadTask) {
+  return {
+    workload: v.workload,
+    outputType: v.outputType,
+    workloadOptions: v.workloadOptions,
+    storageInputs: v.storageInputs,
+    storageOutput: v.storageOutput,
+  };
+}
+
+export interface CreateTaskInput extends WorkloadFieldsInput {
   title?: string;
   description?: string;
   context?: string;
@@ -103,14 +171,24 @@ export async function createTaskFromInput(input: CreateTaskInput): Promise<Actio
     return fail(400, "invalid_request", "'reviewMetadata' only applies to review-only tasks — pass reviewOnly: true.");
   }
 
-  const resolvedOutputType = normalizeOutputType(outputType);
   const cleanRepos = (Array.isArray(repos) ? repos : []).filter((r) => r?.url);
-  if (resolvedOutputType === "repository" && cleanRepos.length === 0) {
-    return fail(
-      400,
-      "invalid_request",
-      "At least one repo (`repos: [{ alias, url }]`) is required unless `outputType` is 'file', 'design' or 'result'.",
-    );
+  const earlyDefaults = await resolveRepoDefaults(cleanRepos.map((r) => r.url));
+  const wl = await resolveTaskWorkload({
+    workload: input.workload,
+    outputType: outputType === undefined || outputType === null || outputType === "" ? undefined : normalizeOutputType(outputType),
+    workloadOptions: input.workloadOptions,
+    storageInputs: input.storageInputs,
+    storageOutput: input.storageOutput,
+    repoCount: cleanRepos.length,
+    repoDefaultWorkload: earlyDefaults.defaultWorkload,
+    teamId: teamId || null,
+  });
+  if (!wl.ok) {
+    // Keep the long-standing message for the classic "repository output without repos" case.
+    if (/Git repositor/.test(wl.message) && (input.workload === undefined || input.workload === "coding")) {
+      return fail(400, "invalid_request", "At least one repo (`repos: [{ alias, url }]`) is required unless `outputType` is 'file', 'design' or 'result'.");
+    }
+    return wl;
   }
 
   if (dependsOnTaskId) {
@@ -162,7 +240,7 @@ export async function createTaskFromInput(input: CreateTaskInput): Promise<Actio
       effort: normalizeEffort(effort),
       toolAccess: serializeToolAccess(toolAccess),
       allowSubtasks: Boolean(allowSubtasks),
-      outputType: resolvedOutputType,
+      ...workloadColumns(wl.value),
       pushToMain: gitFields.pushToMain,
       targetBranch: gitFields.targetBranch,
       createPR: gitFields.createPR,
@@ -449,6 +527,49 @@ export async function decideTeamApproval(
   return { ok: true, value: { stage, decision } };
 }
 
+export type ToolRequestDecision = "approve" | "deny";
+
+/**
+ * The user's answer to an agent's tool request (src/lib/agent-packages.ts). Approve (also
+ * "Retry" after a failed download) queues every item for download — components exactly as if
+ * clicked in Settings → Plugins, packages/files in the `agent_packages` Setting — and leaves
+ * the task waiting: the worker re-queues it once everything is installed. Deny re-queues it at
+ * once, and the agent is told to carry on without.
+ */
+export async function decideToolRequest(
+  id: string,
+  decision: ToolRequestDecision,
+  note?: string | null,
+): Promise<ActionResult<{ status: ToolRequestState["status"] }>> {
+  if (decision !== "approve" && decision !== "deny") {
+    return fail(400, "invalid_request", "decision must be \"approve\" or \"deny\"");
+  }
+  const task = await prisma.task.findUnique({ where: { id }, select: { id: true, status: true, toolRequest: true } });
+  if (!task) return fail(404, "not_found", `No task found with id '${id}'.`);
+  const state = parseToolRequestState(task.toolRequest);
+  if (task.status !== AWAITING_APPROVAL_STATUS || !state || !["pending", "failed", "installing"].includes(state.status)) {
+    return fail(409, "invalid_state", "Task has no tool request waiting for a decision.");
+  }
+  const now = new Date();
+  const text = note?.trim().slice(0, 2000) || undefined;
+
+  if (decision === "deny") {
+    const next: ToolRequestState = { ...state, status: "denied", decidedAt: now.toISOString(), note: text, error: undefined };
+    const updated = await prisma.task.updateMany({
+      where: { id, status: AWAITING_APPROVAL_STATUS },
+      data: { status: "pending", isEnabled: true, nextRetryAt: null, retryCount: { increment: 1 }, toolRequest: JSON.stringify(next) },
+    });
+    if (updated.count === 0) return fail(409, "invalid_state", "Task is no longer waiting for approval.");
+    await prisma.taskLog.create({ data: { taskId: id, content: `Declined the tool request — the task carries on without it.${text ? `\n\nNote: ${text}` : ""}`, level: "user" } });
+    return { ok: true, value: { status: "denied" } };
+  }
+
+  const approved = await approveToolRequest(prisma, id, state, text, now);
+  if (!approved.ok) return fail(409, "invalid_state", approved.message);
+  await prisma.taskLog.create({ data: { taskId: id, content: `Approved the tool request — downloading now; the task carries on once everything is installed.${text ? `\n\nNote: ${text}` : ""}`, level: "user" } });
+  return { ok: true, value: { status: "installing" } };
+}
+
 export interface UpdateTaskInput {
   title?: string;
   description?: string;
@@ -499,4 +620,57 @@ export async function updateTaskFromInput(id: string, input: UpdateTaskInput): P
 
   const updated = await prisma.task.update({ where: { id }, data, include: { repos: true } });
   return { ok: true, value: updated };
+}
+
+/**
+ * Per-deliverable review (the Files section's Approve / Request changes per file, MCP
+ * `review_task` with `files`). Decisions are stored on Task.fileReviews. Requesting changes
+ * on any file re-queues the task in its existing workspace (retryCount bumped, like
+ * requestTaskChanges()) with a context section naming the files and the feedback; a team
+ * task resumes at the stage that produced the earliest of those files (the manifest's
+ * `producedBy`). Approving every deliverable moves the task to Done.
+ */
+export async function reviewTaskFiles(
+  id: string,
+  reviews: FileReviewInput[],
+): Promise<ActionResult<{ task: Task & { repos: TaskRepo[] }; allApproved: boolean; requeued: boolean; resumeStage: string | null }>> {
+  const task = await prisma.task.findUnique({
+    where: { id },
+    include: { repos: true, team: { include: { members: { orderBy: { position: "asc" } } } } },
+  });
+  if (!task) return fail(404, "not_found", `No task found with id '${id}'.`);
+  if (task.reviewOnly) return fail(409, "review_only", REVIEW_ONLY_CHANGES_REFUSAL);
+  if (!FINISHED_STATUSES.has(task.status)) {
+    return fail(409, "invalid_state", `The task is ${task.status}; review its files once it has finished.`);
+  }
+  const result = applyFileReviews(parseFileReviews(task.fileReviews), readStoredManifest(task.outputManifest), reviews, new Date());
+  if (!result.ok) return fail(400, "invalid_request", result.message);
+
+  const data: Record<string, unknown> = { fileReviews: JSON.stringify(result.state) };
+  let resumeStage: string | null = null;
+  const requeue = result.changes.length > 0;
+  if (requeue) {
+    const section = fileChangesContext(result.changes);
+    // Replace an earlier "Requested changes to deliverables" section rather than stacking them.
+    const base = (task.context ?? "").replace(/## Requested changes to deliverables[\s\S]*$/, "").trim();
+    data.context = base ? `${base}\n\n${section}` : section;
+    data.status = "pending";
+    data.reviewStatus = null;
+    data.retryCount = { increment: 1 };
+    data.nextRetryAt = null;
+    const progress = parseTeamProgress(task.teamProgress);
+    const members = task.team?.members ?? [];
+    resumeStage = members.length > 0 ? resumeStageForChanges(result.changes, members) : null;
+    if (progress && resumeStage) {
+      const restarted = requestStageRestartByName(progress, resumeStage, section);
+      if (restarted) data.teamProgress = serializeTeamProgress(restarted.progress);
+      else resumeStage = null;
+    }
+  } else if (result.allApproved) {
+    data.reviewStatus = "done";
+  }
+  const updated = await prisma.task.update({ where: { id }, data, include: { repos: true } });
+  if (requeue) recordTaskReview(id, "changes_requested");
+  else if (result.allApproved && task.reviewStatus !== "done") recordTaskReview(id, "approved");
+  return { ok: true, value: { task: updated, allApproved: result.allApproved, requeued: requeue, resumeStage } };
 }

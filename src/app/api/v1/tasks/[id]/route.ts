@@ -18,7 +18,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     where: { id },
     include: {
       repos: true,
-      files: { where: { parentId: null }, select: { id: true, name: true, isFolder: true } },
+      files: { where: { parentId: null }, select: { id: true, name: true, isFolder: true }, orderBy: { createdAt: "asc" } },
     },
   });
 

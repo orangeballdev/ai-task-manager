@@ -9,6 +9,34 @@ import { Tooltip } from "@/components/ui/tooltip";
 import { StatusBadge } from "./StatusBadge";
 import type { Task } from "@/lib/types";
 import { getDisplayStatus } from "@/lib/types";
+import { workloadBadge } from "@/lib/workloads";
+import { waitingBadge } from "@/lib/capabilities";
+
+// Small pill naming a task's non-default workload (video/design/general); nothing for coding.
+function WorkloadBadge({ workload }: { workload?: string | null }) {
+  const label = workloadBadge(workload);
+  if (!label) return null;
+  return (
+    <span className="inline-flex items-center gap-1 text-xs bg-violet-500/10 text-violet-400 px-1.5 py-0.5 rounded-full border border-violet-500/20 shrink-0">
+      {label}
+    </span>
+  );
+}
+
+// Why a queued task can't run right now for workload reasons (disabled plugin, no worker
+// with the required capability) — see explainWhyNotRunnable()/waitingBadge() in capabilities.ts.
+function WaitingReasonBadge({ reason }: { reason?: string | null }) {
+  const label = waitingBadge(reason ?? null);
+  if (!label) return null;
+  return (
+    <span
+      title={reason ?? undefined}
+      className="inline-flex items-center gap-1 text-xs bg-amber-500/10 text-amber-500 px-1.5 py-0.5 rounded-full border border-amber-500/20 shrink-0"
+    >
+      {label}
+    </span>
+  );
+}
 
 function parseLabels(labels: string | null | undefined): string[] {
   if (!labels) return [];
@@ -217,6 +245,8 @@ export function TaskCard({ task, onDelete, onRetry, onResume, onRunNow, onToggle
                   {task.title}
                 </span>
                 <StatusBadge status={getDisplayStatus(task)} />
+                <WorkloadBadge workload={task.workload} />
+                {!task.reviewOnly && <WaitingReasonBadge reason={task.waitingReason} />}
                 {task.estimatedCost != null && task.estimatedCost > 0 && isFinished && (
                   <span className="inline-flex items-center gap-1 text-xs bg-emerald-500/10 text-emerald-400/90 px-1.5 py-0.5 rounded shrink-0 font-mono">
                     <CircleDollarSign className="size-3 shrink-0" />
@@ -280,6 +310,8 @@ export function TaskCard({ task, onDelete, onRetry, onResume, onRunNow, onToggle
                   {task.title}
                 </span>
                 <StatusBadge status={getDisplayStatus(task)} />
+                <WorkloadBadge workload={task.workload} />
+                {!task.reviewOnly && <WaitingReasonBadge reason={task.waitingReason} />}
                 {isFinished && (
                   <span className="text-xs text-muted-foreground shrink-0" suppressHydrationWarning>
                     ran {timeAgo(new Date(task.updatedAt))}

@@ -75,3 +75,31 @@ export function pastedImageName(file: FileLike, now: Date = new Date(), index = 
   const ext = EXT_BY_TYPE[file.type] ?? "png";
   return `screenshot-${stamp}${index > 0 ? `-${index + 1}` : ""}.${ext}`;
 }
+
+/**
+ * The files in a paste/drop payload that are *not* attachable images (videos,
+ * audio, documents…). They can't go to the image attachments store, so the form
+ * routes them to Input Files → uploads instead, or tells the user why not.
+ */
+export function extractOtherFiles<F extends FileLike>(data: DataTransferLike | null | undefined): F[] {
+  if (!data) return [];
+  const files = data.files ? Array.from(data.files) : [];
+  const fromFiles = files.filter((f) => !ATTACHABLE_IMAGE_TYPES.has(f.type)) as F[];
+  if (files.length > 0) return fromFiles;
+  const out: F[] = [];
+  for (const item of data.items ? Array.from(data.items) : []) {
+    if (item.kind !== "file" || ATTACHABLE_IMAGE_TYPES.has(item.type)) continue;
+    const f = item.getAsFile();
+    if (f) out.push(f as F);
+  }
+  return out;
+}
+
+/**
+ * Every file a paste/drop carries, for the task form's Files area: attachable images
+ * (subject to `extractImageFiles`'s text rule, so a word-processor copy stays a text
+ * paste) plus any other file, which is always taken.
+ */
+export function extractTransferFiles<F extends FileLike>(data: DataTransferLike | null | undefined, opts: { ignoreWhenText?: boolean } = {}): F[] {
+  return [...extractImageFiles<F>(data, opts), ...extractOtherFiles<F>(data)];
+}

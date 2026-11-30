@@ -18,6 +18,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
 import { Switch } from "@/components/ui/switch";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import {
   DropdownMenu,
@@ -58,6 +59,36 @@ interface Team {
   name: string;
   isDefault: boolean;
   members: TeamMember[];
+  /** Workload plugin this team is for (e.g. "video"); null/undefined = any workload. */
+  workload?: string | null;
+}
+
+/** A workload plugin, as returned by GET /api/workloads — just enough to label/filter teams by it. */
+interface WorkloadPlugin {
+  id: string;
+  label: string;
+  enabled: boolean;
+}
+
+const ANY_WORKLOAD = "__any__";
+
+/** Label for a team's workload tag, even one that's since been disabled or removed. */
+function workloadLabel(plugins: WorkloadPlugin[], workload: string | null | undefined): string | null {
+  if (!workload) return null;
+  return plugins.find((p) => p.id === workload)?.label ?? workload;
+}
+
+/** Badge for a team's workload tag (shown on cards); null when the team has no tag. */
+function WorkloadBadge({ plugins, workload }: { plugins: WorkloadPlugin[]; workload: string | null | undefined }) {
+  if (!workload) return null;
+  const plugin = plugins.find((p) => p.id === workload);
+  const label = plugin?.label ?? workload;
+  return (
+    <Badge variant="outline" className="shrink-0">
+      {label}
+      {plugin && !plugin.enabled && <span className="text-muted-foreground">(disabled)</span>}
+    </Badge>
+  );
 }
 
 const APPROVAL_HELP =
@@ -312,17 +343,22 @@ function PipelineSummary({ members }: { members: TeamMember[] }) {
 function TeamCard({
   team,
   defaultExpanded,
+  plugins,
   onRename,
   onSetDefault,
   onDelete,
   onMembersChange,
+  onWorkloadChange,
 }: {
   team: Team;
   defaultExpanded: boolean;
+  /** Every workload plugin (enabled or not), for labelling and the picker's options. */
+  plugins: WorkloadPlugin[];
   onRename: (id: string, name: string) => Promise<boolean>;
   onSetDefault: (id: string) => Promise<void>;
   onDelete: (id: string) => void;
   onMembersChange: (teamId: string, members: TeamMember[]) => void;
+  onWorkloadChange: (teamId: string, workload: string | null) => Promise<void>;
 }) {
   const [expanded, setExpanded] = useState(defaultExpanded);
   const [renameOpen, setRenameOpen] = useState(false);
@@ -434,6 +470,7 @@ function TeamCard({
               <Users className="size-4 text-muted-foreground shrink-0" />
               <span className="font-medium truncate">{team.name}</span>
               {team.isDefault && <Badge className="text-xs">Default</Badge>}
+              <WorkloadBadge plugins={plugins} workload={team.workload} />
               <span className="text-xs text-muted-foreground shrink-0">
                 {memberCount} {memberCount === 1 ? "member" : "members"}
               </span>
@@ -473,7 +510,27 @@ function TeamCard({
       </div>
 
       {expanded && (
-        <div className="border-t border-border px-4 py-3 flex flex-col gap-2">
+        <div className="border-t border-border px-4 py-3 flex flex-col gap-3">
+          <div className="flex items-center gap-2">
+            <Label htmlFor={`workload-${team.id}`} className="text-xs text-muted-foreground shrink-0">Workload</Label>
+            <Select
+              value={team.workload ?? ANY_WORKLOAD}
+              onValueChange={(v) => { if (v) void onWorkloadChange(team.id, v === ANY_WORKLOAD ? null : v); }}
+            >
+              <SelectTrigger id={`workload-${team.id}`} size="sm" className="w-52">
+                <SelectValue>{workloadLabel(plugins, team.workload) ?? "Any workload"}</SelectValue>
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={ANY_WORKLOAD}>Any workload</SelectItem>
+                {plugins.filter((p) => p.enabled).map((p) => (
+                  <SelectItem key={p.id} value={p.id}>{p.label}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <span className="text-xs text-muted-foreground">
+              Only offered to tasks for this workload (and the new-task team picker).
+            </span>
+          </div>
           {memberCount === 0 ? (
             <p className="text-xs text-muted-foreground">
               No members yet. Add the first stage of this pipeline.
@@ -534,6 +591,8 @@ export default function TeamsPage() {
   const [createKey, setCreateKey] = useState(0);
   // Teams created in this session open expanded so their first member can be added straight away.
   const [newTeamIds, setNewTeamIds] = useState<Set<string>>(new Set());
+  const [plugins, setPlugins] = useState<WorkloadPlugin[]>([]);
+  const [workloadFilter, setWorkloadFilter] = useState<string>(ANY_WORKLOAD);
 
   useEffect(() => {
     let cancelled = false;
@@ -541,6 +600,10 @@ export default function TeamsPage() {
       .then((data) => { if (!cancelled) setTeams(data); })
       .catch(() => { if (!cancelled) toast.error("Failed to load teams"); })
       .finally(() => { if (!cancelled) setLoading(false); });
+    fetch("/api/workloads")
+      .then((r) => r.json())
+      .then((data: { plugins: WorkloadPlugin[] }) => { if (!cancelled) setPlugins(data.plugins); })
+      .catch(() => { /* workload badges/picker just won't show options */ });
     return () => { cancelled = true; };
   }, []);
 
@@ -612,6 +675,23 @@ export default function TeamsPage() {
     setTeams((prev) => prev.map((t) => (t.id === teamId ? { ...t, members } : t)));
   }
 
+  async function handleWorkloadChange(teamId: string, workload: string | null) {
+    setTeams((prev) => prev.map((t) => (t.id === teamId ? { ...t, workload } : t)));
+    const res = await fetch(`/api/teams/${teamId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ workload }),
+    });
+    if (!res.ok) {
+      toast.error("Failed to update workload");
+      return;
+    }
+    toast.success(workload ? `Team scoped to ${workloadLabel(plugins, workload)}` : "Team available to any workload");
+  }
+
+  const enabledPlugins = plugins.filter((p) => p.enabled);
+  const visibleTeams = workloadFilter === ANY_WORKLOAD ? teams : teams.filter((t) => t.workload === workloadFilter);
+
   return (
     <div className="max-w-4xl mx-auto flex flex-col gap-4">
       <div className="flex items-start justify-between gap-4">
@@ -627,6 +707,23 @@ export default function TeamsPage() {
         </Button>
       </div>
 
+      {enabledPlugins.length > 0 && teams.length > 0 && (
+        <div className="flex items-center gap-2">
+          <Label htmlFor="team-workload-filter" className="text-xs text-muted-foreground shrink-0">Filter by workload</Label>
+          <Select value={workloadFilter} onValueChange={(v) => { if (v) setWorkloadFilter(v); }}>
+            <SelectTrigger id="team-workload-filter" size="sm" className="w-52">
+              <SelectValue>{workloadFilter === ANY_WORKLOAD ? "All workloads" : workloadLabel(plugins, workloadFilter)}</SelectValue>
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value={ANY_WORKLOAD}>All workloads</SelectItem>
+              {enabledPlugins.map((p) => (
+                <SelectItem key={p.id} value={p.id}>{p.label}</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+      )}
+
       {loading ? (
         <p className="text-sm text-muted-foreground">Loading...</p>
       ) : teams.length === 0 ? (
@@ -635,17 +732,25 @@ export default function TeamsPage() {
             No teams configured yet. Click <strong>New Team</strong> to create your first pipeline.
           </div>
         </Card>
+      ) : visibleTeams.length === 0 ? (
+        <Card>
+          <div className="py-8 text-center text-sm text-muted-foreground">
+            No teams are scoped to this workload.
+          </div>
+        </Card>
       ) : (
         <div className="flex flex-col gap-2">
-          {teams.map((team) => (
+          {visibleTeams.map((team) => (
             <TeamCard
               key={team.id}
               team={team}
               defaultExpanded={newTeamIds.has(team.id)}
+              plugins={plugins}
               onRename={handleRename}
               onSetDefault={handleSetDefault}
               onDelete={handleDelete}
               onMembersChange={handleMembersChange}
+              onWorkloadChange={handleWorkloadChange}
             />
           ))}
         </div>

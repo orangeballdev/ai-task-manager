@@ -15,8 +15,9 @@ import { AGENT_TOOLS, getAgentTool, normalizeToolAccess } from "@/lib/agent-tool
 import { MAX_RUNS_LIMIT, normalizeMaxRuns } from "@/lib/max-runs";
 import { CronExpressionParser } from "cron-parser";
 import { parseReviewMetadata } from "@/lib/review-only";
+import { WORKLOAD_PLUGINS, type WorkloadManifest } from "@/plugins/registry";
 
-export const OUTPUT_TYPES = ["repository", "file", "design", "result"] as const;
+export const OUTPUT_TYPES = ["repository", "file", "design", "video", "result"] as const;
 
 /** The task columns planTaskEdit() reads. */
 export interface EditableTask {
@@ -25,6 +26,12 @@ export interface EditableTask {
   labels: string | null;
   notes: string | null;
   outputType: string | null;
+  /** Workload plugin id; absent on rows read before the column existed = coding. */
+  workload?: string | null;
+  workloadOptions?: string | null;
+  storageInputs?: string | null;
+  storageOutput?: string | null;
+  teamId?: string | null;
   pushToMain: boolean | null;
   createPR: boolean | null;
   targetBranch: string | null;
@@ -62,6 +69,21 @@ export interface TaskEditPlan {
   teamId?: string | null;
   /** Provider connection id the handler must check exists and is enabled. */
   aiProviderId?: string | null;
+  /**
+   * Set when the edit touches anything validateWorkloadTask() checks (workload, output
+   * type, plugin fields, storage, repos or team): the merged values the handler validates
+   * with resolveTaskWorkload() and whose normalised columns it writes.
+   */
+  workload?: {
+    workload: string;
+    outputType: string | undefined;
+    workloadOptions: unknown;
+    storageInputs: unknown;
+    storageOutput: unknown;
+    repoCount: number;
+    teamId: string | null;
+    existingWorkload: string;
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -329,11 +351,31 @@ export function planTaskEdit(task: EditableTask, args: Record<string, unknown>):
     plan.repos = applyRepoBranches(task.repos.map((r) => ({ ...r })), args.repoBranches);
   }
 
-  if (has("outputType")) data.outputType = argEnum(args, "outputType", OUTPUT_TYPES);
-  const finalOutput = (data.outputType as string | undefined) ?? task.outputType ?? "repository";
+  const outputTypeArg = has("outputType") ? argEnum(args, "outputType", OUTPUT_TYPES) : undefined;
+  const currentWorkload = task.workload || "coding";
+  const workloadArg = has("workload") ? argString(args, "workload") : undefined;
+  const workloadChanged = workloadArg !== undefined && workloadArg !== "" && workloadArg !== currentWorkload;
+  const finalWorkload = workloadChanged ? workloadArg! : currentWorkload;
+  const finalOutput = outputTypeArg ?? (workloadChanged ? undefined : task.outputType ?? "repository");
   const finalRepoCount = plan.repos ? plan.repos.length : task.repos.length;
-  if ((has("outputType") || has("repos")) && finalOutput === "repository" && finalRepoCount === 0) {
-    throw new McpToolError("A 'repository' task needs at least one repo. Pass repos, or set outputType to 'file', 'design' or 'result'.");
+  if (finalWorkload === "coding" && (has("outputType") || has("repos")) && finalOutput === "repository" && finalRepoCount === 0) {
+    throw new McpToolError("A 'repository' task needs at least one repo. Pass repos, or set outputType to 'file' or 'result' (or another workload).");
+  }
+  // Everything validateWorkloadTask() looks at — the handler validates the merged values.
+  const workloadKeys = ["workload", "outputType", "workloadOptions", "storageInputs", "storageOutput", "repos", "repoBranches", "teamId"];
+  if (workloadKeys.some(has)) {
+    const pick = (key: "workloadOptions" | "storageInputs" | "storageOutput") =>
+      has(key) ? args[key] : workloadChanged ? undefined : task[key] ?? undefined;
+    plan.workload = {
+      workload: finalWorkload,
+      outputType: finalOutput ?? undefined,
+      workloadOptions: pick("workloadOptions"),
+      storageInputs: pick("storageInputs"),
+      storageOutput: pick("storageOutput"),
+      repoCount: finalRepoCount,
+      teamId: has("teamId") ? clearableId(args, "teamId") : task.teamId ?? null,
+      existingWorkload: currentWorkload,
+    };
   }
 
   // --- Run settings --------------------------------------------------------
@@ -400,8 +442,35 @@ export function planTaskEdit(task: EditableTask, args: Record<string, unknown>):
   if (maxRuns !== undefined) data.maxRuns = maxRuns;
   if (argBoolean(args, "resetRunCount")) data.runCount = 0;
 
-  if (Object.keys(data).length === 0 && !plan.repos) {
+  if (Object.keys(data).length === 0 && !plan.repos && !plan.workload) {
     throw new McpToolError("Nothing to update — pass at least one field to change.");
   }
   return plan;
+}
+
+/**
+ * The tool list with the `workload` argument's enum narrowed to the plugins enabled in
+ * Settings → Plugins, so a disabled plugin doesn't appear in tools/list at all.
+ */
+export function withEnabledWorkloads<T extends { name: string; inputSchema: { properties?: Record<string, unknown> } }>(
+  tools: T[],
+  enabled: Record<string, boolean>,
+): T[] {
+  const schema = workloadArgSchema(WORKLOAD_PLUGINS.filter((p) => enabled[p.id]));
+  return tools.map((t) => {
+    if (!t.inputSchema.properties?.workload) return t;
+    return { ...t, inputSchema: { ...t.inputSchema, properties: { ...t.inputSchema.properties, workload: schema } } };
+  });
+}
+
+const WORKLOAD_DESCRIPTION =
+  "Workload plugin: what kind of work this is. Omit to infer it as before (outputType 'design' → design; 'file'/'result' with no repos → general; otherwise coding).";
+
+/** JSON schema of the `workload` argument for the given plugins. */
+export function workloadArgSchema(plugins: readonly WorkloadManifest[]) {
+  return {
+    type: "string",
+    enum: plugins.map((p) => p.id),
+    description: `${WORKLOAD_DESCRIPTION} ${plugins.map((p) => `${p.id} = ${p.description}`).join(" ")}`,
+  };
 }

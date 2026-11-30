@@ -1,0 +1,242 @@
+"use client";
+
+// Files → Agent tools: everything downloaded for agents on the workers — plugin downloads
+// (FFmpeg, speech-to-text models, motion graphics, …) and the packages/files approved from
+// agents' tool requests (approved on the task page) — shown as a plain file grid, like any
+// other folder: name, size, what it's for on hover, and Remove. They live in the workers'
+// tools dir, not in Files' own storage. Data: GET /api/agent-tools (see src/lib/file-tree.ts).
+import { useCallback, useEffect, useState } from "react";
+import { AlertCircle, Folder, Loader2, Package, RefreshCw, Trash2 } from "lucide-react";
+import { toast } from "sonner";
+import { Button } from "@/components/ui/button";
+import { confirm } from "@/components/ui/confirm-dialog";
+import { formatBytes } from "@/lib/storage";
+import { cn } from "@/lib/utils";
+import { getFileExt, getFileIcon } from "@/lib/file-icons";
+import { useIsMobile } from "@/hooks/useIsMobile";
+
+interface ComponentRow {
+  id: string;
+  pluginLabel: string;
+  label: string;
+  purpose: string;
+  sizeNote: string;
+  required: boolean;
+  status: string;
+  detail: string | null;
+  installedOption: string | null;
+  sizeBytes: number | null;
+}
+
+interface PackageRow {
+  id: string;
+  kind: "pip" | "npm" | "file";
+  name: string;
+  spec: string;
+  reason: string | null;
+  taskId: string | null;
+  taskTitle: string | null;
+  status: string;
+  detail: string | null;
+  sizeBytes: number | null;
+}
+
+interface Data {
+  components: ComponentRow[];
+  packages: PackageRow[];
+  workersLive: number;
+}
+
+const BUSY = new Set(["installing", "queued", "removing"]);
+const KIND_LABEL = { pip: "Python package", npm: "npm package", file: "File" } as const;
+
+const STATUS_LABEL: Record<string, string> = {
+  installing: "Downloading…",
+  queued: "Queued",
+  removing: "Removing…",
+  failed: "Failed",
+};
+
+interface Tile {
+  key: string;
+  name: string;
+  icon: React.ReactNode;
+  size: string;
+  status: string;
+  /** Tooltip: what it is and what it's for. */
+  title: string;
+  onRemove: (() => void) | null;
+}
+
+export function AgentToolsPanel() {
+  const [data, setData] = useState<Data | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [removing, setRemoving] = useState<string | null>(null);
+  const isMobile = useIsMobile();
+
+  const load = useCallback(async () => {
+    try {
+      const res = await fetch("/api/agent-tools");
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      setData((await res.json()) as Data);
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }, []);
+
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- the state is set after the fetch resolves, not synchronously
+  useEffect(() => { void load(); }, [load]);
+
+  const busy = !!data && [...data.components, ...data.packages].some((r) => BUSY.has(r.status));
+  useEffect(() => {
+    if (!busy) return;
+    const t = setInterval(() => void load(), 4000);
+    return () => clearInterval(t);
+  }, [busy, load]);
+
+  async function removeComponent(c: ComponentRow) {
+    const ok = await confirm({
+      title: `Remove ${c.label}?`,
+      description: c.required
+        ? `The ${c.pluginLabel} workload can't run tasks without it. You can download it again from Settings → Plugins.`
+        : `Tasks won't be able to use it until it's downloaded again (Settings → Plugins, or when an agent asks for it).`,
+      confirmLabel: "Remove",
+      variant: "destructive",
+    });
+    if (!ok) return;
+    setRemoving(c.id);
+    try {
+      const res = await fetch("/api/workloads", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ componentId: c.id, action: "remove" }),
+      });
+      if (!res.ok) throw new Error(((await res.json().catch(() => ({}))) as { error?: string }).error ?? `HTTP ${res.status}`);
+      toast.success(`Removing ${c.label}`);
+      await load();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : String(err));
+    } finally {
+      setRemoving(null);
+    }
+  }
+
+  async function removePackage(p: PackageRow) {
+    const ok = await confirm({
+      title: `Remove ${p.name}?`,
+      description: "Later tasks won't have it. An agent that needs it again will ask for it, and you can approve it then.",
+      confirmLabel: "Remove",
+      variant: "destructive",
+    });
+    if (!ok) return;
+    setRemoving(p.id);
+    try {
+      const res = await fetch(`/api/agent-tools/packages/${encodeURIComponent(p.id)}`, { method: "DELETE" });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      toast.success(`Removing ${p.name}`);
+      await load();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : String(err));
+    } finally {
+      setRemoving(null);
+    }
+  }
+
+  if (error) {
+    return (
+      <div className="flex flex-col items-center justify-center h-40 gap-3 text-destructive">
+        <AlertCircle className="size-8" />
+        <p className="text-sm">{error}</p>
+        <Button variant="outline" size="sm" onClick={() => void load()}>Retry</Button>
+      </div>
+    );
+  }
+  if (!data) {
+    return (
+      <div className="flex items-center justify-center h-40 text-muted-foreground text-sm gap-2">
+        <RefreshCw className="size-4 animate-spin" />
+        Loading…
+      </div>
+    );
+  }
+
+  const tiles: Tile[] = [
+    ...data.components.map((c): Tile => ({
+      key: `c:${c.id}`,
+      name: c.installedOption ? `${c.label} (${c.installedOption})` : c.label,
+      icon: <Folder className="size-10 sm:size-14 text-amber-400 drop-shadow-md" />,
+      size: c.sizeBytes ? formatBytes(c.sizeBytes) : "",
+      status: c.status,
+      title: [`${c.label} · ${c.pluginLabel} download`, c.purpose, c.status === "failed" && c.detail ? `Failed: ${c.detail}` : null, c.status === "system" ? "Installed on the worker itself" : null]
+        .filter(Boolean).join("\n"),
+      onRemove: c.status === "system" || c.status === "removing" ? null : () => void removeComponent(c),
+    })),
+    ...data.packages.map((p): Tile => ({
+      key: `p:${p.id}`,
+      name: p.kind === "file" ? p.name : p.spec,
+      icon: p.kind === "file"
+        ? getFileIcon({ name: p.name, ext: getFileExt(p.name) }, "size-9 sm:size-12")
+        : <Package className="size-9 sm:size-12 text-muted-foreground drop-shadow-md" />,
+      size: p.sizeBytes ? formatBytes(p.sizeBytes) : "",
+      status: p.status,
+      title: [`${KIND_LABEL[p.kind]}${p.kind === "file" ? ` · ${p.spec}` : ""}`, p.reason, p.taskTitle ? `Asked for by: ${p.taskTitle}` : null, p.status === "failed" && p.detail ? `Failed: ${p.detail}` : null]
+        .filter(Boolean).join("\n"),
+      onRemove: p.status === "removing" ? null : () => void removePackage(p),
+    })),
+  ];
+
+  if (tiles.length === 0) {
+    return (
+      <div className="flex items-center justify-center h-40 text-muted-foreground text-sm">
+        Nothing downloaded yet.
+      </div>
+    );
+  }
+
+  return (
+    <div className="grid grid-cols-[repeat(auto-fill,minmax(105px,1fr))] sm:grid-cols-[repeat(auto-fill,minmax(140px,1fr))] gap-2 sm:gap-3">
+      {tiles.map((t) => (
+        <div
+          key={t.key}
+          title={t.title}
+          className="group relative flex flex-col items-center gap-1.5 sm:gap-2 p-2 sm:p-3 rounded-xl border border-transparent transition-all hover:border-border hover:bg-muted/50 select-none cursor-default"
+        >
+          <div className="relative w-12 h-12 sm:w-16 sm:h-16 flex items-center justify-center">
+            {t.icon}
+            {BUSY.has(t.status) && (
+              <span className="absolute -bottom-0.5 -right-0.5 flex items-center justify-center size-4 rounded-full bg-card border border-border">
+                <Loader2 className="size-2.5 animate-spin" />
+              </span>
+            )}
+            {t.status === "failed" && (
+              <span className="absolute -bottom-0.5 -right-0.5 flex items-center justify-center size-4 rounded-full bg-card border border-border text-destructive">
+                <AlertCircle className="size-2.5" />
+              </span>
+            )}
+          </div>
+          <span className="text-xs text-center text-foreground leading-tight max-w-full overflow-hidden text-ellipsis line-clamp-2 w-full break-all">
+            {t.name}
+          </span>
+          <span className={cn("text-[10px]", t.status === "failed" ? "text-destructive" : "text-muted-foreground/60")}>
+            {STATUS_LABEL[t.status] ?? t.size}
+          </span>
+          {t.onRemove && (
+            <div className={cn("absolute top-1 right-1 sm:top-1.5 sm:right-1.5 items-center", isMobile ? "flex" : "hidden group-hover:flex")}>
+              <button
+                type="button"
+                className="p-1 rounded bg-card/70 backdrop-blur-sm sm:bg-transparent hover:bg-destructive/10 text-muted-foreground hover:text-destructive transition-colors"
+                title="Remove"
+                aria-label={`Remove ${t.name}`}
+                disabled={removing !== null && t.key.endsWith(removing)}
+                onClick={t.onRemove}
+              >
+                <Trash2 className="size-3" />
+              </button>
+            </div>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}
