@@ -6,7 +6,8 @@ import type React from "react";
 import {
   AlertTriangle, Bot, CalendarClock, CheckCircle2, ChevronDown, Clock, ExternalLink, FileText, FolderOpen,
   GitBranch, GitCommitHorizontal, GitPullRequest, Info, MinusCircle, Pencil, PlayCircle, Repeat, ScrollText,
-  ListTree, SquareTerminal, Tag, Users, Eye, StickyNote,
+  ListTree, SquareTerminal, Tag, Users, Eye, StickyNote, Clapperboard, Database, Cloud,
+  Package,
 } from "lucide-react";
 import { CronExpressionParser } from "cron-parser";
 import { prisma } from "@/lib/db";
@@ -15,6 +16,8 @@ import { StatusBadge } from "@/components/StatusBadge";
 import { PriorityBadge } from "@/components/PriorityBadge";
 import { LogViewer } from "@/components/LogViewer";
 import { TeamProgressTracker } from "@/components/TeamProgressTracker";
+import { ToolRequestCard } from "@/components/ToolRequestCard";
+import { parseToolRequestState } from "@/lib/agent-packages";
 import { parseTeamProgress } from "@/lib/team-progress";
 import { TaskComposer } from "@/components/TaskComposer";
 import { canMessageTask } from "@/lib/task-message-mode";
@@ -51,6 +54,18 @@ import { githubCommitUrl, readReviewMetadata } from "@/lib/review-only";
 import { fetchReviewPrState } from "@/lib/review-pr-state";
 import { ReviewMetadataDetails } from "@/components/ReviewMetadataDetails";
 import { ReviewDecisionButtons } from "@/components/ReviewDecisionButtons";
+import { workloadBadge, parseStoredWorkloadOptions } from "@/lib/workloads";
+import { explainWhyNotRunnable } from "@/lib/capabilities";
+import { getEnabledPlugins, listHeartbeats } from "@/lib/workload-settings";
+import { workloadPluginOrDefault } from "@/plugins/registry";
+import { isLocalInput, readStoredStorageSpec, formatBytes, isVideoName, contentTypeFor, parseRemoteOutputs } from "@/lib/storage";
+import { readStoredManifest } from "@/lib/output-manifest";
+import { parseFileReviews } from "@/lib/file-review";
+import { isDesignTask } from "@/lib/design-handoff";
+import { listTaskOutputFiles } from "@/lib/design-handoff-runtime";
+import { RemoteFilesPanel } from "@/components/storage/RemoteFilesPanel";
+import { FileReviewPanel } from "@/components/FileReviewPanel";
+import { ImplementDesignButton } from "@/components/ImplementDesignButton";
 
 function getNextRunDates(cronExpression: string, lastScheduledAt: Date | null, count = 5): Date[] {
   try {
@@ -140,6 +155,7 @@ export default async function TaskDetailPage({ params, searchParams }: { params:
   const typedTask = task as AnyTask;
   const aiProvider = typedTask.aiProvider ?? null;
   const team = typedTask.team ?? null;
+  const toolRequest = parseToolRequestState((task as { toolRequest?: string | null }).toolRequest);
 
   // If no task-specific provider, the worker resolves one at run time — via the per-task
   // useSmartProvider flag or the global smart_provider_picker setting — rather than always
@@ -231,6 +247,71 @@ export default async function TaskDetailPage({ params, searchParams }: { params:
   ]);
   const gitDefaultBaseBranch = gitProviderSettings.defaultBaseBranch;
 
+  // ── Workload plugin: badge, waiting reason, options, storage, remote outputs, file review,
+  // and the design → coding hand-off ──────────────────────────────────────────────────────
+  const workloadLabel = workloadBadge(task.workload);
+  const workloadPlugin = workloadPluginOrDefault(task.workload);
+  const workloadOptions = parseStoredWorkloadOptions(task.workloadOptions);
+  const outputManifest = readStoredManifest(task.outputManifest);
+  const fileReviewState = parseFileReviews(task.fileReviews);
+  const remoteManifest = parseRemoteOutputs(task.remoteOutputs);
+  const storageSpec = readStoredStorageSpec(task);
+  const showFileReview = !task.isRecurringTemplate && task.status === "completed" && task.reviewStatus === "in_review"
+    && !!outputManifest && outputManifest.deliverables.length > 0;
+  const showImplementDesign = !task.isRecurringTemplate && isDesignTask(task)
+    && (task.status === "completed" || task.status === "no_changes");
+
+  const [waitingReason, storageConnections, sourceTask, implementedTasks, outputFiles] = await Promise.all([
+    task.isRecurringTemplate
+      ? Promise.resolve(null)
+      : (async () => {
+          const [enabled, heartbeats] = await Promise.all([getEnabledPlugins(prisma), listHeartbeats(prisma)]);
+          return explainWhyNotRunnable(task, { enabled, heartbeats, now: new Date() });
+        })(),
+    (() => {
+      const ids = [
+        ...storageSpec.inputs.flatMap((i) => (isLocalInput(i) ? [] : [i.connectionId])),
+        ...(storageSpec.output.connectionId ? [storageSpec.output.connectionId] : []),
+      ];
+      return ids.length > 0
+        ? prisma.storageConnection.findMany({ where: { id: { in: ids } }, select: { id: true, name: true, bucket: true } })
+        : Promise.resolve([] as { id: string; name: string; bucket: string }[]);
+    })(),
+    task.sourceTaskId
+      ? prisma.task.findUnique({ where: { id: task.sourceTaskId }, select: { id: true, title: true, status: true } })
+      : Promise.resolve(null),
+    prisma.task.findMany({ where: { sourceTaskId: id }, select: { id: true, title: true, status: true } }),
+    // Local File rows for this task's output, so deliverables that are also kept locally
+    // (video sidecars, every design file) can be previewed/downloaded without hitting remote
+    // storage — see listTaskOutputFiles() in src/lib/design-handoff-runtime.ts.
+    outputManifest && outputManifest.deliverables.length > 0 ? listTaskOutputFiles(prisma, id) : Promise.resolve([]),
+  ]);
+  const storageConnectionById = new Map<string, { id: string; name: string; bucket: string }>(
+    storageConnections.map((c: { id: string; name: string; bucket: string }) => [c.id, c]),
+  );
+  const outputFileIdByPath = new Map(outputFiles.map((f: { path: string; row: { id: string } }) => [f.path, f.row.id]));
+  const fileReviewDeliverables = outputManifest
+    ? outputManifest.deliverables.map((d) => {
+        const video = isVideoName(d.file);
+        const image = /^image\//.test(contentTypeFor(d.file));
+        const poster = d.type === "edit" || video
+          ? outputManifest.deliverables.find((o) => o.type === "thumbnail")?.file
+          : undefined;
+        return {
+          file: d.file,
+          type: d.type,
+          title: d.title,
+          notes: d.notes,
+          durationSeconds: d.durationSeconds,
+          producedBy: d.producedBy ?? null,
+          fileId: outputFileIdByPath.get(d.file) ?? null,
+          posterFileId: poster ? outputFileIdByPath.get(poster) ?? null : null,
+          isVideo: video,
+          isImage: image,
+        };
+      })
+    : [];
+
   // Accordion open-state logic:
   // - Completed tasks with a result → open the Result accordion, close Logs
   // - Running tasks → open Logs (live feed is most useful)
@@ -311,7 +392,7 @@ export default async function TaskDetailPage({ params, searchParams }: { params:
                   Review only · {task.reviewStatus === "done" ? "Done" : "In Review"}
                 </span>
               ) : (
-                <StatusBadge status={getDisplayStatus({ status: task.status, isEnabled: task.isEnabled ?? true }) as TaskStatus} />
+                <StatusBadge status={getDisplayStatus({ status: task.status, isEnabled: task.isEnabled ?? true, toolRequest: task.toolRequest }) as TaskStatus} />
               )}
               <PriorityBadge priority={typedTask.priority} />
               {typedTask.hasConflict && (
@@ -435,6 +516,7 @@ export default async function TaskDetailPage({ params, searchParams }: { params:
               <FolderOpen className="size-4 mr-1.5" />View files
             </Link>
           )}
+          {showImplementDesign && <ImplementDesignButton taskId={task.id} />}
           <div className="ml-auto flex items-center gap-2">
             {/* Actions dropdown: Verify Completion + Export (terminal tasks only), plus
                 secondary navigation actions (Duplicate, Browse workspace) that don't need
@@ -489,6 +571,12 @@ export default async function TaskDetailPage({ params, searchParams }: { params:
           {task.status === "no_changes" && (
             <Banner tone="muted" icon={<CheckCircle2 className="size-4" />}>
               No code changes were made, nothing to commit or open a PR for.
+            </Banner>
+          )}
+
+          {waitingReason && (
+            <Banner tone="warning" icon={<AlertTriangle className="size-4" />}>
+              {waitingReason}
             </Banner>
           )}
 
@@ -554,6 +642,22 @@ export default async function TaskDetailPage({ params, searchParams }: { params:
             <CompletionVerifier taskId={task.id} />
           )}
 
+          {/* Per-deliverable review (Approve / Request changes) — only while a file-based
+              output is sitting in review, see src/lib/file-review.ts. */}
+          {showFileReview && (
+            <Section title="Review deliverables" icon={<FileText className="size-4" />} defaultOpen>
+              <FileReviewPanel taskId={task.id} deliverables={fileReviewDeliverables} initialReviews={fileReviewState} />
+            </Section>
+          )}
+
+          {/* Remote storage outputs (S3/S3-compatible) — video renders, large files, …
+              (RemoteFilesPanel renders its own "Remote outputs (bucket)" heading.) */}
+          {remoteManifest && remoteManifest.files.length > 0 && (
+            <div className="rounded-xl border border-border bg-card text-card-foreground shadow-sm p-5">
+              <RemoteFilesPanel taskId={task.id} />
+            </div>
+          )}
+
           {changesSummary && (
             <Section
               title="Changes summary"
@@ -566,6 +670,19 @@ export default async function TaskDetailPage({ params, searchParams }: { params:
           )}
 
           {task.testPlan && <TestPlanDisplay testPlan={task.testPlan} />}
+
+          {toolRequest && (
+            <Section
+              title="Tools requested by the agent"
+              icon={<Package className="size-4" />}
+              // Open only while it needs the user (a decision) or is visibly working (downloading);
+              // a settled request is history, so it starts collapsed.
+              defaultOpen={toolRequest.status === "pending" || toolRequest.status === "installing"}
+            >
+              {/* Keyed by request: a later request from the same task gets a fresh card (buttons, note). */}
+              <ToolRequestCard key={toolRequest.requestedAt} taskId={task.id} initial={toolRequest} />
+            </Section>
+          )}
 
           {team && !task.isRecurringTemplate && (
             <Section title="Team progress" icon={<Users className="size-4" />} defaultOpen>
@@ -709,6 +826,28 @@ export default async function TaskDetailPage({ params, searchParams }: { params:
                 {isResultOutput(task.outputType) ? "Result only" : task.outputType === "design" ? "Design" : "File(s)"}
               </DetailRow>
             )}
+            {!reviewOnly && workloadLabel && (
+              <DetailRow label="Workload">
+                {workloadLabel}
+                {Object.keys(workloadOptions).length > 0 && (
+                  <span className="block text-xs text-muted-foreground mt-0.5">
+                    {workloadPlugin.fields
+                      .map((f) => {
+                        const v = workloadOptions[f.key];
+                        if (v === undefined) return null;
+                        const text = Array.isArray(v)
+                          ? v.map((x) => f.type === "multiselect" ? (f.options.find((o) => o.value === x)?.label ?? x) : x).join(", ")
+                          : f.type === "select"
+                          ? (f.options.find((o) => o.value === v)?.label ?? String(v))
+                          : String(v);
+                        return text ? `${f.label}: ${text}` : null;
+                      })
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </span>
+                )}
+              </DetailRow>
+            )}
             {team && (
               <DetailRow label="Team">
                 <Link href="/teams" className="hover:underline">{team.name}</Link>
@@ -735,6 +874,74 @@ export default async function TaskDetailPage({ params, searchParams }: { params:
               </div>
             )}
           </SidebarCard>
+
+          {(storageSpec.inputs.length > 0 || storageSpec.output.mode !== "local") && (
+            <SidebarCard title="Storage" icon={<Database className="size-4" />}>
+              {storageSpec.inputs.map((input, i) => {
+                const label = storageSpec.inputs.length > 1 ? `Input ${i + 1}` : "Input";
+                if (isLocalInput(input)) {
+                  return (
+                    <DetailRow key={i} label={label}>
+                      Uploaded files
+                      <span className="block text-xs text-muted-foreground">
+                        {input.local.map((f) => f.name).join(", ")}
+                      </span>
+                    </DetailRow>
+                  );
+                }
+                const conn = storageConnectionById.get(input.connectionId);
+                return (
+                  <DetailRow key={i} label={label}>
+                    {conn ? `${conn.name} (${conn.bucket})` : input.connectionId}
+                    <span className="block text-xs text-muted-foreground">
+                      {input.prefix ? `prefix: ${input.prefix}` : `${input.keys?.length ?? 0} key(s)`}
+                    </span>
+                  </DetailRow>
+                );
+              })}
+              {storageSpec.output.mode !== "local" && (
+                <DetailRow label="Output">
+                  {(() => {
+                    const conn = storageConnectionById.get(storageSpec.output.connectionId ?? "");
+                    return conn ? `${conn.name} (${conn.bucket})` : storageSpec.output.connectionId;
+                  })()}
+                  <span className="block text-xs text-muted-foreground">
+                    {storageSpec.output.mode === "both" ? "remote + local" : "remote only"}
+                    {storageSpec.output.prefix ? ` · ${storageSpec.output.prefix}` : ""}
+                  </span>
+                </DetailRow>
+              )}
+            </SidebarCard>
+          )}
+
+          {(sourceTask || implementedTasks.length > 0) && (
+            <SidebarCard title="Design hand-off" icon={<Clapperboard className="size-4" />}>
+              {sourceTask && (
+                <div>
+                  <p className="text-xs text-muted-foreground mb-1">Implemented from</p>
+                  <Link href={`/tasks/${sourceTask.id}`} className="flex items-center justify-between gap-2 text-sm hover:underline">
+                    <span className="truncate">{sourceTask.title}</span>
+                    <span className="text-xs capitalize text-muted-foreground shrink-0">{sourceTask.status}</span>
+                  </Link>
+                </div>
+              )}
+              {implementedTasks.length > 0 && (
+                <div>
+                  <p className="text-xs text-muted-foreground mb-1">Implemented as</p>
+                  <ul className="flex flex-col gap-1">
+                    {implementedTasks.map((t: { id: string; title: string; status: string }) => (
+                      <li key={t.id}>
+                        <Link href={`/tasks/${t.id}`} className="flex items-center justify-between gap-2 text-sm hover:underline">
+                          <span className="truncate">{t.title}</span>
+                          <span className="text-xs capitalize text-muted-foreground shrink-0">{t.status}</span>
+                        </Link>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </SidebarCard>
+          )}
 
           {task.repos.length > 0 && (
             <SidebarCard title={task.repos.length > 1 ? "Repositories" : "Repository"} icon={<GitBranch className="size-4" />}>

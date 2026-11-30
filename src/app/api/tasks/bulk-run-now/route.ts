@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { templateWorkloadFields } from "@/lib/workloads";
 import { prisma } from "@/lib/db";
 
 // POST /api/tasks/bulk-run-now — trigger N instances of each selected recurring template
@@ -39,6 +40,7 @@ export async function POST(req: NextRequest) {
           toolAccess: template.toolAccess ?? null,
           allowSubtasks: Boolean(template.allowSubtasks),
           recurringTemplateId: template.id,
+          ...templateWorkloadFields(template),
           aiProviderId: template.aiProviderId,
           repos: {
             create: template.repos.map((r: { alias: string; url: string; branch?: string | null }) => ({

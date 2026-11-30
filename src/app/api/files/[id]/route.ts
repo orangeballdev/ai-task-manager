@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
+import { VIRTUAL_FOLDER_REFUSAL, isVirtualFolderId } from "@/lib/file-tree";
+import { sweepOrphanTaskFilesInBackground } from "@/lib/task-cleanup-store";
 
 const fileSelect = {
   id: true,
@@ -43,6 +45,9 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   const { name, content, parentId } = body;
   const isProtected = body.protected;
 
+  if (isVirtualFolderId(parentId)) {
+    return NextResponse.json({ error: VIRTUAL_FOLDER_REFUSAL }, { status: 400 });
+  }
   if (parentId !== undefined && parentId !== null) {
     if (parentId === id || await isDescendant(id, parentId)) {
       return NextResponse.json({ error: "Cannot move a folder into itself" }, { status: 400 });
@@ -88,6 +93,8 @@ export async function DELETE(_: NextRequest, { params }: { params: Promise<{ id:
   const { id } = await params;
   try {
     await prisma.file.delete({ where: { id } });
+    // Large outputs keep their bytes on disk; remove the ones no row points at any more.
+    sweepOrphanTaskFilesInBackground(prisma);
     return new NextResponse(null, { status: 204 });
   } catch {
     return NextResponse.json({ error: "Failed to delete file" }, { status: 500 });

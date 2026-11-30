@@ -21,6 +21,8 @@ export interface TeamData {
   id: string;
   name: string;
   isDefault: boolean;
+  /** Workload plugin this team is for (e.g. "video"); null = any workload. */
+  workload?: string | null;
   createdAt: Date;
   updatedAt: Date;
   members: TeamMemberData[];
@@ -64,19 +66,20 @@ export async function createTeam(
   name: string,
   isDefault = false,
   client: TeamsClient = prisma as unknown as TeamsClient,
+  workload: string | null = null,
 ): Promise<TeamData> {
   if (isDefault) {
     await client.team.updateMany({ where: { isDefault: true }, data: { isDefault: false } });
   }
   return client.team.create({
-    data: { name, isDefault },
+    data: { name, isDefault, ...(workload && { workload }) },
     include: { members: { orderBy: { position: "asc" } } },
   });
 }
 
 export async function updateTeam(
   id: string,
-  data: { name?: string; isDefault?: boolean },
+  data: { name?: string; isDefault?: boolean; workload?: string | null },
   client: TeamsClient = prisma as unknown as TeamsClient,
 ): Promise<TeamData> {
   // Only one team may be the default at a time — same "clear the others first"
@@ -89,6 +92,7 @@ export async function updateTeam(
     data: {
       ...(data.name !== undefined && { name: data.name }),
       ...(data.isDefault !== undefined && { isDefault: data.isDefault }),
+      ...(data.workload !== undefined && { workload: data.workload }),
     },
     include: { members: { orderBy: { position: "asc" } } },
   });

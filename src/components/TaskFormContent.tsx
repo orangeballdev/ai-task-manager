@@ -6,7 +6,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { AlertTriangle, Bookmark, BookmarkCheck, FileText, GitFork, History, Paperclip, Sparkles, Timer, Wand2, X } from "lucide-react";
+import { AlertTriangle, Bookmark, BookmarkCheck, FileText, GitFork, History, Sparkles, Timer, Wand2, X } from "lucide-react";
 import { PreviewPromptModal } from "@/components/PreviewPromptModal";
 import { OutputTypeSelector, type OutputType } from "@/components/OutputTypeSelector";
 import {
@@ -22,10 +22,17 @@ import { FolderSelector } from "@/components/FolderSelector";
 import { ContextFileSelector } from "@/components/ContextFileSelector";
 import { toast } from "sonner";
 import type { TaskAttachment, TaskContextFile } from "@/lib/types";
-import { extractImageFiles, pastedImageName } from "@/lib/pasted-images";
+import { extractTransferFiles } from "@/lib/pasted-images";
 import { DEFAULT_PRIORITY, type TaskPriority } from "@/lib/priority";
 import type { TaskEffort } from "@/lib/effort";
 import { getAnalytics } from "@/components/WebAnalytics";
+import type { FormSection, RepoMode, WorkloadField, WorkloadOptions } from "@/plugins/types";
+import { getWorkloadForm } from "@/plugins/forms";
+import { WorkloadFieldsSection } from "@/components/WorkloadFieldsSection";
+import { isLocalInput, type LocalInputFile, type RemoteInputSpec, type StorageInputSpec, type StorageOutputSpec } from "@/lib/storage";
+import { TaskFilesField, type TaskFilesHandle } from "@/components/TaskFilesField";
+import type { StorageBrowserConnection } from "@/components/storage/StorageBrowser";
+import { StorageOutputPicker, type StorageOutputConnection } from "@/components/storage/StorageOutputPicker";
 
 export interface Repo { url: string; branch?: string }
 export interface RepoTestState { status: "idle" | "testing" | "ok" | "error"; output: string }
@@ -65,6 +72,10 @@ export interface RepoHistory {
   // Team saved as this repo's default on the Repositories page. Switches "Use a
   // team" on with it when the repo is picked, unless the user already chose.
   defaultTeamId?: string;
+  // Workload plugin id saved as this repo's default on the Repositories page.
+  // Prefills the workload picker when this repo is picked, unless the user
+  // already chose a workload for this task.
+  defaultWorkload?: string;
 }
 
 export function deriveAlias(url: string): string {
@@ -73,6 +84,7 @@ export function deriveAlias(url: string): string {
 
 // Short labels for the "after task completes" git mode, shown as a hint in the
 // repo history dropdown so users can see what they picked last time.
+/** Input Files options — mirrors Output Destination's Local / Remote. */
 const REPO_GIT_MODE_HINTS: Record<"branch" | "target" | "main" | "pr", string> = {
   branch: "push to agent branch",
   target: "push to branch",
@@ -236,6 +248,33 @@ export interface TaskFormContentProps {
   repoHistory: RepoHistory[];
   addToBacklog: boolean;
   outputType?: OutputType;
+
+  // Workload plugin (src/plugins/registry.ts) driving which sections/fields this
+  // form shows. `workload` names the plugin id (for the team filter and, on the
+  // edit form, the read-only label); `sections` is its manifest.sections — every
+  // generic section below is gated on it so switching workloads can't leave a
+  // previous workload's fields visible (or, worse, submitted).
+  workload?: string;
+  /** Read-only workload label shown at the top (edit form only — workload can't change after creation). */
+  workloadLabel?: string;
+  sections?: FormSection[];
+  /** Plugin.outputTypes — limits the OutputTypeSelector's cards. */
+  allowedOutputTypes?: readonly OutputType[];
+  /** Plugin.repoMode(outputType) — required/context/hidden. Defaults to the legacy
+   *  isReadOnlyOutput(outputType)-based behaviour when omitted. */
+  repoMode?: RepoMode;
+  /** Plugin.descriptionPlaceholder. Falls back to the legacy per-outputType placeholder. */
+  descriptionPlaceholder?: string;
+  /** Plugin.fields — rendered via the forms registry (src/plugins/forms.tsx), not inline. */
+  workloadFields?: WorkloadField[];
+  workloadOptions?: WorkloadOptions;
+  onWorkloadOptionsChange?: (v: WorkloadOptions) => void;
+  /** Plugin.storage — which of storageInput/storageOutput it actually allows. */
+  storageAllowed?: { inputs: boolean; output: boolean };
+  storageInputs?: StorageInputSpec[];
+  onStorageInputsChange?: (v: StorageInputSpec[]) => void;
+  storageOutput?: StorageOutputSpec;
+  onStorageOutputChange?: (v: StorageOutputSpec) => void;
 
   // Handlers
   onChange: (field: string, value: string) => void;
@@ -657,18 +696,32 @@ interface TeamOption {
 // "Use a team" toggle + team select, positioned alongside "Schedule for later" and
 // "Recurring task" in the form. When enabled, the task is executed by the selected
 // team's members in sequence instead of a single agent — see src/lib/teams.ts.
-function TeamPicker({ teamId, onChange }: { teamId?: string | null; onChange: (id: string | null) => void }) {
+function TeamPicker({
+  teamId,
+  onChange,
+  workload,
+}: {
+  teamId?: string | null;
+  onChange: (id: string | null) => void;
+  /** Only offer teams tagged for this workload plus untagged ones (teamMatchesWorkload). */
+  workload?: string;
+}) {
   const [teams, setTeams] = useState<TeamOption[]>([]);
-  const [loaded, setLoaded] = useState(false);
+  // Which workload's team list is loaded, so switching workload reads as "not loaded yet"
+  // (and doesn't clear the picked team against the previous workload's list).
+  const [loadedFor, setLoadedFor] = useState<string | null>(null);
+  const loaded = loadedFor === (workload ?? "");
   const useTeam = !!teamId;
 
   useEffect(() => {
-    fetch("/api/teams")
+    const key = workload ?? "";
+    const url = workload ? `/api/teams?workload=${encodeURIComponent(workload)}` : "/api/teams";
+    fetch(url)
       .then((r) => r.json())
       .then((data: TeamOption[]) => setTeams(Array.isArray(data) ? data : []))
       .catch(() => {})
-      .finally(() => setLoaded(true));
-  }, []);
+      .finally(() => setLoadedFor(key));
+  }, [workload]);
 
   function handleToggle(checked: boolean) {
     if (!checked) {
@@ -756,6 +809,20 @@ export function TaskFormContent({
   repoHistory,
   addToBacklog,
   outputType = "repository",
+  workload,
+  workloadLabel,
+  sections,
+  allowedOutputTypes,
+  repoMode,
+  descriptionPlaceholder,
+  workloadFields,
+  workloadOptions = {},
+  onWorkloadOptionsChange,
+  storageAllowed,
+  storageInputs = [],
+  onStorageInputsChange,
+  storageOutput = { mode: "local" },
+  onStorageOutputChange,
   onChange,
   onOutputTypeChange,
   onLabelsChange,
@@ -827,7 +894,6 @@ export function TaskFormContent({
   const [decomposing, setDecomposing] = useState(false);
   const [subtaskPreview, setSubtaskPreview] = useState<Array<{ title: string; description: string; context: string; enabled: boolean }> | null>(null);
   const [splitIntoSubtasks, setSplitIntoSubtasks] = useState(false);
-  const attachmentInputRef = useRef<HTMLInputElement>(null);
   // Latest attachments list, so back-to-back pastes that finish uploading
   // out of order don't drop each other's results via a stale closure.
   const attachmentsRef = useRef(attachments);
@@ -859,23 +925,8 @@ export function TaskFormContent({
     }
   }
 
-  // Paste / drop of screenshots into the description: the image becomes a
-  // task attachment (the same as "Attach Images"), text pastes are untouched.
-  async function attachImagesFromTransfer(data: DataTransfer | null, opts: { ignoreWhenText?: boolean } = {}): Promise<boolean> {
-    if (!onAttachmentsChange) return false;
-    const images = extractImageFiles<File>(data, opts);
-    if (images.length === 0) return false;
-    const now = new Date();
-    const named = images.map((f, i) => {
-      const name = pastedImageName(f, now, i);
-      return name === f.name ? f : new File([f], name, { type: f.type });
-    });
-    const uploaded = await uploadAttachmentFiles(named);
-    if (uploaded && uploaded.length > 0) {
-      toast.success(uploaded.length === 1 ? `Attached ${uploaded[0].name}` : `Attached ${uploaded.length} images`);
-    }
-    return true;
-  }
+  // The Files area under the description; paste/drop on the description feeds it.
+  const filesRef = useRef<TaskFilesHandle>(null);
 
   function removeAttachment(att: TaskAttachment) {
     if (!onAttachmentsChange) return;
@@ -889,35 +940,43 @@ export function TaskFormContent({
     onAttachmentsChange(next);
   }
 
-  function renderAttachmentChips() {
-    return (
-      <div className="flex flex-wrap gap-2 mb-2">
-        {attachments.map((att) => (
-          <div key={att.id} className="flex items-center gap-1.5 bg-muted rounded-lg px-2 py-1.5 text-sm max-w-xs">
-            {/* eslint-disable-next-line @next/next/no-img-element -- tiny thumbnail of an uploaded attachment served by our own API */}
-            <img
-              src={`/api/attachments/${att.id}.${att.name.split(".").pop()}`}
-              alt={att.name}
-              className="w-8 h-8 object-cover rounded"
-            />
-            <span className="truncate text-xs text-muted-foreground max-w-28">{att.name}</span>
-            <button
-              type="button"
-              className="text-muted-foreground hover:text-foreground shrink-0"
-              title="Remove attachment"
-              onClick={() => removeAttachment(att)}
-            >
-              <X size={12} />
-            </button>
-          </div>
-        ))}
-      </div>
-    );
-  }
   const [showSchedule, setShowSchedule] = useState(!!scheduledFor);
   const [taskOptions, setTaskOptions] = useState<{ id: string; title: string; status: string }[]>([]);
   const prevRepoBranchesRef = useRef<string>("");
   const [defaultBaseBranch, setDefaultBaseBranch] = useState("main");
+
+  // Which generic sections the current workload plugin declares (src/plugins/types.ts).
+  // `sections` omitted = legacy behaviour, i.e. every section is available (callers that
+  // haven't been updated to pass it get the old coding-era form).
+  const showsSection = (s: FormSection) => !sections || sections.includes(s);
+  const effectiveRepoMode: RepoMode = repoMode ?? (isReadOnlyOutput(outputType) ? "context" : "required");
+
+  // Storage connections (src/lib/storage.ts), fetched once the plugin actually uses a
+  // storageInput/storageOutput section — most workloads (coding, design, video without
+  // storage) never need this request at all.
+  const [storageConnections, setStorageConnections] = useState<(StorageBrowserConnection & StorageOutputConnection)[]>([]);
+  const needsStorageConnections = showsSection("storageInput") || showsSection("storageOutput");
+  // Input Files: bucket entries go to the storage browser, uploads to the local picker
+  // (one `{ local }` entry holding every uploaded file).
+  const remoteInputs = storageInputs.filter((e): e is RemoteInputSpec => !isLocalInput(e));
+  const localInputFiles = storageInputs.filter(isLocalInput).flatMap((e) => e.local);
+  // Workloads with Input Files take any file from the user's computer (uploaded into
+  // input/); the rest take image attachments only. Both live in the Files area.
+  const canTakeInputUploads = Boolean(showsSection("storageInput") && storageAllowed?.inputs && onStorageInputsChange);
+  const showFilesField = canTakeInputUploads || Boolean(onAttachmentsChange && showsSection("attachments"));
+  const setLocalInputFiles = (files: LocalInputFile[]) =>
+    onStorageInputsChange?.([...remoteInputs, ...(files.length > 0 ? [{ local: files }] : [])]);
+  const setRemoteInputs = (remote: RemoteInputSpec[]) =>
+    onStorageInputsChange?.([...remote, ...(localInputFiles.length > 0 ? [{ local: localInputFiles }] : [])]);
+  // Only enabled connections can be read from; with none, the form shows no storage UI.
+  const inputConnections = storageConnections.filter((c) => c.isEnabled !== false);
+  useEffect(() => {
+    if (!needsStorageConnections) return;
+    fetch("/api/storage-connections")
+      .then((r) => r.json())
+      .then((data: (StorageBrowserConnection & StorageOutputConnection)[]) => setStorageConnections(Array.isArray(data) ? data : []))
+      .catch(() => {});
+  }, [needsStorageConnections]);
 
   // Only offer the advanced options this form actually wires up — the edit
   // form, recurring templates and the new-task form each pass a different
@@ -932,8 +991,8 @@ export function TaskFormContent({
       case "aiProviderId": return Boolean(onAiProviderIdChange);
       case "model": return Boolean(onTaskModelChange);
       case "labels": return Boolean(onLabelsChange);
-      case "createValidationTask": return Boolean(onCreateValidationTaskChange);
-      case "allowSubtasks": return Boolean(onAllowSubtasksChange);
+      case "createValidationTask": return Boolean(onCreateValidationTaskChange) && showsSection("validationTask");
+      case "allowSubtasks": return Boolean(onAllowSubtasksChange) && showsSection("subtasks");
       case "context": return true;
     }
   });
@@ -1211,6 +1270,28 @@ export function TaskFormContent({
 
   return (
     <>
+      {workloadLabel && (
+        <div className="flex items-center gap-2 text-sm">
+          <span className="text-muted-foreground">Workload:</span>
+          <span className="font-medium">{workloadLabel}</span>
+          <span className="text-xs text-muted-foreground">(can&apos;t be changed after creation)</span>
+        </div>
+      )}
+
+      {showsSection("workloadFields") && workloadFields && workloadFields.length > 0 && onWorkloadOptionsChange && (
+        <Card>
+          <CardHeader><CardTitle className="text-base">Workload Options</CardTitle></CardHeader>
+          <CardContent>
+            {(() => {
+              const WorkloadForm = workload ? getWorkloadForm(workload) : undefined;
+              return WorkloadForm
+                ? <WorkloadForm values={workloadOptions} onChange={onWorkloadOptionsChange} />
+                : <WorkloadFieldsSection fields={workloadFields} values={workloadOptions} onChange={onWorkloadOptionsChange} />;
+            })()}
+          </CardContent>
+        </Card>
+      )}
+
       <Card className="!overflow-visible">
         <CardHeader><CardTitle className="text-base">Task Details</CardTitle></CardHeader>
         <CardContent className="flex flex-col gap-4 !overflow-visible">
@@ -1289,28 +1370,28 @@ export function TaskFormContent({
                 required
                 rows={4}
                 disabled={enhancingDescription || isEnhancing}
-                onPaste={onAttachmentsChange ? (e) => {
-                  const data = e.clipboardData;
-                  if (extractImageFiles(data).length === 0) return;
+                onPaste={showFilesField ? (e) => {
+                  const files = extractTransferFiles<File>(e.clipboardData);
+                  if (files.length === 0) return;
                   e.preventDefault();
-                  void attachImagesFromTransfer(data);
+                  filesRef.current?.addFiles(files);
                 } : undefined}
-                onDragOver={onAttachmentsChange ? (e) => {
+                onDragOver={showFilesField ? (e) => {
                   if (!Array.from(e.dataTransfer.types).includes("Files")) return;
                   e.preventDefault();
                   e.dataTransfer.dropEffect = "copy";
                   if (!descriptionDragOver) setDescriptionDragOver(true);
                 } : undefined}
-                onDragLeave={onAttachmentsChange ? () => setDescriptionDragOver(false) : undefined}
-                onDrop={onAttachmentsChange ? (e) => {
+                onDragLeave={showFilesField ? () => setDescriptionDragOver(false) : undefined}
+                onDrop={showFilesField ? (e) => {
                   setDescriptionDragOver(false);
-                  const data = e.dataTransfer;
-                  if (extractImageFiles(data, { ignoreWhenText: false }).length === 0) return;
+                  const files = extractTransferFiles<File>(e.dataTransfer, { ignoreWhenText: false });
+                  if (files.length === 0) return;
                   e.preventDefault();
-                  void attachImagesFromTransfer(data, { ignoreWhenText: false });
+                  filesRef.current?.addFiles(files);
                 } : undefined}
                 className={`${enhancingDescription || isEnhancing ? "opacity-60 cursor-not-allowed" : ""} ${descriptionDragOver ? "ring-2 ring-primary border-primary" : ""}`.trim()}
-                placeholder={outputType === "design" ? "Describe the app or UI you want designed (e.g. \"design me a habit-tracking app\")…" : outputType === "file" ? "Describe the document(s) you want the agent to produce…" : outputType === "result" ? "Ask a question or describe what you want the agent to find out…" : "What should the agent do?"}
+                placeholder={descriptionPlaceholder ?? (outputType === "design" ? "Describe the app or UI you want designed (e.g. \"design me a habit-tracking app\")…" : outputType === "file" ? "Describe the document(s) you want the agent to produce…" : outputType === "result" ? "Ask a question or describe what you want the agent to find out…" : "What should the agent do?")}
               />
               {(enhancingDescription || isEnhancing) && (
                 <div className="absolute inset-0 flex items-center justify-center rounded-md pointer-events-none">
@@ -1321,14 +1402,17 @@ export function TaskFormContent({
                 </div>
               )}
             </div>
-            {onAttachmentsChange && (
-              <div className="mt-1.5">
-                {attachments.length > 0 && renderAttachmentChips()}
-                <p className="text-xs text-muted-foreground flex items-center gap-1">
-                  <Paperclip size={11} />
-                  {uploadingAttachments ? "Uploading image…" : "Paste or drop a screenshot here to attach it."}
-                </p>
-              </div>
+            {showFilesField && (
+              <TaskFilesField
+                handleRef={filesRef}
+                attachments={attachments}
+                onRemoveAttachment={(att) => removeAttachment(att as TaskAttachment)}
+                onAttachImages={uploadAttachmentFiles}
+                attachingImages={uploadingAttachments}
+                uploads={canTakeInputUploads ? localInputFiles : undefined}
+                onUploadsChange={canTakeInputUploads ? setLocalInputFiles : undefined}
+                remote={canTakeInputUploads ? { connections: inputConnections, value: remoteInputs, onChange: setRemoteInputs } : undefined}
+              />
             )}
             {workloadEstimate && (
               <div className={`mt-2 rounded-md border px-3 py-2.5 flex items-start gap-2 ${
@@ -1370,6 +1454,11 @@ export function TaskFormContent({
               </div>
             )}
           </div>
+
+          {/* Workload fields that belong with the description (e.g. video's creative notes) */}
+          {showsSection("detailsFields") && workloadFields && workloadFields.length > 0 && onWorkloadOptionsChange && (
+            <WorkloadFieldsSection fields={workloadFields} values={workloadOptions} onChange={onWorkloadOptionsChange} />
+          )}
 
           {/* Recurring template: show only cron expression */}
           {isRecurringTemplate && (
@@ -1523,8 +1612,8 @@ export function TaskFormContent({
             </>
           )}
 
-          {onTeamIdChange && (
-            <TeamPicker teamId={teamId} onChange={onTeamIdChange} />
+          {onTeamIdChange && showsSection("team") && (
+            <TeamPicker teamId={teamId} onChange={onTeamIdChange} workload={workload} />
           )}
 
           {/* Advanced Options — the collapsible section shared with the
@@ -1642,56 +1731,25 @@ export function TaskFormContent({
               ),
               afterContext: (
                 <>
-                  {/* Attachments */}
-                  {onAttachmentsChange && (
+                  {/* Where attached images land in the workspace (the files themselves are
+                      added in the Files area under the description). Input Files workloads
+                      put uploads in input/ instead, so there's nothing to choose there. */}
+                  {onAttachmentsChange && onAttachmentsFolderChange && showsSection("attachments") && !canTakeInputUploads && (
                     <div>
-                      <Label>Attachments <span className="text-muted-foreground font-normal">(optional)</span></Label>
-                      <p className="text-xs text-muted-foreground mt-0.5 mb-2">Attach images for the agent to reference (e.g., screenshots, mockups, diagrams). You can also paste or drop images straight into the description.</p>
-                      <input
-                        ref={attachmentInputRef}
-                        type="file"
-                        accept="image/*"
-                        multiple
-                        className="hidden"
-                        onChange={async (e) => {
-                          const files = Array.from(e.target.files ?? []);
-                          if (!files.length) return;
-                          await uploadAttachmentFiles(files);
-                          if (attachmentInputRef.current) attachmentInputRef.current.value = "";
-                        }}
+                      <Label>Attached images location <span className="text-muted-foreground font-normal">(optional)</span></Label>
+                      <p className="text-xs text-muted-foreground mt-0.5 mb-1.5">
+                        Where in the workspace images attached under the description are placed. Defaults to the repository root.
+                      </p>
+                      <FolderSelector
+                        value={attachmentsFolder}
+                        onChange={onAttachmentsFolderChange}
+                        repos={repos.filter((r) => r.url).map((r) => ({ url: r.url, alias: deriveAlias(r.url), branch: r.branch }))}
                       />
-                      {attachments.length > 0 && renderAttachmentChips()}
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        disabled={uploadingAttachments}
-                        onClick={() => attachmentInputRef.current?.click()}
-                        className="flex items-center gap-2"
-                      >
-                        <Paperclip size={14} />
-                        {uploadingAttachments ? "Uploading…" : "Attach Images"}
-                      </Button>
-
-                      {/* Destination folder for attachments */}
-                      {onAttachmentsFolderChange && (
-                        <div className="mt-3">
-                          <Label className="text-xs">Files location <span className="text-muted-foreground font-normal">(optional)</span></Label>
-                          <p className="text-xs text-muted-foreground mt-0.5 mb-1.5">
-                            Where in the workspace these files will be placed. Defaults to the repository root.
-                          </p>
-                          <FolderSelector
-                            value={attachmentsFolder}
-                            onChange={onAttachmentsFolderChange}
-                            repos={repos.filter((r) => r.url).map((r) => ({ url: r.url, alias: deriveAlias(r.url), branch: r.branch }))}
-                          />
-                        </div>
-                      )}
                     </div>
                   )}
 
                   {/* Context files — pick specific files from the repo to include as read-only context */}
-                  {onContextFilesChange && (
+                  {onContextFilesChange && showsSection("contextFiles") && (
                     <div>
                       <Label className="flex items-center gap-1.5">
                         <FileText size={13} />
@@ -1712,11 +1770,11 @@ export function TaskFormContent({
               end: (
                 <>
                   {/* Per-task tool access (GitHub CLI, …) */}
-                  {onToolAccessChange && (
+                  {onToolAccessChange && showsSection("toolAccess") && (
                     <ToolAccessPicker value={toolAccess ?? {}} onChange={onToolAccessChange} />
                   )}
                   {/* Split into subtasks */}
-                  {onSubtaskPreviewChange && (
+                  {onSubtaskPreviewChange && showsSection("subtasks") && (
                     <div className="flex flex-col gap-2">
                       <div className="flex items-center gap-3">
                         <input
@@ -1823,27 +1881,28 @@ export function TaskFormContent({
         </CardContent>
       </Card>
 
-      {onOutputTypeChange && (
+      {onOutputTypeChange && showsSection("outputType") && (
         <Card>
-          <CardContent className="pt-5">
-            <OutputTypeSelector value={outputType} onChange={onOutputTypeChange} />
+          <CardContent>
+            <OutputTypeSelector value={outputType} onChange={onOutputTypeChange} allowed={allowedOutputTypes} />
           </CardContent>
         </Card>
       )}
 
+      {showsSection("repos") && effectiveRepoMode !== "hidden" && (
       <Card className="!overflow-visible">
         <CardHeader>
           <CardTitle className="text-base">
-            {isReadOnlyOutput(outputType)
-              ? <>Git Repositories <span className="text-muted-foreground font-normal text-sm">(optional, for context only)</span></>
+            {effectiveRepoMode === "context"
+              ? <>Task context <span className="text-muted-foreground font-normal text-sm">(optional)</span></>
               : <>Git Repositories <span className="text-muted-foreground font-normal text-sm">(required)</span></>
             }
           </CardTitle>
         </CardHeader>
         <CardContent className="flex flex-col gap-3">
-          {isReadOnlyOutput(outputType) ? (
+          {effectiveRepoMode === "context" ? (
             <p className="text-sm text-muted-foreground -mt-1">
-              Optionally add repositories for the agent to read as context. The agent will <strong>not</strong> commit or push, {outputType === "result" ? "its answer is shown on the task details page" : `it writes ${outputType === "design" ? "design mockups" : "files"}`} instead.
+              Give the agent a Git repository to read as reference. It is cloned read-only: the agent will <strong>not</strong> commit or push, {outputType === "result" ? "its answer is shown on the task details page" : `it writes ${outputType === "design" ? "design mockups" : "files"}`} instead.
             </p>
           ) : (
             <p className="text-sm text-muted-foreground -mt-1">
@@ -1931,9 +1990,9 @@ export function TaskFormContent({
             );
           })}
           <Button type="button" variant="outline" size="sm" onClick={onAddRepo} className="w-fit">
-            + Add Repository
+            {effectiveRepoMode === "context" ? "+ Add Git repository" : "+ Add Repository"}
           </Button>
-          {repos.some((r) => r.url) && !isReadOnlyOutput(outputType) && (
+          {repos.some((r) => r.url) && effectiveRepoMode === "required" && showsSection("gitMode") && (
             <div className="flex flex-col gap-2 pt-1 border-t border-border">
               <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide">After task completes</p>
               {([
@@ -1972,6 +2031,16 @@ export function TaskFormContent({
           )}
         </CardContent>
       </Card>
+      )}
+
+      {showsSection("storageOutput") && storageAllowed?.output && onStorageOutputChange && (
+        <Card>
+          <CardHeader><CardTitle className="text-base">Output Destination</CardTitle></CardHeader>
+          <CardContent>
+            <StorageOutputPicker connections={storageConnections} value={storageOutput} onChange={onStorageOutputChange} />
+          </CardContent>
+        </Card>
+      )}
 
       <div className="flex flex-wrap items-center justify-between gap-3">
         <label className="flex items-center gap-2.5 cursor-pointer select-none">

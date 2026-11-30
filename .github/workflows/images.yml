@@ -11,16 +11,20 @@ name: Image - build and push to GHCR
 # public site's copy of it (what site/install.sh downloads) run `latest`, so
 # the package must stay public for anonymous pulls.
 #
-# It's multi-arch: each platform is built natively on its own runner (amd64 on
-# ubuntu-latest, arm64 on ubuntu-24.04-arm, so Apple Silicon and Graviton
-# need no emulation) and pushed as `sha-<short sha>-<arch>`. The manifest job
-# then joins them into one index tagged `latest` and `sha-<short sha>`. Deploy
-# the plain sha tag so a rollout is pinned to one commit.
+# There's one image for every service and every workload plugin: plugins' extra tools
+# (FFmpeg, speech-to-text, motion graphics) are downloaded at run time from Settings ->
+# Plugins, not baked in. (The old `-media` variant is no longer built; its last tags stay
+# in the registry until the cleanup below removes them.)
 #
-# Every push therefore makes three package versions (two platform images and
-# the index). Nine are kept, i.e. the last three builds: roll back within
-# those. Each platform's layer cache lives in the `ai-task-manager-buildcache`
-# package under its own tag.
+# It's multi-arch: each platform is built natively on its own runner (amd64 on
+# ubuntu-latest, arm64 on ubuntu-24.04-arm, so Apple Silicon and Graviton need no
+# emulation) and pushed as `sha-<short sha>-<arch>`. The manifest job then joins the two
+# platform images into one index tagged `latest` and `sha-<short sha>`. Deploy the plain
+# sha tag so a rollout is pinned to one commit.
+#
+# Every push therefore makes three package versions (two platform images and an index).
+# 9 are kept, i.e. the last three builds: roll back within those. Each platform's layer
+# cache lives in the `ai-task-manager-buildcache` package under its own tag.
 
 on:
   push:
@@ -50,6 +54,7 @@ jobs:
     name: Build ${{ matrix.arch }}
     strategy:
       matrix:
+        arch: [amd64, arm64]
         include:
           - arch: amd64
             runner: ubuntu-latest
@@ -95,7 +100,7 @@ jobs:
             --push
 
   manifest:
-    name: Publish multi-arch image
+    name: Publish multi-arch images
     needs: build
     runs-on: ubuntu-latest
     steps:
@@ -118,18 +123,23 @@ jobs:
             "${image}:${sha}-arm64"
           docker buildx imagetools inspect "${image}:${sha}"
 
-      # GHCR has no retention policy of its own. Keep the newest nine
-      # versions (the last three builds) and delete the rest.
+  cleanup:
+    name: Clean up old versions
+    needs: manifest
+    runs-on: ubuntu-latest
+    steps:
+      # GHCR has no retention policy of its own. Keep the newest 9 versions
+      # (three per build: amd64/arm64/index) and delete the rest, i.e. roll
+      # back within the last three builds.
       - name: Delete old versions
         uses: actions/delete-package-versions@v5
         with:
           package-name: ai-task-manager
           package-type: container
-          # Three versions per build (amd64, arm64, index): keeps the last three builds.
           min-versions-to-keep: 9
 
-      # Each build overwrites its platform's cache tag and leaves the previous
-      # cache behind untagged.
+      # Each build overwrites its platform's cache tag and leaves the
+      # previous cache behind untagged.
       - name: Delete old build caches
         uses: actions/delete-package-versions@v5
         with:

@@ -1,0 +1,115 @@
+// Content of the /docs/files page, shared with the MCP get_docs tool.
+// Keep it in step with src/components/FolderBrowser.tsx, src/lib/file-tree.ts (the virtual
+// folders), src/lib/output-type.ts (output versions), src/lib/task-cleanup.ts (deleting a
+// task's outputs) and src/lib/cleanup.ts (file retention).
+import { absoluteLinks, mdDoc, mdList, mdTable } from "./markdown";
+
+export const FILES_DOC = {
+  title: "Files",
+  intro:
+    "**Files** is where everything tasks produce ends up, next to anything you upload yourself. Open it from the " +
+    "top navigation, or from **View files** on a task or a board card to jump straight to that task's latest output.",
+
+  layoutIntro: "The top level of Files always shows two folders, followed by your own files and folders:",
+  layoutHead: ["Folder", "What's in it"],
+  layout: [
+    ["**Task outputs**", "One folder per task run that saved files: design mockups, video deliverables, reports, anything an agent wrote to `output/`. Coding tasks deliver to Git instead, so they only appear here if they also produce files."],
+    ["**Agent tools**", "Everything downloaded for agents: plugin tools such as FFmpeg, speech-to-text or voiceover models, and the Python/npm packages and files you approved when an agent asked for them. Each shows its size and what it's for; **Remove** deletes it from the workers."],
+    ["Your own files", "Folders you create and files you upload. Drop files on the page or use **Upload**."],
+  ],
+  layoutNote:
+    "You can't upload, create or move anything into Task outputs or Agent tools — they're filled by tasks and " +
+    "workers. Reference files you want agents to use on *every* task belong in **Settings → Library** instead " +
+    "(see [Workload plugins](/docs/workloads)).",
+
+  outputsIntro:
+    "Each run of a task that saves files gets its own folder in Task outputs, named after the task. Running the " +
+    "task again doesn't overwrite it: the next run is saved as **Title (v2)**, then **(v3)** and so on, so you can " +
+    "compare runs or go back to an earlier one.",
+  outputsPoints: [
+    "**View files** on the task page and on board cards opens the **latest** version.",
+    "**Implement this design** (on a design task) hands the latest version to the coding task.",
+    "A task whose output went to a storage bucket keeps only small sidecar files here (transcripts, subtitles, thumbnails, notes); the large media stays in the bucket. See [Storage connections](/docs/storage).",
+    "An output folder stays in Task outputs after its task is deleted, marked **Task deleted**, until you clean it up (below).",
+  ],
+
+  managingIntro: "Files works like a desktop file manager:",
+  managing: [
+    "**Select**: click an item, ⌘/Ctrl-click to add more, Shift-click for a range, or drag a box across empty space. **Esc** clears the selection. On a touch screen, tap opens an item and the checkbox selects it.",
+    "**Open**: double-click a file or folder.",
+    "**Act on the selection**: the **Actions** menu, or right-click, offers open, download, move, protect, unprotect and delete for everything selected at once. Bulk actions are all-or-nothing: if one item can't be moved or deleted, none are.",
+    "**Move**: drag items onto a folder (dragging a selected item moves the whole selection), or use **Move** to pick a destination.",
+    "**Search**: the search box looks through every folder, not just the one you're in.",
+    "**Create a task from a folder**: **Create Task** in a folder (or on a folder's card) opens the new-task form with that folder's files as the task's context.",
+  ],
+
+  viewingIntro: "Opening a file shows it in the browser where it can:",
+  viewing: [
+    "**Images** are shown inline.",
+    "**Video and audio** play on the page, with seeking. If your browser can't play the format (some `.mov` files, for example), the page says so and offers the download.",
+    "**Markdown** is shown rendered, with a toggle to the raw text, and can be edited in place.",
+    "**HTML** (such as a design mockup's `index.html`) is shown as a page, in a sandboxed frame.",
+    "**CSV** is shown as a table.",
+    "Anything else has a **Download** button.",
+  ],
+  viewingMcp:
+    "From an assistant connected over MCP, `list_task_files` and `read_task_file` read a task's outputs, and " +
+    "`get_download_url` returns a one-hour link (plus a ready-to-run `curl` command) for large or binary files. " +
+    "See [MCP server](/docs/mcp).",
+
+  cleanupIntro: "Files can grow large, especially with video. There are four ways things get removed:",
+  cleanupHead: ["How", "What it removes"],
+  cleanup: [
+    ["Deleting a task", "Nothing in Files, unless you tick **Also delete its output files** in the delete dialog, which shows how many files and how much space that is. The same checkbox is on the board's **Clear all** for Done and on the task list's bulk delete. Images pasted or attached to the task are always deleted with it, unless another task still uses them."],
+    ["**Clean up deleted tasks' outputs**", "A button in Task outputs that deletes every output folder whose task no longer exists."],
+    ["**Settings → Data → File Retention**", "The daily cleanup deletes files and folders older than the chosen period (30 days by default; **Disabled** turns it off). This covers everything in Files, including your own uploads. You get an email listing what will go first, if file-deletion notifications are on."],
+    ["Deleting by hand", "Select and delete. Deleting a folder deletes everything inside it, and frees the disk space straight away."],
+  ],
+  cleanupProtect:
+    "**Protect** a file or folder (from **Actions**, right-click or the shield on its card) to keep it out of every " +
+    "automatic clean-up: file retention, deleting a task with its outputs, and cleaning up deleted tasks' outputs all " +
+    "skip it. Protecting a folder protects everything inside it, and a folder with anything protected inside is " +
+    "never removed by those clean-ups. You can still delete a protected item yourself.",
+  cleanupTools:
+    "Agent tools are shared by every task, so deleting tasks never removes them; remove them from the Agent tools " +
+    "folder or **Settings → Plugins**.",
+
+  troubleshooting: [
+    "**A task finished but has no folder in Task outputs.** Coding tasks deliver to a branch or pull request, not to Files. For other workloads, check the task log: the agent has to write its results to `output/` (a video task also needs `output/manifest.json`). If the output went to a bucket, only sidecar files are kept here.",
+    "**\"Files can't be added to Task outputs or Agent tools.\"** Those folders are filled by tasks and workers. Upload into the top level or one of your own folders.",
+    "**Files disappeared after a while.** File retention removed them. Protect anything you want to keep, or change the period in **Settings → Data**.",
+    "**A video won't play.** The browser doesn't support its codec. Download it, or ask the task for an MP4 (H.264) render.",
+  ],
+};
+
+export function filesDocsMarkdown(origin: string): string {
+  const d = FILES_DOC;
+  return absoluteLinks(
+    mdDoc(
+      `# ${d.title}`,
+      d.intro,
+      "## What's in Files",
+      d.layoutIntro,
+      mdTable(d.layoutHead, d.layout),
+      d.layoutNote,
+      "## Task outputs and versions",
+      d.outputsIntro,
+      mdList(d.outputsPoints),
+      "## Selecting, moving and searching",
+      d.managingIntro,
+      mdList(d.managing),
+      "## Viewing files",
+      d.viewingIntro,
+      mdList(d.viewing),
+      d.viewingMcp,
+      "## Cleaning up",
+      d.cleanupIntro,
+      mdTable(d.cleanupHead, d.cleanup),
+      d.cleanupProtect,
+      d.cleanupTools,
+      "## Troubleshooting",
+      mdList(d.troubleshooting),
+    ),
+    origin,
+  );
+}

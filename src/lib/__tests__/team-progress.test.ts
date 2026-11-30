@@ -8,6 +8,7 @@ import {
   markStageAwaitingApproval,
   planTeamResume,
   requestStageRevision,
+  requestStageRestartByName,
   stageNeedsApproval,
   type TeamProgress,
   buildTeamProgressView,
@@ -236,4 +237,18 @@ test("planTeamResume picks up roster changes after the approved stage", () => {
   const approved = approveStage(runToGate(), t1)!.progress;
   const plan = planTeamResume(approved, [gatedTeam.members[0], { id: "x", name: "Tester" }], t1)!;
   assert.deepEqual(plan.progress.stages.map((s) => s.name), ["Planner", "Tester"]);
+});
+
+test("requestStageRestartByName sends the pipeline back to the producing stage", () => {
+  let p = startTeamProgress(team, t0);
+  for (let i = 0; i < 3; i++) p = markStageCompleted(markStageRunning(p, i, t0), i, t1, { output: `out ${i}` });
+  const r = requestStageRestartByName(p, "coder", "Tighten the intro");
+  assert.ok(r);
+  assert.equal(r.index, 1);
+  assert.equal(r.progress.stages[1].status, "pending");
+  const plan = planTeamResume(r.progress, team.members, t1);
+  assert.equal(plan?.startIndex, 1);
+  assert.equal(plan?.revision?.feedback, "Tighten the intro");
+  assert.equal(requestStageRestartByName(p, "Nobody", "x"), null);
+  assert.equal(requestStageRestartByName(p, "Coder", "  "), null);
 });

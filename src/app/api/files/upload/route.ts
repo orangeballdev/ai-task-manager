@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
+import { VIRTUAL_FOLDER_REFUSAL, isVirtualFolderId } from "@/lib/file-tree";
 
 const MAX_FILE_SIZE = 50 * 1024 * 1024; // 50 MB
 
@@ -8,6 +9,9 @@ export async function POST(req: NextRequest) {
   const url = new URL(req.url);
   const parentId = url.searchParams.get("parentId") || null;
 
+  if (isVirtualFolderId(parentId)) {
+    return NextResponse.json({ error: VIRTUAL_FOLDER_REFUSAL }, { status: 400 });
+  }
   if (parentId) {
     const parent = await prisma.file.findUnique({ where: { id: parentId } });
     if (!parent || !parent.isFolder) {

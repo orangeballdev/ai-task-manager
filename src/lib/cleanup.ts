@@ -1,4 +1,6 @@
 import { cleanWorkspace } from "./workspace";
+import { sweepOrphanUploads } from "./local-uploads";
+import { releaseTaskResources, resourcesOfTasks, sweepOrphanAttachments, sweepOrphanTaskFiles } from "./task-cleanup-store";
 import { getAppHost, getNotificationSettings, sendFileDeletionNotification } from "./notifications";
 import { TERMINAL_STATUSES, parseRetentionScope, selectTasksForCleanup } from "./task-retention";
 
@@ -9,68 +11,9 @@ const DEFAULT_FILE_RETENTION_DAYS = 30;
 // architectural decisions and are exempt from this TTL.
 const DEFAULT_KNOWLEDGE_TTL_DAYS = 60;
 
-export interface FileCleanupNode {
-  id: string;
-  parentId: string | null;
-  protected: boolean;
-  createdAt: Date;
-}
-
-// Which File rows are safe to delete for age-based cleanup, honoring the
-// `protected` flag. This needs the whole tree (not a plain age filter)
-// because of two things the DB schema does that a naive filter would miss:
-//
-//   1. Protecting a folder must protect everything nested inside it, so a
-//      protected flag on an ancestor exempts a descendant even if the
-//      descendant itself isn't marked protected.
-//   2. File.parentId cascades ON DELETE — deleting an old, unprotected
-//      folder would delete every descendant row regardless of the
-//      descendant's own age or protected flag. So a folder can only be
-//      deleted if nothing anywhere in its subtree is protected.
-export function computeDeletableFileIds(files: FileCleanupNode[], cutoff: Date): string[] {
-  const byId = new Map(files.map((f) => [f.id, f]));
-  const childrenOf = new Map<string, FileCleanupNode[]>();
-  for (const f of files) {
-    if (f.parentId) {
-      const list = childrenOf.get(f.parentId);
-      if (list) list.push(f);
-      else childrenOf.set(f.parentId, [f]);
-    }
-  }
-
-  const ancestorProtectedCache = new Map<string, boolean>();
-  function hasProtectedAncestor(id: string): boolean {
-    const cached = ancestorProtectedCache.get(id);
-    if (cached !== undefined) return cached;
-    const parentId = byId.get(id)?.parentId ?? null;
-    const parent = parentId ? byId.get(parentId) : undefined;
-    const result = !!parent && (parent.protected || hasProtectedAncestor(parent.id));
-    ancestorProtectedCache.set(id, result);
-    return result;
-  }
-
-  const subtreeProtectedCache = new Map<string, boolean>();
-  function subtreeHasProtected(id: string): boolean {
-    const cached = subtreeProtectedCache.get(id);
-    if (cached !== undefined) return cached;
-    const node = byId.get(id);
-    let result = !!node?.protected;
-    if (!result) {
-      for (const child of childrenOf.get(id) ?? []) {
-        if (subtreeHasProtected(child.id)) {
-          result = true;
-          break;
-        }
-      }
-    }
-    subtreeProtectedCache.set(id, result);
-    return result;
-  }
-
-  return files
-    .filter((f) => f.createdAt < cutoff && !hasProtectedAncestor(f.id) && !subtreeHasProtected(f.id))
-    .map((f) => f.id);
-}
+// The protected-aware File tree rule lives in its own pure module (shared with task deletes).
+export { computeDeletableFileIds, type FileCleanupNode } from "./file-cleanup";
+import { computeDeletableFileIds } from "./file-cleanup";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export async function runCleanup(prisma: any): Promise<{ deleted: number }> {
@@ -104,7 +47,9 @@ export async function runCleanup(prisma: any): Promise<{ deleted: number }> {
     const ids = selectTasksForCleanup(tasks, retentionScope);
     if (ids.length > 0) {
       await Promise.all(ids.map((id: string) => cleanWorkspace(id)));
+      const resources = await resourcesOfTasks(prisma, { id: { in: ids } });
       await prisma.task.deleteMany({ where: { id: { in: ids } } });
+      await releaseTaskResources(prisma, resources);
       deleted += ids.length;
     }
   }
@@ -163,6 +108,25 @@ export async function runCleanup(prisma: any): Promise<{ deleted: number }> {
     if (result.count > 0) {
       console.log(`Cleanup: removed ${result.count} stale knowledge entr${result.count === 1 ? "y" : "ies"}`);
     }
+  }
+
+  // Uploaded input files no task references any more (abandoned forms, files removed
+  // from a task while editing it) — see src/lib/local-uploads.ts.
+  try {
+    const removed = await sweepOrphanUploads(prisma);
+    if (removed > 0) console.log(`Cleanup: removed ${removed} unused uploaded file(s)`);
+  } catch (err) {
+    console.error("Cleanup: failed to sweep uploaded files", err);
+  }
+  // Image attachments no task references (forms never submitted, tasks deleted before this
+  // was cleaned up on delete) and output bytes whose File row is gone — src/lib/task-cleanup.ts.
+  try {
+    const attachments = await sweepOrphanAttachments(prisma);
+    if (attachments > 0) console.log(`Cleanup: removed ${attachments} unused image attachment(s)`);
+    const taskFiles = await sweepOrphanTaskFiles(prisma);
+    if (taskFiles > 0) console.log(`Cleanup: removed ${taskFiles} deleted output file(s) from disk`);
+  } catch (err) {
+    console.error("Cleanup: failed to sweep attachments / output files", err);
   }
 
   return { deleted };

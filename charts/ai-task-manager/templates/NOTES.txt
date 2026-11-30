@@ -10,3 +10,7 @@ Reach it locally:
 
 First sign-in: the owner account's password is "changeme"; change it right away.
 The data volume is kept on `helm uninstall`; delete the PVC yourself to wipe it.
+
+Optional plugins such as video editing: open Settings -> Plugins, download
+the tools the plugin needs (FFmpeg, and speech-to-text or motion graphics if
+you want them), then turn it on. Downloads are kept on the PVC.

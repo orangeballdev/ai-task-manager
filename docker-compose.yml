@@ -12,6 +12,11 @@
 # reuse its tag. Giving each service its own `build: .` built the same image
 # four times per rebuild. A `--build` tags the local build with the same name,
 # so a later `docker compose pull` replaces it with the published image again.
+#
+# Workload plugins' extra tools (e.g. FFmpeg and speech-to-text for video) aren't in the
+# image: download the ones you need from Settings -> Plugins and the worker installs them
+# into /data/tools on the db_data volume, so they survive `docker compose pull`.
+# AI_TASK_MANAGER_PLUGINS (e.g. `video`) only sets which plugins start enabled.
 services:
   migrate:
     build: .
@@ -32,6 +37,15 @@ services:
       # Pasted/attached images: must be on a volume the app (which stores uploads)
       # and the worker (which copies them into task workspaces) both mount.
       ATTACHMENTS_PATH: /data/attachments
+      # Deliverables from workload plugins (e.g. rendered video); same volume
+      # as ATTACHMENTS_PATH, since both the app and the worker need it.
+      TASK_FILES_PATH: /data/task-files
+      # Tells Settings -> Plugins this is a Docker install (tools are downloaded, not apt-installed).
+      AI_TASK_MANAGER_DEPLOYMENT: compose
+      # Optional plugins (comma-separated ids, e.g. `video`). Sets which ones
+      # start enabled — initial value only, see src/plugins/registry.ts: once
+      # Settings -> Plugins is saved once, the Setting row wins.
+      AI_TASK_MANAGER_PLUGINS: ${AI_TASK_MANAGER_PLUGINS:-}
       NODE_ENV: production
       HOSTNAME: 0.0.0.0
       PORT: "3000"
@@ -61,6 +75,13 @@ services:
       # Pasted/attached images: must be on a volume the app (which stores uploads)
       # and the worker (which copies them into task workspaces) both mount.
       ATTACHMENTS_PATH: /data/attachments
+      # Deliverables from workload plugins (e.g. rendered video); same volume
+      # as ATTACHMENTS_PATH, since both the app and the worker need it.
+      TASK_FILES_PATH: /data/task-files
+      # Plugin tools downloaded from Settings -> Plugins (FFmpeg, speech-to-text, …).
+      TOOLS_PATH: /data/tools
+      AI_TASK_MANAGER_DEPLOYMENT: compose
+      AI_TASK_MANAGER_PLUGINS: ${AI_TASK_MANAGER_PLUGINS:-}
       NODE_ENV: production
       AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
       AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}

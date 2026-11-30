@@ -1,3 +1,6 @@
+import { withEnabledWorkloads } from "@/lib/mcp/task-update";
+import { getEnabledPlugins } from "@/lib/workload-settings";
+import { prisma } from "@/lib/db";
 import { NextRequest, NextResponse } from "next/server";
 import { authenticateMcpRequest } from "@/lib/mcp/auth";
 import { handleMcpPayload, parseErrorResponse } from "@/lib/mcp/protocol";
@@ -41,9 +44,14 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(parseErrorResponse(), { status: 400 });
   }
 
-  const response = await handleMcpPayload(payload, mcpServerConfig(), {
+  // The create/update_task `workload` enum lists only the plugins enabled in Settings → Plugins,
+  // and get_docs hides a plugin-gated topic (video/design workflow) the same way.
+  const enabledPlugins = await getEnabledPlugins(prisma);
+  const config = mcpServerConfig();
+  config.tools = withEnabledWorkloads(config.tools, enabledPlugins);
+  const response = await handleMcpPayload(payload, config, {
     access: auth.token.access,
-    ctx: { tokenId: auth.token.id, tokenName: auth.token.name, origin: requestOrigin(req) },
+    ctx: { tokenId: auth.token.id, tokenName: auth.token.name, origin: requestOrigin(req), enabledPlugins },
   });
 
   // Notifications / client responses only — nothing to send back.

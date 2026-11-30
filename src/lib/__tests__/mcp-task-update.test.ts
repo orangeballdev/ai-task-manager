@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { McpToolError } from "../mcp/protocol";
 import {
+  withEnabledWorkloads,
   gitModeOfTask,
   nextCronRun,
   parseMaxRunsArg,
@@ -168,4 +169,30 @@ test("nextCronRun", () => {
   assert.equal(nextCronRun({ ...base, lastScheduledAt: new Date("2026-11-01T09:00:00") }, now)?.getTime(), now.getTime(), "overdue fires now");
   assert.equal(nextCronRun({ ...base, isEnabled: false }, now), null);
   assert.equal(nextCronRun({ ...base, maxRuns: 3, runCount: 3 }, now), null);
+});
+
+test("planTaskEdit hands workload edits to the handler with merged values", () => {
+  const t = task({ workload: "general", outputType: "file", storageOutput: '{"mode":"remote","connectionId":"c1"}' });
+  const plan = planTaskEdit(t, { workloadOptions: { x: 1 } });
+  assert.equal(plan.workload?.workload, "general");
+  assert.equal(plan.workload?.outputType, "file");
+  assert.deepEqual(plan.workload?.workloadOptions, { x: 1 });
+  assert.equal(plan.workload?.storageOutput, '{"mode":"remote","connectionId":"c1"}');
+  // Switching workload drops the old plugin's fields and output type (new plugin defaults apply).
+  const switched = planTaskEdit(t, { workload: "video" });
+  assert.equal(switched.workload?.outputType, undefined);
+  assert.equal(switched.workload?.storageOutput, undefined);
+  assert.equal(switched.workload?.existingWorkload, "general");
+  // Unrelated edits don't trigger workload validation.
+  assert.equal(planTaskEdit(t, { title: "x" }).workload, undefined);
+});
+
+test("withEnabledWorkloads narrows the workload enum to enabled plugins", () => {
+  const tools = [
+    { name: "create_task", inputSchema: { properties: { workload: { type: "string", enum: ["coding", "general", "design", "video"] } } } },
+    { name: "list_tasks", inputSchema: { properties: { query: { type: "string" } } } },
+  ];
+  const out = withEnabledWorkloads(tools, { coding: true, general: true, design: true, video: false });
+  assert.deepEqual((out[0].inputSchema.properties.workload as { enum: string[] }).enum, ["coding", "general", "design"]);
+  assert.equal(out[1], tools[1]);
 });

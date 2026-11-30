@@ -11,6 +11,12 @@
 # Run it again to update: it re-downloads the compose file and pulls the latest image.
 # Your data lives in Docker volumes and is kept.
 #
+# Optional workload plugins (e.g. video editing) are turned on in the app, under
+# Settings -> Plugins, which also downloads the tools they need. To start with one on,
+# set AI_TASK_MANAGER_PLUGINS; it's saved to .env:
+#
+#   AI_TASK_MANAGER_PLUGINS=video curl -fsSL __SITE_URL__/install.sh | sh
+#
 # This file is a template: scripts/site/build.tsx fills in the URLs.
 
 set -eu
@@ -27,6 +33,29 @@ export AI_TASK_MANAGER_PORT="$PORT"
 say() { printf '\033[1;38;5;209m==>\033[0m %s\n' "$*"; }
 fail() { printf '\033[1;31merror:\033[0m %s\n' "$*" >&2; exit 1; }
 
+# Idempotently sets ($1=$2) in ./.env: replaces an existing line for $1 or
+# appends it. Never leaves duplicate lines.
+set_env_var() {
+  key="$1"
+  value="$2"
+  touch .env
+  tmp=".env.tmp.$$"
+  grep -v "^${key}=" .env >"$tmp" 2>/dev/null || true
+  printf '%s=%s\n' "$key" "$value" >>"$tmp"
+  mv "$tmp" .env
+}
+
+# An explicit AI_TASK_MANAGER_PLUGINS (e.g. `video`) is saved to .env so the
+# containers see it on every later `docker compose up`. It only decides which
+# optional plugins start enabled on a fresh install; their tools are downloaded
+# from Settings -> Plugins. Without it, .env is left as it is.
+configure_plugins() {
+  if [ -n "${AI_TASK_MANAGER_PLUGINS:-}" ]; then
+    say "Plugins set via AI_TASK_MANAGER_PLUGINS=$AI_TASK_MANAGER_PLUGINS"
+    set_env_var AI_TASK_MANAGER_PLUGINS "$AI_TASK_MANAGER_PLUGINS"
+  fi
+}
+
 # Everything runs inside main, so a download cut off half way can't run half a script.
 main() {
   command -v docker >/dev/null 2>&1 || fail "Docker is not installed. Get it from https://docs.docker.com/get-docker/ and run this again."
@@ -41,6 +70,8 @@ main() {
   say "Downloading docker-compose.yml"
   curl -fsSL "$SITE_URL/docker-compose.yml" -o docker-compose.yml.new || fail "Couldn't download $SITE_URL/docker-compose.yml"
   mv docker-compose.yml.new docker-compose.yml
+
+  configure_plugins
 
   say "Pulling the prebuilt image"
   if docker compose pull --quiet 2>/dev/null; then
@@ -69,6 +100,8 @@ main() {
   say "AI Task Manager is running at http://localhost:$PORT"
   printf '\n  Next: Settings -> AI providers -> add a connection and sign in.\n'
   printf '  Guide: %s/docs/\n' "$SITE_URL"
+  printf '\n  Plugins: Settings -> Plugins turns on design, video and more, and downloads\n'
+  printf '  the tools they need (e.g. FFmpeg for video).\n'
   printf '\n  Logs:     cd %s && docker compose logs -f worker\n' "$(pwd)"
   printf '  Stop:     cd %s && docker compose down\n' "$(pwd)"
   printf '  Update:   run this installer again\n\n'

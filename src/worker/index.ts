@@ -1,5 +1,6 @@
 // Must stay first: patches `http` before any HTTP client loads (see the module).
 import "../lib/otel-preload";
+import { templateWorkloadFields } from "../lib/workloads";
 import "dotenv/config";
 import { PrismaBetterSqlite3 } from "@prisma/adapter-better-sqlite3";
 import { PrismaClient } from "../generated/prisma/client";
@@ -60,6 +61,26 @@ import { AWAITING_APPROVAL_STATUS, MAX_STAGE_OUTPUT_CHARS, markStageAwaitingAppr
 import { SUBTASKS_FILE, SUBTASKS_PROCESSED_FILE, buildSubtaskContext, buildSubtasksPromptSection, parseSubtaskRequests } from "../lib/subtasks";
 import { copyAttachmentsToWorkspace } from "../lib/attachments";
 import { runnableTaskWhere } from "../lib/review-only";
+import { WORKER_ID, probeCapabilities, writeHeartbeat } from "./capabilities";
+import {
+  applyToolsEnvironment,
+  componentPromptDetails,
+  currentComponentStatuses,
+  reconcileComponents,
+  refreshInstalledComponents,
+} from "./components";
+import { buildInstalledToolsPrompt } from "../lib/plugin-components";
+import { advanceToolRequests, collectToolRequest, toolRequestPromptSections } from "./tool-requests";
+import { buildLibraryPrompt, libraryFilesForWorkload } from "../lib/library";
+import { getLibraryDir, libraryFilePath, listLibraryFiles, presentOnDisk } from "../lib/library-store";
+import { HEARTBEAT_INTERVAL_MS, HEARTBEAT_STALE_MS, runnableWorkloads } from "../lib/capabilities";
+import { getEnabledPlugins, seedEnabledStarterTeams } from "../lib/workload-settings";
+import { getWorkloadRuntime } from "../plugins/runtime";
+import { materializeSourceTaskFiles } from "../lib/design-handoff-runtime";
+import { HANDOFF_DIR } from "../lib/design-handoff";
+import { workloadPluginOrDefault } from "../plugins/registry";
+import { readStoredStorageSpec } from "../lib/storage";
+import { stageStorageInputs, uploadStorageOutputs, saveOutputDirToFiles } from "../lib/storage-runtime";
 
 function resolveDbPath(): string {
   const rawUrl = process.env.DATABASE_URL ?? "file:./data/dev.db";
@@ -287,7 +308,7 @@ async function runTeamPipeline(
     // later stages are always a fresh forward pass within this same run. A stage that
     // starts fresh after an approval decision isn't a resume either.
     const stageIsResume = i === startIndex && isResume && !(resume?.freshStage);
-    const prompt = await buildPrompt(stageTask, stageIsResume, stageIsResume ? priorLogs : undefined, globalInstructions, enableAgentDelegation);
+    const prompt = await buildPrompt(stageTask, stageIsResume, stageIsResume ? priorLogs : undefined, globalInstructions, enableAgentDelegation, promptTask.stagedInputs ?? []);
     prompt.system = `${prompt.system}\n\nA team of agents is handling this task in sequence. You are currently playing the "${member.name}" role (stage ${i + 1} of ${members.length}). Do the work described in your instructions, then stop — do not attempt later stages.`;
     if (toolAccessPrompt) prompt.system = `${prompt.system}\n\n${toolAccessPrompt}`;
 
@@ -396,6 +417,10 @@ async function createRequestedSubtasks(task: any): Promise<void> {
           aiProviderId: task.aiProviderId || null,
           useSmartProvider: Boolean(task.useSmartProvider),
           outputType: task.outputType,
+          // Subtasks inherit the parent's workload (and its plugin fields), never storage
+          // outputs: each subtask writes to the Files section unless re-configured.
+          workload: task.workload ?? "coding",
+          workloadOptions: task.workloadOptions ?? null,
           priority: task.priority,
           effort: task.effort,
           toolAccess: task.toolAccess ?? null,
@@ -552,8 +577,20 @@ async function runTask(taskId: string) {
 
   const isResume = shouldResumeTask(task);
 
-  await prisma.task.update({ where: { id: taskId }, data: { status: "running", hasConflict: false, conflictMessage: null } });
+  // Atomic claim: a conditional pending → running update. When several workers share the
+  // database (e.g. a base worker plus a media worker), only the one whose update matched
+  // gets to run the task; the others see count 0 and walk away without touching it.
+  const claim = await prisma.task.updateMany({
+    where: { id: taskId, status: { in: ["pending", "paused", "throttled"] } },
+    data: { status: "running", hasConflict: false, conflictMessage: null, workerId: WORKER_ID },
+  });
+  if (claim.count === 0) {
+    console.log(`Task ${taskId} was claimed by another worker (or is no longer queued) — skipping.`);
+    return;
+  }
   await log(taskId, isResume ? `Resuming task: ${task.title}` : `Starting task: ${task.title}`, "system");
+  const workloadPlugin = workloadPluginOrDefault(task.workload);
+  if (workloadPlugin.id !== "coding") await log(taskId, `Workload: ${workloadPlugin.label}`, "system");
 
   let priorLogs: string | undefined;
   if (isResume) {
@@ -777,6 +814,57 @@ async function runTask(taskId: string) {
     }));
   }
 
+  // ── Remote storage inputs + workload pre-flight ─────────────────────────────────────
+  // Staging runs before the agent is spawned, so its time doesn't count against the
+  // agent's time budget. Storage credentials stay in this process: the agent only sees
+  // the downloaded files under input/.
+  const storageSpec = readStoredStorageSpec(task);
+  let stagedInputs: { path: string; size: number }[] = [];
+  if (storageSpec.inputs.length > 0) {
+    await log(taskId, `Staging ${storageSpec.inputs.length} storage input(s) into input/…`, "system");
+    const staged = await stageStorageInputs({
+      prisma,
+      taskId,
+      workspacePath: getWorkspacePath(taskId),
+      inputs: storageSpec.inputs,
+      isRetry: task.retryCount > 0,
+      log: (message: string, level: "info" | "system" | "error" = "system") => log(taskId, message, level),
+    });
+    if (!staged.ok) {
+      await prisma.task.update({ where: { id: taskId }, data: { status: "failed" } });
+      await log(taskId, `Task failed while staging inputs: ${staged.error}`, "error");
+      return;
+    }
+    stagedInputs = staged.files;
+  }
+  // "Implement this design" hand-off: copy the source task's files into design/ (outside
+  // every repo, so they're never committed) — the task's context files point there.
+  if (task.sourceTaskId) {
+    try {
+      const copied = await materializeSourceTaskFiles(prisma, task.sourceTaskId, path.join(getWorkspacePath(taskId), HANDOFF_DIR));
+      if (copied.length > 0) await log(taskId, `Copied ${copied.length} file(s) from the source task into ${HANDOFF_DIR}/`, "system");
+    } catch (err: unknown) {
+      await log(taskId, `Couldn't copy the source task's files: ${err instanceof Error ? err.message : String(err)}`, "error");
+    }
+  }
+  const workloadRuntime = getWorkloadRuntime(task.workload);
+  const workloadRunCtx = {
+    taskId,
+    workspacePath: getWorkspacePath(taskId),
+    task,
+    stagedInputs,
+    log: (message: string, level: "info" | "system" | "error" = "system") => log(taskId, message, level),
+    prisma,
+  };
+  if (workloadRuntime.beforeRun) {
+    const pre = await workloadRuntime.beforeRun(workloadRunCtx);
+    if (!pre.ok) {
+      await prisma.task.update({ where: { id: taskId }, data: { status: "failed" } });
+      await log(taskId, `Task failed before the agent started: ${pre.error}`, "error");
+      return;
+    }
+  }
+
   const isRebaseOnly = task.context?.includes("## Make Branch Mergeable");
   const isReviewPr = task.context?.includes(REVIEW_PR_MARKER);
   const promptTask = isRebaseOnly
@@ -784,7 +872,9 @@ async function runTask(taskId: string) {
     : isReviewPr
     ? { ...task, context: effectiveContext, description: "Review the pull request for this task per the instructions in the Context section, make any necessary changes, and end with a PR review comment." }
     : { ...task, context: effectiveContext };
-  const prompt = await buildPrompt(promptTask, isResume, priorLogs, globalInstructions, enableAgentDelegation);
+  const prompt = await buildPrompt(promptTask, isResume, priorLogs, globalInstructions, enableAgentDelegation, stagedInputs);
+  // Team stages build their own prompts from promptTask (runTeamPipeline()).
+  Object.assign(promptTask, { stagedInputs });
 
   // Surface the verification carry-over so it's visible why a resumed run skips
   // a rebuild (or why it doesn't).
@@ -1003,6 +1093,33 @@ async function runTask(taskId: string) {
   if (mcpServers.summary) await log(taskId, mcpServers.summary, "system");
   if (mcpServers.promptSection) prompt.system = `${prompt.system}\n\n${mcpServers.promptSection}`;
 
+  // Which of the workload's downloadable tools this worker has (Settings → Plugins), so the
+  // agent relies only on those and tells the user what to download otherwise; and the
+  // Library files offered to this workload (Settings → Library).
+  const toolsPrompt = buildInstalledToolsPrompt(workloadPlugin, workerCapabilities, componentPromptDetails());
+  let libraryPrompt = "";
+  try {
+    const libraryFiles = presentOnDisk(libraryFilesForWorkload(await listLibraryFiles(prisma), task.workload));
+    libraryPrompt = buildLibraryPrompt(libraryFiles, (f) => libraryFilePath(f));
+    if (libraryFiles.length > 0) await log(taskId, `Library: ${libraryFiles.map((f) => f.name).join(", ")}`, "system");
+  } catch (err) {
+    await log(taskId, `Couldn't read the library, continuing without it: ${err instanceof Error ? err.message : String(err)}`, "error");
+  }
+  // Every workload: how to ask for a missing tool (the task pauses for approval instead of the
+  // agent installing or working around it), what earlier approvals installed, and — once —
+  // what the user decided about this task's own request. See src/lib/agent-packages.ts.
+  let toolRequestSections: string[] = [];
+  if (!isRebaseOnly && !isReviewPr) {
+    try {
+      toolRequestSections = await toolRequestPromptSections(prisma, task, getWorkspacePath(taskId), workerCapabilities);
+    } catch (err) {
+      await log(taskId, `Couldn't prepare the tool-request instructions, continuing without them: ${err instanceof Error ? err.message : String(err)}`, "error");
+    }
+  }
+  for (const section of [toolsPrompt, libraryPrompt, ...toolRequestSections]) {
+    if (section) prompt.system = `${prompt.system}\n\n${section}`;
+  }
+
   // "Allow subtasks" (Advanced Options): tell the agent it may queue follow-up tasks via
   // .subtasks.json. Rebase-only / PR-review runs are maintenance passes on existing work,
   // so they never get it. The worker turns the file into tasks after a successful run —
@@ -1111,7 +1228,7 @@ async function runTask(taskId: string) {
         getNextMessage,
         isCancelled,
         onTokenUpdate,
-        [agentTools.promptSection, mcpServers.promptSection, subtasksPrompt].filter(Boolean).join("\n\n"),
+        [agentTools.promptSection, mcpServers.promptSection, toolsPrompt, libraryPrompt, subtasksPrompt].filter(Boolean).join("\n\n"),
         agentSpan,
         parseTeamProgress(task.teamProgress),
       ).then((executed) => {
@@ -1233,6 +1350,22 @@ async function runTask(taskId: string) {
     return;
   }
 
+  // The agent asked for tools it doesn't have (.tool-requests.json): park the task until the
+  // user approves or declines. Like a team gate, nothing is committed or saved yet — the
+  // resumed run (retryCount bumped) carries on in this workspace. A rate limit or dead login
+  // is handled below as usual; the file stays and is picked up after that run.
+  const wasKilled = (await prisma.task.findUnique({ where: { id: taskId }, select: { status: true } }))?.status === "killed";
+  if (!wasKilled && !result.authFailed && !result.retryAfter) {
+    const parked = await collectToolRequest(prisma, taskId, getWorkspacePath(taskId), (m, level) => log(taskId, m, level ?? "system"));
+    if (parked) {
+      authFailedProvidersByTask.delete(taskId);
+      if (resolvedAIProvider.throttledUntil) {
+        await prisma.aIProvider.update({ where: { id: resolvedAIProvider.id }, data: { throttledUntil: null } });
+      }
+      return;
+    }
+  }
+
   // The provider's login is dead ("Failed to authenticate: OAuth session expired and could not
   // be refreshed", a revoked API key, …). That's not the task's fault and retrying on the same
   // connection can't fix it, so hand the task — and whatever work is already in its workspace —
@@ -1323,45 +1456,51 @@ async function runTask(taskId: string) {
       .trim() || undefined;
 
     if (isFileOutput) {
-      // Scan the output/ directory for any produced files and persist them as File records
+      // Plugin hook (e.g. the video plugin reads output/manifest.json onto the task).
+      if (workloadRuntime.afterRun) {
+        try {
+          await workloadRuntime.afterRun(workloadRunCtx);
+        } catch (err: unknown) {
+          await log(taskId, `Workload afterRun hook failed: ${err instanceof Error ? err.message : String(err)}`, "error");
+        }
+      }
       const outputDir = path.join(getWorkspacePath(taskId), "output");
-      if (fs.existsSync(outputDir)) {
-        const outputFiles = fs
-          .readdirSync(outputDir, { withFileTypes: true })
-          .filter((d) => d.isFile() && !d.name.startsWith("."))
-          .map((d) => d.name);
-        if (outputFiles.length === 0) {
-          await log(taskId, "No output files found in output/ directory.", "system");
-        } else {
-          // Group every file this task produces into a single folder (named after the
-          // task) instead of dropping them loose at the top level of /files — this keeps
-          // the file browser organized as tasks accumulate output over time. Reuse an
-          // existing folder on retries rather than creating a duplicate.
-          let folder = await prisma.file.findFirst({
-            where: { taskId, isFolder: true, parentId: null },
+      if (!fs.existsSync(outputDir)) {
+        await log(taskId, "Output directory not found, no files were produced.", "system");
+      } else {
+        // Remote destination first: an upload that doesn't land (verified per object, like
+        // verifyBranchPushed()) fails the task rather than letting it pass as completed.
+        if (storageSpec.output.mode !== "local") {
+          const uploaded = await uploadStorageOutputs({
+            prisma,
+            taskId,
+            title: task.title,
+            workspacePath: getWorkspacePath(taskId),
+            output: storageSpec.output,
+            log: (message: string, level: "info" | "system" | "error" = "system") => log(taskId, message, level),
           });
-          if (!folder) {
-            const folderName = task.title.trim().slice(0, 100) || "Output";
-            folder = await prisma.file.create({
-              data: { taskId, name: folderName, isFolder: true },
-            });
-          }
-          for (const outputFile of outputFiles) {
-            try {
-              const content = fs.readFileSync(path.join(outputDir, outputFile), "utf8");
-              // Keep the full filename including its extension so the UI can detect the file type
-              const name = outputFile;
-              await prisma.file.create({ data: { taskId, parentId: folder.id, name, content } });
-              await log(taskId, `Saved file: ${outputFile}`, "system");
-            } catch (err: unknown) {
-              const msg = err instanceof Error ? err.message : String(err);
-              await log(taskId, `Failed to save file ${outputFile}: ${msg}`, "error");
-              hasErrors = true;
-            }
+          if (!uploaded.ok) {
+            await log(taskId, `Uploading outputs to remote storage failed: ${uploaded.error}`, "error");
+            hasErrors = true;
           }
         }
-      } else {
-        await log(taskId, "Output directory not found, no files were produced.", "system");
+        // Local Files section: everything for "local"/"both"; for remote-only outputs just
+        // the small sidecars (transcripts, XML, thumbnails) — big media stays in the bucket
+        // and is served through presigned URLs.
+        if (!hasErrors) {
+          const saved = await saveOutputDirToFiles({
+            prisma,
+            taskId,
+            title: task.title,
+            outputDir,
+            mode: storageSpec.output.mode,
+            log: (message: string, level: "info" | "system" | "error" = "system") => log(taskId, message, level),
+          });
+          if (saved.errors > 0) hasErrors = true;
+          if (saved.saved === 0 && storageSpec.output.mode === "local") {
+            await log(taskId, "No output files found in output/ directory.", "system");
+          }
+        }
       }
     } else if (!isReadOnly && task.repos.length > 0) {
       const gitCreds = await loadGitCredentials();
@@ -2235,6 +2374,7 @@ async function triggerRecurringTasks() {
           allowSubtasks: Boolean(t.allowSubtasks),
           position: (maxPos._max.position ?? -1) + 1,
           recurringTemplateId: t.id,
+          ...templateWorkloadFields(t),
           repos: { create: t.repos.map((r: { alias: string; url: string; branch?: string | null }) => ({ alias: r.alias, url: r.url, branch: r.branch || null })) },
         },
       });
@@ -2280,8 +2420,21 @@ async function getTasksStartedInLastHour(): Promise<number> {
 }
 
 async function recoverInterruptedTasks() {
+  // With several workers on one database, only reset tasks this worker was running (same
+  // WORKER_ID), unclaimed legacy rows, or tasks whose worker stopped heart-beating — never a
+  // task another live worker is in the middle of.
+  const staleBefore = new Date(Date.now() - HEARTBEAT_STALE_MS);
+  const liveOthers: { id: string }[] = await prisma.workerHeartbeat.findMany({
+    where: { lastSeenAt: { gte: staleBefore }, id: { not: WORKER_ID } },
+    select: { id: true },
+  });
+  const liveIds = liveOthers.map((w) => w.id);
   const interrupted = await prisma.task.findMany({
-    where: { status: "running", isRecurringTemplate: false },
+    where: {
+      status: "running",
+      isRecurringTemplate: false,
+      ...(liveIds.length > 0 ? { OR: [{ workerId: null }, { workerId: { notIn: liveIds } }] } : {}),
+    },
     select: { id: true, title: true, repos: true },
   });
   if (interrupted.length === 0) return;
@@ -2291,10 +2444,25 @@ async function recoverInterruptedTasks() {
   }
   await prisma.task.updateMany({
     where: { id: { in: interrupted.map((t: { id: string }) => t.id) } },
-    data: { status: "pending", retryCount: { increment: 1 } },
+    data: { status: "pending", retryCount: { increment: 1 }, workerId: null },
   });
   for (const t of interrupted) {
     console.log(`  - Reset to pending: ${t.id} (${t.title})`);
+  }
+}
+
+/** This worker's probed capabilities (ffmpeg, whisper, …), refreshed with the heartbeat. */
+let workerCapabilities: string[] = [];
+let lastCapabilityProbeAt = 0;
+
+async function refreshCapabilityHeartbeat(force = false): Promise<void> {
+  if (!force && Date.now() - lastCapabilityProbeAt < HEARTBEAT_INTERVAL_MS) return;
+  lastCapabilityProbeAt = Date.now();
+  try {
+    workerCapabilities = await probeCapabilities();
+    await writeHeartbeat(prisma, workerCapabilities, currentComponentStatuses());
+  } catch (err) {
+    console.error("Capability heartbeat failed:", err);
   }
 }
 
@@ -2352,8 +2520,20 @@ async function main() {
   // OpenTelemetry export is configured in Settings → Observability and re-read
   // every 15s, so toggling it takes effect without restarting the worker.
   await initTelemetry({ role: "worker", loadSettings: loadAllSettings, pollIntervalMs: 15_000 });
-  console.log("Worker started.");
+  console.log(`Worker started (id ${WORKER_ID}).`);
+  // Downloaded plugin components (Settings → Plugins) go on this process's PATH, which the
+  // capability probes and every agent spawn inherit; the Library's folder is announced too.
+  refreshInstalledComponents();
+  applyToolsEnvironment();
+  process.env.CTM_LIBRARY_DIR = getLibraryDir();
+  await refreshCapabilityHeartbeat(true);
+  console.log(`Worker capabilities: ${workerCapabilities.length > 0 ? workerCapabilities.join(", ") : "none beyond the base toolchain"}`);
   await recoverInterruptedTasks();
+  // Default-on plugins (design) seed their starter teams on the first start after an
+  // upgrade; never re-creates a team the user deleted or renamed.
+  seedEnabledStarterTeams(prisma)
+    .then((created) => { if (created.length > 0) console.log(`Seeded starter team(s): ${created.join(", ")}`); })
+    .catch((err) => console.error("Starter team seeding failed:", err));
 
   const runningTasks = new Set<string>();
   registerWorkerGauges(prisma, runningTasks);
@@ -2384,6 +2564,14 @@ async function main() {
   while (true) {
     // Heartbeat: let the UI know this worker process is alive
     void updateWorkerHeartbeat();
+    // Capabilities + WorkerHeartbeat row, re-probed every HEARTBEAT_INTERVAL_MS.
+    void refreshCapabilityHeartbeat();
+    // Download/remove plugin components the user asked for in Settings → Plugins (one at a
+    // time, in the background; re-probes as soon as something changed).
+    void reconcileComponents(prisma, () => refreshCapabilityHeartbeat(true)).then(
+      // Tasks whose approved tool request is now installed here go back in the queue.
+      () => advanceToolRequests(prisma, workerCapabilities),
+    ).catch((err) => console.error("Advancing tool requests failed:", err));
 
     // A backup restore swaps out the SQLite file this process has open. Only
     // restart while idle so we don't yank a running task's DB connection out
@@ -2484,8 +2672,10 @@ async function main() {
       // so the priority-aware ordering is applied in JS via comparePriorityThenPosition.
       // runnableTaskWhere() (src/lib/review-only.ts, unit-tested) also excludes
       // review-only tickets, which must never run whatever their status.
+      // Only workloads that are enabled *and* whose required tools this worker has.
+      const workloads = runnableWorkloads(await getEnabledPlugins(prisma), workerCapabilities);
       const eligibleTasks = await prisma.task.findMany({
-        where: runnableTaskWhere(now, Array.from(runningTasks)),
+        where: runnableTaskWhere(now, Array.from(runningTasks), workloads),
         orderBy: { position: "asc" },
         include: { repos: { select: { url: true } } },
       });

@@ -1,14 +1,14 @@
 "use client";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { DOCS_NAV } from "@/lib/docs-nav";
+import { DOCS_NAV, type DocsNavSection } from "@/lib/docs-nav";
 
-export function DocsSidebar() {
+export function DocsSidebar({ nav = DOCS_NAV }: { nav?: DocsNavSection[] }) {
   const pathname = usePathname();
 
   return (
     <nav className="flex flex-col gap-6 text-sm">
-      {DOCS_NAV.map((section) => (
+      {nav.map((section) => (
         <div key={section.title} className="flex flex-col gap-1">
           <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground px-2 mb-1">
             {section.title}

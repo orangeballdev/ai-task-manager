@@ -1,4 +1,4 @@
-export type TaskStatus = "pending" | "running" | "paused" | "throttled" | "completed" | "no_changes" | "failed" | "killed" | "timedout" | "backlog" | "awaiting_approval";
+export type TaskStatus = "pending" | "running" | "paused" | "throttled" | "completed" | "no_changes" | "failed" | "killed" | "timedout" | "backlog" | "awaiting_approval" | "installing_tools";
 
 export type AIProviderType = "cli" | "api" | "openai" | "claude-pki" | "codex-cli";
 
@@ -27,9 +27,24 @@ export interface AIProvider {
   updatedAt: string;
 }
 
-export function getDisplayStatus(task: { status: TaskStatus | string; isEnabled: boolean }): TaskStatus {
+/**
+ * The status to show for a task. Two are display-only, never stored: `backlog` (a disabled
+ * pending task) and `installing_tools` (awaiting_approval because an approved tool request
+ * is still downloading — nothing is waiting on the user any more; see src/lib/agent-packages.ts).
+ */
+export function getDisplayStatus(task: { status: TaskStatus | string; isEnabled: boolean; toolRequest?: string | null }): TaskStatus {
   if (!task.isEnabled && task.status === "pending") return "backlog";
+  if (task.status === "awaiting_approval" && toolRequestIsInstalling(task.toolRequest)) return "installing_tools";
   return task.status as TaskStatus;
+}
+
+function toolRequestIsInstalling(raw: string | null | undefined): boolean {
+  if (!raw) return false;
+  try {
+    return (JSON.parse(raw) as { status?: unknown })?.status === "installing";
+  } catch {
+    return false;
+  }
 }
 
 export interface TaskRepo {
@@ -156,4 +171,26 @@ export interface Task {
   repos: TaskRepo[];
   logs?: TaskLog[];
   files?: { id: string; isFolder?: boolean }[];
+  // ── Workload plugins (coding / general / design / video, …) — see src/lib/workloads.ts ──
+  /** Plugin id; "coding" (the default) gets no badge — see workloadBadge(). */
+  workload?: string | null;
+  /** Task.toolRequest JSON (src/lib/agent-packages.ts); drives the "downloading tools" badge. */
+  toolRequest?: string | null;
+  /** Plugin-specific fields (JSON), e.g. video deliverables or design fidelity. */
+  workloadOptions?: string | null;
+  /** Remote storage inputs (JSON array) — see src/lib/storage.ts. */
+  storageInputs?: string | null;
+  /** Remote storage output destination (JSON) — see src/lib/storage.ts. */
+  storageOutput?: string | null;
+  /** Uploaded remote output files (JSON RemoteOutputManifest) — see src/lib/storage.ts. */
+  remoteOutputs?: string | null;
+  /** The agent-written deliverables list, output/manifest.json (JSON) — src/lib/output-manifest.ts. */
+  outputManifest?: string | null;
+  /** Per-deliverable approve/request-changes decisions (JSON) — src/lib/file-review.ts. */
+  fileReviews?: string | null;
+  /** The design task this one was created from via "Implement this design" — src/lib/design-handoff.ts. */
+  sourceTaskId?: string | null;
+  /** Why a queued task isn't being picked up for workload reasons — computed server-side by
+   * GET /api/tasks (explainWhyNotRunnable()), not a stored column. */
+  waitingReason?: string | null;
 }

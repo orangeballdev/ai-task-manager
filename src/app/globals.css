@@ -159,3 +159,9 @@ input[type="datetime-local"]::-webkit-calendar-picker-indicator {
 #site-header {
   padding-top: max(0.75rem, env(safe-area-inset-top));
 }
+
+/* Indeterminate progress bar (tool downloads on the task page, ToolRequestCard). */
+@keyframes ctm-indeterminate {
+  0% { left: -35%; }
+  100% { left: 100%; }
+}

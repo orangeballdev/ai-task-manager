@@ -9,6 +9,8 @@ const METHOD_COLOR: Record<string, string> = {
   GET: "bg-sky-500/15 text-sky-400",
   POST: "bg-emerald-500/15 text-emerald-400",
   PATCH: "bg-amber-500/15 text-amber-400",
+  PUT: "bg-violet-500/15 text-violet-400",
+  DELETE: "bg-red-500/15 text-red-400",
 };
 
 export const metadata = { title: "API Reference — Docs" };
@@ -53,6 +55,12 @@ export default function ApiDocsPage() {
             </div>
             <h2 className="text-xl font-semibold">{endpoint.summary}</h2>
             <p className="text-sm text-muted-foreground max-w-2xl whitespace-pre-line">{endpoint.description}</p>
+            {endpoint.codeExample && (
+              <div className="flex flex-col gap-1.5 mt-2">
+                <h3 className="text-sm font-semibold">{endpoint.codeExample.title}</h3>
+                <CodeBlock code={endpoint.codeExample.code} />
+              </div>
+            )}
           </div>
 
           <div className="grid gap-4">

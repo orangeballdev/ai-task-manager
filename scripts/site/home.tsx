@@ -233,6 +233,20 @@ export function Home({ prefix, analytics, whatsNew }: { prefix: string; analytic
               <li>A kill switch that pauses the proxy for an hour, a day, or until you say so.</li>
             </ul>
           </Feature>
+
+          <Feature
+            flip
+            eyebrow="Beyond code"
+            title="Research, design and video, on the same board."
+            media={<Shot prefix={prefix} name="new-task-video" alt="A new video task: the brief and creative notes, footage uploaded from this computer, and the result delivered to a storage bucket" className="narrow" />}
+          >
+            <p>Pick a workload when you create a task. The form, the agent&apos;s instructions and the way you review the result all change to match.</p>
+            <ul>
+              <li>Video: describe the cut you want, upload the footage or pick it from a bucket, and get back a render, subtitles, thumbnails or a Premiere/Final Cut timeline.</li>
+              <li>Design: mockups you review live in the browser, then hand to a coding task in one click.</li>
+              <li>Inputs and outputs in S3, R2, MinIO, Backblaze B2 or Wasabi, with credentials the agent never sees.</li>
+            </ul>
+          </Feature>
         </div>
 
         <section className="more-grid">

@@ -12,6 +12,8 @@ import { toast } from "sonner";
 import { confirm } from "@/components/ui/confirm-dialog";
 import { FileContentView } from "@/components/FileContentView";
 import { getFileIcon, getFileExt } from "@/lib/file-icons";
+import { VideoPlayer } from "@/components/VideoPlayer";
+import { contentTypeFor } from "@/lib/storage";
 
 interface FileRecord {
   id: string;
@@ -41,7 +43,13 @@ export default function FileDetailPage({ params }: { params: Promise<{ id: strin
   const [loading, setLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
   const isBinary = file !== null && !file.isFolder && file.content === null;
-  const isImage = isBinary && (file?.mimeType ?? "").startsWith("image/");
+  // Older rows can lack a MIME type, so fall back to the extension.
+  const mediaType = file ? (file.mimeType && file.mimeType !== "application/octet-stream" ? file.mimeType : contentTypeFor(file.name)) : "";
+  const isImage = isBinary && mediaType.startsWith("image/");
+  const isVideo = isBinary && mediaType.startsWith("video/");
+  const isAudio = isBinary && mediaType.startsWith("audio/");
+  // The browser couldn't decode it (e.g. a HEVC/ProRes .mov in Chrome): offer the download.
+  const [playbackFailed, setPlaybackFailed] = useState(false);
 
   // View state: "rendered" | "raw"
   const [viewMode, setViewMode] = useState<"rendered" | "raw">("rendered");
@@ -349,10 +357,18 @@ export default function FileDetailPage({ params }: { params: Promise<{ id: strin
               alt={file.name}
               className="max-w-full max-h-[700px] mx-auto"
             />
+          ) : (isVideo || isAudio) && !playbackFailed ? (
+            <div className="bg-black flex justify-center">
+              {isVideo ? (
+                <VideoPlayer src={`/api/files/${file.id}/download?inline=1`} className="max-w-full max-h-[700px]" onError={() => setPlaybackFailed(true)} />
+              ) : (
+                <audio controls preload="metadata" src={`/api/files/${file.id}/download?inline=1`} className="w-full p-4" onError={() => setPlaybackFailed(true)} />
+              )}
+            </div>
           ) : (
             <div className="flex flex-col items-center gap-3 p-12 text-center text-muted-foreground">
               {getFileIcon({ name: file.name, ext: getFileExt(file.name) }, "size-10")}
-              <p className="text-sm">Preview isn&apos;t available for this file type.</p>
+              <p className="text-sm">{playbackFailed ? "Your browser can't play this file's format." : "Preview isn't available for this file type."}</p>
               <Button variant="outline" size="sm" onClick={downloadFile}>
                 <Download size={14} />
                 Download to view

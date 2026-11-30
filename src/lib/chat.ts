@@ -7,6 +7,14 @@ import { DEFAULT_ASSISTANT_MODEL } from "@/lib/models";
 import { runCodexText } from "@/lib/providers/codex-exec";
 import { normalizeMaxRuns } from "@/lib/max-runs";
 import { claudeCliText, reportAnthropicUsage, reportOpenAIUsage } from "./llm-usage-context";
+import { isKnownWorkload } from "@/plugins/registry";
+
+/** Minimal shape needed to describe a workload to the assistant/tool schema. */
+export interface WorkloadSummary {
+  id: string;
+  label: string;
+  description: string;
+}
 
 export type ChatbotLevel = "low" | "medium" | "high";
 
@@ -94,8 +102,20 @@ Every task has an \`outputType\` that controls how its result is delivered. Infe
 
 When outputType is "file", "design" or "result", omit repos/branch settings unless the user explicitly wants a repo as read-only reference.`;
 
-export function buildSystemPrompt(gitContext?: string, repoHistory?: { url: string; alias: string }[], level?: ChatbotLevel, selectedRepoUrl?: string): string {
-  let prompt = getBasePrompt(level) + OUTPUT_TYPE_GUIDANCE;
+/**
+ * Describes only the enabled workloads and the `workload` field, so the assistant never
+ * offers a plugin that's switched off in Settings → Plugins. Omitted (or just the two
+ * core plugins) → no section at all, since "coding" stays the implicit default exactly
+ * like before workloads existed.
+ */
+export function workloadGuidance(enabledWorkloads?: WorkloadSummary[]): string {
+  if (!enabledWorkloads || enabledWorkloads.length <= 1) return "";
+  const list = enabledWorkloads.map((w) => `- **"${w.id}"** (${w.label}) — ${w.description}`).join("\n");
+  return `\n\n---\n\n## Workload\n\nEvery task also has a \`workload\` picking which kind of agent runs it. Include it in propose_task whenever it's clearly not the default ("coding"); omit it to leave the default:\n${list}`;
+}
+
+export function buildSystemPrompt(gitContext?: string, repoHistory?: { url: string; alias: string }[], level?: ChatbotLevel, selectedRepoUrl?: string, enabledWorkloads?: WorkloadSummary[]): string {
+  let prompt = getBasePrompt(level) + OUTPUT_TYPE_GUIDANCE + workloadGuidance(enabledWorkloads);
 
   if (repoHistory && repoHistory.length > 0) {
     const list = repoHistory.map((r) => `- ${r.alias}: ${r.url}`).join("\n");
@@ -113,12 +133,21 @@ export function buildSystemPrompt(gitContext?: string, repoHistory?: { url: stri
   return prompt;
 }
 
-export const CLI_TOOL_INSTRUCTIONS = `
+export const CLI_TOOL_INSTRUCTIONS_BASE = `
 When you have gathered enough information to propose a task, output a JSON block inside <propose_task>...</propose_task> tags with this shape:
 <propose_task>
 {"title": "...", "description": "...", "context": "...", "outputType": "repository", "repos": [{"url": "...", "branch": "..."}], "targetBranch": "...", "pushToMain": false, "createPR": false, "isRecurring": false, "cronExpression": "...", "maxRuns": null, "scheduledFor": "..."}
 </propose_task>
 Only include fields that apply. "title" and "description" are required. Omit optional fields if not provided. "branch" inside a repo object is the branch to check out — omit it to use the repo's default branch. "maxRuns" caps how many times a recurring task runs — omit it (or use null) for unlimited, which is the default. "outputType" is one of "repository" (code, default), "file" (documents), "result" (an answer shown inline on the task page), or "design" (interactive HTML mockups — apps, UIs, diagrams, etc.) — set it to "design" when the user asks you to design something visual.`;
+
+/** `CLI_TOOL_INSTRUCTIONS_BASE` plus a note about the optional `workload` field when more than the core plugins are enabled. */
+export function cliToolInstructions(enabledWorkloads?: WorkloadSummary[]): string {
+  if (!enabledWorkloads || enabledWorkloads.length <= 1) return CLI_TOOL_INSTRUCTIONS_BASE;
+  return `${CLI_TOOL_INSTRUCTIONS_BASE} You may also include "workload", one of: ${enabledWorkloads.map((w) => `"${w.id}"`).join(", ")} (omit for the default, "coding").`;
+}
+
+/** @deprecated use cliToolInstructions() so the hint reflects enabled plugins. */
+export const CLI_TOOL_INSTRUCTIONS = CLI_TOOL_INSTRUCTIONS_BASE;
 
 export interface ChatMessage {
   role: "user" | "assistant";
@@ -150,6 +179,13 @@ export interface ProposedTask {
    * - "design": the agent produces interactive HTML app/UI design mockups
    */
   outputType?: "repository" | "file" | "design" | "result";
+  /**
+   * Which workload plugin runs the task ("coding", "general", "design", "video", …).
+   * Omitted → the create path's usual default (the repo's default, else inferred from
+   * outputType/repos). A disabled plugin is rejected by resolveTaskWorkload() at creation,
+   * not here — this type only carries what the model proposed.
+   */
+  workload?: string;
 }
 
 export function normalizeGitUrl(url: string): string {
@@ -167,6 +203,13 @@ export function normalizeProposedTask(input: Record<string, unknown>): ProposedT
   // Only accept the known output types; anything else falls back to the default.
   if (input.outputType !== "file" && input.outputType !== "design" && input.outputType !== "result") {
     delete input.outputType;
+  }
+  // Drop an unknown workload id (model hallucination, or a plugin removed since) rather
+  // than pass it through to the create path, which would reject the whole proposal for a
+  // field the user never got to see or correct. A disabled-but-known plugin is still
+  // caught later, by resolveTaskWorkload() at creation time.
+  if (input.workload !== undefined && !isKnownWorkload(input.workload)) {
+    delete input.workload;
   }
   // The model can emit maxRuns as a string ("5") or a nonsense value — normalize it down
   // to a positive integer, or null for the unlimited default.
@@ -216,6 +259,7 @@ export async function runWithCli(
   level?: ChatbotLevel,
   selectedRepoUrl?: string,
   providerType?: string,
+  enabledWorkloads?: WorkloadSummary[],
 ): Promise<{ reply: string; proposedTask?: ProposedTask }> {
   const conversation = messages
     .map((m) => `${m.role === "user" ? "Human" : "Assistant"}: ${m.content}`)
@@ -227,7 +271,7 @@ export async function runWithCli(
   // Anthropic API can serve it from cache instead of re-billing it as fresh
   // input tokens on every single message — only the (much smaller) growing
   // conversation gets sent as new text each turn.
-  const systemPrompt = `${buildSystemPrompt(gitContext, repoHistory, level, selectedRepoUrl)}\n${CLI_TOOL_INSTRUCTIONS}`;
+  const systemPrompt = `${buildSystemPrompt(gitContext, repoHistory, level, selectedRepoUrl, enabledWorkloads)}\n${cliToolInstructions(enabledWorkloads)}`;
   const prompt = `Conversation so far:\n${conversation}\n\nAssistant:`;
 
   // Codex is a different binary with a different flag set and its own auth file. It runs
@@ -293,9 +337,10 @@ export async function runWithApi(
   repoHistory?: { url: string; alias: string }[],
   level?: ChatbotLevel,
   selectedRepoUrl?: string,
+  enabledWorkloads?: WorkloadSummary[],
 ): Promise<{ reply: string; proposedTask?: ProposedTask }> {
   const client = new Anthropic({ apiKey, ...(baseURL ? { baseURL } : {}) });
-  const systemPrompt = buildSystemPrompt(gitContext, repoHistory, level, selectedRepoUrl);
+  const systemPrompt = buildSystemPrompt(gitContext, repoHistory, level, selectedRepoUrl, enabledWorkloads);
 
   const proposeTaskTool: Anthropic.Tool = {
     name: "propose_task",
@@ -311,6 +356,13 @@ export async function runWithApi(
           enum: ["repository", "file", "design", "result"],
           description: "How the result is delivered: 'repository' (code + commits/PR, default), 'file' (documents shown in Files), 'design' (interactive HTML mockups — apps, UIs, diagrams, etc.), or 'result' (just an answer shown inline on the task page — no files, no commits). Use 'design' when the user asks you to design something visual.",
         },
+        ...(enabledWorkloads && enabledWorkloads.length > 1 ? {
+          workload: {
+            type: "string",
+            enum: enabledWorkloads.map((w) => w.id),
+            description: `Which workload plugin runs the task: ${enabledWorkloads.map((w) => `'${w.id}' (${w.label}) — ${w.description}`).join("; ")}. Omit for the default ('coding').`,
+          },
+        } : {}),
         repos: {
           type: "array",
           description: "Repositories the agent needs access to (optional)",
@@ -369,9 +421,10 @@ export async function runWithOpenAI(
   repoHistory?: { url: string; alias: string }[],
   level?: ChatbotLevel,
   selectedRepoUrl?: string,
+  enabledWorkloads?: WorkloadSummary[],
 ): Promise<{ reply: string; proposedTask?: ProposedTask }> {
   const client = new OpenAI({ apiKey, ...(baseURL ? { baseURL } : {}) });
-  const systemPrompt = buildSystemPrompt(gitContext, repoHistory, level, selectedRepoUrl);
+  const systemPrompt = buildSystemPrompt(gitContext, repoHistory, level, selectedRepoUrl, enabledWorkloads);
 
   const proposeTaskTool: OpenAI.ChatCompletionTool = {
     type: "function",
@@ -389,6 +442,13 @@ export async function runWithOpenAI(
             enum: ["repository", "file", "design", "result"],
             description: "How the result is delivered: 'repository' (code + commits/PR, default), 'file' (documents shown in Files), 'design' (interactive HTML mockups — apps, UIs, diagrams, etc.), or 'result' (just an answer shown inline on the task page — no files, no commits). Use 'design' when the user asks you to design something visual.",
           },
+          ...(enabledWorkloads && enabledWorkloads.length > 1 ? {
+            workload: {
+              type: "string",
+              enum: enabledWorkloads.map((w) => w.id),
+              description: `Which workload plugin runs the task: ${enabledWorkloads.map((w) => `'${w.id}' (${w.label}) — ${w.description}`).join("; ")}. Omit for the default ('coding').`,
+            },
+          } : {}),
           repos: {
             type: "array",
             description: "Repositories the agent needs access to (optional)",

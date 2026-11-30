@@ -60,6 +60,7 @@ interface FinishedTaskRow {
   outputTokens: number | null;
   estimatedCost: number | null;
   teamId: string | null;
+  workload?: string | null;
   aiProvider: { name: string; type: string } | null;
   _count: { repos: number };
 }
@@ -88,7 +89,7 @@ export async function traceTaskRun(prisma: PrismaLike, taskId: string, run: () =
       where: { id: taskId },
       select: {
         status: true, title: true, provider: true, model: true, priority: true, effort: true,
-        retryCount: true, inputTokens: true, outputTokens: true, estimatedCost: true, teamId: true,
+        retryCount: true, inputTokens: true, outputTokens: true, estimatedCost: true, teamId: true, workload: true,
         aiProvider: { select: { name: true, type: true } },
         _count: { select: { repos: true } },
       },
@@ -100,6 +101,7 @@ export async function traceTaskRun(prisma: PrismaLike, taskId: string, run: () =
       "ctm.provider.type": row?.aiProvider?.type ?? row?.provider ?? "unknown",
       "ctm.provider.name": row?.aiProvider?.name ?? "unknown",
       "ctm.task.team": !!row?.teamId,
+      "ctm.task.workload": row?.workload ?? "coding",
     };
     span.setAttributes({
       ...common,

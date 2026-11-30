@@ -8,9 +8,15 @@
 //
 // Deliberately not exposed: deleting tasks, and editing settings/providers/teams.
 // Those are irreversible or global, and are one click away in the UI.
+import { parseToolRequestState } from "@/lib/agent-packages";
 import { recordTaskReview } from "@/lib/task-evaluation";
 import { buildTeamProgressView, parseTeamProgress } from "@/lib/team-progress";
 import { prisma } from "@/lib/db";
+import { WORKLOAD_PLUGINS } from "@/plugins/registry";
+import { publicStorageConnection } from "@/lib/storage";
+import { createUpload, SUGGESTED_UPLOAD_CHUNK_BYTES } from "@/lib/local-uploads";
+import { uploadCurlScript } from "@/lib/upload-script";
+import type { FileReviewInput } from "@/lib/file-review";
 import type { Prisma, Task, TaskLog, TaskRepo } from "@/generated/prisma/client";
 
 type TaskWithRepos = Task & { repos: TaskRepo[] };
@@ -27,6 +33,7 @@ import {
   parseProviderArg,
   planTaskEdit,
   validateCron,
+  workloadArgSchema,
   type TaskEditPlan,
 } from "./task-update";
 import { getModelsForProviderType } from "@/lib/models";
@@ -35,16 +42,29 @@ import { columnFor } from "@/lib/kanban-column";
 import type { Task as AppTask } from "@/lib/types";
 import { listTeams } from "@/lib/teams";
 import { hasReviewMetadata, planReviewDecision, readReviewMetadata, reviewSearchClauses } from "@/lib/review-only";
-import { listWorkspaceFiles, readWorkspaceFile } from "@/lib/api-v1-files";
+import { listWorkspaceFiles, readWorkspaceFile, MAX_API_FILE_SIZE } from "@/lib/api-v1-files";
+import { downloadOffer, shellQuote } from "@/lib/download-links";
+import {
+  fileDownloadLink,
+  getTaskOutputs,
+  readSavedOutput,
+  summarizeOutputs,
+  taskDownloadLink,
+  type DownloadSource,
+} from "@/lib/download-links-runtime";
 import { DOCS_TOPIC_IDS, docsTopicIndex, renderDocsTopic } from "@/lib/docs-content";
 import {
   checkProviderUsable,
   createTaskFromInput,
   killTask,
   decideTeamApproval,
+  decideToolRequest,
   requestTaskChanges,
   sendTaskMessage,
   startTask,
+  reviewTaskFiles,
+  resolveTaskWorkload,
+  workloadColumns,
   type ActionResult,
 } from "@/lib/task-actions";
 import {
@@ -66,6 +86,8 @@ export interface McpToolContext {
   tokenName: string;
   /** This deployment's public origin, e.g. https://tasks.example.com — for absolute links in docs. */
   origin: string;
+  /** Settings → Plugins enabled map, so get_docs hides a plugin-gated topic (video/design workflow) while it's off. */
+  enabledPlugins?: Record<string, boolean>;
 }
 
 type Tool = McpToolDefinition<McpToolContext>;
@@ -75,6 +97,53 @@ export const TASK_STATUSES = [
 ] as const;
 
 const BOARD_COLUMNS = ["todo", "in_progress", "in_review", "done"] as const;
+
+/**
+ * Workload argument schemas. The `workload` enum is rewritten per request to the plugins
+ * enabled in Settings → Plugins (withEnabledWorkloads()), so a disabled plugin doesn't
+ * appear in tools/list at all.
+ */
+const WORKLOAD_SCHEMA = workloadArgSchema(WORKLOAD_PLUGINS);
+const WORKLOAD_OPTIONS_SCHEMA = {
+  type: "object",
+  description:
+    "Plugin-specific fields, validated against the workload. " +
+    WORKLOAD_PLUGINS.filter((p) => p.fields.length > 0)
+      .map((p) => `${p.id}: ${p.fields.map((f) => `${f.key}${"options" in f ? ` (${f.options.map((o) => o.value).join("|")}${f.type === "multiselect" ? ", array" : ""})` : f.type === "number" ? ` (${f.min}-${f.max})` : ""}`).join(", ")}`)
+      .join("; ") + ".",
+};
+const STORAGE_INPUTS_SCHEMA = {
+  type: "array",
+  description:
+    "Input files copied into the agent's input/ folder before it starts. Only for workloads that read storage (general, video). " +
+    "Each item is either from a storage connection (see list_storage_connections): { connectionId, keys: [\"path/a.mp4\"] } or " +
+    "{ connectionId, prefix: \"shoots/day1/\" }; or files uploaded with create_upload: { local: [{ id, name, size }] } " +
+    "(create_upload returns this entry as storageInput).",
+  items: {
+    type: "object",
+    properties: {
+      connectionId: { type: "string" },
+      keys: { type: "array", items: { type: "string" } },
+      prefix: { type: "string" },
+      local: {
+        type: "array",
+        items: { type: "object", properties: { id: { type: "string" }, name: { type: "string" }, size: { type: "number" } }, required: ["id", "name", "size"] },
+      },
+    },
+  },
+};
+const STORAGE_OUTPUT_SCHEMA = {
+  type: "object",
+  description: "Where output/ is delivered: { mode: \"local\" } (the Files section, default), or { mode: \"remote\" | \"both\", connectionId, prefix? } — prefix supports {taskId}, {date} and {slug}.",
+  properties: {
+    mode: { type: "string", enum: ["local", "remote", "both"] },
+    connectionId: { type: "string" },
+    prefix: { type: "string" },
+  },
+  required: ["mode"],
+};
+
+
 
 /** JSON schema of the review metadata object (create_task / update_task). */
 const REVIEW_METADATA_SCHEMA = {
@@ -157,6 +226,7 @@ export function summarizeTask(task: Task & { repos?: TaskRepo[] }) {
     labels: parseJson<string[]>(task.labels) ?? [],
     repos: (task.repos ?? []).map((r) => ({ alias: r.alias, url: r.url, branch: r.branch })),
     outputType: task.outputType,
+    workload: task.workload ?? "coding",
     afterCompletion: gitModeOfTask(task),
     targetBranch: task.targetBranch,
     description: truncate(task.description, 300),
@@ -209,6 +279,7 @@ const listTasks: Tool = {
       reviewStatus: { type: "string", enum: ["in_review", "done"], description: "Filter by review status." },
       parentTaskId: { type: "string", description: "Only subtasks of this task." },
       reviewOnly: { type: "boolean", description: "true = only review-only tickets (never run, created In Review); false = only agent tasks." },
+      workload: { type: "string", description: "Only tasks of this workload (coding, general, design, video, …)." },
       recurringTemplates: {
         type: "boolean",
         description: "true = list recurring task templates (the schedules themselves) instead of tasks. Default false.",
@@ -236,6 +307,7 @@ const listTasks: Tool = {
     const reviewStatus = argEnum(args, "reviewStatus", ["in_review", "done"] as const);
     const parentTaskId = argString(args, "parentTaskId");
     const reviewOnly = argBoolean(args, "reviewOnly");
+    const workloadFilter = argString(args, "workload");
     const templatesOnly = argBoolean(args, "recurringTemplates") ?? false;
     const recurringTemplateId = argString(args, "recurringTemplateId");
     const enabled = argBoolean(args, "enabled");
@@ -264,6 +336,7 @@ const listTasks: Tool = {
       });
     }
     if (reviewOnly !== undefined) and.push({ reviewOnly });
+    if (workloadFilter) and.push({ workload: workloadFilter });
     if (statuses?.length) and.push({ status: { in: statuses } });
     if (label) and.push({ labels: { contains: JSON.stringify(label) } });
     if (repo) and.push({ repos: { some: { OR: [{ url: { contains: repo } }, { alias: { contains: repo } }] } } });
@@ -346,8 +419,15 @@ const getTask: Tool = {
     const logs: TaskLog[] = logLines > 0
       ? (await prisma.taskLog.findMany({ where: { taskId: id }, orderBy: { createdAt: "desc" }, take: logLines })).reverse()
       : [];
+    const outputFiles = summarizeOutputs(await getTaskOutputs(id, task.remoteOutputs));
 
     return {
+      ...(outputFiles.length > 0 && {
+        // First, so the assistant sees it before the long tail of fields.
+        downloadOffer: downloadOffer(id, outputFiles),
+        outputFiles: outputFiles.slice(0, 100),
+        ...(outputFiles.length > 100 && { outputFilesTruncated: true }),
+      }),
       ...summarizeTask(task),
       description: task.description,
       context: task.context,
@@ -358,6 +438,13 @@ const getTask: Tool = {
       useSmartProvider: task.useSmartProvider,
       team: task.team,
       ...(task.team && { teamProgress: teamProgressSummary(task.teamProgress, task.status) }),
+      ...(task.toolRequest && { toolRequest: parseToolRequestState(task.toolRequest) }),
+      ...(task.workloadOptions && { workloadOptions: parseJson(task.workloadOptions) }),
+      ...(task.storageInputs && { storageInputs: parseJson(task.storageInputs) }),
+      ...(task.storageOutput && { storageOutput: parseJson(task.storageOutput) }),
+      ...(task.remoteOutputs && { remoteOutputs: parseJson(task.remoteOutputs) }),
+      ...(task.outputManifest && { outputManifest: parseJson(task.outputManifest), fileReviews: parseJson(task.fileReviews) ?? {} }),
+      ...(task.sourceTaskId && { sourceTaskId: task.sourceTaskId }),
       afterCompletion: gitModeOfTask(task),
       targetBranch: task.targetBranch,
       commitSha: task.commitSha,
@@ -561,6 +648,22 @@ const listTaskFiles: Tool = {
     const recursive = argBoolean(args, "recursive") ?? false;
     await requireTask(id);
     const entries = await listWorkspaceFiles(id, relPath, recursive);
+    if (entries === null && (relPath === "output" || relPath.startsWith("output/"))) {
+      // Workspace cleaned up (or never kept): fall back to the outputs saved in Files.
+      const outputs = await getTaskOutputs(id);
+      const files = summarizeOutputs(outputs);
+      if (files.length > 0) {
+        return {
+          taskId: id,
+          path: relPath,
+          source: "saved_outputs",
+          note: "This task's workspace is gone; these are its saved outputs (Files section / remote storage). Paths are relative to output/.",
+          entries: files.slice(0, 1000).map((f) => ({ name: f.path.split("/").pop(), path: `output/${f.path}`, type: "file", size: f.size, location: f.location })),
+          truncated: files.length > 1000,
+          downloadOffer: downloadOffer(id, files),
+        };
+      }
+    }
     if (entries === null) {
       throw new McpToolError(`No directory '${relPath}' in this task's workspace (it may not have run yet, or its workspace was cleaned up).`);
     }
@@ -588,7 +691,16 @@ const readTaskFile: Tool = {
     const relPath = argString(args, "path", { required: true });
     const maxChars = argNumber(args, "maxChars", { min: 100, max: 500000, integer: true }) ?? 100000;
     await requireTask(id);
-    const result = await readWorkspaceFile(id, relPath);
+    let result: Awaited<ReturnType<typeof readWorkspaceFile>> = await readWorkspaceFile(id, relPath);
+    let source = "workspace";
+    if (!result.ok && result.reason === "not_found") {
+      // The workspace may have been cleaned up — the run's saved outputs are still in Files.
+      const saved = await readSavedOutput(id, relPath, MAX_API_FILE_SIZE);
+      if (saved.ok || saved.reason !== "not_found") {
+        result = saved;
+        source = "saved_outputs";
+      }
+    }
     if (!result.ok) {
       const why = {
         not_found: "not found",
@@ -596,9 +708,76 @@ const readTaskFile: Tool = {
         too_large: "is too large to read",
         binary: "looks like a binary file",
       }[result.reason];
-      throw new McpToolError(`'${relPath}' ${why}.`);
+      const hint = result.reason === "too_large" || result.reason === "binary" ? " Use get_download_url to download it instead." : "";
+      throw new McpToolError(`'${relPath}' ${why}.${hint}`);
     }
-    return { taskId: id, path: relPath, size: result.size, modifiedAt: result.modifiedAt, content: truncate(result.content, maxChars) };
+    return { taskId: id, path: relPath, source, size: result.size, modifiedAt: result.modifiedAt, content: truncate(result.content, maxChars) };
+  },
+};
+
+const getDownloadUrl: Tool = {
+  name: "get_download_url",
+  title: "Get a download link for an output file",
+  access: "read",
+  description:
+    "A short-lived (1 hour) URL to download one file — any size or type, including video and images — plus a " +
+    "ready-to-run curl command. Give a task id and a path: an output path from get_task's outputFiles (relative to " +
+    "output/), or a workspace path from list_task_files. It looks in the Files section (the newest saved run), then " +
+    "remote storage (a presigned S3 URL), then the task's workspace; 'source' picks one. Or give fileId for any " +
+    "file in the Files section. MCP can't carry file bytes, so run the curl command in a shell on the user's " +
+    "machine. Only do this when the user wants the file: ask first.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      id: { type: "string", description: "Task id." },
+      path: { type: "string", description: "File path, e.g. 'final.mp4', 'output/report.md' or 'my-repo/README.md'." },
+      paths: { type: "array", items: { type: "string" }, maxItems: 50, description: "Several paths at once (instead of path)." },
+      source: { type: "string", enum: ["files", "remote", "workspace"], description: "Only look here (default: files, then remote, then workspace)." },
+      fileId: { type: "string", description: "A Files-section file id, instead of id + path." },
+    },
+    additionalProperties: false,
+  },
+  async handler(args, ctx) {
+    const fileId = argString(args, "fileId");
+    if (fileId) {
+      const r = await fileDownloadLink(fileId, ctx.origin);
+      if (!r.ok) throw new McpToolError(r.error);
+      return r.link;
+    }
+    const id = argString(args, "id");
+    if (!id) throw new McpToolError("Give a task 'id' with 'path' (or 'paths'), or a 'fileId'.");
+    const source = argEnum(args, "source", ["files", "remote", "workspace"] as const) as DownloadSource | undefined;
+    const single = argString(args, "path");
+    const many = argStringList(args, "paths") ?? [];
+    const paths = single ? [single, ...many] : many;
+    if (paths.length === 0) throw new McpToolError("'path' is required (get_task lists a task's output files).");
+    if (paths.length > 50) throw new McpToolError("At most 50 paths per call.");
+    await requireTask(id);
+
+    if (paths.length === 1) {
+      const r = await taskDownloadLink(id, paths[0], ctx.origin, source);
+      if (!r.ok) throw new McpToolError(r.error);
+      return { taskId: id, ...r.link };
+    }
+    const links = [];
+    const errors = [];
+    for (const p of paths) {
+      const r = await taskDownloadLink(id, p, ctx.origin, source);
+      if (r.ok) links.push(r.link);
+      else errors.push({ path: p, error: r.error });
+    }
+    return {
+      taskId: id,
+      links,
+      ...(errors.length > 0 && { errors }),
+      // One script for the lot; names can repeat across folders, so keep the folder structure.
+      script: links
+        .map((l) => {
+          const dir = l.path.includes("/") ? l.path.slice(0, l.path.lastIndexOf("/")) : "";
+          return dir ? `mkdir -p ${shellQuote(dir)} && (cd ${shellQuote(dir)} && ${l.curl})` : l.curl;
+        })
+        .join("\n"),
+    };
   },
 };
 
@@ -665,11 +844,69 @@ const listProviders: Tool = {
   },
 };
 
+const listStorageConnections: Tool = {
+  name: "list_storage_connections",
+  title: "List storage connections",
+  access: "read",
+  description:
+    "S3 / S3-compatible buckets (Settings → Storage) a task can read input files from (storageInputs) and deliver " +
+    "output/ to (storageOutput). Never returns credentials.",
+  inputSchema: { type: "object", properties: {}, additionalProperties: false },
+  async handler() {
+    const rows = await prisma.storageConnection.findMany({ orderBy: { name: "asc" } });
+    return { connections: rows.map(publicStorageConnection) };
+  },
+};
+
+const createUploadTool: Tool = {
+  name: "create_upload",
+  title: "Upload an input file",
+  access: "write",
+  description:
+    "Starts an upload of a local file (footage, audio, a document) so a task can use it as input — for workloads that " +
+    "read storage (general, video). Returns an upload URL and a token scoped to this one upload (24 hours), plus a " +
+    "ready-to-run shell script that sends the file in chunks with curl and resumes if re-run. Run the script, then " +
+    "pass storageInputs: [storageInput] to create_task or update_task. MCP can't carry the bytes itself, so this " +
+    "needs a shell with curl on the machine that has the file.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      name: { type: "string", description: "File name the agent will see under input/, e.g. \"interview.mp4\"." },
+      size: { type: "number", description: "Exact size in bytes (e.g. from `wc -c < file`). Up to 50 GB." },
+      filePath: { type: "string", description: "Path of the file on your machine; only used to fill in the script." },
+    },
+    required: ["name", "size"],
+    additionalProperties: false,
+  },
+  async handler(args, ctx) {
+    const name = argString(args, "name", { required: true });
+    const size = argNumber(args, "size", { min: 0, integer: true });
+    if (size === undefined) throw new McpToolError("'size' is required.");
+    const r = await createUpload(name, size, { withToken: true });
+    if (!r.ok) throw new McpToolError(r.error);
+    const { id, uploadToken, tokenExpiresAt } = r.value;
+    const uploadUrl = `${ctx.origin}/api/v1/uploads/${id}`;
+    return {
+      id,
+      name: r.value.name,
+      size,
+      uploadUrl,
+      uploadToken,
+      tokenExpiresAt,
+      storageInput: { local: [{ id, name: r.value.name, size }] },
+      script: uploadCurlScript({ uploadUrl, uploadToken: uploadToken!, filePath: argString(args, "filePath"), chunkBytes: SUGGESTED_UPLOAD_CHUNK_BYTES }),
+      next:
+        "Run the script in a shell (re-run it to resume if it stops). Then create or update the task with " +
+        "storageInputs: [storageInput]. A task whose upload is incomplete fails when it starts, saying which file to upload again.",
+    };
+  },
+};
+
 const listTeamsTool: Tool = {
   name: "list_teams",
   title: "List agent teams",
   access: "read",
-  description: "Agent teams (ordered pipelines like Planner → Coder → Tester) that a task can be assigned to via teamId.",
+  description: "Agent teams (ordered pipelines like Planner → Coder → Tester) that a task can be assigned to via teamId. A team tagged with a workload (e.g. video) only runs tasks of that workload; untagged teams run any.",
   inputSchema: { type: "object", properties: {}, additionalProperties: false },
   async handler() {
     const teams = await listTeams();
@@ -678,6 +915,7 @@ const listTeamsTool: Tool = {
         id: t.id,
         name: t.name,
         isDefault: t.isDefault,
+        workload: (t as { workload?: string | null }).workload ?? null,
         members: t.members.map((m) => ({
           name: m.name, position: m.position, instructions: truncate(m.instructions, 500),
           ...(m.requiresApproval && { requiresApproval: true }),
@@ -713,7 +951,7 @@ const createTask: Tool = {
       context: { type: "string", description: "Extra background/instructions for the agent." },
       repos: {
         type: "array",
-        description: "Repositories to work in. Each item is a URL string or { url, alias?, branch? }. Required unless outputType is 'file', 'design' or 'result'.",
+        description: "Repositories to work in. Each item is a URL string or { url, alias?, branch? }. Required for coding tasks with outputType 'repository'; optional read-only reference for design and file/result output; not used by general and video tasks.",
         items: {
           anyOf: [
             { type: "string" },
@@ -729,7 +967,11 @@ const createTask: Tool = {
           ],
         },
       },
-      outputType: { type: "string", enum: [...OUTPUT_TYPES], description: "Default 'repository'." },
+      workload: WORKLOAD_SCHEMA,
+      outputType: { type: "string", enum: [...OUTPUT_TYPES], description: "How the result is delivered, validated against the workload: coding = repository (default) | file | result; general = result (default) | file; design = design (default) | file; video = video." },
+      workloadOptions: WORKLOAD_OPTIONS_SCHEMA,
+      storageInputs: STORAGE_INPUTS_SCHEMA,
+      storageOutput: STORAGE_OUTPUT_SCHEMA,
       afterCompletion: {
         type: "string",
         enum: [...REPO_GIT_MODES],
@@ -824,6 +1066,10 @@ const createTask: Tool = {
       context: argString(args, "context"),
       repos,
       outputType: argEnum(args, "outputType", OUTPUT_TYPES),
+      workload: argString(args, "workload"),
+      workloadOptions: args.workloadOptions,
+      storageInputs: args.storageInputs,
+      storageOutput: args.storageOutput,
       priority: argEnum(args, "priority", PRIORITY_LEVELS),
       effort: argEnum(args, "effort", EFFORT_LEVELS),
       model: argString(args, "model"),
@@ -922,7 +1168,11 @@ const updateTask: Tool = {
         additionalProperties: { type: "string" },
         description: "Change the base (clone) branch of repos already on the task, keyed by repo alias or URL, e.g. { \"api\": \"develop\" }. \"\" = the repo's default branch.",
       },
-      outputType: { type: "string", enum: [...OUTPUT_TYPES] },
+      workload: WORKLOAD_SCHEMA,
+      outputType: { type: "string", enum: [...OUTPUT_TYPES], description: "Validated against the workload." },
+      workloadOptions: WORKLOAD_OPTIONS_SCHEMA,
+      storageInputs: STORAGE_INPUTS_SCHEMA,
+      storageOutput: STORAGE_OUTPUT_SCHEMA,
       dependsOnTaskId: { type: "string", description: "Don't run until this task has finished. Empty string removes the dependency." },
       teamId: { type: "string", description: "Run through an agent team (see list_teams). Empty string = single agent." },
       allowSubtasks: { type: "boolean", description: "Let the agent queue follow-up subtasks of its own." },
@@ -987,6 +1237,15 @@ const updateTask: Tool = {
         const model = args.model !== undefined ? argString(args, "model") : task.model;
         await assertModelFits(model, first.aiProviderId, ids.length > 1 ? task : undefined);
       }
+    }
+
+    // Workload, output type, plugin fields, storage and team are validated together
+    // against the plugin — the same resolveTaskWorkload() PATCH /api/tasks/[id] uses.
+    for (const { task, plan } of planned) {
+      if (!plan.workload) continue;
+      const wl = await resolveTaskWorkload({ ...plan.workload, reviewOnly: Boolean(task.reviewOnly) });
+      if (!wl.ok) throw new McpToolError(ids.length > 1 ? `${task.id} (${task.title}): ${wl.message}` : wl.message);
+      Object.assign(plan.data, workloadColumns(wl.value));
     }
 
     // Resolve "use the repo's default branch" before opening the transaction.
@@ -1100,6 +1359,36 @@ const approveTeamStage: Tool = {
   },
 };
 
+const decideToolRequestTool: Tool = {
+  name: "decide_tool_request",
+  title: "Approve or decline an agent's tool request",
+  access: "write",
+  annotations: { destructiveHint: false, idempotentHint: false },
+  description:
+    "Decide on a task that is awaiting_approval because its agent asked to install missing tools (get_task shows " +
+    "them under toolRequest: plugin downloads, pip/npm packages or files, each with the agent's reason). " +
+    "\"approve\" downloads them into the worker's shared tools (reused by later tasks) and the task resumes once " +
+    "they're installed (if a download fails, the task goes back to the agent with the error on its own, to fix the " +
+    "request, ask for an alternative or carry on without). \"deny\" resumes the task without " +
+    "them. Only do this when the user asked you to.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      id: { type: "string", description: "Task id." },
+      decision: { type: "string", enum: ["approve", "deny"], description: "approve = install then resume; deny = resume without." },
+      note: { type: "string", description: "Optional note passed on to the agent." },
+    },
+    required: ["id", "decision"],
+    additionalProperties: false,
+  },
+  async handler(args) {
+    const id = argString(args, "id", { required: true });
+    const decision = argString(args, "decision", { required: true });
+    if (decision !== "approve" && decision !== "deny") throw new McpToolError("'decision' must be \"approve\" or \"deny\".");
+    return { id, ...unwrap(await decideToolRequest(id, decision, argString(args, "note") ?? null)) };
+  },
+};
+
 const sendMessage: Tool = {
   name: "send_task_message",
   title: "Message a task's agent",
@@ -1142,24 +1431,54 @@ const reviewTask: Tool = {
     "continuing on the task's existing branch/PR so the fix lands as new commits. 'reopen' moves a Done task back " +
     "to In Review. Inspect the task with get_task first. On a review-only task (reviewOnly: true) approve and reopen work " +
     "the same way, but request_changes is refused — there's no agent run to continue; create a normal task that works " +
-    "on the referenced branch instead.",
+    "on the referenced branch instead. For a task whose agent wrote an output/manifest.json (video and other file " +
+    "deliverables, see get_task outputManifest), pass 'files' instead of 'decision' to approve or request changes on " +
+    "individual deliverables: requesting changes on any file re-runs the task in its workspace with your comments (a team " +
+    "task resumes at the stage that produced the file); approving every file moves it to Done.",
   inputSchema: {
     type: "object",
     properties: {
       id: { type: "string", description: "Task id." },
-      decision: { type: "string", enum: ["approve", "request_changes", "reopen"] },
+      decision: { type: "string", enum: ["approve", "request_changes", "reopen"], description: "Whole-task decision. Omit when passing 'files'." },
+      files: {
+        type: "array",
+        description: "Per-deliverable decisions: [{ file: \"final.mp4\", decision: \"approved\" | \"changes_requested\", comment? }]. comment is required for changes_requested.",
+        items: {
+          type: "object",
+          properties: {
+            file: { type: "string" },
+            decision: { type: "string", enum: ["approved", "changes_requested"] },
+            comment: { type: "string" },
+          },
+          required: ["file", "decision"],
+        },
+      },
       feedback: {
         type: "string",
         description: "Required for request_changes (the agent's instructions). For approve/reopen it's appended to the task notes.",
       },
     },
-    required: ["id", "decision"],
+    required: ["id"],
     additionalProperties: false,
   },
   async handler(args, ctx) {
     const id = argString(args, "id", { required: true });
+    if (args.files !== undefined) {
+      if (args.decision !== undefined) throw new McpToolError("Pass either 'decision' (the whole task) or 'files' (per deliverable), not both.");
+      if (!Array.isArray(args.files)) throw new McpToolError("'files' must be an array.");
+      const r = unwrap(await reviewTaskFiles(id, args.files as FileReviewInput[]));
+      return {
+        ok: true,
+        message: r.requeued
+          ? `Changes requested — the task was re-queued${r.resumeStage ? ` and its team resumes at the "${r.resumeStage}" stage` : ""}.`
+          : r.allApproved
+            ? "Every deliverable approved — the task moved to Done."
+            : "Decisions recorded.",
+        task: summarizeTask(r.task),
+      };
+    }
     const decision = argEnum(args, "decision", ["approve", "request_changes", "reopen"] as const);
-    if (!decision) throw new McpToolError("'decision' is required.");
+    if (!decision) throw new McpToolError("'decision' (or 'files') is required.");
     const feedback = argString(args, "feedback");
     const task = await requireTask(id);
 
@@ -1204,7 +1523,8 @@ const getDocs: Tool = {
   access: "read",
   description:
     "The Task Manager's own documentation, as markdown with links and examples for this deployment: the REST API, " +
-    "the OpenAI/Anthropic-compatible API (use the Task Manager as a drop-in LLM endpoint) and this MCP server. " +
+    "the OpenAI/Anthropic-compatible API (use the Task Manager as a drop-in LLM endpoint), this MCP server, workload " +
+    "plugins and storage connections, and (while enabled) the video and design workflows. " +
     "Call it without a topic to list the topics, then with one to read it. Use it to answer setup questions or to " +
     "write code that integrates with the Task Manager.",
   inputSchema: {
@@ -1220,9 +1540,11 @@ const getDocs: Tool = {
   },
   async handler(args, ctx) {
     const topic = argEnum(args, "topic", DOCS_TOPIC_IDS);
-    if (!topic) return { topics: docsTopicIndex(ctx.origin) };
+    if (!topic) return { topics: docsTopicIndex(ctx.origin, ctx.enabledPlugins) };
     // MCP_TOOLS is read at call time, so get_docs documents every tool including itself.
-    return renderDocsTopic(topic, ctx.origin, { tools: MCP_TOOLS, prompts: MCP_PROMPTS });
+    const doc = renderDocsTopic(topic, ctx.origin, { tools: MCP_TOOLS, prompts: MCP_PROMPTS }, ctx.enabledPlugins);
+    if (!doc) throw new McpToolError(`The '${topic}' topic needs its workload plugin enabled — see get_docs with no topic for what's available.`);
+    return doc;
   },
 };
 
@@ -1233,15 +1555,19 @@ export const MCP_TOOLS: Tool[] = [
   getTaskStats,
   listTaskFiles,
   readTaskFile,
+  getDownloadUrl,
   listRepositories,
   listTeamsTool,
+  listStorageConnections,
   listProviders,
   getDocs,
   createTask,
   updateTask,
+  createUploadTool,
   startTaskTool,
   cancelTask,
   approveTeamStage,
+  decideToolRequestTool,
   sendMessage,
   reviewTask,
 ];
@@ -1310,13 +1636,15 @@ export const MCP_PROMPTS: McpPromptDefinition[] = [
 ];
 
 export const MCP_INSTRUCTIONS = [
-  "You are connected to an AI Task Manager: a queue of tasks that AI coding agents run against Git repositories.",
+  "You are connected to an AI Task Manager: a queue of tasks that AI agents run — mostly coding work against Git repositories, plus any enabled workload plugins (general, design, video). Each task has a workload; list_storage_connections shows the S3 buckets tasks can read from and write to.",
   "Each task has a description (the agent's instructions), optional context, repos, and a status: pending (queued), " +
     "running, paused/throttled (waiting on a rate limit), awaiting_approval (a team pipeline waiting for a human to " +
     "approve a stage), completed, no_changes, failed, killed or timedout. " +
     "On the board, tasks sit in To Do, In Progress, In Review (finished, awaiting a human) or Done.",
   "To answer questions, use list_tasks (search/filter), get_task (full details + recent logs), get_task_logs, " +
     "get_task_stats, and list_task_files/read_task_file for file outputs. Cite task ids and titles in answers.",
+  "When a task produced output files, get_task returns them (outputFiles) with a downloadOffer: ask the user whether " +
+    "they want them downloaded, and only if they say yes, call get_download_url and run the curl command it returns.",
   "Recurring tasks are templates that spawn a run each time their cron schedule fires: list them with list_tasks " +
     "recurringTemplates: true, and their runs with recurringTemplateId.",
   "To leave a reminder to review work done elsewhere (a hand-pushed commit, another session), create_task with " +

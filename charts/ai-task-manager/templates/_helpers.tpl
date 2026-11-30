@@ -23,6 +23,11 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{ .Values.image.repository }}:{{ required "image.tag is required, e.g. --set image.tag=sha-77e2cbe" .Values.image.tag }}
 {{- end -}}
 
+{{/* "true" when `plugins` lists video: the worker then gets `worker.mediaResources`. */}}
+{{- define "atm.mediaWorker" -}}
+{{- range (splitList "," (lower (.Values.plugins | default ""))) }}{{ if eq (trim .) "video" }}true{{ end }}{{ end -}}
+{{- end -}}
+
 {{- define "atm.envSecretName" -}}
 {{- if .Values.existingSecret -}}{{ .Values.existingSecret }}{{- else if .Values.secretEnv -}}{{ include "atm.fullname" . }}-env{{- end -}}
 {{- end -}}
@@ -35,10 +40,27 @@ app.kubernetes.io/instance: {{ .Release.Name }}
   value: /workspaces
 - name: ATTACHMENTS_PATH
   value: /data/attachments
+# Deliverables from workload plugins (e.g. rendered video); same PVC/subPath
+# as ATTACHMENTS_PATH above, since the app and the worker both need it.
+- name: TASK_FILES_PATH
+  value: /data/task-files
+# Plugin tools downloaded from Settings -> Plugins (FFmpeg, speech-to-text, …), on the
+# PVC so they survive upgrades.
+- name: TOOLS_PATH
+  value: /data/tools
 - name: NODE_ENV
   value: production
 - name: HOME
   value: /home/appuser
+# Tells Settings -> Plugins this is a container install (tools are downloaded
+# from the page, not installed with a package manager).
+- name: AI_TASK_MANAGER_DEPLOYMENT
+  value: helm
+{{- if .Values.plugins }}
+# Initial enabled state only — see src/plugins/registry.ts.
+- name: AI_TASK_MANAGER_PLUGINS
+  value: {{ .Values.plugins | quote }}
+{{- end }}
 {{- if not .Values.integrations.enabled }}
 # Tells the UI the Slack bot can't run here (src/lib/deployment.ts).
 - name: INTEGRATIONS_SERVICE_ENABLED

@@ -2,6 +2,9 @@ import { getRepoDest, getWorkspacePath } from "./workspace";
 import fs from "fs";
 import path from "path";
 import { isDesignOutput, isFileBasedOutput, isResultOutput } from "./output-type";
+import { workloadPluginOrDefault } from "../plugins/registry";
+import { parseStoredWorkloadOptions } from "./workloads";
+import { formatBytes } from "./storage";
 import type { PromptAttachment, PromptContent } from "./providers/index";
 import { getRepoDefaultContext } from "./repos";
 import { buildVerificationSection } from "./verification-state";
@@ -22,6 +25,11 @@ interface Task {
   labels?: string | null;
   systemPrompt?: string | null;
   outputType?: string | null;
+  /** Workload plugin id (src/plugins/registry.ts); null/undefined = coding. */
+  workload?: string | null;
+  workloadOptions?: string | null;
+  /** Remote output spec (JSON) — only used to tell the agent where output/ ends up. */
+  storageOutput?: string | null;
   retryCount: number;
   repos: TaskRepo[];
 }
@@ -171,78 +179,8 @@ export function needsSlideshowHint(title: string, description: string): boolean 
   return /\b(slide|deck|presentation|pitch|slideshow|pptx|impress)\b/.test(text);
 }
 
-export const GENERAL_SYSTEM_PROMPT = `You are an autonomous agent. Complete the task described below. You have access to bash, so you can run commands, make HTTP requests with curl, write files, run scripts, and anything else needed to accomplish the goal.
-
-Output your findings, results, or a summary as part of your response so they are visible in the task log.
-
-If you need clarification, ask and wait — the user may reply and you should continue based on their answer.`;
-
-export const CODING_SYSTEM_PROMPT = `You are an autonomous coding agent. You will be given a task with a description, context, and one or more repository paths on disk. Complete the task by writing, modifying, or organizing code. Commit your changes regularly with clear commit messages, but do NOT push — the system will push automatically after you finish. Be thorough and complete the full task before stopping.
-
-Before the completion marker, output a section titled exactly \`## Test Plan\` containing 2-5 short bullet points describing concretely how a human should manually verify this change works (specific commands to run, pages to visit, inputs to try, expected results). Base it only on what you actually changed.
-
-IMPORTANT: Only read and modify files within the repository paths listed below. Do not access, read, or reference files outside those directories under any circumstances.
-
-Orient yourself efficiently — do not read files speculatively:
-1. CLAUDE.md content is pre-loaded below — use it instead of reading the file yourself.
-2. Use grep, find, and targeted reads to locate relevant code rather than browsing directory trees.
-3. Only read files you need to understand or change for this specific task.
-
-If you need to ask the user a question or need clarification, ask it and then wait — the user may reply and you should continue based on their answer.`;
-
-export const FILE_OUTPUT_SYSTEM_PROMPT = `You are an autonomous agent that produces documents and files as output. Complete the task described below by writing one or more files to the \`output/\` directory in your working directory.
-
-Guidelines:
-- Write each output as a separate file with a descriptive filename and an appropriate extension (e.g. \`report.md\`, \`data.csv\`, \`config.json\`, \`script.py\`). Markdown (\`.md\`) is a good default for written documents, but use whatever file type best fits the task.
-- Always include a file extension so the file type can be detected. Markdown, CSV, and code/text files render nicely; any other type is still saved and downloadable.
-- Use proper formatting for the file type: for markdown, use headings, lists, code blocks, and tables as appropriate.
-- Be thorough and complete — do not truncate or summarize; write the full content.
-- The \`output/\` directory will be scanned after you finish; only files there will be saved.
-
-If you need clarification, ask and wait — the user may reply and you should continue based on their answer.`;
-
-// "Result" output type: no files, no commits — the agent's final message is
-// the deliverable, rendered inline in the Result section of the task details
-// page (the page shows the task's last "info" log, i.e. the final message).
-export const RESULT_OUTPUT_SYSTEM_PROMPT = `You are an autonomous agent. Complete the task described below and report the result directly in your response. You have access to bash, so you can run commands, make HTTP requests with curl, run scripts, and read any reference repositories listed below.
-
-Guidelines:
-- Your **final message is the deliverable**: it is shown to the user as the task's result. Put the complete answer in that single final message, written in well-formatted Markdown (headings, lists, tables and code blocks as appropriate).
-- Be thorough and complete — do not truncate, and do not refer back to earlier messages ("see above"); the user only sees the final message as the result.
-- Do NOT create output files, and do NOT commit, push or modify any repository. Any scratch files you need must stay outside the repositories and are discarded afterwards.
-- Do not include a test plan.
-
-If you need clarification, ask and wait — the user may reply and you should continue based on their answer.`;
-
-// Reusable guidance for producing high-fidelity app/UI designs as self-contained
-// HTML files. Rendered live (sandboxed iframe) in the task's Files viewer.
-export const DESIGN_FORMAT_HINT = `## Producing app / UI designs
-
-You are acting as a senior product designer. Turn the request into a set of polished, high-fidelity, **interactive HTML design mockups** — the kind you'd present in a design review.
-
-Deliverables:
-- Write one \`.html\` file **per screen/state** to the \`output/\` directory (e.g. \`01-login.html\`, \`02-dashboard.html\`, \`03-settings.html\`). Number the filenames so they sort in a sensible flow.
-- Also write an \`index.html\` overview that links to (or embeds thumbnails of) each screen, plus a short \`design-notes.md\` describing the concept, the screens, the color palette, and typography choices.
-- Each HTML file must be **fully self-contained**: inline all CSS (a \`<style>\` block) and any JS. Do NOT reference external files, build steps, or frameworks that need installing. You may pull fonts/icons from public CDNs (e.g. Google Fonts, unpkg) and use inline SVG for icons and \`https://placehold.co\` / \`https://picsum.photos\` for placeholder imagery.
-- Optionally load a CSS framework via CDN (e.g. Tailwind Play CDN \`<script src="https://cdn.tailwindcss.com"></script>\`) if it speeds you up — but keep everything in the single file.
-
-Quality bar:
-- Design for a realistic device frame. Default to mobile (e.g. a 390×844 centered phone frame) for "app" requests and a responsive desktop layout for "website"/"dashboard" requests. Use a subtle page background around the frame so it reads as a mockup.
-- Use a coherent design system: a defined color palette (CSS variables), consistent spacing, real type scale, rounded corners, shadows, and states (hover/active) where relevant.
-- Fill screens with **realistic placeholder content** — real-sounding names, copy, and data, not "Lorem ipsum" or "TODO".
-- Cover the core flow: aim for 3–6 screens that tell the product's story (e.g. onboarding → main view → detail → settings).
-- Make it feel modern and intentional. Prefer clean, accessible contrast and a clear visual hierarchy.
-
-The files render directly in the Files viewer, so what you write is exactly what the user sees.`;
-
-export const DESIGN_SYSTEM_PROMPT = `You are an autonomous product/UI designer. Complete the design task described below by writing polished, self-contained HTML mockups to the \`output/\` directory in your working directory.
-
-${DESIGN_FORMAT_HINT}
-
-- The \`output/\` directory will be scanned after you finish; only files there will be saved.
-- Be thorough and complete — deliver every screen described; do not leave placeholders like "add more screens here".
-
-If you need clarification about the product, audience, or platform, ask and wait — the user may reply and you should continue based on their answer.`;
+export { GENERAL_SYSTEM_PROMPT, CODING_SYSTEM_PROMPT, FILE_OUTPUT_SYSTEM_PROMPT, RESULT_OUTPUT_SYSTEM_PROMPT } from "../plugins/shared-prompts";
+export { DESIGN_FORMAT_HINT, DESIGN_SYSTEM_PROMPT } from "../plugins/design/prompts";
 
 // Guidance appended to the system prompt when agent delegation is enabled (see
 // the `agent_delegation_enabled` setting and Settings → AI → "Agent Delegation").
@@ -309,21 +247,39 @@ async function buildRepoContextSection(task: Task): Promise<string> {
   }
 }
 
-export async function buildPrompt(task: Task, isResume = false, priorLogs?: string, globalInstructions?: string, enableAgentDelegation = false): Promise<PromptContent> {
+/**
+ * Files staged into workspace/input/ from remote storage before the run (see
+ * stageStorageInputs() in src/lib/storage-runtime.ts). Tells the agent where they are and
+ * that it has — and needs — no storage credentials.
+ */
+export function buildStagedInputsSection(files: { path: string; size: number }[], remoteOutput: boolean): string {
+  const lines: string[] = [];
+  if (files.length > 0) {
+    const shown = files.slice(0, 200);
+    lines.push(
+      `### Input Files\nThese files were downloaded for you from remote storage into \`input/\` in your working directory (read-only — never modify or overwrite them):\n${shown.map((f) => `- input/${f.path} (${formatBytes(f.size)})`).join("\n")}${files.length > shown.length ? `\n- … and ${files.length - shown.length} more` : ""}`,
+    );
+  }
+  if (files.length > 0 || remoteOutput) {
+    lines.push(
+      `${files.length > 0 ? "" : "### Storage\n"}You have **no storage credentials and don't need any**: ${files.length > 0 ? "inputs were downloaded for you, and " : ""}everything you write to \`output/\` is ${remoteOutput ? "uploaded to the task's storage destination" : "saved"} after you finish. Write every deliverable to \`output/\`; scratch work goes elsewhere (e.g. \`work/\`).`,
+    );
+  }
+  return lines.length > 0 ? `${lines.join("\n\n")}\n\n` : "";
+}
+
+export async function buildPrompt(task: Task, isResume = false, priorLogs?: string, globalInstructions?: string, enableAgentDelegation = false, stagedInputs: { path: string; size: number }[] = []): Promise<PromptContent> {
   const hasRepos = task.repos.length > 0;
   const isFileOutput = isFileBasedOutput(task.outputType);
   const isDesign = isDesignOutput(task.outputType);
   const isResult = isResultOutput(task.outputType);
   const title = cleanTitle(task.title);
-  // If the task has a custom system prompt, use it; otherwise fall back to the
-  // default based on outputType and whether repos are configured.
-  let system = task.systemPrompt?.trim() || (isResult
-    ? RESULT_OUTPUT_SYSTEM_PROMPT
-    : isDesign
-    ? DESIGN_SYSTEM_PROMPT
-    : isFileOutput
-      ? FILE_OUTPUT_SYSTEM_PROMPT
-      : (hasRepos ? CODING_SYSTEM_PROMPT : GENERAL_SYSTEM_PROMPT));
+  // The workload plugin owns the system prompt (src/plugins/<id>/manifest.ts); a task's
+  // own custom system prompt still wins. Legacy rows with no workload behave as coding.
+  const plugin = workloadPluginOrDefault(task.workload);
+  const workloadOptions = parseStoredWorkloadOptions(task.workloadOptions);
+  const promptInput = { outputType: task.outputType ?? plugin.defaultOutputType, hasRepos, options: workloadOptions };
+  let system = task.systemPrompt?.trim() || plugin.systemPrompt(promptInput);
   // Only pay the token cost of the slideshow instructions when the task
   // actually looks presentation-related.
   if (!isFileOutput && !isDesign && !isResult && needsSlideshowHint(title, task.description)) {
@@ -334,6 +290,12 @@ export async function buildPrompt(task: Task, isResume = false, priorLogs?: stri
   }
 
   const repoDefaultContextSection = await buildRepoContextSection(task);
+
+  // Plugin-specific brief (design target/fidelity, video deliverables/presets, …) plus the
+  // staged storage inputs. Empty for coding tasks, so their prompt is unchanged.
+  let remoteOutput = false;
+  try { remoteOutput = Boolean(task.storageOutput && JSON.parse(task.storageOutput)?.mode !== "local"); } catch { /* local */ }
+  const workloadSection = `${plugin.promptSection?.(promptInput) ?? ""}${buildStagedInputsSection(stagedInputs, remoteOutput)}`;
 
   // Parse attachments from JSON string
   let attachments: PromptAttachment[] | undefined;
@@ -436,14 +398,16 @@ export async function buildPrompt(task: Task, isResume = false, priorLogs?: stri
 ### Description
 ${task.description}
 
-${task.context ? `### Context\n${task.context}\n` : ""}${labelsSection}${attachmentSection}${contextFilesSection}${globalInstructionsSection}${isResult
+${task.context ? `### Context\n${task.context}\n` : ""}${labelsSection}${attachmentSection}${contextFilesSection}${workloadSection}${globalInstructionsSection}${isResult
   ? `### Output
 Report the full result in your final message — it is displayed inline on the task details page. Do not write output files or modify any repository.
 `
   : `### Output Directory
 Write your output files in: \`${outputDir}\`
 
-${isDesign
+${task.outputType === "video"
+  ? "Write the final deliverables there with predictable names, plus `manifest.json` describing each one (see your system prompt). Intermediates go in `work/`, which is never delivered."
+  : isDesign
   ? "Write self-contained `.html` mockups (one per screen), an `index.html` overview, and a `design-notes.md`. Follow the design guidelines in your system prompt. The directory will be created for you — just write files to it."
   : "Each output should be a separate file with a descriptive filename and an appropriate extension (e.g. `.md`, `.csv`, `.json`). The directory will be created for you — just write files to it."}
 `}
@@ -460,7 +424,7 @@ ${repoContextSection}${claudeMdSections ? `### Pre-loaded repository context\n${
 ### Description
 ${task.description}
 
-${task.context ? `### Context\n${task.context}\n` : ""}${labelsSection}${attachmentSection}${contextFilesSection}${globalInstructionsSection}${repoDefaultContextSection}${resumeSection}Begin working now.`,
+${task.context ? `### Context\n${task.context}\n` : ""}${labelsSection}${attachmentSection}${contextFilesSection}${workloadSection}${globalInstructionsSection}${repoDefaultContextSection}${resumeSection}Begin working now.`,
       attachments,
       attachmentsFolder: attachmentsFolder || undefined,
     };
@@ -491,7 +455,7 @@ ${task.context ? `### Context\n${task.context}\n` : ""}${labelsSection}${attachm
 ### Description
 ${task.description}
 
-${task.context ? `### Context\n${task.context}\n` : ""}${labelsSection}${attachmentSection}${contextFilesSection}${globalInstructionsSection}### Repositories
+${task.context ? `### Context\n${task.context}\n` : ""}${labelsSection}${attachmentSection}${contextFilesSection}${workloadSection}${globalInstructionsSection}### Repositories
 ${repoPaths}
 
 ${claudeMdSections ? `### Pre-loaded repository context\n${claudeMdSections}\n` : ""}${repoDefaultContextSection}${resumeSection}Begin working now.`,

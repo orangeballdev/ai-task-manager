@@ -54,10 +54,17 @@ model File {
   blob      Bytes?
   mimeType  String?
   size      Int?
+  // Large/binary outputs (videos, images) are kept on disk under the task-files dir
+  // (src/lib/task-files.ts) instead of in `blob`, so the download route can stream them
+  // with HTTP range support rather than loading them into memory. Relative to that dir.
+  diskPath  String?
   // When true, this file/folder is exempt from automatic file cleanup
   // (see src/lib/cleanup.ts). Protecting a folder also protects everything
   // nested inside it, since deleting a folder cascades to its children.
   protected Boolean  @default(false)
+  // True on a task's top-level output folder. Kept when the task is deleted (taskId is then
+  // nulled), so the folder stays under Files → Task outputs instead of dropping to the root.
+  taskOutput Boolean @default(false)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -72,7 +79,37 @@ model Task {
   context       String?
   provider      String    @default("cli")
   model         String?
+  // Delivery dimension: how the result comes back (repository / file / design / video / result).
+  // Validated against the task's workload — see validateWorkloadTask() in src/lib/workloads.ts.
   outputType    String    @default("repository")
+  // Workload plugin id ("coding" | "general" | "design" | "video" | …, see src/plugins/registry.ts).
+  // Decides the form sections, the system prompt, the tools and which output types are allowed.
+  // The worker only picks a task up when its workload is enabled (Settings → Plugins) and the
+  // worker has every capability the plugin `requires`.
+  workload      String    @default("coding")
+  // Plugin-specific form fields (design target/fidelity, video deliverables/presets, …) as JSON,
+  // validated against the plugin's field schema by validateWorkloadOptions().
+  workloadOptions String?
+  // Remote storage (src/lib/storage.ts, parsed by parseStorageSpec()). `storageInputs` is a JSON
+  // array of { connectionId, keys? | prefix? } staged into workspace/input/ before the run;
+  // `storageOutput` is { mode: "local" | "remote" | "both", connectionId?, prefix? }.
+  storageInputs   String?
+  storageOutput   String?
+  // Manifest of the objects the worker uploaded to remote storage after the run (JSON, see
+  // RemoteOutputManifest in src/lib/storage.ts) — lets the Files section list and serve
+  // remote-only outputs through presigned URLs.
+  remoteOutputs   String?
+  // Parsed `output/manifest.json` the agent wrote (deliverables with type/source/producer),
+  // see src/lib/output-manifest.ts. Read by the plugin's afterRun hook.
+  outputManifest  String?
+  // Per-deliverable review state (approve / request changes per file), JSON — src/lib/file-review.ts.
+  fileReviews     String?
+  // The task this one was created from by a hand-off ("Implement this design"). Deliberately
+  // not parentTaskId: that relation means "subtask" and drives the subtask UI and fan-out rules.
+  sourceTaskId    String?
+  // Id of the worker process that claimed the task (atomic pending → running update). Lets a
+  // restarting worker recover only its own interrupted tasks when several workers share a DB.
+  workerId        String?
   status        String    @default("pending")
   position      Int       @default(0)
   // Manual priority set in Advanced Options at creation/edit time. One of
@@ -169,6 +206,9 @@ model Task {
   // timings. Written by the worker at every stage transition; read by the task page's
   // team progress tracker. Null for single-agent tasks and team tasks that haven't run.
   teamProgress          String?
+  // An agent's request for missing tools (src/lib/agent-packages.ts ToolRequestState), JSON.
+  // Set when it parks the task in awaiting_approval; kept afterwards as a record.
+  toolRequest           String?
   // Trace/span id (hex) of the latest run's `task.run` span, saved when the run starts so a
   // `human_review` evaluation sent hours later can be parented on the run it judges
   // (see recordTaskReview()). Null until the first run with tracing on.
@@ -223,6 +263,7 @@ model Task {
   @@index([recurringTemplateId])
   @@index([dependsOnTaskId])
   @@index([parentTaskId])
+  @@index([sourceTaskId])
 }
 
 // A reusable, ordered pipeline of specialized agents (e.g. Planner -> Coder -> Tester ->
@@ -235,6 +276,9 @@ model Team {
   // pattern as AIProvider.isDefault) — the new-task form preselects it when "Use a
   // team" is toggled on.
   isDefault Boolean      @default(false)
+  // Optional workload plugin id this team is meant for (e.g. "video"). The new-task team
+  // picker only offers teams for the task's workload plus untagged ones.
+  workload  String?
   createdAt DateTime     @default(now())
   updatedAt DateTime     @updatedAt
   members   TeamMember[]
@@ -576,4 +620,66 @@ model LlmGatewayUsage {
   createdAt           DateTime @default(now())
 
   @@index([createdAt])
+}
+
+// A remote storage location (S3 or S3-compatible: R2, MinIO, Backblaze B2, Wasabi) tasks can read
+// input files from and write outputs to. Managed in Settings → Storage (/api/storage-connections*).
+// Credentials are only read by the app and the worker — never passed to an agent, the prompt,
+// logs or the workspace. See src/lib/storage.ts (pure) and src/lib/storage-runtime.ts (I/O).
+model StorageConnection {
+  id              String   @id @default(cuid())
+  name            String
+  // "s3" for now; the type field leaves room for other backends (GCS, Azure Blob, SFTP, …).
+  type            String   @default("s3")
+  bucket          String
+  region          String   @default("us-east-1")
+  // Custom endpoint for S3-compatible services; null = AWS.
+  endpoint        String?
+  forcePathStyle  Boolean  @default(false)
+  // "keys" = accessKeyId/secretAccessKey below; "environment" = the worker's/app's own
+  // AWS environment (env vars, shared config, instance/pod role).
+  credentialSource String  @default("keys")
+  accessKeyId     String?
+  secretAccessKey String?
+  defaultPrefix   String?
+  // Whether outputs may be written here (the "Test connection" button also probes a write).
+  writable        Boolean  @default(true)
+  isEnabled       Boolean  @default(true)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+}
+
+// One row per worker process: what it can run. Written at startup and every few minutes
+// (capabilities re-probed), read by the Settings → Plugins readiness panel, the health page
+// and explainWhyNotRunnable(). See src/lib/capabilities.ts.
+model WorkerHeartbeat {
+  id           String   @id
+  hostname     String
+  imageTag     String?
+  version      String?
+  // JSON array of capability ids, e.g. ["ffmpeg","ffprobe","whisper"].
+  capabilities String   @default("[]")
+  // JSON map component id -> status of downloadable plugin components on this worker
+  // (installed / installing + step / failed + error / unsupported). See src/lib/plugin-components.ts.
+  components   String   @default("{}")
+  startedAt    DateTime @default(now())
+  lastSeenAt   DateTime @default(now())
+}
+
+// A file in the Library (Settings → Library): models, LUTs, fonts, brand assets, reference
+// documents… uploaded once and offered to every task's agent (or only some workloads'), by
+// absolute path, read-only. Bytes live in <ATTACHMENTS_PATH>/library/<id>/<name>.
+// See src/lib/library.ts.
+model LibraryFile {
+  id          String   @id @default(cuid())
+  // File name as the agent sees it; unique so paths don't collide.
+  name        String   @unique
+  // What it is and when to use it — shown to the agent next to the path.
+  description String   @default("")
+  // JSON array of workload ids it's offered to; null = every workload.
+  workloads   String?
+  // Bytes (Float: files can be larger than a 32-bit Int).
+  size        Float
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
 }

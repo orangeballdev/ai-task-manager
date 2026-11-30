@@ -357,6 +357,40 @@ export const SETTINGS_INDEX: SettingsIndexEntry[] = [
     description: "Pause the OpenAI / Anthropic-compatible endpoint for a while so it stops spending tokens.",
     keywords: ["gateway", "proxy", "llm", "disable", "pause", "turn off", "openai", "anthropic", "tokens"],
   },
+  // ---- Plugins ----
+  {
+    title: "Plugins",
+    href: "/settings/plugins",
+    section: "Plugins",
+    anchor: "plugins-list",
+    description: "Which workload plugins are available, which are enabled, and turning them on or off.",
+    keywords: ["plugin", "workload", "design", "video", "editing", "enable", "disable", "install", "available", "download", "ffmpeg", "whisper", "speech to text", "transcription", "motion graphics", "hyperframes", "model"],
+  },
+  {
+    title: "Approve agent tool requests automatically",
+    href: "/settings/plugins",
+    section: "Plugins",
+    anchor: "auto-approve-tools",
+    description: "Let agents download the tools, packages and models they ask for without waiting for your approval.",
+    keywords: ["auto approve", "tool request", "download", "package", "pip", "npm", "agent tools", "approval"],
+  },
+  {
+    title: "Workers",
+    href: "/settings/plugins",
+    section: "Plugins",
+    anchor: "plugin-workers",
+    description: "Live workers and the tools (ffmpeg, Whisper, …) each one reports, so you can see which plugins it can run.",
+    keywords: ["worker", "heartbeat", "capabilities", "ffmpeg", "whisper", "hostname"],
+  },
+  // ---- Library ----
+  {
+    title: "Library",
+    href: "/settings/library",
+    section: "Library",
+    anchor: "library-files",
+    description: "Files agents can use on any task — models, LUTs, fonts, brand assets, reference documents — uploaded once and offered to every workload or only some.",
+    keywords: ["library", "files", "upload", "model", "models", "whisper", "ggml", "lut", "font", "brand", "assets", "logo", "reference", "documents", "agent files"],
+  },
   // ---- MCP Servers ----
   {
     title: "MCP Servers",

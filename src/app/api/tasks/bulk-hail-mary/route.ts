@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { templateWorkloadFields } from "@/lib/workloads";
 import { prisma } from "@/lib/db";
 
 // PATCH /api/tasks/bulk-hail-mary — set/unset isHailMary on multiple recurring templates
@@ -50,6 +51,7 @@ export async function POST() {
         toolAccess: template.toolAccess ?? null,
         allowSubtasks: Boolean(template.allowSubtasks),
         recurringTemplateId: template.id,
+        ...templateWorkloadFields(template),
         aiProviderId: template.aiProviderId,
         repos: {
           create: template.repos.map((r: { alias: string; url: string; branch?: string | null }) => ({

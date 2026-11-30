@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { templateWorkloadFields } from "@/lib/workloads";
 import { prisma } from "@/lib/db";
 
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
@@ -41,6 +42,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         toolAccess: template.toolAccess ?? null,
         allowSubtasks: Boolean(template.allowSubtasks),
         recurringTemplateId: template.id,
+        ...templateWorkloadFields(template),
         aiProviderId: template.aiProviderId,
         repos: { create: template.repos.map((r: { alias: string; url: string; branch?: string | null }) => ({ alias: r.alias, url: r.url, branch: r.branch || null })) },
       },

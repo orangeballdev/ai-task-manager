@@ -18,6 +18,18 @@ export interface PublicTask {
   context: string | null;
   status: string;
   outputType: string;
+  /** Workload plugin id (coding, general, design, video, …). */
+  workload: string;
+  workloadOptions: Record<string, unknown> | null;
+  storageInputs: unknown[] | null;
+  storageOutput: Record<string, unknown> | null;
+  /** Objects uploaded to remote storage after the run (no credentials). */
+  remoteOutputs: Record<string, unknown> | null;
+  /** Deliverables the agent listed in output/manifest.json, and their per-file review state. */
+  outputManifest: Record<string, unknown> | null;
+  fileReviews: Record<string, unknown> | null;
+  /** The task this one was created from ("Implement this design"). */
+  sourceTaskId: string | null;
   priority: string;
   effort: string | null;
   /** Explicit per-task tool grants/denials; tools absent follow the global default. */
@@ -65,6 +77,14 @@ export function serializeTask(task: Task & { repos?: TaskRepo[] }): PublicTask {
     context: task.context,
     status: task.status,
     outputType: task.outputType,
+    workload: task.workload ?? "coding",
+    workloadOptions: safeJsonParse(task.workloadOptions),
+    storageInputs: safeJsonParse(task.storageInputs),
+    storageOutput: safeJsonParse(task.storageOutput),
+    remoteOutputs: safeJsonParse(task.remoteOutputs),
+    outputManifest: safeJsonParse(task.outputManifest),
+    fileReviews: safeJsonParse(task.fileReviews),
+    sourceTaskId: task.sourceTaskId ?? null,
     priority: task.priority,
     effort: task.effort,
     toolAccess: safeJsonParse<Record<string, boolean>>(task.toolAccess),

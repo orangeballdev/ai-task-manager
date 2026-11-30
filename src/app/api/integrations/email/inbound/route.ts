@@ -11,6 +11,7 @@ import { sendEmailTaskCreatedConfirmation, getAppHost, getNotificationSettings }
 import { gitFieldsForMode, resolveRepoBranch, resolveRepoDefaults } from "@/lib/repos";
 import { existingTeamId } from "@/lib/teams";
 import { normalizePriority } from "@/lib/priority";
+import { resolveTaskWorkload, workloadColumns } from "@/lib/task-actions";
 
 interface EmailIntegrationConfig {
   inboundToken?: string;
@@ -167,6 +168,17 @@ export async function POST(req: NextRequest) {
     ? gitFieldsForMode(repoDefaults.defaultGitMode, repoDefaults.defaultTargetBranch)
     : {};
 
+  // Same workload validation every create path runs: resolves to the target repo's
+  // default workload (falling back to today's behaviour) and rejects a disabled plugin.
+  const wl = await resolveTaskWorkload({
+    repoCount: config.repoUrl ? 1 : 0,
+    repoDefaultWorkload: repoDefaults.defaultWorkload,
+  });
+  if (!wl.ok) {
+    console.warn(`[email-inbound] Rejected task creation: ${wl.message}`);
+    return jsonResponse({ error: wl.message }, wl.status);
+  }
+
   let task;
   try {
     task = await prisma.task.create({
@@ -181,6 +193,7 @@ export async function POST(req: NextRequest) {
         position,
         priority,
         sourceEmail: email.fromAddress || null,
+        ...workloadColumns(wl.value),
         ...gitFields,
         teamId: await existingTeamId(repoDefaults.defaultTeamId),
         repos: config.repoUrl

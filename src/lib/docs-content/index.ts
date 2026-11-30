@@ -2,9 +2,15 @@
 // content as its /docs page (see the per-topic modules), rendered as markdown for this deployment.
 import { API_ENDPOINTS } from "@/lib/api-endpoints";
 import { buildDocsSearchIndex, type DocsSearchEntry } from "@/lib/docs-search";
+import { WORKLOAD_PLUGINS } from "@/plugins/registry";
 import { apiDocsMarkdown } from "./api";
+import { designWorkflowDocsMarkdown } from "./design-workflow";
+import { filesDocsMarkdown } from "./files";
 import { llmGatewayMarkdown } from "./llm-gateway";
 import { mcpDocsMarkdown, mcpSubAnchors, type McpDocsDefinitions } from "./mcp";
+import { storageDocsMarkdown } from "./storage";
+import { videoWorkflowDocsMarkdown } from "./video-workflow";
+import { workloadsDocsMarkdown } from "./workloads";
 
 export interface DocsTopic {
   id: string;
@@ -21,6 +27,23 @@ export interface DocsTopic {
   anchors: Record<string, string>;
   /** Deeper headings with their own id on the page (see DocsSearchSource.subAnchors). */
   subAnchors?: (mcp: McpDocsDefinitions) => Record<string, string>;
+}
+
+/**
+ * Topic ids that only make sense while a particular workload plugin is enabled (a plugin's
+ * manifest lists its own topic ids in `docsTopics`, e.g. src/plugins/video/manifest.ts).
+ * Built once from the registry so a new plugin's docs topic is gated automatically.
+ */
+const PLUGIN_GATED_TOPICS: Record<string, string> = Object.fromEntries(
+  WORKLOAD_PLUGINS.flatMap((p) => (p.docsTopics ?? []).map((topicId) => [topicId, p.id])),
+);
+
+/** Topic ids visible for a given enabled-plugins map (gated topics need their plugin on). */
+export function availableDocsTopicIds(enabled: Record<string, boolean>): string[] {
+  return DOCS_TOPICS.map((t) => t.id).filter((id) => {
+    const pluginId = PLUGIN_GATED_TOPICS[id];
+    return !pluginId || enabled[pluginId];
+  });
 }
 
 export const DOCS_TOPICS: DocsTopic[] = [
@@ -71,17 +94,100 @@ export const DOCS_TOPICS: DocsTopic[] = [
       Troubleshooting: "troubleshooting",
     },
   },
+  {
+    id: "workloads",
+    title: "Workload plugins",
+    path: "/docs/workloads",
+    summary: "What workloads (Coding, General, Design, Video) are, turning optional plugins on or off in Settings → Plugins, downloading a plugin's tools (FFmpeg, speech-to-text, motion graphics), the Library of files agents can use on any task, and worker capabilities and readiness.",
+    render: (origin) => workloadsDocsMarkdown(origin),
+    anchors: {
+      "": "overview",
+      "Built-in workloads": "plugins",
+      "Turning on an optional plugin": "enabling",
+      "Library files for agents": "library",
+      "Worker capabilities & readiness": "capabilities",
+      "Teams per workload": "teams",
+      Troubleshooting: "troubleshooting",
+    },
+  },
+  {
+    id: "storage",
+    title: "Storage connections",
+    path: "/docs/storage",
+    summary: "Connect an S3 or S3-compatible bucket in Settings → Storage, stage task inputs from it and upload outputs to it, prefix placeholders, and how credentials stay out of the agent's reach.",
+    render: (origin) => storageDocsMarkdown(origin),
+    anchors: {
+      "": "overview",
+      "Connecting a bucket": "connecting",
+      "Using storage on a task": "using",
+      "Prefixes and placeholders": "prefixes",
+      Security: "security",
+      Troubleshooting: "troubleshooting",
+    },
+  },
+  {
+    id: "files",
+    title: "Files",
+    path: "/docs/files",
+    summary: "The Files section: the Task outputs and Agent tools folders, versioned output folders for re-runs, selecting/moving/searching, in-browser viewing (video, audio, HTML, CSV, markdown), and cleaning up — deleting a task's outputs, file retention and protecting files.",
+    render: (origin) => filesDocsMarkdown(origin),
+    anchors: {
+      "": "overview",
+      "What's in Files": "layout",
+      "Task outputs and versions": "outputs",
+      "Selecting, moving and searching": "managing",
+      "Viewing files": "viewing",
+      "Cleaning up": "cleanup",
+      Troubleshooting: "troubleshooting",
+    },
+  },
+  {
+    id: "video-workflow",
+    title: "Video workflow",
+    path: "/docs/video-workflow",
+    summary: "The Video workload: turning it on, creating a video task from footage in storage, the output/manifest.json deliverables list, per-file review, and the starter editing team. Only relevant while the Video plugin is enabled.",
+    render: (origin) => videoWorkflowDocsMarkdown(origin),
+    anchors: {
+      "": "overview",
+      "Turning it on": "enabling",
+      "Creating a video task": "creating",
+      "The deliverables manifest": "manifest",
+      "Reviewing deliverables": "review",
+      "The starter team": "team",
+    },
+  },
+  {
+    id: "design-workflow",
+    title: "Design workflow",
+    path: "/docs/design-workflow",
+    summary: "The Design workload: creating a design task, reviewing the rendered mockups, handing a finished design off to a coding task with \"Implement this design\", and the starter design team. Only relevant while the Design plugin is enabled.",
+    render: (origin) => designWorkflowDocsMarkdown(origin),
+    anchors: {
+      "": "overview",
+      "Creating a design task": "creating",
+      "Reviewing the mockups": "review",
+      "Implement this design": "implement",
+      "The starter team": "team",
+    },
+  },
 ];
 
 export const DOCS_TOPIC_IDS = DOCS_TOPICS.map((t) => t.id);
 
-export function docsTopicIndex(origin: string) {
+/**
+ * `enabled` (the Settings → Plugins map) hides plugin-gated topics (video/design workflow)
+ * while their plugin is off — omit it to list every topic (the /docs site build has no
+ * "current install" to gate against).
+ */
+export function docsTopicIndex(origin: string, enabled?: Record<string, boolean>) {
   const base = origin.replace(/\/+$/, "");
-  return DOCS_TOPICS.map((t) => ({ topic: t.id, title: t.title, url: `${base}${t.path}`, summary: t.summary }));
+  const ids = enabled ? new Set(availableDocsTopicIds(enabled)) : null;
+  return DOCS_TOPICS.filter((t) => !ids || ids.has(t.id)).map((t) => ({ topic: t.id, title: t.title, url: `${base}${t.path}`, summary: t.summary }));
 }
 
-/** The topic as markdown, or null for an unknown id. */
-export function renderDocsTopic(id: string, origin: string, mcp: McpDocsDefinitions) {
+/** The topic as markdown, or null for an unknown id (or one hidden by `enabled`, see docsTopicIndex). */
+export function renderDocsTopic(id: string, origin: string, mcp: McpDocsDefinitions, enabled?: Record<string, boolean>) {
+  if (enabled && !availableDocsTopicIds(enabled).includes(id)) return null;
   const topic = DOCS_TOPICS.find((t) => t.id === id);
   if (!topic) return null;
   return {
@@ -93,9 +199,10 @@ export function renderDocsTopic(id: string, origin: string, mcp: McpDocsDefiniti
 }
 
 /** The /docs search index: every topic split into sections (see src/lib/docs-search.ts). */
-export function docsSearchIndex(origin: string, mcp: McpDocsDefinitions): DocsSearchEntry[] {
+export function docsSearchIndex(origin: string, mcp: McpDocsDefinitions, enabled?: Record<string, boolean>): DocsSearchEntry[] {
+  const ids = enabled ? new Set(availableDocsTopicIds(enabled)) : null;
   return buildDocsSearchIndex(
-    DOCS_TOPICS.map((t) => ({
+    DOCS_TOPICS.filter((t) => !ids || ids.has(t.id)).map((t) => ({
       title: t.title,
       path: t.path,
       markdown: t.render(origin, mcp),

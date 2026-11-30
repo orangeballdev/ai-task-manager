@@ -14,6 +14,7 @@ const styles: Record<TaskStatus, string> = {
   killed: "bg-zinc-600 text-white",
   timedout: "bg-amber-700 text-white",
   awaiting_approval: "bg-purple-600 text-white",
+  installing_tools: "bg-sky-600 text-white animate-pulse",
 };
 
 // Most statuses read fine as-is (e.g. "completed", "timedout"), but "no_changes"
@@ -21,6 +22,7 @@ const styles: Record<TaskStatus, string> = {
 const labels: Partial<Record<TaskStatus, string>> = {
   no_changes: "no changes",
   awaiting_approval: "awaiting approval",
+  installing_tools: "downloading tools",
 };
 
 export function StatusBadge({ status }: { status: TaskStatus }) {
