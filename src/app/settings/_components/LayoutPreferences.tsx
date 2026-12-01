@@ -110,7 +110,7 @@ export default function LayoutPreferences() {
         </CardHeader>
         <CardContent className="flex flex-col gap-3">
           <p className="text-sm text-muted-foreground">
-            Choose how files are displayed when browsing task workspaces. This preference also syncs with the toggle on the Files page.
+            Choose how files are displayed on the Files page and when browsing task workspaces. You can also switch it from the icons/list toggle in their toolbars.
           </p>
           <div className="flex gap-3">
             <OptionButton

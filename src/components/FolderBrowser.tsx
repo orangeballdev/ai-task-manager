@@ -43,7 +43,11 @@ import {
 } from "@/components/ui/dialog";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
-import { getFileIcon, getFileExt } from "@/lib/file-icons";
+import { getFileIcon, getFileExt, getFileKindLabel } from "@/lib/file-icons";
+import { MiddleTruncate } from "@/components/MiddleTruncate";
+import { FileEntriesView, ViewModeToggle, fileListGrid } from "@/components/FileViewParts";
+import { nextFileSort, parseFileSort, sortFileEntries, type FileSortKey } from "@/lib/file-sort";
+import { setFilesSort, useFilesSortRaw, useFilesViewMode } from "@/lib/use-layout-preferences";
 import { useIsMobile } from "@/hooks/useIsMobile";
 import { AgentToolsPanel } from "@/components/AgentToolsPanel";
 import { AGENT_TOOLS_FOLDER_ID, TASK_OUTPUTS_FOLDER_ID, VIRTUAL_FOLDER_REFUSAL, isVirtualFolderId } from "@/lib/file-tree";
@@ -82,6 +86,21 @@ function formatSize(bytes?: number | null): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+/** Finder-style "Date Modified": "Today at 14:05", "Yesterday at 09:12", else "3 Nov 2026 at 10:00". */
+function formatModified(iso?: string | null): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  const time = d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+  const startOfToday = new Date();
+  startOfToday.setHours(0, 0, 0, 0);
+  const dayMs = 24 * 60 * 60 * 1000;
+  if (d.getTime() >= startOfToday.getTime()) return `Today at ${time}`;
+  if (d.getTime() >= startOfToday.getTime() - dayMs) return `Yesterday at ${time}`;
+  const date = d.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+  return `${date} at ${time}`;
 }
 
 function isImageFile(entry: FileEntry): boolean {
@@ -158,7 +177,7 @@ function FolderTreeItem({
         ) : (
           <Folder className="size-4 shrink-0 text-amber-400" />
         )}
-        <span className="truncate">{node.name}</span>
+        <MiddleTruncate text={node.name} className="flex-1" title={node.name} />
       </div>
       {expanded && node.children.length > 0 && (
         <div>
@@ -207,6 +226,12 @@ async function fetchFolderTree(folderId: string | null = null): Promise<FolderNo
 
 export function FolderBrowser({ initialFolderId = null }: { initialFolderId?: string | null }) {
   const isMobile = useIsMobile();
+  // Icons or list (toolbar toggle, shared with Settings → Layout); Finder opens in icons.
+  const viewMode = useFilesViewMode("icons");
+  // Sort order, picked from the list view's column headers (null = the server's order).
+  const sortRaw = useFilesSortRaw();
+  const sort = parseFileSort(sortRaw);
+  const toggleSort = (key: FileSortKey) => setFilesSort(nextFileSort(sort, key));
   const router = useRouter();
   const [currentFolder, setCurrentFolder] = useState<string | null>(initialFolderId);
   const [breadcrumbs, setBreadcrumbs] = useState<Breadcrumb[]>([]);
@@ -668,7 +693,8 @@ export function FolderBrowser({ initialFolderId = null }: { initialFolderId?: st
   }
 
   function selectableEntries(): FileEntry[] {
-    return (searchResults ?? entries).filter((e) => !e.virtual);
+    // In the order shown, so Shift-click selects the range the user sees.
+    return displayedEntries.filter((e) => !e.virtual);
   }
 
   const handleTileClick = (e: React.MouseEvent, entry: FileEntry) => {
@@ -786,7 +812,7 @@ export function FolderBrowser({ initialFolderId = null }: { initialFolderId?: st
     }
   };
 
-  const displayedEntries = searchResults ?? entries;
+  const displayedEntries = sortFileEntries(searchResults ?? entries, sort);
   const isSearchMode = searchResults !== null;
   // Inside "Task outputs" or "Agent tools": nothing can be created, uploaded or moved in.
   const inVirtualFolder = isVirtualFolderId(currentFolder);
@@ -950,6 +976,9 @@ export function FolderBrowser({ initialFolderId = null }: { initialFolderId?: st
               </button>
             )}
           </div>
+
+          {/* Icons / list, like Finder's toolbar */}
+          <ViewModeToggle view={viewMode} />
 
           {/* Selection actions */}
           {selectedEntries.length > 0 && (
@@ -1156,7 +1185,12 @@ export function FolderBrowser({ initialFolderId = null }: { initialFolderId?: st
               )
             )
           ) : (
-            <div className="grid grid-cols-[repeat(auto-fill,minmax(105px,1fr))] sm:grid-cols-[repeat(auto-fill,minmax(140px,1fr))] gap-2 sm:gap-3">
+            <FileEntriesView
+              view={viewMode}
+              sort={sort}
+              onSort={toggleSort}
+              compact={isMobile}
+            >
               {displayedEntries.map((entry) => {
                 const isImage = !entry.isFolder && isImageFile(entry);
                 const isDragTarget = dragOverFolder === entry.id;
@@ -1165,8 +1199,80 @@ export function FolderBrowser({ initialFolderId = null }: { initialFolderId?: st
                 // On touch, a tap opens (selection is via the checkbox); with a mouse, a click
                 // selects and a double-click opens, like Finder.
                 const href = entry.isFolder || !isMobile ? undefined : `/files/${entry.id}`;
+                const isList = viewMode === "list";
+                const deletedTaskOutput =
+                  currentFolder === TASK_OUTPUTS_FOLDER_ID && !isSearchMode && entry.taskOutput && !entry.taskId;
 
-                const inner = (
+                const icon = (iconSize: string, folderSize: string) =>
+                  entry.isFolder ? (
+                    isDragTarget ? (
+                      <FolderOpen className={cn(folderSize, "shrink-0 text-amber-400", !isList && "drop-shadow-md")} />
+                    ) : (
+                      <Folder className={cn(folderSize, "shrink-0 text-amber-400", !isList && "drop-shadow-md")} />
+                    )
+                  ) : (
+                    getFileIcon({ name: entry.name, ext: getFileExt(entry.name), mimeType: entry.mimeType }, iconSize)
+                  );
+
+                const protectedBadge = entry.protected && (
+                  <span
+                    className="absolute -bottom-0.5 -right-0.5 flex items-center justify-center size-4 rounded-full bg-card border border-border text-emerald-400"
+                    title="Protected from automatic cleanup"
+                  >
+                    <Shield className="size-2.5 fill-current" />
+                  </span>
+                );
+
+                const inner = isList ? (
+                  <>
+                    {/* Name: icon + one line, shortened in the middle */}
+                    <span className="flex items-center gap-2 min-w-0">
+                      <span className="relative shrink-0 flex items-center justify-center size-5">
+                        {isImage ? (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img
+                            src={`/api/files/${entry.id}/download`}
+                            alt=""
+                            className="size-5 object-cover rounded-sm border border-border"
+                            draggable={false}
+                          />
+                        ) : (
+                          icon("size-4", "size-4")
+                        )}
+                        {entry.protected && (
+                          <Shield
+                            className="absolute -bottom-1 -right-1 size-2.5 fill-current text-emerald-400"
+                            aria-label="Protected from automatic cleanup"
+                          />
+                        )}
+                      </span>
+                      <span className="flex flex-col min-w-0 flex-1">
+                        <MiddleTruncate text={entry.name} className="text-sm text-foreground" title={entry.name} />
+                        {isSearchMode && entry.task && (
+                          <MiddleTruncate text={`↳ ${entry.task.title}`} className="text-[10px] text-muted-foreground/70" title={entry.task.title} />
+                        )}
+                        {deletedTaskOutput && (
+                          <span className="text-[10px] text-muted-foreground/70" title="The task that made these outputs has been deleted">
+                            Task deleted
+                          </span>
+                        )}
+                      </span>
+                    </span>
+                    {!isMobile && (
+                      <span className="text-xs text-muted-foreground whitespace-nowrap tabular-nums truncate">
+                        {entry.virtual ? "--" : formatModified(entry.updatedAt)}
+                      </span>
+                    )}
+                    <span className="text-xs text-muted-foreground text-right whitespace-nowrap tabular-nums">
+                      {entry.isFolder ? "--" : formatSize(entry.size)}
+                    </span>
+                    {!isMobile && (
+                      <span className="text-xs text-muted-foreground truncate">
+                        {getFileKindLabel({ name: entry.name, isFolder: entry.isFolder, mimeType: entry.mimeType })}
+                      </span>
+                    )}
+                  </>
+                ) : (
                   <>
                     {/* Thumbnail or icon — a touch smaller on mobile so two
                         items fit comfortably side-by-side at typical phone widths. */}
@@ -1179,46 +1285,32 @@ export function FolderBrowser({ initialFolderId = null }: { initialFolderId?: st
                           className="w-full h-full object-cover rounded-lg border border-border"
                           draggable={false}
                         />
-                      ) : entry.isFolder ? (
-                        isDragTarget ? (
-                          <FolderOpen className="size-10 sm:size-14 text-amber-400 drop-shadow-md" />
-                        ) : (
-                          <Folder className="size-10 sm:size-14 text-amber-400 drop-shadow-md" />
-                        )
                       ) : (
-                        getFileIcon(
-                          { name: entry.name, ext: getFileExt(entry.name) },
-                          "size-9 sm:size-12",
-                        )
+                        icon("size-9 sm:size-12", "size-10 sm:size-14")
                       )}
-                      {entry.protected && (
-                        <span
-                          className="absolute -bottom-0.5 -right-0.5 flex items-center justify-center size-4 rounded-full bg-card border border-border text-emerald-400"
-                          title="Protected from automatic cleanup"
-                        >
-                          <Shield className="size-2.5 fill-current" />
-                        </span>
-                      )}
+                      {protectedBadge}
                     </div>
 
-                    {/* Name */}
-                    <span
-                      className="text-xs text-center text-foreground leading-tight max-w-full overflow-hidden text-ellipsis line-clamp-2 w-full"
+                    {/* Name: wraps onto two lines, then is shortened in the middle like Finder */}
+                    <MiddleTruncate
+                      text={entry.name}
+                      lines={2}
+                      className="text-xs text-center text-foreground leading-tight w-full"
                       title={entry.name}
-                    >
-                      {entry.name}
-                    </span>
+                    />
 
-                    {currentFolder === TASK_OUTPUTS_FOLDER_ID && !isSearchMode && entry.taskOutput && !entry.taskId && (
+                    {deletedTaskOutput && (
                       <span className="text-[10px] text-muted-foreground/70" title="The task that made these outputs has been deleted">
                         Task deleted
                       </span>
                     )}
 
                     {isSearchMode && entry.task && (
-                      <span className="text-[10px] text-muted-foreground/70 truncate w-full text-center" title={entry.task.title}>
-                        ↳ {entry.task.title}
-                      </span>
+                      <MiddleTruncate
+                        text={`↳ ${entry.task.title}`}
+                        className="text-[10px] text-muted-foreground/70 w-full text-center"
+                        title={entry.task.title}
+                      />
                     )}
 
                     {/* File size */}
@@ -1280,16 +1372,31 @@ export function FolderBrowser({ initialFolderId = null }: { initialFolderId?: st
                       setContextMenu({ x: e.clientX, y: e.clientY, entry });
                     }}
                     className={cn(
-                      "group relative flex flex-col items-center gap-1.5 sm:gap-2 p-2 sm:p-3 rounded-xl border border-transparent transition-all hover:border-border hover:bg-muted/50 select-none",
+                      "group relative select-none transition-colors",
+                      isList
+                        ? cn(
+                            fileListGrid(isMobile),
+                            "items-center gap-3 rounded-md pl-7 py-1.5 border border-transparent",
+                            // Room for the always-visible actions on touch devices.
+                            isMobile ? "pr-[5.5rem]" : "pr-2",
+                            isSelected ? "bg-blue-500/20" : "hover:bg-muted/50 even:bg-muted/20",
+                          )
+                        : cn(
+                            "flex flex-col items-center gap-1.5 sm:gap-2 p-2 sm:p-3 rounded-xl border border-transparent transition-all hover:border-border hover:bg-muted/50",
+                            isSelected && "border-blue-400/60 bg-blue-500/15 hover:border-blue-400/70 hover:bg-blue-500/20",
+                          ),
                       entry.isFolder || entry.virtual ? "cursor-pointer" : "cursor-default",
-                      isSelected && "border-blue-400/60 bg-blue-500/15 hover:border-blue-400/70 hover:bg-blue-500/20",
                       isDragging && "opacity-40",
-                      isDragTarget &&
-                        "border-blue-400/60 bg-blue-500/10 ring-2 ring-blue-400/30 scale-105",
+                      isDragTarget && (isList
+                        ? "border-blue-400/60 bg-blue-500/10 ring-2 ring-blue-400/30"
+                        : "border-blue-400/60 bg-blue-500/10 ring-2 ring-blue-400/30 scale-105"),
                     )}
                   >
                     {href ? (
-                      <Link href={href} className="flex flex-col items-center gap-2 w-full">
+                      <Link
+                        href={href}
+                        className={isList ? cn(fileListGrid(isMobile), "col-span-full items-center gap-3 min-w-0") : "flex flex-col items-center gap-2 w-full"}
+                      >
                         {inner}
                       </Link>
                     ) : (
@@ -1309,7 +1416,8 @@ export function FolderBrowser({ initialFolderId = null }: { initialFolderId?: st
                           toggleChecked(entry);
                         }}
                         className={cn(
-                          "absolute top-1.5 left-1.5 size-4 rounded border items-center justify-center transition-colors",
+                          "absolute size-4 rounded border items-center justify-center transition-colors",
+                          isList ? "left-1.5 top-1/2 -translate-y-1/2" : "top-1.5 left-1.5",
                           isSelected
                             ? "flex bg-blue-500 border-blue-500 text-white"
                             : "border-muted-foreground/50 bg-card/80 hover:border-foreground",
@@ -1324,7 +1432,10 @@ export function FolderBrowser({ initialFolderId = null }: { initialFolderId?: st
                         hover doesn't fire) and on hover for desktop. */}
                     <div
                       className={cn(
-                        "absolute top-1 right-1 sm:top-1.5 sm:right-1.5 items-center gap-0.5",
+                        "absolute items-center gap-0.5",
+                        isList
+                          ? "right-1.5 top-1/2 -translate-y-1/2 rounded-md bg-card/90 backdrop-blur-sm px-0.5"
+                          : "top-1 right-1 sm:top-1.5 sm:right-1.5",
                         // On mobile (no hover) always render; on sm+ rely on hover.
                         isMobile ? "flex" : "hidden group-hover:flex",
                         (entry.virtual || selectedEntries.length > 1) && "!hidden",
@@ -1399,7 +1510,7 @@ export function FolderBrowser({ initialFolderId = null }: { initialFolderId?: st
                   </div>
                 );
               })}
-            </div>
+            </FileEntriesView>
           )}
         </div>
 

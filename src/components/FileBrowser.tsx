@@ -19,6 +19,7 @@ import {
   setFilesViewMode,
 } from "@/lib/use-layout-preferences";
 import { getFileIcon } from "@/lib/file-icons";
+import { MiddleTruncate } from "@/components/MiddleTruncate";
 
 interface FileEntry {
   name: string;
@@ -300,7 +301,7 @@ export function FileBrowser({ taskId, taskTitle, initialPath = "" }: FileBrowser
         /* List view */
         <div className="rounded-lg border border-border overflow-hidden">
           {/* Header */}
-          <div className="grid grid-cols-[1fr_auto_auto] gap-4 px-4 py-2 bg-muted/30 border-b border-border text-xs text-muted-foreground font-medium uppercase tracking-wide">
+          <div className="grid grid-cols-[minmax(0,1fr)_auto_auto] gap-4 px-4 py-2 bg-muted/30 border-b border-border text-xs text-muted-foreground font-medium uppercase tracking-wide">
             <span>Name</span>
             <span className="text-right">Size</span>
             <span className="text-right w-24">Modified</span>
@@ -309,7 +310,7 @@ export function FileBrowser({ taskId, taskTitle, initialPath = "" }: FileBrowser
           {!isRoot && (
             <button
               onClick={navigateUp}
-              className="w-full grid grid-cols-[1fr_auto_auto] gap-4 px-4 py-2.5 hover:bg-muted/30 transition-colors border-b border-border/50 text-left items-center"
+              className="w-full grid grid-cols-[minmax(0,1fr)_auto_auto] gap-4 px-4 py-2.5 hover:bg-muted/30 transition-colors border-b border-border/50 text-left items-center"
             >
               <span className="flex items-center gap-2.5 text-sm text-muted-foreground">
                 <Folder className="size-4 text-yellow-400/60 shrink-0" />
@@ -323,11 +324,11 @@ export function FileBrowser({ taskId, taskTitle, initialPath = "" }: FileBrowser
             <button
               key={entry.path}
               onClick={() => navigateTo(entry)}
-              className="w-full grid grid-cols-[1fr_auto_auto] gap-4 px-4 py-2.5 hover:bg-muted/30 transition-colors border-b border-border/50 last:border-b-0 text-left items-center"
+              className="w-full grid grid-cols-[minmax(0,1fr)_auto_auto] gap-4 px-4 py-2.5 hover:bg-muted/30 transition-colors border-b border-border/50 last:border-b-0 text-left items-center"
             >
-              <span className="flex items-center gap-2.5 text-sm text-card-foreground truncate">
+              <span className="flex items-center gap-2.5 text-sm text-card-foreground min-w-0">
                 {getFileIcon(entry, "size-4")}
-                <span className="truncate">{entry.name}</span>
+                <MiddleTruncate text={entry.name} className="flex-1" />
                 {entry.type === "directory" && (
                   <span className="text-xs text-muted-foreground/60">/</span>
                 )}
@@ -361,15 +362,13 @@ export function FileBrowser({ taskId, taskTitle, initialPath = "" }: FileBrowser
                 className="flex flex-col items-center gap-2 p-3 rounded-lg border border-border hover:border-foreground/30 hover:bg-muted/40 transition-all text-center group"
               >
                 <div className="flex items-center justify-center w-12 h-12">
-                  {entry.type === "directory" ? (
-                    <Folder className="size-10 text-yellow-400" />
-                  ) : (
-                    getFileIcon(entry, "size-10")
-                  )}
+                  {getFileIcon(entry, "size-10")}
                 </div>
-                <span className="text-xs text-card-foreground truncate w-full px-1 group-hover:text-foreground transition-colors leading-tight">
-                  {entry.name}
-                </span>
+                <MiddleTruncate
+                  text={entry.name}
+                  lines={2}
+                  className="text-xs text-card-foreground w-full px-1 group-hover:text-foreground transition-colors leading-tight"
+                />
                 {entry.type === "file" && entry.size != null && (
                   <span className="text-[10px] text-muted-foreground/60">
                     {formatSize(entry.size)}

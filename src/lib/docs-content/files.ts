@@ -35,6 +35,7 @@ export const FILES_DOC = {
 
   managingIntro: "Files works like a desktop file manager:",
   managing: [
+    "**Icons or list**: the toggle in the toolbar switches between large icons and a list with date modified, size and kind. In the list, click a column header to sort by it, and click it again to reverse the order. Long names are shortened in the middle, so you can still see how they start and end; hover a name to see all of it.",
     "**Select**: click an item, ⌘/Ctrl-click to add more, Shift-click for a range, or drag a box across empty space. **Esc** clears the selection. On a touch screen, tap opens an item and the checkbox selects it.",
     "**Open**: double-click a file or folder.",
     "**Act on the selection**: the **Actions** menu, or right-click, offers open, download, move, protect, unprotect and delete for everything selected at once. Bulk actions are all-or-nothing: if one item can't be moved or deleted, none are.",
