@@ -30,6 +30,9 @@ export function SignupForm() {
       });
       const data = await res.json().catch(() => ({}));
       if (res.ok) {
+        // A full reload on purpose: the root layout must re-render with the new session
+        // (nav and widgets), which a client-side router.push() would not do.
+        // eslint-disable-next-line @next/next/no-location-assign-relative-destination
         window.location.assign("/settings/account");
         return;
       }

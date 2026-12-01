@@ -6,7 +6,7 @@ import type React from "react";
 import {
   AlertTriangle, Bot, CalendarClock, CheckCircle2, ChevronDown, Clock, ExternalLink, FileText, FolderOpen,
   GitBranch, GitCommitHorizontal, GitPullRequest, Info, MinusCircle, Pencil, PlayCircle, Repeat, ScrollText,
-  ListTree, SquareTerminal, Tag, Users, Eye, StickyNote, Clapperboard, Database, Cloud,
+  ListTree, SquareTerminal, Tag, Users, Eye, StickyNote, Clapperboard, Database,
   Package,
 } from "lucide-react";
 import { CronExpressionParser } from "cron-parser";
@@ -58,7 +58,7 @@ import { workloadBadge, parseStoredWorkloadOptions } from "@/lib/workloads";
 import { explainWhyNotRunnable } from "@/lib/capabilities";
 import { getEnabledPlugins, listHeartbeats } from "@/lib/workload-settings";
 import { workloadPluginOrDefault } from "@/plugins/registry";
-import { isLocalInput, readStoredStorageSpec, formatBytes, isVideoName, contentTypeFor, parseRemoteOutputs } from "@/lib/storage";
+import { isLocalInput, readStoredStorageSpec, isVideoName, contentTypeFor, parseRemoteOutputs } from "@/lib/storage";
 import { readStoredManifest } from "@/lib/output-manifest";
 import { parseFileReviews } from "@/lib/file-review";
 import { isDesignTask } from "@/lib/design-handoff";

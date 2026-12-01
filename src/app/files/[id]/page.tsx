@@ -136,7 +136,10 @@ export default function FileDetailPage({ params }: { params: Promise<{ id: strin
   function downloadFile() {
     if (!file) return;
     if (isBinary) {
-      window.location.href = `/api/files/${file.id}/download`;
+      // An API route that answers with a download, not a page: trigger it like a link.
+      const a = document.createElement("a");
+      a.href = `/api/files/${file.id}/download`;
+      a.click();
       return;
     }
     // Extension-less (legacy) files are rendered as markdown, so download them as .md.
