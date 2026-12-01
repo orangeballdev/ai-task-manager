@@ -50,7 +50,7 @@ export const WORKLOADS_DOC = {
     "after three failed requests in a row it stops asking and finishes as best it can. " +
     "Approved downloads are kept for every later task and listed in **Files → Agent tools**, where you can remove " +
     "them (system packages such as `apt` are never offered). While they download, the task shows **downloading " +
-    "tools** and its page shows each item's progress. To skip the question, turn on **Settings → Plugins → Approve " +
+    "tools** and its page shows each item's progress. To skip the question, turn on **Settings → Agent Tools → Approve " +
     "agent tool requests automatically**. To have a plugin on from a fresh install, set `AI_TASK_MANAGER_PLUGINS=video` (installer, " +
     "`.env` or Helm's `plugins` value); its tools still need downloading.",
 

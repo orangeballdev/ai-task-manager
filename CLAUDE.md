@@ -17,9 +17,9 @@ npm run db:generate  # Regenerate Prisma client (after schema changes)
 
 Both `dev` and `worker` must run simultaneously for the full system to work. The worker polls the DB every 5s for pending tasks.
 
-## Changelog (required for customer-facing changes)
+## Changelog (important features only)
 
-**If a change is customer-facing, add an entry to `CHANGELOG.md` in the same commit/PR.** Customer-facing means something a user of the app, its API/MCP/proxy, the installer or the public site would notice: a new feature or option, a changed behaviour or default, a user-visible fix, a new integration. Pure refactors, tests, CI, internal tooling and docs-only typo fixes don't get an entry.
+**Only important features get an entry in `CHANGELOG.md`** (added in the same commit/PR): a significant new capability, integration or workload, or a behaviour change users need to know about. Don't add entries for small changes — moving a setting to another page, layout/spacing/styling tweaks, minor UI polish, small fixes, refactors, tests, CI, internal tooling or docs edits. When in doubt, leave it out; the changelog is a public highlights page, not a commit log.
 
 The changelog is published on the public website: it's the "What's new" page (`/changelog/`), the latest three entries appear in the homepage's "What's new" section, and it's served as an Atom feed (`changelog.xml`) — see "Public website" below. So write for users, not developers:
 

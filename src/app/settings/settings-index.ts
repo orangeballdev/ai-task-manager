@@ -262,6 +262,14 @@ export const SETTINGS_INDEX: SettingsIndexEntry[] = [
     description: "Let agents use the gh CLI (create issues, comment on PRs), set its token and whether tasks get it by default.",
     keywords: ["gh", "github", "cli", "issue", "token", "tool access", "permissions", "agent tools", "default access"],
   },
+  {
+    title: "Approve agent tool requests automatically",
+    href: "/settings/tools",
+    section: "Agent Tools",
+    anchor: "auto-approve-tools",
+    description: "Let agents download the tools, packages and models they ask for without waiting for your approval.",
+    keywords: ["auto approve", "tool request", "download", "package", "pip", "npm", "agent tools", "approval"],
+  },
 
   // ---- Notifications ----
   {
@@ -365,14 +373,6 @@ export const SETTINGS_INDEX: SettingsIndexEntry[] = [
     anchor: "plugins-list",
     description: "Which workload plugins are available, which are enabled, and turning them on or off.",
     keywords: ["plugin", "workload", "design", "video", "editing", "enable", "disable", "install", "available", "download", "ffmpeg", "whisper", "speech to text", "transcription", "motion graphics", "hyperframes", "model"],
-  },
-  {
-    title: "Approve agent tool requests automatically",
-    href: "/settings/plugins",
-    section: "Plugins",
-    anchor: "auto-approve-tools",
-    description: "Let agents download the tools, packages and models they ask for without waiting for your approval.",
-    keywords: ["auto approve", "tool request", "download", "package", "pip", "npm", "agent tools", "approval"],
   },
   {
     title: "Workers",
