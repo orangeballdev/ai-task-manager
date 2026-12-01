@@ -78,7 +78,8 @@ import { getEnabledPlugins, seedEnabledStarterTeams } from "../lib/workload-sett
 import { getWorkloadRuntime } from "../plugins/runtime";
 import { materializeSourceTaskFiles } from "../lib/design-handoff-runtime";
 import { HANDOFF_DIR } from "../lib/design-handoff";
-import { stageReferencedFiles } from "../lib/file-refs-runtime";
+import { stageReferencedFiles, startFileRequestWatcher } from "../lib/file-refs-runtime";
+import { buildFileRequestsSection } from "../lib/file-refs";
 import { workloadPluginOrDefault } from "../plugins/registry";
 import { readStoredStorageSpec } from "../lib/storage";
 import { stageStorageInputs, uploadStorageOutputs, saveOutputDirToFiles } from "../lib/storage-runtime";
@@ -838,13 +839,16 @@ async function runTask(taskId: string) {
     }
     stagedInputs = staged.files;
   }
-  // `files/…` paths copied with "Copy relative path" in the Files browser: copy those files
-  // into the same relative paths in the workspace (outside every repo, never committed).
-  let referencedFiles: { path: string; size: number }[] = [];
+  // Files-section paths the task mentions (`files/…` from "Copy relative path", or the same path
+  // without the prefix): copy those files into `files/…` in the workspace (outside every repo,
+  // never committed). Also writes `.files-index.txt` so the agent can fetch others mid-run.
+  let referencedFiles: { path: string; size: number; mentioned?: string }[] = [];
+  let indexedUserFiles = 0;
   try {
     const staged = await stageReferencedFiles({ prisma, workspacePath: getWorkspacePath(taskId), texts: [task.description, task.context] });
     referencedFiles = staged.files;
-    if (staged.files.length > 0) await log(taskId, `Copied ${staged.files.length} referenced file(s) from Files into files/`, "system");
+    indexedUserFiles = staged.indexed;
+    if (staged.files.length > 0) await log(taskId, `Copied ${staged.files.length} referenced file(s) from Files into files/: ${staged.files.slice(0, 5).map((f) => f.path).join(", ")}${staged.files.length > 5 ? ", …" : ""}`, "system");
     if (staged.skipped.length > 0) await log(taskId, `Couldn't copy ${staged.skipped.length} referenced file(s): ${staged.skipped.slice(0, 5).join(", ")}`, "error");
   } catch (err: unknown) {
     await log(taskId, `Couldn't copy referenced files: ${err instanceof Error ? err.message : String(err)}`, "error");
@@ -1128,7 +1132,10 @@ async function runTask(taskId: string) {
       await log(taskId, `Couldn't prepare the tool-request instructions, continuing without them: ${err instanceof Error ? err.message : String(err)}`, "error");
     }
   }
-  for (const section of [toolsPrompt, libraryPrompt, ...toolRequestSections]) {
+  // The user's Files section: how to look a file up in .files-index.txt and fetch it mid-run
+  // (startFileRequestWatcher() below serves the requests while the agent runs).
+  const fileRequestsPrompt = isRebaseOnly || isReviewPr ? "" : buildFileRequestsSection(indexedUserFiles);
+  for (const section of [toolsPrompt, libraryPrompt, fileRequestsPrompt, ...toolRequestSections]) {
     if (section) prompt.system = `${prompt.system}\n\n${section}`;
   }
 
@@ -1217,6 +1224,9 @@ async function runTask(taskId: string) {
   // `invoke_agent <task title>` span with no model or usage of its own, whose members are
   // `invoke_agent <member>` sub-agents carrying theirs (see runTeamPipeline).
   const taskAgentName = task.title.trim() || taskId;
+  const stopFileRequestWatcher = fileRequestsPrompt
+    ? startFileRequestWatcher({ prisma, workspacePath: getWorkspacePath(taskId), log: (m, level) => log(taskId, m, level ?? "system") })
+    : () => {};
   const result: ExecutionResult & { awaitingApproval?: boolean } = await (teamForPipeline
     ? withTaskSpan(taskId, `invoke_agent ${taskAgentName.slice(0, 120)}`, {
         "gen_ai.operation.name": "invoke_agent",
@@ -1240,7 +1250,7 @@ async function runTask(taskId: string) {
         getNextMessage,
         isCancelled,
         onTokenUpdate,
-        [agentTools.promptSection, mcpServers.promptSection, toolsPrompt, libraryPrompt, subtasksPrompt].filter(Boolean).join("\n\n"),
+        [agentTools.promptSection, mcpServers.promptSection, toolsPrompt, libraryPrompt, fileRequestsPrompt, subtasksPrompt].filter(Boolean).join("\n\n"),
         agentSpan,
         parseTeamProgress(task.teamProgress),
       ).then((executed) => {
@@ -1252,7 +1262,10 @@ async function runTask(taskId: string) {
         provider.execute(taskId, prompt, async (chunk: string, level: "info" | "error" | "system" = "info") => {
           await log(taskId, chunk, level);
         }, getNextMessage, getWorkspacePath(taskId), isCancelled, onTokenUpdate))
-  ).finally(() => Promise.all([agentTools.cleanup(), mcpServers.cleanup()]));
+  ).finally(() => {
+    stopFileRequestWatcher();
+    return Promise.all([agentTools.cleanup(), mcpServers.cleanup()]);
+  });
 
   if (tokenUpdateTimeout) clearTimeout(tokenUpdateTimeout);
 

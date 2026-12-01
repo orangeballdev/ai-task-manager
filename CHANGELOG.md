@@ -9,6 +9,13 @@ user-noticeable fixes. Each entry is a `## YYYY-MM-DD · Title` heading, a one-p
 summary (shown on the homepage and in the feed), then optional detail. Link docs pages
 as root paths, e.g. `/docs/teams`.
 
+## 2026-12-01 · Tasks find files in your Files section
+
+A task that mentions one of your files — say `Ai reference/reference_v2.m4a` — now gets it even if you didn't attach it. The agent receives files you name by their Files path, with or without the `files/` prefix, and can look up and fetch any other file from your Files section while it works instead of reporting it missing.
+
+- Paths written the way they appear in Files are copied into the task's workspace before the agent starts.
+- The agent sees a list of your files and can fetch the one a task only describes ("my reference recording").
+
 ## 2026-12-01 · Task page adapts to your window size
 
 The task details page now resizes properly on small and large screens. The sidebar and its token and cost boxes grow and shrink with the window, and nothing spills off the edge on a phone.
