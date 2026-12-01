@@ -561,7 +561,7 @@ export function LogViewer({ taskId, initialStatus }: { taskId: string; initialSt
         <div
           ref={containerRef}
           onScroll={handleScroll}
-          className="flex flex-col gap-4 max-h-[600px] overflow-y-auto pr-1"
+          className="flex flex-col gap-4 max-h-[max(24rem,70vh)] overflow-y-auto pr-1"
         >
           {turns.length === 0 && logs.length > 0 && (
             <div className="text-center py-6 text-sm text-muted-foreground">

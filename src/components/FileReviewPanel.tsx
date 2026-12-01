@@ -93,7 +93,7 @@ export function FileReviewPanel({
         const downloadUrl = d.fileId ? `/api/files/${d.fileId}/download` : null;
         const busy = submitting === d.file;
         return (
-          <div key={d.file} className="rounded-md border border-border p-3 flex flex-col gap-2">
+          <div key={d.file} className="min-w-0 rounded-md border border-border p-3 flex flex-col gap-2">
             <div className="flex items-start justify-between gap-2">
               <div className="min-w-0">
                 <p className="text-sm font-medium truncate">{d.title || d.file}</p>
@@ -102,7 +102,7 @@ export function FileReviewPanel({
                   {d.size != null && <span className="ml-1.5">· {formatBytes(d.size)}</span>}
                   {d.producedBy && <span className="ml-1.5">· by {d.producedBy}</span>}
                 </p>
-                {d.notes && <p className="text-xs text-muted-foreground mt-1">{d.notes}</p>}
+                {d.notes && <p className="text-xs text-muted-foreground mt-1 break-words">{d.notes}</p>}
               </div>
               {review && (
                 <span
@@ -119,10 +119,10 @@ export function FileReviewPanel({
               )}
             </div>
 
-            {previewUrl && d.isVideo && <VideoPlayer src={previewUrl} poster={posterUrl} className="max-h-64 w-full rounded-md bg-black" />}
+            {previewUrl && d.isVideo && <VideoPlayer src={previewUrl} poster={posterUrl} className="max-h-64 sm:max-h-96 w-full rounded-md bg-black" />}
             {previewUrl && d.isImage && (
               // eslint-disable-next-line @next/next/no-img-element
-              <img src={previewUrl} alt={d.file} className="max-h-64 rounded-md object-contain" />
+              <img src={previewUrl} alt={d.file} className="max-w-full max-h-64 sm:max-h-96 rounded-md object-contain" />
             )}
 
             {review?.decision === "changes_requested" && review.comment && (
