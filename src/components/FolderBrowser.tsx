@@ -23,6 +23,7 @@ import {
   Check,
   ChevronDown,
   FolderInput,
+  Copy,
 } from "lucide-react";
 import { Button, buttonVariants } from "@/components/ui/button";
 import {
@@ -530,6 +531,35 @@ export function FolderBrowser({ initialFolderId = null }: { initialFolderId?: st
   };
 
   // --- Protect / unprotect from automatic cleanup ---
+  // "Copy relative path": the `files/…` path to paste into a task's description or context —
+  // the worker copies the file (or folder) into that same path in the agent's workspace.
+  const copyRelativePath = async (entry: FileEntry) => {
+    const fetchPath = async () => {
+      const res = await fetch(`/api/files/${entry.id}/relative-path`);
+      const data = await res.json().catch(() => ({})) as { path?: string; error?: string };
+      if (!res.ok || !data.path) throw new Error(data.error ?? "Couldn't get the file's path");
+      return data.path;
+    };
+    try {
+      let copied: string;
+      if (typeof ClipboardItem !== "undefined" && navigator.clipboard?.write) {
+        // Hand the clipboard a promise so the write still counts as part of the click
+        // (Safari rejects clipboard writes that start after an await).
+        const pathPromise = fetchPath();
+        await navigator.clipboard.write([
+          new ClipboardItem({ "text/plain": pathPromise.then((p) => new Blob([p], { type: "text/plain" })) }),
+        ]);
+        copied = await pathPromise;
+      } else {
+        copied = await fetchPath();
+        await navigator.clipboard.writeText(copied);
+      }
+      toast.success(`Copied ${copied}`, { description: "Paste it into a task's description or context — the agent gets the file at that path." });
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Couldn't copy the path");
+    }
+  };
+
   const toggleProtect = async (entry: FileEntry) => {
     const nextProtected = !entry.protected;
     try {
@@ -1453,6 +1483,19 @@ export function FolderBrowser({ initialFolderId = null }: { initialFolderId?: st
               <Download className="size-3.5" />
               Download
             </a>
+          )}
+          {!contextMenu.entry.virtual && (
+            <button
+              type="button"
+              className="w-full flex items-center gap-2 px-3 py-2 hover:bg-muted transition-colors text-left"
+              onClick={() => {
+                void copyRelativePath(contextMenu.entry);
+                setContextMenu(null);
+              }}
+            >
+              <Copy className="size-3.5" />
+              Copy relative path
+            </button>
           )}
           {contextMenu.entry.isFolder && (
             <button

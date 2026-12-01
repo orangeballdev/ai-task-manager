@@ -78,6 +78,7 @@ import { getEnabledPlugins, seedEnabledStarterTeams } from "../lib/workload-sett
 import { getWorkloadRuntime } from "../plugins/runtime";
 import { materializeSourceTaskFiles } from "../lib/design-handoff-runtime";
 import { HANDOFF_DIR } from "../lib/design-handoff";
+import { stageReferencedFiles } from "../lib/file-refs-runtime";
 import { workloadPluginOrDefault } from "../plugins/registry";
 import { readStoredStorageSpec } from "../lib/storage";
 import { stageStorageInputs, uploadStorageOutputs, saveOutputDirToFiles } from "../lib/storage-runtime";
@@ -308,7 +309,7 @@ async function runTeamPipeline(
     // later stages are always a fresh forward pass within this same run. A stage that
     // starts fresh after an approval decision isn't a resume either.
     const stageIsResume = i === startIndex && isResume && !(resume?.freshStage);
-    const prompt = await buildPrompt(stageTask, stageIsResume, stageIsResume ? priorLogs : undefined, globalInstructions, enableAgentDelegation, promptTask.stagedInputs ?? []);
+    const prompt = await buildPrompt(stageTask, stageIsResume, stageIsResume ? priorLogs : undefined, globalInstructions, enableAgentDelegation, promptTask.stagedInputs ?? [], promptTask.referencedFiles ?? []);
     prompt.system = `${prompt.system}\n\nA team of agents is handling this task in sequence. You are currently playing the "${member.name}" role (stage ${i + 1} of ${members.length}). Do the work described in your instructions, then stop — do not attempt later stages.`;
     if (toolAccessPrompt) prompt.system = `${prompt.system}\n\n${toolAccessPrompt}`;
 
@@ -837,6 +838,17 @@ async function runTask(taskId: string) {
     }
     stagedInputs = staged.files;
   }
+  // `files/…` paths copied with "Copy relative path" in the Files browser: copy those files
+  // into the same relative paths in the workspace (outside every repo, never committed).
+  let referencedFiles: { path: string; size: number }[] = [];
+  try {
+    const staged = await stageReferencedFiles({ prisma, workspacePath: getWorkspacePath(taskId), texts: [task.description, task.context] });
+    referencedFiles = staged.files;
+    if (staged.files.length > 0) await log(taskId, `Copied ${staged.files.length} referenced file(s) from Files into files/`, "system");
+    if (staged.skipped.length > 0) await log(taskId, `Couldn't copy ${staged.skipped.length} referenced file(s): ${staged.skipped.slice(0, 5).join(", ")}`, "error");
+  } catch (err: unknown) {
+    await log(taskId, `Couldn't copy referenced files: ${err instanceof Error ? err.message : String(err)}`, "error");
+  }
   // "Implement this design" hand-off: copy the source task's files into design/ (outside
   // every repo, so they're never committed) — the task's context files point there.
   if (task.sourceTaskId) {
@@ -872,9 +884,9 @@ async function runTask(taskId: string) {
     : isReviewPr
     ? { ...task, context: effectiveContext, description: "Review the pull request for this task per the instructions in the Context section, make any necessary changes, and end with a PR review comment." }
     : { ...task, context: effectiveContext };
-  const prompt = await buildPrompt(promptTask, isResume, priorLogs, globalInstructions, enableAgentDelegation, stagedInputs);
+  const prompt = await buildPrompt(promptTask, isResume, priorLogs, globalInstructions, enableAgentDelegation, stagedInputs, referencedFiles);
   // Team stages build their own prompts from promptTask (runTeamPipeline()).
-  Object.assign(promptTask, { stagedInputs });
+  Object.assign(promptTask, { stagedInputs, referencedFiles });
 
   // Surface the verification carry-over so it's visible why a resumed run skips
   // a rebuild (or why it doesn't).

@@ -5,6 +5,7 @@ import { isDesignOutput, isFileBasedOutput, isResultOutput } from "./output-type
 import { workloadPluginOrDefault } from "../plugins/registry";
 import { parseStoredWorkloadOptions } from "./workloads";
 import { formatBytes } from "./storage";
+import { buildReferencedFilesSection } from "./file-refs";
 import type { PromptAttachment, PromptContent } from "./providers/index";
 import { getRepoDefaultContext } from "./repos";
 import { buildVerificationSection } from "./verification-state";
@@ -268,7 +269,7 @@ export function buildStagedInputsSection(files: { path: string; size: number }[]
   return lines.length > 0 ? `${lines.join("\n\n")}\n\n` : "";
 }
 
-export async function buildPrompt(task: Task, isResume = false, priorLogs?: string, globalInstructions?: string, enableAgentDelegation = false, stagedInputs: { path: string; size: number }[] = []): Promise<PromptContent> {
+export async function buildPrompt(task: Task, isResume = false, priorLogs?: string, globalInstructions?: string, enableAgentDelegation = false, stagedInputs: { path: string; size: number }[] = [], referencedFiles: { path: string; size: number }[] = []): Promise<PromptContent> {
   const hasRepos = task.repos.length > 0;
   const isFileOutput = isFileBasedOutput(task.outputType);
   const isDesign = isDesignOutput(task.outputType);
@@ -295,7 +296,7 @@ export async function buildPrompt(task: Task, isResume = false, priorLogs?: stri
   // staged storage inputs. Empty for coding tasks, so their prompt is unchanged.
   let remoteOutput = false;
   try { remoteOutput = Boolean(task.storageOutput && JSON.parse(task.storageOutput)?.mode !== "local"); } catch { /* local */ }
-  const workloadSection = `${plugin.promptSection?.(promptInput) ?? ""}${buildStagedInputsSection(stagedInputs, remoteOutput)}`;
+  const workloadSection = `${plugin.promptSection?.(promptInput) ?? ""}${buildStagedInputsSection(stagedInputs, remoteOutput)}${buildReferencedFilesSection(referencedFiles)}`;
 
   // Parse attachments from JSON string
   let attachments: PromptAttachment[] | undefined;
