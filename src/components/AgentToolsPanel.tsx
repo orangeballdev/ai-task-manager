@@ -1,10 +1,12 @@
 "use client";
 
-// Files → Agent tools: everything downloaded for agents on the workers — plugin downloads
-// (FFmpeg, speech-to-text models, motion graphics, …) and the packages/files approved from
-// agents' tool requests (approved on the task page) — shown as a plain file grid, like any
-// other folder: name, size, what it's for on hover, and Remove. They live in the workers'
-// tools dir, not in Files' own storage. Data: GET /api/agent-tools (see src/lib/file-tree.ts).
+// Files → Agent tools: everything agents get on every task — plugin downloads (FFmpeg,
+// speech-to-text models, motion graphics, …), the packages/files approved from agents' tool
+// requests (approved on the task page) and the Library (Settings → Library: files the user
+// uploaded and ones agents saved for later tasks, e.g. a voice clone) — shown as a plain file
+// grid, like any other folder: name, size, what it's for on hover, and Remove. They live in
+// the workers' tools dir and the library folder, not in Files' own storage. Data:
+// GET /api/agent-tools (see src/lib/file-tree.ts).
 import { useCallback, useEffect, useState } from "react";
 import { AlertCircle, Folder, Loader2, Package, RefreshCw, Trash2 } from "lucide-react";
 import { toast } from "sonner";
@@ -41,9 +43,19 @@ interface PackageRow {
   sizeBytes: number | null;
 }
 
+interface LibraryRow {
+  id: string;
+  name: string;
+  description: string;
+  size: number;
+  sourceTaskId: string | null;
+  sourceTaskTitle: string | null;
+}
+
 interface Data {
   components: ComponentRow[];
   packages: PackageRow[];
+  library: LibraryRow[];
   workersLive: number;
 }
 
@@ -143,6 +155,27 @@ export function AgentToolsPanel() {
     }
   }
 
+  async function removeLibraryFile(f: LibraryRow) {
+    const ok = await confirm({
+      title: `Remove ${f.name}?`,
+      description: "It's deleted from the Library for good, and later tasks won't be given it.",
+      confirmLabel: "Remove",
+      variant: "destructive",
+    });
+    if (!ok) return;
+    setRemoving(f.id);
+    try {
+      const res = await fetch(`/api/library/${encodeURIComponent(f.id)}`, { method: "DELETE" });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      toast.success(`Removed ${f.name}`);
+      await load();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : String(err));
+    } finally {
+      setRemoving(null);
+    }
+  }
+
   if (error) {
     return (
       <div className="flex flex-col items-center justify-center h-40 gap-3 text-destructive">
@@ -183,6 +216,19 @@ export function AgentToolsPanel() {
       title: [`${KIND_LABEL[p.kind]}${p.kind === "file" ? ` · ${p.spec}` : ""}`, p.reason, p.taskTitle ? `Asked for by: ${p.taskTitle}` : null, p.status === "failed" && p.detail ? `Failed: ${p.detail}` : null]
         .filter(Boolean).join("\n"),
       onRemove: p.status === "removing" ? null : () => void removePackage(p),
+    })),
+    ...(data.library ?? []).map((f): Tile => ({
+      key: `l:${f.id}`,
+      name: f.name,
+      icon: getFileIcon({ name: f.name, ext: getFileExt(f.name) }, "size-9 sm:size-12"),
+      size: formatBytes(f.size),
+      status: "installed",
+      title: [
+        f.sourceTaskId ? `Library file · saved by ${f.sourceTaskTitle ? `task "${f.sourceTaskTitle}"` : "an agent"}` : "Library file",
+        f.description || null,
+        "Manage in Settings → Library",
+      ].filter(Boolean).join("\n"),
+      onRemove: () => void removeLibraryFile(f),
     })),
   ];
 

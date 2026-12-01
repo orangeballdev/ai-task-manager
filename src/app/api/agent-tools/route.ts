@@ -4,16 +4,20 @@ import { listHeartbeats } from "@/lib/workload-settings";
 import { liveHeartbeats } from "@/lib/capabilities";
 import { allComponents, componentView, parseDesiredComponents, PLUGIN_COMPONENTS_SETTING } from "@/lib/plugin-components";
 import { AGENT_PACKAGES_SETTING, packageViews, parseDesiredPackages } from "@/lib/agent-packages";
+import { listLibraryFiles } from "@/lib/library-store";
 
 // GET /api/agent-tools — Files → Agent tools: every plugin download that's installed, wanted
-// or in progress, and every package/file approved from an agent's tool request, with status
-// and size across the live workers. Removing goes through PUT /api/workloads (components) and
-// DELETE /api/agent-tools/packages/[id] (packages); the workers then delete them.
+// or in progress, every package/file approved from an agent's tool request, with status
+// and size across the live workers, and the Library files (Settings → Library, including the
+// ones agents saved for later tasks). Removing goes through PUT /api/workloads (components),
+// DELETE /api/agent-tools/packages/[id] (packages; the workers then delete them) and
+// DELETE /api/library/[id].
 export async function GET() {
-  const [heartbeats, componentsRow, packagesRow] = await Promise.all([
+  const [heartbeats, componentsRow, packagesRow, library] = await Promise.all([
     listHeartbeats(prisma),
     prisma.setting.findUnique({ where: { key: PLUGIN_COMPONENTS_SETTING } }),
     prisma.setting.findUnique({ where: { key: AGENT_PACKAGES_SETTING } }),
+    listLibraryFiles(prisma),
   ]);
   const now = new Date();
   const desired = parseDesiredComponents(componentsRow?.value);
@@ -25,7 +29,7 @@ export async function GET() {
     try { return JSON.parse(hb.components ?? "{}") as Record<string, { state: string }>; } catch { return {}; }
   });
   const packages = packageViews(parseDesiredPackages(packagesRow?.value), reported);
-  const taskIds = [...new Set(packages.map((p) => p.taskId).filter((id): id is string => !!id))];
+  const taskIds = [...new Set([...packages.map((p) => p.taskId), ...library.map((f) => f.sourceTaskId)].filter((id): id is string => !!id))];
   const tasks = taskIds.length
     ? await prisma.task.findMany({ where: { id: { in: taskIds } }, select: { id: true, title: true } })
     : [];
@@ -33,6 +37,14 @@ export async function GET() {
   return NextResponse.json({
     components,
     packages: packages.map((p) => ({ ...p, taskTitle: p.taskId ? titles.get(p.taskId) ?? null : null })),
+    library: library.map((f) => ({
+      id: f.id,
+      name: f.name,
+      description: f.description,
+      size: f.size,
+      sourceTaskId: f.sourceTaskId ?? null,
+      sourceTaskTitle: f.sourceTaskId ? titles.get(f.sourceTaskId) ?? null : null,
+    })),
     workersLive: reported.length,
   });
 }

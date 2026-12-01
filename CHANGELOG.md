@@ -9,6 +9,14 @@ user-noticeable fixes. Each entry is a `## YYYY-MM-DD · Title` heading, a one-p
 summary (shown on the homepage and in the feed), then optional detail. Link docs pages
 as root paths, e.g. `/docs/teams`.
 
+## 2026-12-01 · Agents can save files for later tasks
+
+Ask a task to keep something for future work, such as a clone of your voice, a trained model or a style guide, and the agent now saves it to your Library. Every later task is given it automatically, and you'll find it in Files → Agent tools.
+
+- The agent writes a description of how to use each file, which is what later tasks see.
+- An agent can update a file an agent saved earlier, but never replaces one you uploaded.
+- Library files now also show in Files → Agent tools, next to downloaded tools. Hover one to see what it is and which task saved it.
+
 ## 2026-12-01 · Tasks find files in your Files section
 
 A task that mentions one of your files — say `Ai reference/reference_v2.m4a` — now gets it even if you didn't attach it. The agent receives files you name by their Files path, with or without the `files/` prefix, and can look up and fetch any other file from your Files section while it works instead of reporting it missing.

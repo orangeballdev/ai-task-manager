@@ -680,6 +680,9 @@ model LibraryFile {
   workloads   String?
   // Bytes (Float: files can be larger than a 32-bit Int).
   size        Float
+  // Task whose agent saved it (.library-save.json), or null for a file the user uploaded.
+  // Agents may replace files agents saved, never the user's own uploads.
+  sourceTaskId String?
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 }

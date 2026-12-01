@@ -62,6 +62,8 @@ export const WORKLOADS_DOC = {
     "Each task's agent is given the list of library files its workload is offered: absolute path, size and your description. It uses one when the description makes it relevant or the task asks for it.",
     "Nothing is copied into the task, so a multi-gigabyte model costs nothing per run. Files are stored read-only next to attachments (`ATTACHMENTS_PATH/library`), and the folder is in the agent's `CTM_LIBRARY_DIR` environment variable.",
     "Agents are told not to modify library files; one that needs to change a file copies it into its working directory first.",
+    "Agents can add to the library too. Ask a task to keep something for later, such as a voice clone, a trained model or a style guide, and once the run succeeds the agent's file is saved to the library with a description of how to use it. Later tasks are then given it like any other library file. An agent can update a file an agent saved, but never replaces one you uploaded.",
+    "Library files also appear in **Files → Agent tools**, next to the downloaded tools. Hover a file to see its description and which task saved it.",
     "Uploads go up in resumable chunks, like task input files, so large files are fine.",
   ],
 

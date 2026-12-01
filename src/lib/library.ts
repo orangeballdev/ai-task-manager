@@ -16,6 +16,8 @@ export interface LibraryFileLike {
   /** JSON array of workload ids, or null for every workload. */
   workloads: string | null;
   size: number;
+  /** Task whose agent saved it, null for the user's own upload. */
+  sourceTaskId?: string | null;
 }
 
 export function parseLibraryWorkloads(value: string | null | undefined): string[] | null {
@@ -91,4 +93,106 @@ export function buildLibraryPrompt(files: LibraryFileLike[], pathOf: (f: Library
     lines.push(`- \`${pathOf(f)}\` (${formatBytes(f.size)})${f.description ? ` — ${f.description.replace(/\s+/g, " ")}` : ""}`);
   }
   return lines.join("\n");
+}
+
+// ---------------------------------------------------------------------------------------------
+// Agents saving files to the Library. An agent can't write to Files or the library folder
+// itself, and anything under output/ lands in Files → Task outputs, which later tasks never
+// see. So when the user asks it to keep something for reuse (a voice clone, a trained model, a
+// style guide), it lists the files in LIBRARY_SAVE_FILE and the worker adds them to the Library
+// after a successful run (saveRequestedLibraryFiles() in the worker). Every later task of a
+// matching workload is then given their paths ("## Library files").
+
+export const LIBRARY_SAVE_FILE = ".library-save.json";
+export const LIBRARY_SAVE_PROCESSED_FILE = ".library-save.processed.json";
+export const MAX_LIBRARY_SAVES = 20;
+
+export interface LibrarySaveRequest {
+  /** File to save, relative to the workspace root. */
+  path: string;
+  /** Plain file name in the library. */
+  name: string;
+  description: string;
+  /** JSON array of workload ids, or null for every workload (same as LibraryFile.workloads). */
+  workloads: string | null;
+}
+
+/** Whether a workspace-relative path stays inside the workspace and isn't one of the worker's control files. */
+function isSafeWorkspacePath(p: string): boolean {
+  if (!p || p.startsWith("/") || p.includes("\\") || p.includes("\0")) return false;
+  const parts = p.split("/").filter((s) => s !== "" && s !== ".");
+  return parts.length > 0 && !parts.includes("..");
+}
+
+/**
+ * Parses LIBRARY_SAVE_FILE: a JSON array of `{ path, name?, description, workloads? }`. Bad
+ * entries are dropped with a warning naming them, the rest are kept; never throws.
+ */
+export function parseLibrarySaveRequests(
+  raw: string,
+  knownWorkloads: string[] = WORKLOAD_PLUGINS.map((p) => p.id),
+): { requests: LibrarySaveRequest[]; warnings: string[] } {
+  const warnings: string[] = [];
+  let data: unknown;
+  try {
+    data = JSON.parse(raw);
+  } catch {
+    return { requests: [], warnings: [`${LIBRARY_SAVE_FILE} isn't valid JSON, nothing was saved.`] };
+  }
+  if (!Array.isArray(data)) return { requests: [], warnings: [`${LIBRARY_SAVE_FILE} must be a JSON array, nothing was saved.`] };
+  if (data.length > MAX_LIBRARY_SAVES) {
+    warnings.push(`Only the first ${MAX_LIBRARY_SAVES} of ${data.length} entries were saved.`);
+    data = data.slice(0, MAX_LIBRARY_SAVES);
+  }
+  const requests: LibrarySaveRequest[] = [];
+  const names = new Set<string>();
+  (data as unknown[]).forEach((entry, i) => {
+    const label = `Entry ${i + 1}`;
+    if (!entry || typeof entry !== "object") return void warnings.push(`${label} isn't an object, skipped.`);
+    const e = entry as Record<string, unknown>;
+    const p = typeof e.path === "string" ? e.path.trim().replace(/^\.\//, "") : "";
+    if (!isSafeWorkspacePath(p)) return void warnings.push(`${label}: 'path' must be a file inside the workspace, skipped.`);
+    const fields = parseLibraryFields(
+      { name: e.name ?? p.split("/").pop(), description: e.description ?? "", workloads: e.workloads ?? null },
+      knownWorkloads,
+    );
+    if (!fields.ok) return void warnings.push(`${label} (${p}): ${fields.error} Skipped.`);
+    const description = fields.value.description ?? "";
+    if (!description) return void warnings.push(`${label} (${p}): a description is required so later tasks know what it is. Skipped.`);
+    const name = fields.value.name!;
+    if (names.has(name)) return void warnings.push(`${label} (${p}): ${name} is listed twice, skipped.`);
+    names.add(name);
+    requests.push({ path: p, name, description, workloads: fields.value.workloads ?? null });
+  });
+  return { requests, warnings };
+}
+
+export type LibrarySavePlan =
+  | { action: "create" }
+  | { action: "replace"; id: string }
+  | { action: "refuse"; reason: string };
+
+/**
+ * What saving `name` does to the library: a new name is created; a name an agent saved earlier
+ * (sourceTaskId set) is replaced, so an agent can update its own asset; a file the user
+ * uploaded is never overwritten.
+ */
+export function planLibrarySave(existing: { id: string; sourceTaskId?: string | null } | null | undefined): LibrarySavePlan {
+  if (!existing) return { action: "create" };
+  if (existing.sourceTaskId) return { action: "replace", id: existing.id };
+  return { action: "refuse", reason: "the library already has a file you uploaded with that name" };
+}
+
+/** "## Saving files for later tasks" — appended to every run's system prompt (not rebase/PR-review runs). */
+export function buildLibrarySaveSection(): string {
+  return `## Saving files for later tasks
+Where your files end up:
+- \`output/\` is this task's result. After the run it's saved to the user's Files under "Task outputs" → this task. Later tasks don't see it.
+- You can't write into the user's Files folders, Files → "Agent tools" or the library folder (\`CTM_LIBRARY_DIR\`) directly. Don't create an \`agent-tools/\` or similar folder in \`output/\` expecting it to land there: it only becomes a subfolder of this task's output.
+
+When the user wants something kept for future tasks (a voice clone, a trained model, a LUT, a style guide, a prompt template), save it to the **Library** instead. The user sees it in Files → Agent tools and Settings → Library, and every later task is given its path automatically:
+- Write a JSON array to \`${LIBRARY_SAVE_FILE}\` at the workspace root, one entry per file: \`[{"path": "work/voice/joe_voice.pt", "name": "joe_voice.pt", "description": "What it is and exactly how to use it", "workloads": ["video"]}]\`. \`path\` is relative to the workspace root; \`name\` (a plain file name) defaults to the file's own; \`workloads\` is optional (default: every workload).
+- Files only, not folders. The description is all a later agent sees, so put the usage instructions there (loading code, settings, gotchas) instead of a separate README.
+- The files are saved once you finish successfully, so don't wait for them. A name an agent saved before is replaced; a file the user uploaded with that name isn't, so pick another name.
+- Say in your summary what you saved to the Library. Don't also put copies in \`output/\` unless they're part of the deliverable.`;
 }

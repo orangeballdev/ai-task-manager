@@ -2,9 +2,10 @@
 // row stands behind them:
 //  - "Task outputs" lists every task's output folder (File rows with a taskId and no parent),
 //    which used to sit at the root next to the user's own files.
-//  - "Agent tools" isn't backed by File rows at all: it shows the plugin downloads and the
-//    packages approved from agents' tool requests, which live in the worker's tools dir
-//    (GET /api/agent-tools), with what they're for and a Remove button.
+//  - "Agent tools" isn't backed by File rows at all: it shows the plugin downloads, the
+//    packages approved from agents' tool requests (the worker's tools dir) and the Library
+//    files (Settings → Library, including ones agents saved via .library-save.json), from
+//    GET /api/agent-tools, with what they're for and a Remove button.
 // Nothing can be moved, uploaded or created *into* either; the user's own top-level files and
 // folders stay at the root beside them.
 export const TASK_OUTPUTS_FOLDER_ID = "task-outputs";

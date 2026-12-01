@@ -71,8 +71,8 @@ import {
 } from "./components";
 import { buildInstalledToolsPrompt } from "../lib/plugin-components";
 import { advanceToolRequests, collectToolRequest, toolRequestPromptSections } from "./tool-requests";
-import { buildLibraryPrompt, libraryFilesForWorkload } from "../lib/library";
-import { getLibraryDir, libraryFilePath, listLibraryFiles, presentOnDisk } from "../lib/library-store";
+import { buildLibraryPrompt, buildLibrarySaveSection, libraryFilesForWorkload, LIBRARY_SAVE_FILE, LIBRARY_SAVE_PROCESSED_FILE, parseLibrarySaveRequests } from "../lib/library";
+import { getLibraryDir, libraryFilePath, listLibraryFiles, presentOnDisk, saveLibraryFileFromPath } from "../lib/library-store";
 import { HEARTBEAT_INTERVAL_MS, HEARTBEAT_STALE_MS, runnableWorkloads } from "../lib/capabilities";
 import { getEnabledPlugins, seedEnabledStarterTeams } from "../lib/workload-settings";
 import { getWorkloadRuntime } from "../plugins/runtime";
@@ -81,7 +81,7 @@ import { HANDOFF_DIR } from "../lib/design-handoff";
 import { stageReferencedFiles, startFileRequestWatcher } from "../lib/file-refs-runtime";
 import { buildFileRequestsSection } from "../lib/file-refs";
 import { workloadPluginOrDefault } from "../plugins/registry";
-import { readStoredStorageSpec } from "../lib/storage";
+import { formatBytes, readStoredStorageSpec } from "../lib/storage";
 import { stageStorageInputs, uploadStorageOutputs, saveOutputDirToFiles } from "../lib/storage-runtime";
 
 function resolveDbPath(): string {
@@ -458,6 +458,47 @@ async function createRequestedSubtasks(task: any): Promise<void> {
     const msg = err instanceof Error ? err.message : String(err);
     await log(taskId, `Warning: failed to create subtasks: ${msg}`, "system");
     console.error("Subtask creation error (non-fatal):", err);
+  }
+}
+
+/**
+ * Adds the files the agent listed in `.library-save.json` to the Library (Settings → Library,
+ * also shown in Files → Agent tools), so later tasks are given their paths. Called after a
+ * successful run; the file is renamed afterwards so a re-run doesn't save them twice. Never
+ * throws — a problem is logged and leaves the task's own result alone. See src/lib/library.ts.
+ */
+async function saveRequestedLibraryFiles(taskId: string): Promise<void> {
+  const workspace = getWorkspacePath(taskId);
+  const filePath = path.join(workspace, LIBRARY_SAVE_FILE);
+  let raw: string;
+  try {
+    raw = await fs.promises.readFile(filePath, "utf8");
+  } catch {
+    return; // nothing to save
+  }
+  try {
+    const { requests, warnings } = parseLibrarySaveRequests(raw);
+    for (const w of warnings) await log(taskId, `Library: ${w}`, "system");
+    const root = await fs.promises.realpath(workspace);
+    for (const req of requests) {
+      // Resolve symlinks too, so an entry can't point the save at a file outside the workspace.
+      const src = await fs.promises.realpath(path.join(workspace, req.path)).catch(() => null);
+      if (!src || !src.startsWith(root + path.sep)) {
+        await log(taskId, `Library: couldn't save ${req.path}: the file doesn't exist in the workspace.`, "system");
+        continue;
+      }
+      const r = await saveLibraryFileFromPath(prisma, src, req, taskId);
+      await log(
+        taskId,
+        r.ok
+          ? `${r.value.replaced ? "Updated" : "Saved"} ${req.name} in the Library (${formatBytes(r.value.file.size)}). Later tasks will be given it.`
+          : `Library: couldn't save ${req.path} as ${req.name}: ${r.error}.`,
+        "system",
+      );
+    }
+    await fs.promises.rename(filePath, path.join(workspace, LIBRARY_SAVE_PROCESSED_FILE)).catch(() => {});
+  } catch (err) {
+    await log(taskId, `Warning: failed to save files to the Library: ${err instanceof Error ? err.message : String(err)}`, "system");
   }
 }
 
@@ -1135,7 +1176,10 @@ async function runTask(taskId: string) {
   // The user's Files section: how to look a file up in .files-index.txt and fetch it mid-run
   // (startFileRequestWatcher() below serves the requests while the agent runs).
   const fileRequestsPrompt = isRebaseOnly || isReviewPr ? "" : buildFileRequestsSection(indexedUserFiles);
-  for (const section of [toolsPrompt, libraryPrompt, fileRequestsPrompt, ...toolRequestSections]) {
+  // Where output/ ends up, and how to keep something for later tasks (.library-save.json,
+  // saved after the run by saveRequestedLibraryFiles()).
+  const librarySavePrompt = isRebaseOnly || isReviewPr ? "" : buildLibrarySaveSection();
+  for (const section of [toolsPrompt, libraryPrompt, fileRequestsPrompt, librarySavePrompt, ...toolRequestSections]) {
     if (section) prompt.system = `${prompt.system}\n\n${section}`;
   }
 
@@ -1250,7 +1294,7 @@ async function runTask(taskId: string) {
         getNextMessage,
         isCancelled,
         onTokenUpdate,
-        [agentTools.promptSection, mcpServers.promptSection, toolsPrompt, libraryPrompt, fileRequestsPrompt, subtasksPrompt].filter(Boolean).join("\n\n"),
+        [agentTools.promptSection, mcpServers.promptSection, toolsPrompt, libraryPrompt, fileRequestsPrompt, librarySavePrompt, subtasksPrompt].filter(Boolean).join("\n\n"),
         agentSpan,
         parseTeamProgress(task.teamProgress),
       ).then((executed) => {
@@ -1853,6 +1897,11 @@ async function runTask(taskId: string) {
       // Turn any subtasks the agent asked for into real tasks.
       if (task.allowSubtasks && !isRebaseOnly && !isReviewPr) {
         await createRequestedSubtasks(task);
+      }
+
+      // Keep any files the agent asked to save for later tasks.
+      if (!isRebaseOnly && !isReviewPr) {
+        await saveRequestedLibraryFiles(taskId);
       }
 
       // Spawn a follow-up validation task if requested
