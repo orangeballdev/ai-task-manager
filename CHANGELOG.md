@@ -9,6 +9,15 @@ user-noticeable fixes. Each entry is a `## YYYY-MM-DD · Title` heading, a one-p
 summary (shown on the homepage and in the feed), then optional detail. Link docs pages
 as root paths, e.g. `/docs/teams`.
 
+## 2026-12-01 · Task page adapts to your window size
+
+The task details page now resizes properly on small and large screens. The sidebar and its token and cost boxes grow and shrink with the window, and nothing spills off the edge on a phone.
+
+- Input, output, total and cost now sit in boxes that rearrange themselves to fit the space available.
+- On tablets the sidebar cards sit two side by side under the main content instead of each taking the full width.
+- On very wide screens the page uses more of the width, and the activity log grows with the window height.
+- Result, remote-output and terminal toolbars wrap onto a new line instead of overflowing, and video and image previews resize to fit.
+
 ## 2026-11-30 · Download task outputs from your AI assistant
 
 Assistants connected over MCP (Claude Code, Claude Desktop, Cursor, …) can now download the files a task produced, from the Files section or from remote storage, including large videos and images. When a task has output files, the assistant asks whether you want them downloaded instead of fetching them unasked.

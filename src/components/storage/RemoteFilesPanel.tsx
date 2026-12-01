@@ -77,7 +77,7 @@ export function RemoteFilesPanel({ taskId }: { taskId: string }) {
 
   return (
     <div className="flex flex-col gap-3">
-      <p className="text-sm font-medium">Remote outputs ({data.bucket})</p>
+      <p className="text-sm font-medium break-all">Remote outputs ({data.bucket})</p>
       <div className="flex flex-col gap-3">
         {data.files.map((file) => (
           <RemoteFileRow key={file.path} file={file} downloadHref={downloadHref(file)} previewUrlFor={previewUrlFor} onCopy={() => copyUri(file)} />
@@ -111,20 +111,20 @@ function RemoteFileRow({
   }, [file.path]);
 
   return (
-    <div className="rounded-md border border-border p-3 flex flex-col gap-2">
+    <div className="min-w-0 rounded-md border border-border p-3 flex flex-col gap-2">
       <div className="flex items-center justify-between gap-2">
-        <span className="text-sm font-mono truncate">{file.path}</span>
+        <span className="min-w-0 text-sm font-mono truncate" title={file.path}>{file.path}</span>
         <span className="text-xs text-muted-foreground shrink-0">{formatBytes(file.size)}</span>
       </div>
       {video && mediaUrl && (
-        <video controls preload="metadata" className="max-h-64 rounded-md" src={mediaUrl} />
+        <video controls preload="metadata" className="w-full max-h-64 sm:max-h-96 rounded-md bg-black" src={mediaUrl} />
       )}
       {image && mediaUrl && (
         // eslint-disable-next-line @next/next/no-img-element
-        <img src={mediaUrl} alt={file.path} className="max-h-64 rounded-md object-contain" />
+        <img src={mediaUrl} alt={file.path} className="max-w-full max-h-64 sm:max-h-96 rounded-md object-contain" />
       )}
 
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <Button variant="outline" size="sm" render={<a href={downloadHref} />}>Download</Button>
         <Button variant="ghost" size="sm" onClick={onCopy}>
           <Copy className="size-3.5" /> Copy S3 URI

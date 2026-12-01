@@ -146,11 +146,11 @@ export function FileOutputViewer({
         className="group rounded-lg border border-border bg-card text-card-foreground shadow-sm"
         open={defaultOpen || undefined}
       >
-        <summary className="flex cursor-pointer items-center justify-between px-6 py-4 text-base font-semibold select-none list-none">
+        <summary className="flex flex-wrap cursor-pointer items-center justify-between gap-y-2 px-4 sm:px-6 py-4 text-base font-semibold select-none list-none">
           Result
           {/* Toolbar buttons — stopPropagation prevents the click from toggling the details. */}
           <div
-            className="flex items-center gap-2 ml-auto mr-3"
+            className="flex flex-wrap items-center gap-2 ml-auto mr-3"
             onClick={(e) => e.stopPropagation()}
           >
             <Button
@@ -190,9 +190,9 @@ export function FileOutputViewer({
             />
           </svg>
         </summary>
-        <div className="px-6 pb-6">
+        <div className="px-4 sm:px-6 pb-6 min-w-0">
           <MarkdownContent content={content} />
-          <div className="flex items-center justify-between mt-2">
+          <div className="flex items-center justify-between gap-2 mt-2">
             <p className="text-xs text-muted-foreground">
               Last AI response · <LocalDateTime iso={contentTimestamp} />
             </p>

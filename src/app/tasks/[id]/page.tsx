@@ -372,7 +372,7 @@ export default async function TaskDetailPage({ params, searchParams }: { params:
   const modelLabel = task.model ?? displayProvider?.model ?? null;
 
   return (
-    <div className="max-w-7xl mx-auto">
+    <div className="max-w-7xl 2xl:max-w-[96rem] mx-auto">
       {/* ── Header ─────────────────────────────────────────────────────────── */}
       <header className="mb-6">
         <BackLink href={backHref} label="← Tasks" />
@@ -549,7 +549,10 @@ export default async function TaskDetailPage({ params, searchParams }: { params:
         </div>
       </header>
 
-      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_20rem] items-start">
+      {/* The sidebar track scales with the page (≈ a quarter of it, 17–24rem) instead of
+          being pinned at 20rem, so the cards keep up as the window grows and give the
+          main column room back as it shrinks. Below lg it stacks under the main column. */}
+      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_clamp(17rem,26%,24rem)] items-start">
         {/* ── Main column: the conversation with the agent ─────────────────── */}
         <main className="flex flex-col gap-4 min-w-0">
           {isScheduledInFuture && (
@@ -653,7 +656,7 @@ export default async function TaskDetailPage({ params, searchParams }: { params:
           {/* Remote storage outputs (S3/S3-compatible) — video renders, large files, …
               (RemoteFilesPanel renders its own "Remote outputs (bucket)" heading.) */}
           {remoteManifest && remoteManifest.files.length > 0 && (
-            <div className="rounded-xl border border-border bg-card text-card-foreground shadow-sm p-5">
+            <div className="rounded-xl border border-border bg-card text-card-foreground shadow-sm p-4 sm:p-5 min-w-0">
               <RemoteFilesPanel taskId={task.id} />
             </div>
           )}
@@ -749,7 +752,8 @@ export default async function TaskDetailPage({ params, searchParams }: { params:
         </main>
 
         {/* ── Sidebar: metadata ───────────────────────────────────────────── */}
-        <aside className="flex flex-col gap-4 min-w-0">
+        {/* Stacked (below lg) the cards tile two-up instead of stretching full width. */}
+        <aside className="grid gap-4 min-w-0 items-start sm:grid-cols-2 lg:flex lg:flex-col lg:items-stretch">
           {reviewOnly && (
             <SidebarCard title="To review" icon={<Eye className="size-4" />}>
               <ReviewMetadataDetails meta={reviewMeta} prState={reviewPrState} />
@@ -1118,15 +1122,15 @@ function Section({
 }) {
   return (
     <details open={defaultOpen} className="group rounded-xl border border-border bg-card text-card-foreground shadow-sm">
-      <summary className="flex cursor-pointer items-center gap-2 px-5 py-3.5 text-sm font-semibold select-none list-none [&::-webkit-details-marker]:hidden">
-        {icon && <span className="text-muted-foreground">{icon}</span>}
-        {title}
+      <summary className="flex cursor-pointer items-center gap-2 px-4 sm:px-5 py-3.5 text-sm font-semibold select-none list-none [&::-webkit-details-marker]:hidden">
+        {icon && <span className="text-muted-foreground shrink-0">{icon}</span>}
+        <span className="min-w-0 break-words">{title}</span>
         <span className="ml-auto flex items-center gap-2">
           {action}
           <ChevronDown className="size-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-180" />
         </span>
       </summary>
-      <div className="px-5 pb-5">{children}</div>
+      <div className="px-4 sm:px-5 pb-5 min-w-0">{children}</div>
     </details>
   );
 }
