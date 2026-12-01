@@ -459,6 +459,8 @@ const getTask: Tool = {
       testPlan: task.testPlan,
       inputTokens: task.inputTokens,
       outputTokens: task.outputTokens,
+      cacheReadTokens: task.cacheReadTokens,
+      cacheCreationTokens: task.cacheCreationTokens,
       tokenBudget: task.tokenBudget,
       costBudget: task.costBudget,
       reviewIterationCount: task.reviewIterationCount,

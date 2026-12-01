@@ -538,6 +538,8 @@ export default async function TaskDetailPage({ params, searchParams }: { params:
               createdAt={new Date(task.createdAt).toISOString()}
               inputTokens={task.inputTokens ?? null}
               outputTokens={task.outputTokens ?? null}
+              cacheReadTokens={task.cacheReadTokens ?? null}
+              cacheCreationTokens={task.cacheCreationTokens ?? null}
               estimatedCost={task.estimatedCost ?? null}
               providerName={displayProvider?.name ?? task.provider ?? null}
               model={modelLabel}
@@ -773,6 +775,8 @@ export default async function TaskDetailPage({ params, searchParams }: { params:
               taskId={task.id}
               inputTokens={task.inputTokens ?? null}
               outputTokens={task.outputTokens ?? null}
+              cacheReadTokens={task.cacheReadTokens ?? null}
+              cacheCreationTokens={task.cacheCreationTokens ?? null}
               estimatedCost={task.estimatedCost ?? null}
               status={task.status}
               provider={task.provider}

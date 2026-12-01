@@ -170,9 +170,14 @@ export function TeamProgressTracker({
           const hasTokens = stage.inputTokens !== null || stage.outputTokens !== null;
           const inTokens = stage.inputTokens ?? 0;
           const outTokens = stage.outputTokens ?? 0;
-          const stageCost = hasTokens ? estimateRunCost(model, providerType, inTokens, outTokens) : null;
+          const cacheRead = stage.cacheReadTokens ?? 0;
+          const cacheWrite = stage.cacheCreationTokens ?? 0;
+          const stageCost = hasTokens
+            ? estimateRunCost(model, providerType, { inputTokens: inTokens, outputTokens: outTokens, cacheReadTokens: cacheRead, cacheCreationTokens: cacheWrite }, stage.costUsd)
+            : null;
           const tokenTitle = [
             `${inTokens.toLocaleString()} input · ${outTokens.toLocaleString()} output tokens`,
+            cacheRead || cacheWrite ? `${cacheRead.toLocaleString()} cache read · ${cacheWrite.toLocaleString()} cache write` : null,
             stageCost && `${stageCost.atApiPricing ? "~" : ""}${formatCost(stageCost.cost)}${stageCost.atApiPricing ? " (estimated at API pricing)" : ""}`,
           ].filter(Boolean).join("\n");
           const isLast = i === view.stages.length - 1;

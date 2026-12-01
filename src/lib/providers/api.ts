@@ -4,6 +4,7 @@ import fs from "fs";
 import { resolveAttachmentPath } from "../attachments";
 import type { CancelChecker, ExecutionResult, PromptContent, Provider } from "./index";
 import { executeTool } from "./tools";
+import { CostMeter } from "../token-cost";
 import { DEFAULT_ASSISTANT_MODEL, modelSupportsEffort } from "@/lib/models";
 import type { AgentEnvOverlay } from "../agent-tools";
 
@@ -167,17 +168,13 @@ export class ApiProvider implements Provider {
     let completed = false;
     let iterations = 0;
     let timedOut = false;
-    let totalInputTokens = 0;
-    let totalOutputTokens = 0;
-    let totalCacheRead = 0;
-    let totalCacheCreation = 0;
+    // Usage and cost, priced per request (so long-context tiers apply where they should).
+    const meter = new CostMeter();
     let responseModel: string | undefined;
     const stopReasons = new Set<string>();
     const usage = () => ({
-      inputTokens: totalInputTokens,
-      outputTokens: totalOutputTokens,
-      cacheReadTokens: totalCacheRead,
-      cacheCreationTokens: totalCacheCreation,
+      ...meter.usage,
+      costUsd: meter.cost,
       model: responseModel,
       finishReasons: stopReasons.size ? [...stopReasons] : undefined,
     });
@@ -197,7 +194,7 @@ export class ApiProvider implements Provider {
         iterations++;
 
         if (isCancelled && await isCancelled()) {
-          return { success: false, shouldRetry: false, error: "Task killed" };
+          return { success: false, shouldRetry: false, error: "Task killed", ...usage() };
         }
 
         if (getNextMessage && iterations > 1) {
@@ -229,18 +226,22 @@ export class ApiProvider implements Provider {
 
         const message = await stream.finalMessage();
 
-        totalInputTokens += message.usage?.input_tokens ?? 0;
-        totalOutputTokens += message.usage?.output_tokens ?? 0;
-        totalCacheRead += message.usage?.cache_read_input_tokens ?? 0;
-        totalCacheCreation += message.usage?.cache_creation_input_tokens ?? 0;
         responseModel = message.model || responseModel;
+        meter.add(message.model || this.model, {
+          inputTokens: message.usage?.input_tokens ?? 0,
+          outputTokens: message.usage?.output_tokens ?? 0,
+          cacheReadTokens: message.usage?.cache_read_input_tokens ?? 0,
+          cacheCreationTokens: message.usage?.cache_creation_input_tokens ?? 0,
+          cacheCreation1hTokens: message.usage?.cache_creation?.ephemeral_1h_input_tokens ?? 0,
+        });
         if (message.stop_reason) stopReasons.add(message.stop_reason);
 
         if (onTokenUpdate) {
-          void onTokenUpdate(totalInputTokens, totalOutputTokens);
+          void onTokenUpdate({ ...meter.usage, costUsd: meter.cost });
         }
 
-        if (this.maxTokens && (totalInputTokens + totalOutputTokens) >= this.maxTokens) {
+        const spent = meter.usage;
+        if (this.maxTokens && (spent.inputTokens + spent.outputTokens) >= this.maxTokens) {
           onOutput(`Token budget of ${this.maxTokens.toLocaleString()} tokens reached. Stopping execution gracefully.`, "system");
           return { success: true, shouldRetry: false, budgetExceeded: true, ...usage() };
         }

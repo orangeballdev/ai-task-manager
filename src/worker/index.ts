@@ -22,7 +22,7 @@ import { buildPrompt, extractTestPlan } from "../lib/prompt-builder";
 import { isFileBasedOutput, isReadOnlyOutput } from "../lib/output-type";
 import { getRepoDest, getWorkspacePath, ensureWorkspace } from "../lib/workspace";
 import { runCleanup } from "../lib/cleanup";
-import { calculateCost, estimateCostForCli, findPricing } from "../lib/token-cost";
+import { addUsage, findPricing, isSubscriptionProvider, usageCost, ZERO_USAGE, type TokenUsage } from "../lib/token-cost";
 import { recordProviderAuthFailure } from "../lib/provider-auth-otel";
 import { getNotificationSettings, sendTaskNotification, sendProviderAuthFailureNotification, sendEmailTaskResultReply, getAppHost } from "../lib/notifications";
 import { extractOAuthAccessToken, fetchOAuthUsage, extractExpiresAt, isUsageExhausted, describeUsageExhaustion, detectUsageLimit, usageResetTime, readCliExtraUsage, creditGateMayBeStale, isOverUsageCap } from "../lib/health-check";
@@ -270,8 +270,12 @@ async function runTeamPipeline(
   }
   const startIndex = resume?.startIndex ?? 0;
 
-  let cumulativeInput = resume?.inputTokens ?? 0;
-  let cumulativeOutput = resume?.outputTokens ?? 0;
+  // This run's usage only: runTask adds it to what earlier runs (e.g. the stages before an
+  // approval) already stored on the task, so nothing is counted twice.
+  let runUsage: TokenUsage = { ...ZERO_USAGE };
+  let runCost: number | null = 0;
+  const pricedModel = agentSpan?.requestModel;
+  const withRunUsage = <T extends ExecutionResult>(r: T): T => ({ ...r, ...runUsage, costUsd: runCost });
   let previousOutput = resume?.previousOutput ?? "";
   let progress = resume?.progress ?? startTeamProgress(team, new Date());
   await saveTeamProgress(taskId, progress);
@@ -320,9 +324,10 @@ async function runTeamPipeline(
       await log(taskId, chunk, level, member.name);
     };
 
-    const baseInput = cumulativeInput;
-    const baseOutput = cumulativeOutput;
-    const stageOnTokenUpdate: TokenUpdateCallback = (inp, out) => onTokenUpdate(baseInput + inp, baseOutput + out);
+    const baseUsage = runUsage;
+    const baseCost = runCost;
+    const stageOnTokenUpdate: TokenUpdateCallback = (u) =>
+      onTokenUpdate({ ...addUsage(baseUsage, u), costUsd: addCost(baseCost, runCostOf(u, pricedModel)) });
 
     // gen_ai semantic conventions: each stage is its own `invoke_agent {agent name}` span — a
     // sub-agent of the task's `invoke_agent` span — and carries that stage's usage (the
@@ -334,9 +339,18 @@ async function runTeamPipeline(
       attributes: { ...agentSpan?.attributes, "ctm.team.name": team.name, "ctm.team.stage.index": i },
     }, () => provider.execute(taskId, prompt, stageOnOutput, getNextMessage, cwd, isCancelled, stageOnTokenUpdate));
 
-    cumulativeInput += result.inputTokens ?? 0;
-    cumulativeOutput += result.outputTokens ?? 0;
-    const stageDetails = { output: stageOutput, inputTokens: result.inputTokens ?? 0, outputTokens: result.outputTokens ?? 0 };
+    const stageUsage = usageOf(result);
+    const stageCost = runCostOf(result, result.model ?? pricedModel);
+    runUsage = addUsage(runUsage, stageUsage);
+    runCost = addCost(runCost, stageCost);
+    const stageDetails = {
+      output: stageOutput,
+      inputTokens: stageUsage.inputTokens,
+      outputTokens: stageUsage.outputTokens,
+      cacheReadTokens: stageUsage.cacheReadTokens ?? 0,
+      cacheCreationTokens: stageUsage.cacheCreationTokens ?? 0,
+      costUsd: stageCost,
+    };
 
     if (!result.success) {
       // A rate limit / dead login (shouldRetry, authFailed) parks the task to resume
@@ -347,14 +361,14 @@ async function runTeamPipeline(
         await saveTeamProgress(taskId, progress);
       }
       await log(taskId, `Team pipeline stopped: ${stageLabel} failed${result.error ? ` — ${result.error}` : "."} Later stages were not run.`, "error", member.name);
-      return { ...result, inputTokens: cumulativeInput, outputTokens: cumulativeOutput };
+      return withRunUsage(result);
     }
 
     if (result.budgetExceeded) {
       progress = markStageEnded(progress, i, "stopped", "Budget reached", new Date(), stageDetails);
       await saveTeamProgress(taskId, progress);
       await log(taskId, `Team pipeline stopped early: budget reached during ${stageLabel}. Later stages were not run.`, "system", member.name);
-      return { ...result, inputTokens: cumulativeInput, outputTokens: cumulativeOutput };
+      return withRunUsage(result);
     }
 
     previousOutput = stageOutput.length > MAX_TEAM_CARRY_FORWARD_CHARS
@@ -365,7 +379,7 @@ async function runTeamPipeline(
       progress = markStageAwaitingApproval(progress, i, new Date(), stageDetails);
       await saveTeamProgress(taskId, progress);
       await log(taskId, `——— Team pipeline — ${stageLabel} complete. Waiting for manual approval before "${members[i + 1].name}" starts. Approve it (or request changes) from the task page. ———`, "system", member.name);
-      return { success: true, shouldRetry: false, awaitingApproval: true, inputTokens: cumulativeInput, outputTokens: cumulativeOutput };
+      return withRunUsage({ success: true, shouldRetry: false, awaitingApproval: true });
     }
 
     progress = markStageCompleted(progress, i, new Date(), stageDetails);
@@ -373,7 +387,31 @@ async function runTeamPipeline(
     await log(taskId, `——— Team pipeline — ${stageLabel} complete ———`, "system", member.name);
   }
 
-  return { success: true, shouldRetry: false, inputTokens: cumulativeInput, outputTokens: cumulativeOutput };
+  return withRunUsage({ success: true, shouldRetry: false });
+}
+
+/** The usage fields of a run result or live update. */
+function usageOf(r: Partial<TokenUsage>): TokenUsage {
+  return {
+    inputTokens: r.inputTokens ?? 0,
+    outputTokens: r.outputTokens ?? 0,
+    cacheReadTokens: r.cacheReadTokens ?? 0,
+    cacheCreationTokens: r.cacheCreationTokens ?? 0,
+    cacheCreation1hTokens: r.cacheCreation1hTokens ?? 0,
+  };
+}
+
+/**
+ * A run's cost at API prices: the provider's own per-request figure when it worked one out,
+ * else the summed usage priced at the model's base rates. Null when the model has no price.
+ */
+function runCostOf(r: Partial<TokenUsage> & { costUsd?: number | null }, model: string | null | undefined): number | null {
+  return r.costUsd !== undefined ? r.costUsd : usageCost(model, usageOf(r));
+}
+
+/** Adds two costs; unknown (null) stays unknown, since a partial sum would read as the whole. */
+function addCost(a: number | null, b: number | null): number | null {
+  return a == null || b == null ? null : a + b;
 }
 
 /**
@@ -1105,7 +1143,7 @@ async function runTask(taskId: string) {
     const pricing = findPricing(liveEffectiveModel);
     if (pricing) {
       // Use output token price (more expensive per token) for a conservative estimate
-      const pricePerToken = pricing.outputPerMTok / 1_000_000;
+      const pricePerToken = pricing.output / 1_000_000;
       maxTokens = Math.floor(task.costBudget / pricePerToken);
     }
   }
@@ -1245,16 +1283,41 @@ async function runTask(taskId: string) {
     }
   }
 
+  // Usage is stored as a running total over every run of the task: a resume (rate limit,
+  // provider hand-off, approval, tool request, requested changes, re-run) adds to what the
+  // earlier runs spent instead of replacing it. `estimatedCost` is what the metered
+  // providers billed, or for subscription CLIs (Claude, Codex) the same usage at API prices.
+  const priorUsage = usageOf({
+    inputTokens: task.inputTokens ?? 0,
+    outputTokens: task.outputTokens ?? 0,
+    cacheReadTokens: task.cacheReadTokens ?? 0,
+    cacheCreationTokens: task.cacheCreationTokens ?? 0,
+  });
+  const priorHasUsage = priorUsage.inputTokens + priorUsage.outputTokens + (priorUsage.cacheReadTokens ?? 0) + (priorUsage.cacheCreationTokens ?? 0) > 0;
+  // A task that ran before costs were stored (or on an unpriced model) is re-priced from its
+  // stored tokens where possible, so the total doesn't stay unknown forever.
+  const priorCost: number | null = task.estimatedCost ?? (priorHasUsage ? usageCost(liveEffectiveModel, priorUsage) : 0);
+  const usageColumns = (run: Partial<TokenUsage> & { costUsd?: number | null }, model: string | null | undefined) => {
+    const total = addUsage(priorUsage, usageOf(run));
+    const cost = addCost(priorCost, runCostOf(run, model || liveEffectiveModel));
+    return {
+      data: {
+        inputTokens: total.inputTokens,
+        outputTokens: total.outputTokens,
+        cacheReadTokens: total.cacheReadTokens ?? 0,
+        cacheCreationTokens: total.cacheCreationTokens ?? 0,
+        ...(cost !== null ? { estimatedCost: cost } : {}),
+      },
+      total,
+      cost,
+    };
+  };
+
   let tokenUpdateTimeout: ReturnType<typeof setTimeout> | null = null;
-  const onTokenUpdate = (inputTokens: number, outputTokens: number) => {
+  const onTokenUpdate: TokenUpdateCallback = (live) => {
     if (tokenUpdateTimeout) clearTimeout(tokenUpdateTimeout);
     tokenUpdateTimeout = setTimeout(() => {
-      const liveCost = calculateCost(liveEffectiveModel, providerMode, inputTokens, outputTokens)
-        ?? (providerMode === "cli" ? estimateCostForCli(liveEffectiveModel, inputTokens, outputTokens) : null);
-      prisma.task.update({
-        where: { id: taskId },
-        data: { inputTokens, outputTokens, ...(liveCost !== null ? { estimatedCost: liveCost } : {}) },
-      }).catch(() => {});
+      prisma.task.update({ where: { id: taskId }, data: usageColumns(live, liveEffectiveModel).data }).catch(() => {});
     }, 2000);
   };
 
@@ -1355,52 +1418,34 @@ async function runTask(taskId: string) {
     } catch (err) { await log(taskId, `Warning: failed to sync Codex auth.json: ${err instanceof Error ? err.message : String(err)}`, "system"); }
   }
 
-  const computeCost = (model: string, mode: string, inp: number, out: number): number | null => {
-    const real = calculateCost(model, mode, inp, out);
-    if (real !== null) return real;
-    if (mode === "cli") return estimateCostForCli(model, inp, out);
-    return null;
+  // This run's cost (for the budget message below) and the task's running totals.
+  const thisRunCost = runCostOf(result, result.model || liveEffectiveModel);
+  const saveUsage = async () => {
+    const run = usageOf(result);
+    const hasRunUsage = run.inputTokens + run.outputTokens + (run.cacheReadTokens ?? 0) + (run.cacheCreationTokens ?? 0) > 0;
+    if (!hasRunUsage) return;
+    const { data, total, cost } = usageColumns(result, result.model);
+    await prisma.task.update({ where: { id: taskId }, data });
+    const fmt = (n: number | undefined) => (n ?? 0).toLocaleString();
+    const priced = isSubscriptionProvider(providerMode) ? " (at API prices)" : "";
+    await log(
+      taskId,
+      `Tokens used this run: input ${fmt(run.inputTokens)}, output ${fmt(run.outputTokens)}, cache read ${fmt(run.cacheReadTokens)}, cache write ${fmt(run.cacheCreationTokens)}` +
+        (thisRunCost !== null ? ` | Cost${priced}: $${thisRunCost.toFixed(5)}` : " | Cost: unknown (no price for this model)") +
+        (priorHasUsage ? ` | Task total: input ${fmt(total.inputTokens)}, output ${fmt(total.outputTokens)}${cost !== null ? `, $${cost.toFixed(5)}` : ""}` : ""),
+      "system",
+    );
   };
 
   const current = await prisma.task.findUnique({ where: { id: taskId }, select: { status: true } });
   if (current?.status === "killed" || current?.status === "failed") {
     // Still save token usage even if killed
-    if (result.inputTokens !== undefined || result.outputTokens !== undefined) {
-      const inputTokens = result.inputTokens ?? 0;
-      const outputTokens = result.outputTokens ?? 0;
-      const estimatedCost = computeCost(liveEffectiveModel, providerMode, inputTokens, outputTokens);
-      await prisma.task.update({
-        where: { id: taskId },
-        data: {
-          inputTokens,
-          outputTokens,
-          ...(estimatedCost !== null ? { estimatedCost } : {}),
-        },
-      });
-      if (inputTokens > 0 || outputTokens > 0) {
-        await log(taskId, `Tokens used: input ${inputTokens.toLocaleString()}, output: ${outputTokens.toLocaleString()}${estimatedCost !== null ? ` | Est. cost: $${estimatedCost.toFixed(5)}` : ""}`, "system");
-      }
-    }
+    await saveUsage();
     return;
   }
 
   // Save token usage regardless of result
-  if (result.inputTokens !== undefined || result.outputTokens !== undefined) {
-    const inputTokens = result.inputTokens ?? 0;
-    const outputTokens = result.outputTokens ?? 0;
-    const estimatedCost = computeCost(liveEffectiveModel, providerMode, inputTokens, outputTokens);
-    await prisma.task.update({
-      where: { id: taskId },
-      data: {
-        inputTokens,
-        outputTokens,
-        ...(estimatedCost !== null ? { estimatedCost } : {}),
-      },
-    });
-    if (inputTokens > 0 || outputTokens > 0) {
-      await log(taskId, `Tokens used: input ${inputTokens.toLocaleString()}, output: ${outputTokens.toLocaleString()}${estimatedCost !== null ? ` | Est. cost: $${estimatedCost.toFixed(5)}` : ""}`, "system");
-    }
-  }
+  await saveUsage();
 
   // A team member that needs manual approval just finished: park the task until a human
   // approves its output (or asks for a revision) on the task page. Nothing is committed or
@@ -1503,7 +1548,7 @@ async function runTask(taskId: string) {
     if (result.budgetExceeded) {
       const used = (result.inputTokens ?? 0) + (result.outputTokens ?? 0);
       if (task.costBudget) {
-        const actualCost = computeCost(liveEffectiveModel, providerMode, result.inputTokens ?? 0, result.outputTokens ?? 0) ?? 0;
+        const actualCost = thisRunCost ?? 0;
         await log(taskId, `Cost budget reached ($${actualCost.toFixed(4)} spent / $${task.costBudget.toFixed(2)} budget). Committing work completed so far.`, "system");
       } else {
         await log(taskId, `Token budget reached (${used.toLocaleString()} / ${task.tokenBudget?.toLocaleString()} tokens used). Committing work completed so far.`, "system");

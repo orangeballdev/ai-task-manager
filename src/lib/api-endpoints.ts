@@ -165,6 +165,8 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
           prNumber: 42,
           inputTokens: 18342,
           outputTokens: 2110,
+          cacheReadTokens: 412880,
+          cacheCreationTokens: 35210,
           estimatedCost: 0.41,
           files: [],
           updatedAt: "2026-08-01T12:04:32.000Z",

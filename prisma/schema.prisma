@@ -134,8 +134,12 @@ model Task {
   nextRetryAt   DateTime?
   scheduledFor  DateTime?
   workspacePath         String?
+  /// Uncached input tokens, summed over every run of the task. Cache reads/writes are separate.
   inputTokens           Int?
   outputTokens          Int?
+  cacheReadTokens       Int?
+  cacheCreationTokens   Int?
+  /// Billed cost (metered providers) or API-price estimate (subscription CLIs), summed over every run.
   estimatedCost         Float?
   branchName            String?
   commitSha             String?

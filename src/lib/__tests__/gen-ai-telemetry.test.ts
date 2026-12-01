@@ -78,10 +78,18 @@ test("anthropicMessageUsage reads usage, cache tokens, model and stop reason", (
       usage: { input_tokens: 12, output_tokens: 34, cache_read_input_tokens: 100, cache_creation_input_tokens: null },
     }),
     {
-      inputTokens: 12, outputTokens: 34, cacheReadTokens: 100, cacheCreationTokens: undefined,
+      inputTokens: 12, outputTokens: 34, cacheReadTokens: 100, cacheCreationTokens: undefined, cacheCreation1hTokens: undefined,
       responseModel: "claude-sonnet-5-5", finishReasons: ["end_turn"],
     },
   );
+});
+
+test("anthropicMessageUsage keeps the 1-hour part of the cache writes (priced at 2x input)", () => {
+  const u = anthropicMessageUsage({
+    usage: { input_tokens: 1, output_tokens: 1, cache_creation_input_tokens: 500, cache_creation: { ephemeral_1h_input_tokens: 300 } },
+  });
+  assert.equal(u.cacheCreationTokens, 500);
+  assert.equal(u.cacheCreation1hTokens, 300);
 });
 
 test("AnthropicStreamUsage folds message_start and the cumulative message_delta", () => {

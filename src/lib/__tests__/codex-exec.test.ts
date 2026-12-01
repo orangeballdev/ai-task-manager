@@ -81,9 +81,9 @@ describe("parseCodexEvent", () => {
         usage: { input_tokens: 100, cached_input_tokens: 20, output_tokens: 7 },
       }),
     );
-    // Cached input still cost the plan window, so it counts toward the task's input tokens.
-    // The cached part is also reported on its own, for telemetry's cache hit rate.
-    assert.deepEqual(event?.usage, { inputTokens: 120, outputTokens: 7, cachedInputTokens: 20 });
+    // Codex's input_tokens already includes the cached part (total_tokens = input + output),
+    // so the cached part is split out rather than added on top.
+    assert.deepEqual(event?.usage, { inputTokens: 80, outputTokens: 7, cachedInputTokens: 20 });
     assert.equal(event?.text, undefined);
   });
 

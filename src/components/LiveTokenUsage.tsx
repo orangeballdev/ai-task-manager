@@ -3,11 +3,14 @@
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Card, CardContent } from "@/components/ui/card";
 import { LocalDateTime } from "@/components/LocalDateTime";
-import { estimateCostForCli, findPricing, formatCost, formatTokens } from "@/lib/token-cost";
+import { findPricing, formatCost, formatTokens, isSubscriptionProvider, usageCost } from "@/lib/token-cost";
 
 interface TokenData {
+  /** Uncached input tokens; cache reads/writes are separate. */
   inputTokens: number | null;
   outputTokens: number | null;
+  cacheReadTokens: number | null;
+  cacheCreationTokens: number | null;
   estimatedCost: number | null;
   status: string;
   provider: string;
@@ -61,6 +64,8 @@ export function LiveTokenUsage({
   taskId,
   inputTokens: initialInput,
   outputTokens: initialOutput,
+  cacheReadTokens: initialCacheRead,
+  cacheCreationTokens: initialCacheWrite,
   estimatedCost: initialCost,
   status: initialStatus,
   provider,
@@ -74,6 +79,8 @@ export function LiveTokenUsage({
 }: LiveTokenUsageProps) {
   const [inputTokens, setInputTokens] = useState(initialInput);
   const [outputTokens, setOutputTokens] = useState(initialOutput);
+  const [cacheReadTokens, setCacheReadTokens] = useState(initialCacheRead);
+  const [cacheCreationTokens, setCacheCreationTokens] = useState(initialCacheWrite);
   const [estimatedCost, setEstimatedCost] = useState(initialCost);
   const [isRunning, setIsRunning] = useState(initialStatus === "running");
   const elapsedSecs = useElapsedSeconds(startedAt, isRunning);
@@ -113,6 +120,8 @@ export function LiveTokenUsage({
         const data = await res.json() as TokenData & { id: string };
         if (data.inputTokens != null) setInputTokens(data.inputTokens);
         if (data.outputTokens != null) setOutputTokens(data.outputTokens);
+        if (data.cacheReadTokens != null) setCacheReadTokens(data.cacheReadTokens);
+        if (data.cacheCreationTokens != null) setCacheCreationTokens(data.cacheCreationTokens);
         if (data.estimatedCost != null) setEstimatedCost(data.estimatedCost);
         if (data.status !== "running") setIsRunning(false);
       } catch {
@@ -128,10 +137,18 @@ export function LiveTokenUsage({
 
   if (inputTokens == null && outputTokens == null && !elapsedTime && !hasRetryInfo) return null;
 
-  const cliCost = provider === "cli"
-    ? estimateCostForCli(model, inputTokens ?? 0, outputTokens ?? 0)
+  // Subscription CLIs (Claude, Codex) aren't billed per token: their cost is the same usage
+  // at API prices. The worker stores it; older tasks without one are priced here.
+  const subscription = isSubscriptionProvider(provider);
+  const cliCost = subscription && estimatedCost == null
+    ? usageCost(model, {
+        inputTokens: inputTokens ?? 0,
+        outputTokens: outputTokens ?? 0,
+        cacheReadTokens: cacheReadTokens ?? 0,
+        cacheCreationTokens: cacheCreationTokens ?? 0,
+      })
     : null;
-  const cliModelKnown = provider === "cli" && model != null && findPricing(model) != null;
+  const cliModelKnown = subscription && model != null && findPricing(model) != null;
 
   return (
     <Card>
@@ -167,16 +184,19 @@ export function LiveTokenUsage({
             as the card narrows and widen evenly as it grows, instead of wrapping into a
             ragged line with the cost pushed off to one side. */}
         <div className="grid grid-cols-[repeat(auto-fit,minmax(5.5rem,1fr))] gap-2 text-sm">
-          {inputTokens != null && <StatBox label="Input" value={formatTokens(inputTokens)} />}
+          {inputTokens != null && <StatBox label="Input" value={formatTokens(inputTokens)} hint={cacheReadTokens || cacheCreationTokens ? "Uncached" : undefined} />}
           {outputTokens != null && <StatBox label="Output" value={formatTokens(outputTokens)} />}
+          {!!cacheReadTokens && <StatBox label="Cache read" value={formatTokens(cacheReadTokens)} />}
+          {!!cacheCreationTokens && <StatBox label="Cache write" value={formatTokens(cacheCreationTokens)} />}
           {inputTokens != null && outputTokens != null && (
             <StatBox label="Total" value={formatTokens(inputTokens + outputTokens)} />
           )}
           {estimatedCost != null ? (
             <StatBox
               label="Est. cost"
-              value={<span className="text-green-400">{formatCost(estimatedCost)}</span>}
+              value={<span className="text-green-400">{subscription ? "~" : ""}{formatCost(estimatedCost)}</span>}
               suffix={costBudget != null ? <span className="text-muted-foreground"> / ${costBudget.toFixed(2)}</span> : null}
+              hint={subscription ? "Based on API pricing" : undefined}
             >
               {costBudget != null && (
                 <div className="mt-1.5 w-full h-1.5 bg-muted rounded-full overflow-hidden">
@@ -187,13 +207,13 @@ export function LiveTokenUsage({
                 </div>
               )}
             </StatBox>
-          ) : provider === "cli" && cliCost != null ? (
+          ) : subscription && cliCost != null ? (
             <StatBox
               label="Est. cost"
               value={<span className="text-green-400">~{formatCost(cliCost)}</span>}
               hint="Based on API pricing"
             />
-          ) : provider === "cli" && cliModelKnown === false && model != null ? (
+          ) : subscription && cliModelKnown === false && model != null ? (
             <StatBox label="Est. cost" value={<span className="text-muted-foreground">—</span>} hint="Pricing not available" />
           ) : null}
         </div>

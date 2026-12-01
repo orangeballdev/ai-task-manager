@@ -28,6 +28,8 @@ export interface GenAiUsage {
   outputTokens?: number;
   cacheReadTokens?: number;
   cacheCreationTokens?: number;
+  /** The part of `cacheCreationTokens` written with the 1-hour TTL (pricing only, not a span attribute). */
+  cacheCreation1hTokens?: number;
   /** The model that actually answered. */
   responseModel?: string;
   finishReasons?: string[];
@@ -187,6 +189,7 @@ interface AnthropicUsageLike {
   output_tokens?: number | null;
   cache_read_input_tokens?: number | null;
   cache_creation_input_tokens?: number | null;
+  cache_creation?: { ephemeral_1h_input_tokens?: number | null } | null;
 }
 
 interface AnthropicMessageLike {
@@ -202,6 +205,7 @@ export function anthropicMessageUsage(msg: AnthropicMessageLike): GenAiUsage {
     outputTokens: u.output_tokens ?? undefined,
     cacheReadTokens: u.cache_read_input_tokens ?? undefined,
     cacheCreationTokens: u.cache_creation_input_tokens ?? undefined,
+    cacheCreation1hTokens: u.cache_creation?.ephemeral_1h_input_tokens ?? undefined,
     responseModel: msg.model || undefined,
     finishReasons: msg.stop_reason ? [msg.stop_reason] : undefined,
   };
@@ -225,6 +229,7 @@ export class AnthropicStreamUsage {
       if (u.input_tokens != null) this.usage.inputTokens = u.input_tokens;
       if (u.cache_read_input_tokens != null) this.usage.cacheReadTokens = u.cache_read_input_tokens;
       if (u.cache_creation_input_tokens != null) this.usage.cacheCreationTokens = u.cache_creation_input_tokens;
+      if (u.cache_creation?.ephemeral_1h_input_tokens != null) this.usage.cacheCreation1hTokens = u.cache_creation.ephemeral_1h_input_tokens;
       if (ev.delta?.stop_reason) this.usage.finishReasons = [ev.delta.stop_reason];
     }
   }
@@ -332,6 +337,7 @@ export function parseClaudeCliJson(output: string): { text: string; usage: GenAi
       outputTokens: u.output_tokens ?? undefined,
       cacheReadTokens: u.cache_read_input_tokens ?? undefined,
       cacheCreationTokens: u.cache_creation_input_tokens ?? undefined,
+      cacheCreation1hTokens: u.cache_creation?.ephemeral_1h_input_tokens ?? undefined,
       responseModel: model,
       finishReasons: r.stop_reason ? [r.stop_reason] : undefined,
     }),

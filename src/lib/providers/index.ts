@@ -9,12 +9,21 @@ export interface ExecutionResult {
    * with the task, so the worker hands it to another provider rather than failing it.
    */
   authFailed?: boolean;
+  /** Uncached input tokens — cache reads/writes are separate, for every provider (see src/lib/token-cost.ts). */
   inputTokens?: number;
   outputTokens?: number;
-  /** Prompt-cache reads, where the provider reports them (not included in `inputTokens` for Claude). */
+  /** Prompt-cache reads, where the provider reports them. */
   cacheReadTokens?: number;
-  /** Prompt-cache writes, where the provider reports them. */
+  /** Prompt-cache writes (5-minute and 1-hour), where the provider reports them. */
   cacheCreationTokens?: number;
+  /** The part of `cacheCreationTokens` written with the 1-hour TTL (priced at 2x input, not 1.25x). */
+  cacheCreation1hTokens?: number;
+  /**
+   * The run's cost at API prices, worked out request by request (so long-context tiers and
+   * every model the run used are priced right). Undefined when the provider doesn't
+   * compute it — the worker then prices the summed usage. Null when a model has no price.
+   */
+  costUsd?: number | null;
   /** The model that actually answered, when the provider reports it (telemetry only). */
   model?: string;
   /**
@@ -46,7 +55,9 @@ export interface PromptContent {
 
 export type MessageFetcher = () => Promise<{ id: string; content: string } | null>;
 export type CancelChecker = () => Promise<boolean>;
-export type TokenUpdateCallback = (inputTokens: number, outputTokens: number) => void | Promise<void>;
+/** Live usage of the run so far (this run only), with its API-price cost when the provider knows it. */
+export type LiveUsage = import("../token-cost").TokenUsage & { costUsd?: number | null };
+export type TokenUpdateCallback = (usage: LiveUsage) => void | Promise<void>;
 
 export interface Provider {
   /**

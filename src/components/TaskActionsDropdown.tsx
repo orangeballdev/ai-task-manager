@@ -35,6 +35,8 @@ interface TaskActionsDropdownProps {
   createdAt: string;
   inputTokens?: number | null;
   outputTokens?: number | null;
+  cacheReadTokens?: number | null;
+  cacheCreationTokens?: number | null;
   estimatedCost?: number | null;
   providerName?: string | null;
   model?: string | null;
@@ -59,6 +61,8 @@ export function TaskActionsDropdown({
   createdAt,
   inputTokens,
   outputTokens,
+  cacheReadTokens,
+  cacheCreationTokens,
   estimatedCost,
   providerName,
   model,
@@ -180,6 +184,8 @@ export function TaskActionsDropdown({
       lines.push("");
       if (inputTokens != null) lines.push(`- Input tokens: ${inputTokens.toLocaleString()}`);
       if (outputTokens != null) lines.push(`- Output tokens: ${outputTokens.toLocaleString()}`);
+      if (cacheReadTokens) lines.push(`- Cache read tokens: ${cacheReadTokens.toLocaleString()}`);
+      if (cacheCreationTokens) lines.push(`- Cache write tokens: ${cacheCreationTokens.toLocaleString()}`);
       if (estimatedCost != null) lines.push(`- Estimated cost: $${estimatedCost.toFixed(6)}`);
       lines.push("");
     }

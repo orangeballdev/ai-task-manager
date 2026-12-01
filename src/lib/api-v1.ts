@@ -44,8 +44,11 @@ export interface PublicTask {
   prUrl: string | null;
   prNumber: number | null;
   prUrls: Record<string, { url: string; number?: number; merged?: boolean }> | null;
+  /** Uncached input tokens, summed over every run of the task. */
   inputTokens: number | null;
   outputTokens: number | null;
+  cacheReadTokens: number | null;
+  cacheCreationTokens: number | null;
   estimatedCost: number | null;
   retryCount: number;
   labels: string[] | null;
@@ -98,6 +101,8 @@ export function serializeTask(task: Task & { repos?: TaskRepo[] }): PublicTask {
     prUrls: safeJsonParse(task.prUrls),
     inputTokens: task.inputTokens,
     outputTokens: task.outputTokens,
+    cacheReadTokens: task.cacheReadTokens,
+    cacheCreationTokens: task.cacheCreationTokens,
     estimatedCost: task.estimatedCost,
     retryCount: task.retryCount,
     labels: safeJsonParse(task.labels),

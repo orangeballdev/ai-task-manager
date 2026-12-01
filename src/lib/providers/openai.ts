@@ -2,6 +2,7 @@ import OpenAI from "openai";
 import fs from "fs";
 import type { CancelChecker, ExecutionResult, MessageFetcher, Provider } from "./index";
 import { executeTool } from "./tools";
+import { CostMeter, fromOpenAIUsage } from "../token-cost";
 import type { AgentEnvOverlay } from "../agent-tools";
 import { resolveAttachmentPath } from "../attachments";
 
@@ -124,15 +125,14 @@ export class OpenAIProvider implements Provider {
     let completed = false;
     let iterations = 0;
     let timedOut = false;
-    let totalInputTokens = 0;
-    let totalOutputTokens = 0;
-    let totalCacheRead = 0;
+    // Usage and cost, priced per request (GPT-5.x has a long-context tier above 272K).
+    // `prompt_tokens` includes the cached part; fromOpenAIUsage() splits it out.
+    const meter = new CostMeter();
     let responseModel: string | undefined;
     const stopReasons = new Set<string>();
     const usage = () => ({
-      inputTokens: totalInputTokens,
-      outputTokens: totalOutputTokens,
-      cacheReadTokens: totalCacheRead,
+      ...meter.usage,
+      costUsd: meter.cost,
       model: responseModel,
       finishReasons: stopReasons.size ? [...stopReasons] : undefined,
     });
@@ -152,7 +152,7 @@ export class OpenAIProvider implements Provider {
         iterations++;
 
         if (isCancelled && await isCancelled()) {
-          return { success: false, shouldRetry: false, error: "Task killed" };
+          return { success: false, shouldRetry: false, error: "Task killed", ...usage() };
         }
 
         if (getNextMessage && iterations > 1) {
@@ -178,12 +178,14 @@ export class OpenAIProvider implements Provider {
         let assistantContent = "";
 
         for await (const chunk of stream) {
-          if (chunk.usage) {
-            totalInputTokens += chunk.usage.prompt_tokens ?? 0;
-            totalOutputTokens += chunk.usage.completion_tokens ?? 0;
-            totalCacheRead += chunk.usage.prompt_tokens_details?.cached_tokens ?? 0;
-          }
           if (chunk.model) responseModel = chunk.model;
+          if (chunk.usage) {
+            meter.add(chunk.model || responseModel || this.model, fromOpenAIUsage(
+              chunk.usage.prompt_tokens ?? 0,
+              chunk.usage.prompt_tokens_details?.cached_tokens ?? 0,
+              chunk.usage.completion_tokens ?? 0,
+            ));
+          }
           const delta = chunk.choices[0]?.delta;
           const reason = chunk.choices[0]?.finish_reason;
           if (reason) { finishReason = reason; stopReasons.add(reason); }
@@ -213,10 +215,11 @@ export class OpenAIProvider implements Provider {
         }
 
         if (onTokenUpdate) {
-          void onTokenUpdate(totalInputTokens, totalOutputTokens);
+          void onTokenUpdate({ ...meter.usage, costUsd: meter.cost });
         }
 
-        if (this.maxTokens && (totalInputTokens + totalOutputTokens) >= this.maxTokens) {
+        const spent = meter.usage;
+        if (this.maxTokens && (spent.inputTokens + spent.outputTokens) >= this.maxTokens) {
           onOutput(`Token budget of ${this.maxTokens.toLocaleString()} tokens reached. Stopping execution gracefully.`, "system");
           return { success: true, shouldRetry: false, budgetExceeded: true, ...usage() };
         }

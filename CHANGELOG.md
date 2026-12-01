@@ -9,6 +9,15 @@ user-noticeable fixes. Each entry is a `## YYYY-MM-DD · Title` heading, a one-p
 summary (shown on the homepage and in the feed), then optional detail. Link docs pages
 as root paths, e.g. `/docs/teams`.
 
+## 2026-12-01 · Accurate task costs
+
+A task's cost now includes everything the model read from its prompt cache, which is most of what an agent sends, so the figure on the task page matches what the API bills. A task that pauses, retries or is re-run keeps a running total instead of starting again from zero.
+
+- Cache reads and cache writes appear next to input and output tokens on the task page, team stages and exports, and in the REST API and MCP `get_task`.
+- Claude subscription and Codex runs show their cost at API prices, marked with "~".
+- Prices are updated for the current GPT models, and the API proxy prices cached tokens too.
+- Costs already stored on finished tasks are unchanged.
+
 ## 2026-12-01 · Agents can save files for later tasks
 
 Ask a task to keep something for future work, such as a clone of your voice, a trained model or a style guide, and the agent now saves it to your Library. Every later task is given it automatically, and you'll find it in Files → Agent tools.
