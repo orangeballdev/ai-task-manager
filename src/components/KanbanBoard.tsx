@@ -2127,7 +2127,7 @@ export function KanbanBoard({ tasks: initialTasks }: { tasks: Task[] }) {
       description: `Delete ${doneIds.length} done task${doneIds.length === 1 ? "" : "s"}? This cannot be undone.`,
       confirmLabel: "Delete",
       variant: "destructive",
-      option: deleteOutputsOption({ ids: doneIds }, doneIds.length),
+      option: await deleteOutputsOption({ ids: doneIds }, doneIds.length),
     });
     if (!confirmed) return;
     setClearingDone(true);

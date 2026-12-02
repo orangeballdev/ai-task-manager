@@ -118,3 +118,18 @@ describe("task cleanup: delete by status", () => {
     assert.deepEqual(deleteByStatusWhere("killed"), { isRecurringTemplate: false, status: "killed" });
   });
 });
+
+describe("delete dialogs' output checkbox", () => {
+  it("is only worth showing when there are deletable output files", async () => {
+    const { hasDeletableOutputs } = await import("../../components/delete-outputs-option");
+    assert.equal(hasDeletableOutputs({ files: 0, bytes: 0, keptProtected: 0 }), false);
+    assert.equal(hasDeletableOutputs({ files: 0, bytes: 0, keptProtected: 3 }), false);
+    assert.equal(hasDeletableOutputs({ files: 2, bytes: 100, keptProtected: 0 }), true);
+  });
+
+  it("describes what would go and what is kept", async () => {
+    const { outputSummaryHint } = await import("../../components/delete-outputs-option");
+    assert.match(outputSummaryHint({ files: 1, bytes: 10, keptProtected: 2 }), /^1 file, .*2 protected files are kept\./);
+    assert.equal(outputSummaryHint(null), "Otherwise they stay in Files → Task outputs.");
+  });
+});
