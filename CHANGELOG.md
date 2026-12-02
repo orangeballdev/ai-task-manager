@@ -9,6 +9,14 @@ user-noticeable fixes. Each entry is a `## YYYY-MM-DD · Title` heading, a one-p
 summary (shown on the homepage and in the feed), then optional detail. Link docs pages
 as root paths, e.g. `/docs/teams`.
 
+## 2026-12-02 · Manage saved repositories from the API and MCP
+
+Your own scripts and AI assistants can now save, update and remove repositories, and their task defaults, instead of only listing them. A repository that's already saved, even under its SSH or HTTPS address, isn't added twice.
+
+- New [REST API](/docs/api) endpoints: `GET`, `POST`, `PATCH` and `DELETE /api/v1/repos`, using your API key.
+- New [MCP](/docs/mcp) tools: `add_repository`, `update_repository` and `remove_repository`. `list_repositories` now returns every setting, so an assistant can read a repository, change it and save it back.
+- Removing a repository only removes the saved entry. Tasks and task history are not touched.
+
 ## 2026-12-02 · Tasks waiting for approval no longer hold up the queue
 
 A task waiting for your approval (a team stage or a tool request) now goes back to the top of To Do while it waits, and other queued tasks run in the meantime, even on repos with a concurrency limit.

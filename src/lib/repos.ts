@@ -362,7 +362,7 @@ export interface RepoSettingsInput extends RepoDefaultsInput {
   maxConcurrentTasks?: number | string | null;
 }
 
-const DEFAULT_KEYS = [
+export const REPO_DEFAULT_KEYS = [
   "defaultContext",
   "defaultPriority",
   "defaultEffort",
@@ -382,13 +382,20 @@ const DEFAULT_KEYS = [
 ] as const satisfies readonly (keyof RepoTaskDefaults)[];
 
 /**
+ * Every per-repo setting a caller can set on a saved repo besides its url and
+ * alias: the task defaults plus the concurrency cap. Shared by the Repositories
+ * page route, /api/v1/repos and the MCP repository tools (src/lib/repo-service.ts).
+ */
+export const REPO_SETTING_KEYS = [...REPO_DEFAULT_KEYS, "maxConcurrentTasks"] as const satisfies readonly (keyof RepoSettingsInput)[];
+
+/**
  * Apply a partial update to a repo's stored defaults. Keys the caller left
  * `undefined` keep their existing value; everything else is re-normalized,
  * which is what turns `null`/`""` into "cleared".
  */
 function mergeDefaults(existing: RepoTaskDefaults, input: RepoDefaultsInput): RepoTaskDefaults {
   const raw: Record<string, unknown> = {};
-  for (const key of DEFAULT_KEYS) {
+  for (const key of REPO_DEFAULT_KEYS) {
     raw[key] = input[key] !== undefined ? input[key] : existing[key];
   }
   // Pinning a provider implicitly turns Smart Provider off (they're mutually
@@ -598,7 +605,7 @@ export async function resolveRepoDefaults(
 
   const resolved: RepoTaskDefaults = {};
   for (const repo of matched) {
-    for (const key of DEFAULT_KEYS) {
+    for (const key of REPO_DEFAULT_KEYS) {
       if (repo[key] === undefined) continue;
       if (key === "defaultBranch" || key === "defaultTargetBranch") continue;
       if (key === "defaultGitMode") {
