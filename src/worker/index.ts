@@ -85,6 +85,7 @@ import { workloadPluginOrDefault } from "../plugins/registry";
 import { formatBytes, readStoredStorageSpec } from "../lib/storage";
 import { stageStorageInputs, uploadStorageOutputs, saveOutputDirToFiles } from "../lib/storage-runtime";
 import { syncDueSkillRepos } from "../lib/skills-sync";
+import { stageSkillsForTask } from "../lib/skills-runtime";
 
 function resolveDbPath(): string {
   const rawUrl = process.env.DATABASE_URL ?? "file:./data/dev.db";
@@ -1202,6 +1203,16 @@ async function runTask(taskId: string) {
   } catch (err) {
     await log(taskId, `Couldn't read the library, continuing without it: ${err instanceof Error ? err.message : String(err)}`, "error");
   }
+  // Skills Library: every skill is written into the workspace (the Claude CLI discovers them as
+  // project skills) and listed in the prompt for every provider. See src/lib/skills-runtime.ts.
+  let skillsPrompt = "";
+  try {
+    const staged = await stageSkillsForTask(getWorkspacePath(taskId));
+    skillsPrompt = staged.promptSection;
+    if (staged.skills.length > 0) await log(taskId, `Skills: ${staged.skills.map((s) => s.name).join(", ")}`, "system");
+  } catch (err) {
+    await log(taskId, `Couldn't prepare the Skills Library, continuing without it: ${err instanceof Error ? err.message : String(err)}`, "error");
+  }
   // Every workload: how to ask for a missing tool (the task pauses for approval instead of the
   // agent installing or working around it), what earlier approvals installed, and — once —
   // what the user decided about this task's own request. See src/lib/agent-packages.ts.
@@ -1219,7 +1230,7 @@ async function runTask(taskId: string) {
   // Where output/ ends up, and how to keep something for later tasks (.library-save.json,
   // saved after the run by saveRequestedLibraryFiles()).
   const librarySavePrompt = isRebaseOnly || isReviewPr ? "" : buildLibrarySaveSection();
-  for (const section of [toolsPrompt, libraryPrompt, fileRequestsPrompt, librarySavePrompt, ...toolRequestSections]) {
+  for (const section of [toolsPrompt, libraryPrompt, skillsPrompt, fileRequestsPrompt, librarySavePrompt, ...toolRequestSections]) {
     if (section) prompt.system = `${prompt.system}\n\n${section}`;
   }
 
@@ -1359,7 +1370,7 @@ async function runTask(taskId: string) {
         getNextMessage,
         isCancelled,
         onTokenUpdate,
-        [agentTools.promptSection, mcpServers.promptSection, toolsPrompt, libraryPrompt, fileRequestsPrompt, librarySavePrompt, subtasksPrompt].filter(Boolean).join("\n\n"),
+        [agentTools.promptSection, mcpServers.promptSection, toolsPrompt, libraryPrompt, skillsPrompt, fileRequestsPrompt, librarySavePrompt, subtasksPrompt].filter(Boolean).join("\n\n"),
         agentSpan,
         parseTeamProgress(task.teamProgress),
       ).then((executed) => {

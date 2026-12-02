@@ -503,3 +503,100 @@ export function skillWebLinks(
     file: repoPath ? `${base}/${bitbucket ? "src" : "blob"}/${commitSha}/${repoPath}` : null,
   };
 }
+
+// ---------------------------------------------------------------------------
+// Giving skills to task agents
+// ---------------------------------------------------------------------------
+//
+// Every task run gets the whole Skills Library: the worker writes each skill to
+// `<workspace>/.claude/skills/<dir>/SKILL.md` (skills-runtime.ts). The workspace root is
+// outside every repo and outside output/, so the copies are never committed or saved to
+// Files. The Claude CLI runs with the workspace root as its cwd, so it discovers them as
+// project skills on its own; every provider (Codex, the API providers, team stages) is
+// also told about them in the prompt (buildSkillsPrompt()), with the path to read.
+
+/** Where the skills go, relative to the workspace root. */
+export const AGENT_SKILLS_DIR = ".claude/skills";
+/** Claude Code skill names: lowercase letters, digits and hyphens, at most 64 characters. */
+const AGENT_SKILL_DIR_MAX = 64;
+/** Per-skill description length in the prompt; the full text is in the SKILL.md. */
+const PROMPT_DESCRIPTION_MAX = 300;
+
+export interface AgentSkill {
+  /** The skill's name in the library. */
+  name: string;
+  /** Directory under AGENT_SKILLS_DIR, also the `name` in the written frontmatter. */
+  dir: string;
+  description: string;
+  content: string;
+}
+
+/** A Claude Code–style skill id for a library name: "Release Notes v2" → "release-notes-v2". */
+export function agentSkillSlug(name: string): string {
+  const slug = name
+    .normalize("NFKD")
+    .replace(/[̀-ͯ]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, AGENT_SKILL_DIR_MAX)
+    .replace(/-+$/g, "");
+  return slug || "skill";
+}
+
+/**
+ * Maps library skills to the directories they're written to. Names are unique in the
+ * library but slugs may not be ("Deploy" and "deploy!"), so a clash gets "-2", "-3", ….
+ * Sorted by name so the directories don't shuffle between runs.
+ */
+export function planAgentSkills(skills: Pick<SkillRecord, "name" | "description" | "content">[]): AgentSkill[] {
+  const used = new Set<string>();
+  return [...skills]
+    .sort((a, b) => a.name.localeCompare(b.name))
+    .map((s) => {
+      const base = agentSkillSlug(s.name);
+      let dir = base;
+      for (let n = 2; used.has(dir); n++) {
+        const suffix = `-${n}`;
+        dir = `${base.slice(0, AGENT_SKILL_DIR_MAX - suffix.length).replace(/-+$/g, "")}${suffix}`;
+      }
+      used.add(dir);
+      return { name: s.name, dir, description: s.description.trim(), content: s.content };
+    });
+}
+
+function agentSkillDescription(skill: AgentSkill): string {
+  const text = skill.description.replace(/\s+/g, " ").trim();
+  return text || `"${skill.name}" from the Skills Library.`;
+}
+
+/**
+ * The SKILL.md written for an agent: frontmatter Claude Code reads (`name`, `description`,
+ * JSON-quoted, which is valid YAML) and the skill's content as the body.
+ */
+export function agentSkillFile(skill: AgentSkill): string {
+  const frontmatter = [
+    "---",
+    `name: ${skill.dir}`,
+    `description: ${JSON.stringify(agentSkillDescription(skill))}`,
+    "---",
+  ].join("\n");
+  return `${frontmatter}\n\n# ${skill.name}\n\n${skill.content.trim()}\n`;
+}
+
+/** "## Skills Library" prompt section listing every skill with the path of its SKILL.md. */
+export function buildSkillsPrompt(skills: AgentSkill[], pathOf: (s: AgentSkill) => string): string {
+  if (skills.length === 0) return "";
+  const lines = [
+    "## Skills Library",
+    "",
+    "The user keeps reusable instructions (skills) in the task manager's Skills Library, and they're available to you on this machine. Before you start, look through the list below. When a skill's description fits the task or part of it, read its SKILL.md in full and follow it. Ignore skills that don't apply. Don't modify, move or delete these files; they're rewritten from the library on every run.",
+    "",
+  ];
+  for (const s of skills) {
+    let description = agentSkillDescription(s);
+    if (description.length > PROMPT_DESCRIPTION_MAX) description = `${description.slice(0, PROMPT_DESCRIPTION_MAX - 1).trimEnd()}…`;
+    lines.push(`- **${s.name}** — ${description} (\`${pathOf(s)}\`)`);
+  }
+  return lines.join("\n");
+}

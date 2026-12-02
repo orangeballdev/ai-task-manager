@@ -16,6 +16,10 @@ import {
   skillNameFromPath,
   summarizeSyncPlan,
   urlHasCredentials,
+  agentSkillFile,
+  agentSkillSlug,
+  buildSkillsPrompt,
+  planAgentSkills,
 } from "../skills";
 
 describe("parseSkillFile", () => {
@@ -270,5 +274,45 @@ describe("skillWebLinks", () => {
     assert.equal(skillWebLinks("git@gitlab.com:acme/skills.git", null, "abc").commit, "https://gitlab.com/acme/skills/commit/abc");
     assert.deepEqual(skillWebLinks("file:///tmp/x", "a", "abc"), { file: null, commit: null });
     assert.deepEqual(skillWebLinks("https://github.com/a/b", "a", null), { file: null, commit: null });
+  });
+});
+
+describe("skills for task agents", () => {
+  it("slugs names into Claude Code skill ids", () => {
+    assert.equal(agentSkillSlug("Release Notes v2"), "release-notes-v2");
+    assert.equal(agentSkillSlug("  Café — style guide! "), "cafe-style-guide");
+    assert.equal(agentSkillSlug("!!!"), "skill");
+    assert.equal(agentSkillSlug("a".repeat(80)).length, 64);
+  });
+
+  it("gives clashing slugs a numeric suffix, in name order", () => {
+    const planned = planAgentSkills([
+      { name: "deploy!", description: "", content: "b" },
+      { name: "Deploy", description: "", content: "a" },
+      { name: "Alpha", description: " Does alpha. ", content: "c" },
+    ]);
+    assert.deepEqual(planned.map((s) => [s.name, s.dir]), [["Alpha", "alpha"], ["Deploy", "deploy"], ["deploy!", "deploy-2"]]);
+    assert.equal(planned[0].description, "Does alpha.");
+  });
+
+  it("writes a SKILL.md with parseable frontmatter", () => {
+    const [skill] = planAgentSkills([{ name: "Write \"Docs\"", description: "Line one\nline: two", content: "Do the thing.\n" }]);
+    const parsed = parseSkillFile(agentSkillFile(skill));
+    assert.equal(parsed.name, "write-docs");
+    assert.equal(parsed.description, "Line one line: two");
+    assert.equal(parsed.content, "# Write \"Docs\"\n\nDo the thing.");
+  });
+
+  it("falls back to a generic description", () => {
+    const [skill] = planAgentSkills([{ name: "Lint", description: "", content: "x" }]);
+    assert.equal(parseSkillFile(agentSkillFile(skill)).description, '"Lint" from the Skills Library.');
+  });
+
+  it("lists every skill with its path, or nothing when the library is empty", () => {
+    assert.equal(buildSkillsPrompt([], () => ""), "");
+    const skills = planAgentSkills([{ name: "Lint", description: "x".repeat(400), content: "" }]);
+    const prompt = buildSkillsPrompt(skills, (s) => `/ws/.claude/skills/${s.dir}/SKILL.md`);
+    assert.match(prompt, /^## Skills Library/);
+    assert.match(prompt, /- \*\*Lint\*\* — x+… \(`\/ws\/\.claude\/skills\/lint\/SKILL\.md`\)/);
   });
 });

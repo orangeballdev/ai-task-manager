@@ -66,6 +66,15 @@ client.chat.completions.create(
     messages=[{"role": "user", "content": "Review this diff"}],
 )`;
 
+const SKILLS_SNIPPET = `# Claude Code, Cursor, VS Code: connect once
+claude mcp add --transport http task-manager \\
+    https://tasks.example.com/api/mcp
+
+> list_skills
+  release-notes      Write release notes from merged PRs
+  migration-review   Check a database migration before it ships
+  brand-voice        How we write for customers`;
+
 export const INSTALL_SNIPPET = `curl -fsSL ${PUBLIC_SITE_URL}/install.sh | sh`;
 
 const MORE = [
@@ -246,6 +255,34 @@ export function Home({ prefix, analytics, whatsNew }: { prefix: string; analytic
               <li>Design: mockups you review live in the browser, then hand to a coding task in one click.</li>
               <li>Inputs and outputs in S3, R2, MinIO, Backblaze B2 or Wasabi, with credentials the agent never sees.</li>
             </ul>
+          </Feature>
+          <Feature
+            eyebrow="Skills Library"
+            title="Write a skill once. Every agent uses it."
+            media={
+              <div className="code-card">
+                <div className="code-card-bar">
+                  <span />
+                  <span />
+                  <span />
+                  <em>one library, every assistant</em>
+                </div>
+                <pre>
+                  <code>{SKILLS_SNIPPET}</code>
+                </pre>
+              </div>
+            }
+          >
+            <p>
+              Keep your team&apos;s skills in one place instead of copying them into every repo and every tool. Agents running your tasks get the
+              whole library, and the assistants you use yourself can use the same skills over MCP.
+            </p>
+            <ul>
+              <li>Write skills in the browser, or sync them from Git repositories that are pulled every few minutes.</li>
+              <li>Every task run gets them: Claude Code loads them as its own skills, and every other agent is told where they are.</li>
+              <li>Claude Code, Claude Desktop, Cursor and VS Code can list, read and edit them through the MCP server.</li>
+            </ul>
+            <a className="more" href={`${prefix}docs/mcp/`}>Connect an assistant →</a>
           </Feature>
         </div>
 

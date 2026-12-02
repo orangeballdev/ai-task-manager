@@ -15,12 +15,13 @@ A task waiting for your approval (a team stage or a tool request) now goes back 
 
 ## 2026-12-02 · Skills Library
 
-Keep reusable agent skills in one place: write them in the new Skills page, or point it at a Git repository and every skill file in it is kept in sync automatically. Assistants connected over MCP can list, read and manage them too.
+Keep all your agent skills in one place: write them on the new Skills page, or point it at a Git repository and every skill file in it is kept in sync. Every task's agent gets the whole library, and the AI assistants you use yourself can connect over MCP to use the same skills.
 
 - Watch one or more repositories (branch and skills folder of your choice); each is pulled every 5 minutes by default, or straight away with "Sync now". New, changed and deleted skill files are picked up, and sync problems are shown on the page.
 - Skills from a repository are read-only and show the repository and commit they came from; edit them by committing to the repository.
 - Sync only ever pulls, and private repositories use the Git credentials already saved in Settings.
-- New MCP tools: `list_skills`, `get_skill`, `create_skill`, `update_skill` and `delete_skill`.
+- Task agents get every skill on each run, so edits apply from the next run. Claude Code agents load them as their own skills, and other agents are told where to find them.
+- Connect Claude Code, Claude Desktop, Cursor or VS Code to the [MCP server](/docs/mcp) to use the library from there, with the new `list_skills`, `get_skill`, `create_skill`, `update_skill` and `delete_skill` tools.
 
 ## 2026-12-01 · Accurate task costs
 

@@ -693,7 +693,7 @@ export default function TeamsPage() {
   const visibleTeams = workloadFilter === ANY_WORKLOAD ? teams : teams.filter((t) => t.workload === workloadFilter);
 
   return (
-    <div className="max-w-4xl mx-auto flex flex-col gap-4">
+    <div className="max-w-7xl mx-auto flex flex-col gap-4">
       <div className="flex items-start justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold">Teams</h1>

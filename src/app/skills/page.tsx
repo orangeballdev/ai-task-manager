@@ -2,7 +2,9 @@
 // Skills Library: reusable agent skills, written here by hand or synced from watched Git
 // repositories (read-only). Data comes from /api/skills and /api/skill-repos — see
 // src/lib/skills.ts for the rules.
+// Every task run gets the whole library (src/lib/skills-runtime.ts).
 import { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import { toast } from "sonner";
 import {
   AlertTriangle,
@@ -510,13 +512,15 @@ export default function SkillsPage() {
   }
 
   return (
-    <div className="max-w-4xl mx-auto flex flex-col gap-6">
+    <div className="max-w-7xl mx-auto flex flex-col gap-6">
       <div className="flex items-start justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold">Skills Library</h1>
           <p className="text-sm text-muted-foreground mt-0.5">
-            Reusable instructions for agents — write them here, or sync them from a Git repository. Also available to
-            assistants through the MCP server (<code>list_skills</code>, <code>get_skill</code>, …).
+            Reusable instructions, written here or synced from a Git repository. Every task&apos;s agent gets them, and you
+            can connect your other AI assistants (Claude Code, Claude Desktop, Cursor, …) through the{" "}
+            <Link href="/docs/mcp" className="underline underline-offset-2">MCP server</Link> to use the same library, so all
+            your skills are managed in one place.
           </p>
         </div>
         <Button size="sm" className="shrink-0" onClick={() => setSkillDialog((d) => ({ open: true, skill: null, key: d.key + 1 }))}>
