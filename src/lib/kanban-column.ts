@@ -23,7 +23,20 @@ export function hasNothingToReview(task: Pick<Task, "status" | "prUrl" | "prUrls
   return task.status === "no_changes" && !hasOpenPR(task);
 }
 
+/**
+ * Statuses that mean the task has been sent back to the worker (a follow-up message,
+ * a re-run, a change request, …). `reviewStatus` describes the *previous* run's
+ * review, so it must not keep such a card in In Review or Done.
+ */
+const ACTIVE_STATUSES: ReadonlySet<string> = new Set(["pending", "running", "paused", "throttled"]);
+
 export function columnFor(task: Task): ColumnKey | null {
+  // A task that is queued or running again belongs in To Do / In Progress even if its
+  // earlier run had been put In Review or Done — e.g. a follow-up message sent to a
+  // task in review that's now waiting on a throttled provider.
+  if (ACTIVE_STATUSES.has(task.status)) {
+    return task.status === "running" || task.status === "paused" ? "in_progress" : "todo";
+  }
   if (task.reviewStatus === "done") return "done";
   // No-change runs with no open PR go straight to Done and stay there — this has to be
   // checked before the manual reviewStatus override below, otherwise a retried task

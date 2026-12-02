@@ -127,6 +127,15 @@ describe("columnFor", () => {
     assert.equal(columnFor(makeTask({ status: "failed" })), "todo");
   });
 
+  it("moves a re-queued task out of In Review / Done (e.g. a follow-up message on a reviewed task)", () => {
+    for (const reviewStatus of ["in_review", "done"]) {
+      assert.equal(columnFor(makeTask({ status: "pending", reviewStatus })), "todo");
+      assert.equal(columnFor(makeTask({ status: "throttled", reviewStatus })), "todo");
+      assert.equal(columnFor(makeTask({ status: "running", reviewStatus })), "in_progress");
+      assert.equal(columnFor(makeTask({ status: "paused", reviewStatus })), "in_progress");
+    }
+  });
+
   it("still honors manual reviewStatus=done regardless of status or open PRs (manual drag-and-drop path)", () => {
     const task = makeTask({ status: "completed", prUrl: "https://github.com/org/repo/pull/1", reviewStatus: "done" });
     assert.equal(columnFor(task), "done");

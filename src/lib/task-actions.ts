@@ -406,6 +406,9 @@ export async function sendTaskMessage(id: string, content: string): Promise<Acti
         description: text,
         context: previousParts,
         status: "pending",
+        // The follow-up is new work: take the card out of In Review / Done so it goes
+        // back to To Do (In Progress once running), and is reviewed afresh when done.
+        reviewStatus: null,
         nextRetryAt: null,
         prSummary: null,
       },
