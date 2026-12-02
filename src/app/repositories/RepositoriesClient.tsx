@@ -1082,7 +1082,8 @@ export default function RepositoriesClient() {
         }),
       });
       if (!res.ok) {
-        toast.error("Failed to add repository");
+        const body = await res.json().catch(() => null) as { error?: string } | null;
+        toast.error(body?.error || "Failed to add repository");
         return;
       }
       toast.success("Repository added");

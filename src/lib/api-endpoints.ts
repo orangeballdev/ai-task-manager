@@ -8,6 +8,7 @@
 // pulling in a dependency — swap it for a real OpenAPI doc later if this grows.
 
 import { uploadCurlScript } from "./upload-script";
+import { REPO_SETTING_FIELDS } from "./repo-fields";
 
 export interface ApiParam {
   name: string;
@@ -45,6 +46,30 @@ const UPLOAD_SCRIPT_EXAMPLE = uploadCurlScript({
   filePath: "interview.mp4",
   chunkBytes: 8388608,
 });
+
+const REPO_SETTING_PARAMS: ApiParam[] = REPO_SETTING_FIELDS.map((f) => ({ name: f.name, type: f.type, description: f.description }));
+
+const SAVED_REPO_EXAMPLE = {
+  url: "https://github.com/acme/api.git",
+  alias: "api",
+  defaultBranch: "develop",
+  defaultGitMode: "pr",
+  defaultTargetBranch: null,
+  defaultContext: null,
+  defaultPriority: "high",
+  defaultEffort: null,
+  defaultCostBudget: null,
+  defaultTokenBudget: null,
+  defaultAiProviderId: null,
+  defaultUseSmartProvider: null,
+  defaultModel: null,
+  defaultLabels: ["backend"],
+  defaultCreateValidationTask: null,
+  defaultAllowSubtasks: null,
+  defaultTeamId: null,
+  defaultWorkload: null,
+  maxConcurrentTasks: 2,
+};
 
 export const API_ENDPOINTS: ApiEndpoint[] = [
   {
@@ -370,5 +395,76 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     pathParams: [{ name: "id", type: "string", required: true, description: "Upload id." }],
     successStatus: 200,
     responseExample: JSON.stringify({ ok: true }, null, 2),
+  },
+  {
+    id: "list-repos",
+    method: "GET",
+    path: "/api/v1/repos",
+    summary: "List saved repositories",
+    description:
+      "The repositories saved on the Repositories page, newest first, with their per-repo task defaults and " +
+      "concurrency cap. Every setting is present, `null` when the repo has none, so you can change a field and " +
+      "send the object back to the update endpoint.",
+    successStatus: 200,
+    responseExample: JSON.stringify({ data: [SAVED_REPO_EXAMPLE] }, null, 2),
+  },
+  {
+    id: "add-repo",
+    method: "POST",
+    path: "/api/v1/repos",
+    summary: "Save a repository",
+    description:
+      "Saves a repository so it shows up on the Repositories page and the new-task form, optionally with task " +
+      "defaults that tasks created against it inherit (an explicit value on the task always wins). The alias is " +
+      "derived from the URL when omitted (`…/acme/api.git` → `api`). Returns 409 (`repo_exists`) when the repo " +
+      "is already saved, including as the same repo in another form (SSH `git@github.com:acme/api.git` vs HTTPS " +
+      "`https://github.com/acme/api.git`); change it with the update endpoint instead. Invalid values are a 400.",
+    bodyParams: [
+      { name: "url", type: "string", required: true, description: "Clone URL (HTTPS or SSH)." },
+      { name: "alias", type: "string", description: "Short name, also the folder the repo is cloned into. Defaults to the repo name from the URL." },
+      ...REPO_SETTING_PARAMS,
+    ],
+    bodyExample: JSON.stringify(
+      { url: "https://github.com/acme/api.git", defaultBranch: "develop", defaultGitMode: "pr", defaultPriority: "high", defaultLabels: ["backend"], maxConcurrentTasks: 2 },
+      null,
+      2
+    ),
+    successStatus: 201,
+    responseExample: JSON.stringify({ data: SAVED_REPO_EXAMPLE }, null, 2),
+  },
+  {
+    id: "update-repo",
+    method: "PATCH",
+    path: "/api/v1/repos",
+    summary: "Update a saved repository",
+    description:
+      "Partially updates a saved repository, found by `url` (the SSH and HTTPS forms of one repo both match). " +
+      "Fields you leave out are unchanged; `null` clears one (back to the system default). Pass `newUrl` to change " +
+      "the clone URL itself. Returns 404 (`repo_not_found`) when no saved repo matches, 409 (`repo_exists`) when " +
+      "`newUrl` belongs to another saved repo, and 400 for invalid values.",
+    bodyParams: [
+      { name: "url", type: "string", required: true, description: "The saved repo's current URL." },
+      { name: "newUrl", type: "string", description: "New clone URL, e.g. after the repo moved." },
+      { name: "alias", type: "string", description: "New alias. null or \"\" re-derives it from the URL." },
+      ...REPO_SETTING_PARAMS,
+    ],
+    bodyExample: JSON.stringify({ url: "https://github.com/acme/api.git", defaultPriority: "urgent", maxConcurrentTasks: null }, null, 2),
+    successStatus: 200,
+    responseExample: JSON.stringify({ data: { ...SAVED_REPO_EXAMPLE, defaultPriority: "urgent", maxConcurrentTasks: null } }, null, 2),
+  },
+  {
+    id: "remove-repo",
+    method: "DELETE",
+    path: "/api/v1/repos",
+    summary: "Remove a saved repository",
+    description:
+      "Removes a repository from the saved list, with its defaults. Tasks and task history that used it are not " +
+      "touched. Name the repo with a JSON body or `?url=…` (either form of its URL). Returns 404 " +
+      "(`repo_not_found`) when no saved repo matches; the response is the repo that was removed.",
+    queryParams: [{ name: "url", type: "string", description: "The saved repo's URL, instead of a body." }],
+    bodyParams: [{ name: "url", type: "string", required: true, description: "The saved repo's URL." }],
+    bodyExample: JSON.stringify({ url: "https://github.com/acme/api.git" }, null, 2),
+    successStatus: 200,
+    responseExample: JSON.stringify({ data: SAVED_REPO_EXAMPLE }, null, 2),
   },
 ];

@@ -51,7 +51,7 @@ export const DOCS_TOPICS: DocsTopic[] = [
     id: "api",
     title: "REST API",
     path: "/docs/api",
-    summary: "The public REST API (/api/v1): create, start, get, update and list tasks (including review-only tickets that go straight to In Review) and read their output files from your own code. Auth with tm_live_ API keys.",
+    summary: "The public REST API (/api/v1): create, start, get, update and list tasks (including review-only tickets that go straight to In Review), read their output files, and list, save, update and remove saved repositories from your own code. Auth with tm_live_ API keys.",
     render: (origin) => apiDocsMarkdown(origin),
     anchors: {
       "": "overview",

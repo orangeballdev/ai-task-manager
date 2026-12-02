@@ -22,7 +22,7 @@ import type { Prisma, Task, TaskLog, TaskRepo } from "@/generated/prisma/client"
 type TaskWithRepos = Task & { repos: TaskRepo[] };
 import { PRIORITY_LEVELS } from "@/lib/priority";
 import { EFFORT_LEVELS } from "@/lib/effort";
-import { REPO_GIT_MODES, gitFieldsForMode, getSavedRepos, resolveRepoBranches, type RepoGitMode } from "@/lib/repos";
+import { REPO_GIT_MODES, gitFieldsForMode, resolveRepoBranches, type RepoGitMode } from "@/lib/repos";
 import { AGENT_TOOLS } from "@/lib/agent-tools";
 import {
   OUTPUT_TYPES,
@@ -80,6 +80,7 @@ import {
   type McpToolDefinition,
 } from "./protocol";
 import { SKILL_TOOLS } from "./skill-tools";
+import { REPO_TOOLS } from "./repo-tools";
 
 /** Per-request context handed to every tool handler. */
 export interface McpToolContext {
@@ -781,20 +782,6 @@ const getDownloadUrl: Tool = {
         })
         .join("\n"),
     };
-  },
-};
-
-const listRepositories: Tool = {
-  name: "list_repositories",
-  title: "List saved repositories",
-  access: "read",
-  description:
-    "Repositories saved on the Repositories page, with their per-repo task defaults (branch, after-completion mode, " +
-    "priority, labels, …). Use the URL from here when creating a task.",
-  inputSchema: { type: "object", properties: {}, additionalProperties: false },
-  async handler() {
-    const repos = await getSavedRepos();
-    return { repositories: repos };
   },
 };
 
@@ -1559,7 +1546,8 @@ export const MCP_TOOLS: Tool[] = [
   listTaskFiles,
   readTaskFile,
   getDownloadUrl,
-  listRepositories,
+  // Saved repositories: list_repositories (read); add_repository, update_repository, remove_repository (write).
+  ...REPO_TOOLS,
   listTeamsTool,
   listStorageConnections,
   listProviders,
@@ -1656,6 +1644,9 @@ export const MCP_INSTRUCTIONS = [
     "reviewOnly: true and reviewMetadata (repo, branch, commits, prUrl): it goes straight to In Review and never runs.",
   "For questions about the Task Manager itself (setup, the REST API, the OpenAI/Anthropic-compatible endpoint, " +
     "this MCP server), read its docs with get_docs instead of guessing.",
+  "Repositories saved on the Repositories page carry per-repo task defaults (branch, after-completion mode, " +
+    "priority, team, …): list_repositories reads them, and add_repository, update_repository and remove_repository " +
+    "manage them. Removing a repository only removes the saved entry, never task history.",
   "The Skills Library holds reusable agent instructions: list_skills/get_skill read them, and create_skill, " +
     "update_skill and delete_skill manage manual ones. Skills synced from a Git repository are read-only.",
   "To change things: create_task, update_task, start_task, cancel_task, approve_team_stage, send_task_message, review_task. " +

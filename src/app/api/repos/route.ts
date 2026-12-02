@@ -1,17 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import {
-  DuplicateRepoUrlError,
-  deriveAlias,
   excludeSavedRepos,
   getHiddenRecentRepoUrls,
   getSavedRepos,
   hideRecentRepo,
-  removeSavedRepo,
-  upsertSavedRepo,
-  type RepoSettingsInput,
   type SavedRepo,
 } from "@/lib/repos";
+import { addRepository, removeRepository, updateRepository } from "@/lib/repo-service";
 
 type GitMode = "branch" | "target" | "main" | "pr";
 
@@ -89,69 +85,26 @@ export async function GET() {
   return NextResponse.json(result);
 }
 
-// Pull just the per-repo settings (advanced-option defaults + the concurrency
-// cap) out of a request body. Keys the caller didn't send stay `undefined`,
-// which upsertSavedRepo reads as "leave this one alone" (vs. `null`, which
-// clears it).
-function readDefaults(body: Record<string, unknown>): RepoSettingsInput {
-  const keys = [
-    "maxConcurrentTasks",
-    "defaultContext",
-    "defaultPriority",
-    "defaultEffort",
-    "defaultCostBudget",
-    "defaultTokenBudget",
-    "defaultAiProviderId",
-    "defaultUseSmartProvider",
-    "defaultModel",
-    "defaultLabels",
-    "defaultCreateValidationTask",
-    "defaultBranch",
-    "defaultGitMode",
-    "defaultTargetBranch",
-    "defaultAllowSubtasks",
-    "defaultTeamId",
-    "defaultWorkload",
-  ] as const;
-  const out: Record<string, unknown> = {};
-  for (const key of keys) {
-    if (body[key] !== undefined) out[key] = body[key];
-  }
-  return out as RepoSettingsInput;
-}
-
+// Add a saved repo. 409 when it's already saved (also as the same repo in SSH vs
+// HTTPS form) — use PATCH to change it. Shares src/lib/repo-service.ts with
+// /api/v1/repos and the MCP repository tools.
 export async function POST(req: NextRequest) {
-  const body = await req.json() as Record<string, unknown> & { url?: string; alias?: string };
-  const { url, alias } = body;
-  if (!url) return NextResponse.json({ error: "url is required" }, { status: 400 });
-
-  await upsertSavedRepo({ url, alias: alias || deriveAlias(url), ...readDefaults(body) });
-  return NextResponse.json({ ok: true });
+  const body = await req.json().catch(() => null) as Record<string, unknown> | null;
+  if (!body) return NextResponse.json({ error: "Request body must be valid JSON." }, { status: 400 });
+  const result = await addRepository(body);
+  if (!result.ok) return NextResponse.json({ error: result.message }, { status: result.status });
+  return NextResponse.json({ ok: true, repo: result.value });
 }
 
-// Update alias, clone URL, the concurrent-task cap, and/or any of the per-repo
-// task defaults (context, priority, effort, budgets, provider, model, labels,
-// validation task) for an already-saved repo (matched by exact url; pass
-// `newUrl` to amend the clone URL itself). Creates the preset if it does not
-// exist yet.
+// Update alias, clone URL (`newUrl`), the concurrent-task cap and/or any of the
+// per-repo task defaults of an already-saved repo. Keys left out are unchanged,
+// `null` clears one. 404 for a repo that isn't saved, 409 when `newUrl` is taken.
 export async function PATCH(req: NextRequest) {
-  const body = await req.json() as Record<string, unknown> & {
-    url?: string;
-    newUrl?: string;
-    alias?: string;
-  };
-  const { url, newUrl, alias } = body;
-  if (!url) return NextResponse.json({ error: "url is required" }, { status: 400 });
-
-  try {
-    await upsertSavedRepo({ url, newUrl, alias, ...readDefaults(body) });
-  } catch (err) {
-    if (err instanceof DuplicateRepoUrlError) {
-      return NextResponse.json({ error: err.message }, { status: 409 });
-    }
-    throw err;
-  }
-  return NextResponse.json({ ok: true });
+  const body = await req.json().catch(() => null) as Record<string, unknown> | null;
+  if (!body) return NextResponse.json({ error: "Request body must be valid JSON." }, { status: 400 });
+  const result = await updateRepository(body);
+  if (!result.ok) return NextResponse.json({ error: result.message }, { status: result.status });
+  return NextResponse.json({ ok: true, repo: result.value });
 }
 
 // Removes a repository. `scope: "recent"` dismisses a not-yet-saved entry
@@ -166,7 +119,8 @@ export async function DELETE(req: NextRequest) {
   if (scope === "recent") {
     await hideRecentRepo(url);
   } else {
-    await removeSavedRepo(url);
+    const result = await removeRepository({ url });
+    if (!result.ok) return NextResponse.json({ error: result.message }, { status: result.status });
   }
   return NextResponse.json({ ok: true });
 }
