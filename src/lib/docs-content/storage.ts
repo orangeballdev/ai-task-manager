@@ -32,7 +32,8 @@ export const STORAGE_DOC = {
     "or use **Attach files** → **From computer**; any type and size), and **Attach files** → **From remote storage** " +
     "picks objects from a connection, either specific object keys or a prefix, meaning everything under it (that choice " +
     "only appears once an enabled connection exists). A task can use both. **Output Destination** picks **Local** or **Remote**, and for Remote a " +
-    "writable connection and an optional prefix. (The API also accepts a `both` output mode.)",
+    "writable connection and an optional prefix; it only appears once an enabled, writable connection exists " +
+    "(without one, outputs are saved locally). (The API also accepts a `both` output mode.)",
   usingStaging:
     "Before the agent runs, every input is downloaded into `input/` in the task's workspace, named by its key " +
     "relative to the prefix (or just its file name, for individually picked keys). Uploaded files are copied " +
