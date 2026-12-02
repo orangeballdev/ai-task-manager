@@ -84,6 +84,13 @@ export function MobileNav({ taskBoardEnabled = true }: MobileNavProps) {
                 Teams
               </Link>
               <Link
+                href="/skills"
+                onClick={() => setOpen(false)}
+                className="px-3 py-2 rounded-md hover:bg-muted text-sm transition-colors"
+              >
+                Skills
+              </Link>
+              <Link
                 href="/webhooks"
                 onClick={() => setOpen(false)}
                 className="px-3 py-2 rounded-md hover:bg-muted text-sm transition-colors"

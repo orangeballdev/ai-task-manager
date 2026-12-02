@@ -690,3 +690,48 @@ model LibraryFile {
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 }
+
+// Skills Library: reusable agent skills (instructions), written by hand in the UI/API/MCP
+// (`source: "manual"`) or synced from a watched Git repository (`source: "git"`, read-only —
+// the repo is the source of truth). See src/lib/skills.ts.
+model Skill {
+  id          String     @id @default(cuid())
+  name        String     @unique
+  description String     @default("")
+  content     String     @default("")
+  // "manual" | "git"
+  source      String     @default("manual")
+  // Git-sourced only: the watched repo it came from, its URL, the skill file's path in the
+  // repo and the commit it was last synced at.
+  repoId      String?
+  repo        SkillRepo? @relation(fields: [repoId], references: [id], onDelete: Cascade)
+  repoUrl     String?
+  repoPath    String?
+  commitSha   String?
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+
+  @@index([repoId])
+}
+
+// A Git repository watched for skills (pull-only). Credentials are never stored here: the
+// sync uses Settings → Git (git_access_token / git_ssh_key), like task clones.
+model SkillRepo {
+  id              String    @id @default(cuid())
+  url             String
+  branch          String    @default("main")
+  // Directory in the repo that holds the skills ("" = repo root).
+  subdirectory    String    @default("skills")
+  intervalMinutes Int       @default(5)
+  enabled         Boolean   @default(true)
+  lastSyncedAt    DateTime?
+  // "never" | "syncing" | "success" | "error"
+  lastSyncStatus  String    @default("never")
+  lastSyncError   String?
+  lastCommitSha   String?
+  skills          Skill[]
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  @@unique([url, branch, subdirectory])
+}

@@ -9,6 +9,15 @@ user-noticeable fixes. Each entry is a `## YYYY-MM-DD · Title` heading, a one-p
 summary (shown on the homepage and in the feed), then optional detail. Link docs pages
 as root paths, e.g. `/docs/teams`.
 
+## 2026-12-02 · Skills Library
+
+Keep reusable agent skills in one place: write them in the new Skills page, or point it at a Git repository and every skill file in it is kept in sync automatically. Assistants connected over MCP can list, read and manage them too.
+
+- Watch one or more repositories (branch and skills folder of your choice); each is pulled every 5 minutes by default, or straight away with "Sync now". New, changed and deleted skill files are picked up, and sync problems are shown on the page.
+- Skills from a repository are read-only and show the repository and commit they came from; edit them by committing to the repository.
+- Sync only ever pulls, and private repositories use the Git credentials already saved in Settings.
+- New MCP tools: `list_skills`, `get_skill`, `create_skill`, `update_skill` and `delete_skill`.
+
 ## 2026-12-01 · Accurate task costs
 
 A task's cost now includes everything the model read from its prompt cache, which is most of what an agent sends, so the figure on the task page matches what the API bills. A task that pauses, retries or is re-run keeps a running total instead of starting again from zero.

@@ -106,6 +106,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
             <Link href="/files" className="hover:text-foreground transition-colors hidden md:block shrink-0">Files</Link>
             <Link href="/repositories" className="hover:text-foreground transition-colors hidden md:block shrink-0">Repositories</Link>
             <Link href="/teams" className="hover:text-foreground transition-colors hidden md:block shrink-0">Teams</Link>
+            <Link href="/skills" className="hover:text-foreground transition-colors hidden md:block shrink-0">Skills</Link>
             <Link href="/webhooks" className="hover:text-foreground transition-colors hidden md:block shrink-0">Webhooks</Link>
             <a href={PUBLIC_DOCS_URL} target="_blank" rel="noopener noreferrer" className="hover:text-foreground transition-colors hidden md:block shrink-0">Docs</a>
             <Link href="/tasks/new" className={buttonVariants({ size: "sm" }) + " shrink-0 whitespace-nowrap"}>+ New Task</Link>

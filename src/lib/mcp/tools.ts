@@ -79,6 +79,7 @@ import {
   type McpServerConfig,
   type McpToolDefinition,
 } from "./protocol";
+import { SKILL_TOOLS } from "./skill-tools";
 
 /** Per-request context handed to every tool handler. */
 export interface McpToolContext {
@@ -1572,6 +1573,8 @@ export const MCP_TOOLS: Tool[] = [
   decideToolRequestTool,
   sendMessage,
   reviewTask,
+  // Skills Library: list_skills, get_skill (read); create_skill, update_skill, delete_skill (write).
+  ...SKILL_TOOLS,
 ];
 
 // ---------------------------------------------------------------------------
@@ -1653,6 +1656,8 @@ export const MCP_INSTRUCTIONS = [
     "reviewOnly: true and reviewMetadata (repo, branch, commits, prUrl): it goes straight to In Review and never runs.",
   "For questions about the Task Manager itself (setup, the REST API, the OpenAI/Anthropic-compatible endpoint, " +
     "this MCP server), read its docs with get_docs instead of guessing.",
+  "The Skills Library holds reusable agent instructions: list_skills/get_skill read them, and create_skill, " +
+    "update_skill and delete_skill manage manual ones. Skills synced from a Git repository are read-only.",
   "To change things: create_task, update_task, start_task, cancel_task, approve_team_stage, send_task_message, review_task. " +
     "Confirm with the user before cancelling tasks or creating more than a couple of tasks at once.",
 ].join("\n\n");

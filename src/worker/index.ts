@@ -83,6 +83,7 @@ import { buildFileRequestsSection } from "../lib/file-refs";
 import { workloadPluginOrDefault } from "../plugins/registry";
 import { formatBytes, readStoredStorageSpec } from "../lib/storage";
 import { stageStorageInputs, uploadStorageOutputs, saveOutputDirToFiles } from "../lib/storage-runtime";
+import { syncDueSkillRepos } from "../lib/skills-sync";
 
 function resolveDbPath(): string {
   const rawUrl = process.env.DATABASE_URL ?? "file:./data/dev.db";
@@ -2678,6 +2679,9 @@ async function main() {
   let lastPRSyncAt = 0;
   const PR_SYNC_INTERVAL_MS = 2 * 60 * 1000;
   let restartPendingWarnedAt = 0;
+  // Skills Library: watched Git repos are pulled on their own interval (default 5 min);
+  // the poll only checks which are due. One pass at a time.
+  let skillSyncRunning = false;
   const RESTART_WARN_INTERVAL_MS = 60 * 1000;
 
   while (true) {
@@ -2725,6 +2729,16 @@ async function main() {
     if (Date.now() - lastPRSyncAt >= PR_SYNC_INTERVAL_MS) {
       lastPRSyncAt = Date.now();
       syncPRStatuses().catch((err) => console.error("PR status sync error:", err));
+    }
+
+    if (!skillSyncRunning) {
+      skillSyncRunning = true;
+      syncDueSkillRepos()
+        .then((results) => {
+          for (const r of results) if (!r.ok && r.status === "error") console.error(`Skills sync failed: ${r.message}`);
+        })
+        .catch((err) => console.error("Skills sync error:", err))
+        .finally(() => { skillSyncRunning = false; });
     }
 
     // Hail Mary burst detector: non-blocking, runs on its own interval.
