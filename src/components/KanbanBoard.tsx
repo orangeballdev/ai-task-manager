@@ -48,7 +48,7 @@ import { useIsMobile } from "@/hooks/useIsMobile";
 import { toggleKanbanColumnCollapsed, useCollapsedKanbanColumns } from "@/lib/use-layout-preferences";
 import type { Task } from "@/lib/types";
 import { comparePriorityThenPosition } from "@/lib/priority";
-import { columnFor, hasNothingToReview, isHiddenOnBoard, visibleOnBoard, type ColumnKey } from "@/lib/kanban-column";
+import { columnFor, hasNothingToReview, isAwaitingApproval, isHiddenOnBoard, visibleOnBoard, type ColumnKey } from "@/lib/kanban-column";
 import { githubCommitUrl, readReviewMetadata, shortSha } from "@/lib/review-only";
 import { beginDelete, endDelete } from "@/lib/delete-lock";
 import { getAnalytics } from "@/components/WebAnalytics";
@@ -2015,7 +2015,11 @@ export function KanbanBoard({ tasks: initialTasks }: { tasks: Task[] }) {
   // Sort To Do column to mirror the worker's pick-up order: higher priority first,
   // then lowest position first within the same priority level (see comparePriorityThenPosition
   // and the worker's task-selection query in src/worker/index.ts).
-  grouped.todo.sort(comparePriorityThenPosition);
+  // Tasks parked waiting for the user's approval sit at the top so they're seen first —
+  // they don't hold a worker or repo slot, so the rest of the queue keeps running.
+  grouped.todo.sort((a, b) =>
+    Number(isAwaitingApproval(b)) - Number(isAwaitingApproval(a)) || comparePriorityThenPosition(a, b),
+  );
   // Sort In Progress by createdAt (stable) rather than the API's default updatedAt order,
   // which reshuffles every time a running task's logs/status are touched.
   grouped.in_progress.sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
@@ -2069,6 +2073,12 @@ export function KanbanBoard({ tasks: initialTasks }: { tasks: Task[] }) {
       const ids = idsToMoveWith(activeId, "todo");
       for (const id of ids) {
         const task = tasks.find((t) => t.id === id);
+        // Re-queueing by hand would skip the decision (and wipe the team's progress):
+        // approving on the task page is what sends it back to the worker.
+        if (task && isAwaitingApproval(task)) {
+          toast.info(`"${task.title}" is waiting for your approval — approve it on the task page to continue.`);
+          continue;
+        }
         if (task?.status === "throttled") await resumeThrottled(id);
         else await runNow(id);
       }

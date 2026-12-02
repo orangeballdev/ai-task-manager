@@ -32,7 +32,7 @@ The task page shows a **Team progress** tracker: who has finished, who is workin
 
 ## Approval gates
 
-Turn on **Wait for my approval before the next member** for a member, typically the Planner. When it finishes, the pipeline stops and the task waits in **In Progress**. Nothing is committed or pushed yet.
+Turn on **Wait for my approval before the next member** for a member, typically the Planner. When it finishes, the pipeline stops and the task goes back to the top of **To Do** to wait for you. It doesn't hold a worker slot (or a slot on a repo with a concurrency limit) while it waits, so other queued tasks run in the meantime. Nothing is committed or pushed yet.
 
 The tracker shows that member's output with two buttons:
 

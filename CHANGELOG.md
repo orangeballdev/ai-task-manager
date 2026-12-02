@@ -9,6 +9,10 @@ user-noticeable fixes. Each entry is a `## YYYY-MM-DD · Title` heading, a one-p
 summary (shown on the homepage and in the feed), then optional detail. Link docs pages
 as root paths, e.g. `/docs/teams`.
 
+## 2026-12-02 · Tasks waiting for approval no longer hold up the queue
+
+A task waiting for your approval (a team stage or a tool request) now goes back to the top of To Do while it waits, and other queued tasks run in the meantime, even on repos with a concurrency limit.
+
 ## 2026-12-02 · Skills Library
 
 Keep reusable agent skills in one place: write them in the new Skills page, or point it at a Git repository and every skill file in it is kept in sync automatically. Assistants connected over MCP can list, read and manage them too.

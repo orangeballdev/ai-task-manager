@@ -39,11 +39,21 @@ export function columnFor(task: Task): ColumnKey | null {
   if (task.status === "no_changes") return "in_review";
   if (task.status === "completed") return "in_review";
   if (task.status === "running" || task.status === "paused") return "in_progress";
-  // A team pipeline waiting for a human to approve a stage is mid-flight, not done.
-  if (task.status === "awaiting_approval") return "in_progress";
+  // A task waiting for a human (a team stage to approve, or a tool request) isn't
+  // running: it holds no worker slot and no per-repo slot, so it goes back to To Do
+  // while other queued work runs. Approving re-queues it (see isAwaitingApproval()).
   // Throttled tasks sit in To Do so they can be dragged to In Progress to resume.
   // Failed/killed/timedout also stay visible in To Do for re-running.
   return "todo";
+}
+
+/**
+ * True when the task is parked waiting for a human decision (team stage approval or a
+ * tool request). It sits in To Do but can't simply be run: re-queueing it by hand
+ * would skip the decision, so the board sends the user to the task page instead.
+ */
+export function isAwaitingApproval(task: Pick<Task, "status">): boolean {
+  return task.status === "awaiting_approval";
 }
 
 /**
@@ -54,7 +64,8 @@ export function columnFor(task: Task): ColumnKey | null {
  * ignores `hiddenOnBoard`.
  */
 export function isHiddenOnBoard(task: Task): boolean {
-  return Boolean(task.hiddenOnBoard) && columnFor(task) === "todo";
+  // A card waiting for the user's approval is never hidden — it needs their attention.
+  return Boolean(task.hiddenOnBoard) && columnFor(task) === "todo" && !isAwaitingApproval(task);
 }
 
 /** Drops hidden To Do cards unless the board is set to show them. */

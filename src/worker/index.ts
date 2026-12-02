@@ -38,6 +38,7 @@ import {
   repoLimitWaitMessage,
   selectTasksWithinRepoLimits,
   type ConcurrencyTask,
+  PARKED_TASK_STATUSES,
 } from "../lib/repo-concurrency";
 import { shouldResumeTask } from "../lib/resume";
 import { readVerifications } from "../lib/verification-state";
@@ -2624,7 +2625,10 @@ async function getInFlightTasksWithRepos(
     where: {
       OR: [
         { status: "running" },
-        ...(ids.length > 0 ? [{ id: { in: ids } }] : []),
+        // Tasks this process has just picked up (not yet flipped to "running") count too —
+        // but a task that has parked itself waiting for approval never holds a repo slot,
+        // even in the moment before its run's bookkeeping lets go of it.
+        ...(ids.length > 0 ? [{ id: { in: ids }, status: { notIn: [...PARKED_TASK_STATUSES] } }] : []),
       ],
     },
     select: { id: true, repos: { select: { url: true } } },
