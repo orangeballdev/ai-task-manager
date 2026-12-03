@@ -10,13 +10,16 @@ import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { toast } from "sonner";
 import { confirm } from "@/components/ui/confirm-dialog";
-import { Server, Trash2, Pencil, Plus } from "lucide-react";
+import { Server, Trash2, Pencil, Plus, PlugZap, ShieldCheck, CheckCircle2, KeyRound, XCircle, Loader2 } from "lucide-react";
 import {
+  MCP_GUARDRAILS_MAX,
   MCP_SERVER_NAME_RE,
   MCP_TRANSPORTS,
   MCP_TRANSPORT_LABELS,
   formatKeyValueLines,
   parseKeyValueLines,
+  type McpTestResult,
+  type McpTestStatus,
   type McpTransport,
   type PublicMcpServer,
 } from "@/lib/mcp-servers";
@@ -33,6 +36,8 @@ interface FormState {
   url: string;
   /** Header: value lines. */
   headers: string;
+  /** Rules the agent must follow with this server's tools. */
+  guardrails: string;
   enabled: boolean;
 }
 
@@ -45,6 +50,7 @@ const EMPTY_FORM: FormState = {
   env: "",
   url: "",
   headers: "",
+  guardrails: "",
   enabled: true,
 };
 
@@ -58,8 +64,52 @@ function toForm(s: PublicMcpServer): FormState {
     env: formatKeyValueLines(s.env, "env"),
     url: s.url ?? "",
     headers: formatKeyValueLines(s.headers, "headers"),
+    guardrails: s.guardrails ?? "",
     enabled: s.enabled,
   };
+}
+
+const TEST_STATUS_LABEL: Record<McpTestStatus, string> = {
+  connected: "Connected",
+  auth_required: "Not authenticated",
+  error: "Connection failed",
+};
+
+function TestStatusIcon({ status, className = "size-4" }: { status: McpTestStatus; className?: string }) {
+  if (status === "connected") return <CheckCircle2 className={`${className} text-green-600 dark:text-green-500`} />;
+  if (status === "auth_required") return <KeyRound className={`${className} text-amber-600 dark:text-amber-500`} />;
+  return <XCircle className={`${className} text-destructive`} />;
+}
+
+function timeAgo(when: string | Date): string {
+  const secs = Math.max(0, Math.round((Date.now() - new Date(when).getTime()) / 1000));
+  if (secs < 60) return "just now";
+  const mins = Math.round(secs / 60);
+  if (mins < 60) return `${mins} min ago`;
+  const hours = Math.round(mins / 60);
+  if (hours < 48) return `${hours}h ago`;
+  return `${Math.round(hours / 24)}d ago`;
+}
+
+/** Full result of a test run, shown in the form and under a row after "Test". */
+function TestResultPanel({ result }: { result: McpTestResult }) {
+  return (
+    <div className="rounded-md border border-border bg-muted/40 p-3 flex flex-col gap-1.5 text-sm" role="status">
+      <span className="flex items-center gap-2 font-medium">
+        <TestStatusIcon status={result.status} /> {TEST_STATUS_LABEL[result.status]}
+        <span className="text-xs font-normal text-muted-foreground">({(result.durationMs / 1000).toFixed(1)}s)</span>
+      </span>
+      <span className="text-xs text-muted-foreground break-words">{result.message}</span>
+      {result.protocolVersion && (
+        <span className="text-xs text-muted-foreground">Protocol {result.protocolVersion}</span>
+      )}
+      {result.tools && result.tools.length > 0 && (
+        <span className="text-xs text-muted-foreground font-mono break-words">
+          {result.tools.slice(0, 30).join(", ")}{result.tools.length > 30 ? `, … (+${result.tools.length - 30})` : ""}
+        </span>
+      )}
+    </div>
+  );
 }
 
 function summary(s: PublicMcpServer): string {
@@ -74,6 +124,12 @@ export default function McpServersSettingsPage() {
   const [editing, setEditing] = useState<string | null>(null);
   const [form, setForm] = useState<FormState>(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
+  // Result of "Test connection" in the form (unsaved config).
+  const [formTest, setFormTest] = useState<McpTestResult | null>(null);
+  const [formTesting, setFormTesting] = useState(false);
+  // Per-row "Test" runs: ids in flight, and the latest full result to show under the row.
+  const [rowTesting, setRowTesting] = useState<Set<string>>(new Set());
+  const [rowResults, setRowResults] = useState<Record<string, McpTestResult>>({});
 
   const load = useCallback(async () => {
     try {
@@ -92,11 +148,13 @@ export default function McpServersSettingsPage() {
 
   function openNew() {
     setForm(EMPTY_FORM);
+    setFormTest(null);
     setEditing("new");
   }
 
   function openEdit(s: PublicMcpServer) {
     setForm(toForm(s));
+    setFormTest(null);
     setEditing(s.id);
   }
 
@@ -104,27 +162,33 @@ export default function McpServersSettingsPage() {
     setForm((f) => ({ ...f, [key]: value }));
   }
 
-  async function handleSave() {
+  /** The API body for the current form, or null (after a toast) when it's invalid. */
+  function buildBody(): Record<string, unknown> | null {
     const name = form.name.trim();
     if (!MCP_SERVER_NAME_RE.test(name)) {
       toast.error("Name may only contain letters, numbers, '-' and '_'");
-      return;
+      return null;
+    }
+    if (form.guardrails.trim().length > MCP_GUARDRAILS_MAX) {
+      toast.error(`Guardrails can be at most ${MCP_GUARDRAILS_MAX} characters`);
+      return null;
     }
     const body: Record<string, unknown> = {
       name,
       description: form.description,
       transport: form.transport,
+      guardrails: form.guardrails,
       enabled: form.enabled,
     };
     if (form.transport === "stdio") {
       if (!form.command.trim()) {
         toast.error("Enter the command that starts the server");
-        return;
+        return null;
       }
       const env = parseKeyValueLines(form.env, "env");
       if (!env.ok) {
         toast.error(env.error);
-        return;
+        return null;
       }
       body.command = form.command.trim();
       body.args = form.args.split(/\r?\n/).map((a) => a.trim()).filter(Boolean);
@@ -133,11 +197,62 @@ export default function McpServersSettingsPage() {
       const headers = parseKeyValueLines(form.headers, "headers");
       if (!headers.ok) {
         toast.error(headers.error);
-        return;
+        return null;
       }
       body.url = form.url.trim();
       body.headers = headers.value;
     }
+    return body;
+  }
+
+  async function handleFormTest() {
+    const body = buildBody();
+    if (!body) return;
+    if (editing && editing !== "new") body.id = editing; // fills in masked secrets server-side
+    setFormTesting(true);
+    setFormTest(null);
+    try {
+      const res = await fetch("/api/mcp-servers/test", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "Test failed");
+      setFormTest(data.result);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Test failed");
+    } finally {
+      setFormTesting(false);
+    }
+  }
+
+  async function handleRowTest(s: PublicMcpServer) {
+    setRowTesting((prev) => new Set(prev).add(s.id));
+    try {
+      const res = await fetch(`/api/mcp-servers/${s.id}/test`, { method: "POST" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "Test failed");
+      const result = data.result as McpTestResult;
+      setRowResults((prev) => ({ ...prev, [s.id]: result }));
+      setServers((prev) => prev.map((x) => (x.id === s.id ? data.server : x)));
+      if (result.status === "connected") toast.success(`${s.name}: ${result.message}`);
+      else toast.error(`${s.name}: ${TEST_STATUS_LABEL[result.status]}`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Test failed");
+    } finally {
+      setRowTesting((prev) => {
+        const next = new Set(prev);
+        next.delete(s.id);
+        return next;
+      });
+    }
+  }
+
+  async function handleSave() {
+    const body = buildBody();
+    if (!body) return;
+    const name = body.name as string;
 
     setSaving(true);
     try {
@@ -151,6 +266,14 @@ export default function McpServersSettingsPage() {
       if (!res.ok) throw new Error(data.error || "Failed to save MCP server");
       toast.success(isNew ? `Added "${name}"` : `Saved "${name}"`);
       setEditing(null);
+      if (!isNew) {
+        // Saving may have reset the stored test result; drop the stale full result too.
+        setRowResults((prev) => {
+          const next = { ...prev };
+          delete next[editing as string];
+          return next;
+        });
+      }
       await load();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to save MCP server");
@@ -208,6 +331,11 @@ export default function McpServersSettingsPage() {
             Supported by the Claude CLI and Codex CLI providers (Codex doesn&apos;t support legacy SSE servers).
             API-based providers run without them. Local (stdio) servers are started on the worker host, so their
             command must be installed there.
+          </p>
+          <p className="text-sm text-muted-foreground">
+            Use <strong>Test</strong> to check a server is reachable and accepts its credentials, and
+            <strong> Guardrails</strong> to give agents rules for a server, e.g. &ldquo;never publish a piece of
+            content&rdquo; for a social media server.
           </p>
         </CardContent>
       </Card>
@@ -322,6 +450,39 @@ export default function McpServersSettingsPage() {
                 </>
               )}
 
+              <div className="flex flex-col gap-2">
+                <Label htmlFor="mcp-server-guardrails" className="flex items-center gap-1.5">
+                  <ShieldCheck className="size-4 text-muted-foreground" /> Guardrails (optional)
+                </Label>
+                <Textarea
+                  id="mcp-server-guardrails"
+                  value={form.guardrails}
+                  onChange={(e) => set("guardrails", e.target.value)}
+                  placeholder={"e.g. Never publish or schedule a piece of content — only create drafts.\nNever delete anything."}
+                  className="min-h-20"
+                  maxLength={MCP_GUARDRAILS_MAX}
+                />
+                <p className="text-xs text-muted-foreground">
+                  Rules every agent must follow when using this server&apos;s tools. They&apos;re added to the agent&apos;s
+                  prompt and take precedence over the task&apos;s own instructions. They guide the agent but aren&apos;t
+                  enforced by the server — for hard limits, also restrict the credentials you give it.
+                </p>
+              </div>
+
+              <div className="flex flex-col gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button variant="outline" onClick={handleFormTest} disabled={formTesting || saving}>
+                    {formTesting ? <Loader2 className="size-4 animate-spin" /> : <PlugZap className="size-4" />}
+                    {formTesting ? "Testing…" : "Test connection"}
+                  </Button>
+                  <span className="text-xs text-muted-foreground">
+                    Runs the MCP handshake (initialize → list tools) with these settings, without saving them.
+                    {!isRemote && " The command is started on the host running this app."}
+                  </span>
+                </div>
+                {formTest && <TestResultPanel result={formTest} />}
+              </div>
+
               <div className="flex items-center gap-2">
                 <Switch id="mcp-server-enabled" checked={form.enabled} onCheckedChange={(v) => set("enabled", v)} />
                 <Label htmlFor="mcp-server-enabled">Available to tasks</Label>
@@ -341,17 +502,39 @@ export default function McpServersSettingsPage() {
           ) : (
             <div className="flex flex-col divide-y divide-border border border-border rounded-md">
               {servers.map((s) => (
-                <div key={s.id} className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-4 py-3">
+                <div key={s.id} className="flex flex-col gap-2 px-4 py-3">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div className="flex flex-col gap-0.5 min-w-0">
                     <span className="text-sm font-medium truncate flex items-center gap-2">
                       {s.name}
                       <Badge variant="secondary">{s.transport === "stdio" ? "stdio" : s.transport.toUpperCase()}</Badge>
                       {!s.enabled && <Badge variant="outline">Disabled</Badge>}
+                      {s.guardrails && (
+                        <Badge variant="outline" className="gap-1" title={s.guardrails}>
+                          <ShieldCheck className="size-3" /> Guardrails
+                        </Badge>
+                      )}
                     </span>
                     {s.description && <span className="text-xs text-muted-foreground truncate">{s.description}</span>}
                     <span className="text-xs text-muted-foreground font-mono truncate">{summary(s)}</span>
+                    {s.lastTest && (
+                      <span className="text-xs text-muted-foreground flex items-center gap-1.5 min-w-0" title={s.lastTest.message}>
+                        <TestStatusIcon status={s.lastTest.status} className="size-3.5 shrink-0" />
+                        <span className="truncate">{TEST_STATUS_LABEL[s.lastTest.status]} · tested {timeAgo(s.lastTest.testedAt)}</span>
+                      </span>
+                    )}
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => void handleRowTest(s)}
+                      disabled={rowTesting.has(s.id)}
+                      aria-label={`Test connection to ${s.name}`}
+                    >
+                      {rowTesting.has(s.id) ? <Loader2 className="size-4 animate-spin" /> : <PlugZap className="size-4" />}
+                      {rowTesting.has(s.id) ? "Testing…" : "Test"}
+                    </Button>
                     <Switch
                       checked={s.enabled}
                       onCheckedChange={(v) => void handleToggle(s, v)}
@@ -364,6 +547,8 @@ export default function McpServersSettingsPage() {
                       <Trash2 className="size-4 text-destructive" />
                     </Button>
                   </div>
+                </div>
+                {rowResults[s.id] && <TestResultPanel result={rowResults[s.id]} />}
                 </div>
               ))}
             </div>

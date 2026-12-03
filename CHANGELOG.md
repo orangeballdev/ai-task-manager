@@ -9,6 +9,13 @@ user-noticeable fixes. Each entry is a `## YYYY-MM-DD · Title` heading, a one-p
 summary (shown on the homepage and in the feed), then optional detail. Link docs pages
 as root paths, e.g. `/docs/teams`.
 
+## 2026-12-03 · Test MCP servers and give each one guardrails
+
+In Settings → MCP Servers you can now check that a server is reachable and accepts its credentials before an agent relies on it, and give each server its own rules for agents, such as "never publish a piece of content" for a social media server.
+
+- **Test connection** runs the standard MCP handshake and lists the server's tools. It tells you whether the server is connected, rejected its credentials, or couldn't be reached. Use it in the form before saving, or on any saved server, which then shows when it was last tested.
+- **Guardrails** is an optional text box per server. Its rules go into every agent's instructions and take priority over the task itself. They guide the agent but the server doesn't enforce them, so for hard limits also restrict the credentials you give the server.
+
 ## 2026-12-02 · Manage saved repositories from the API and MCP
 
 Your own scripts and AI assistants can now save, update and remove repositories, and their task defaults, instead of only listing them. A repository that's already saved, even under its SSH or HTTPS address, isn't added twice.

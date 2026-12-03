@@ -446,7 +446,13 @@ model McpServer {
   env         String   @default("{}")
   url         String?
   headers     String   @default("{}")
+  /// Free-text rules the agent must follow when using this server's tools (e.g. "never publish content").
+  guardrails  String?
   enabled     Boolean  @default(true)
+  /// Result of the last "Test connection" against the saved config: connected | auth_required | error.
+  lastTestStatus  String?
+  lastTestMessage String?
+  lastTestedAt    DateTime?
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 }

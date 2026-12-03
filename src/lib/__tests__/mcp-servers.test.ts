@@ -9,8 +9,15 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 
 import {
+  MCP_GUARDRAILS_MAX,
   MCP_SECRET_MASK,
   buildClaudeMcpConfig,
+  connectionChanged,
+  createSseParser,
+  describeHttpFailure,
+  describeTestSuccess,
+  isAuthErrorMessage,
+  isMcpTestStatus,
   buildCodexMcpArgs,
   buildMcpServersPrompt,
   formatKeyValueLines,
@@ -170,5 +177,89 @@ describe("buildMcpServersPrompt / providerSupportsMcp", () => {
     assert.equal(providerSupportsMcp("codex-cli"), true);
     assert.equal(providerSupportsMcp("api"), false);
     assert.equal(providerSupportsMcp("openai"), false);
+  });
+});
+
+describe("guardrails", () => {
+  const base = { name: "social", transport: "http", url: "https://mcp.example.com/mcp" };
+
+  it("are trimmed, cleared when blank and kept when omitted on update", () => {
+    const created = validateMcpServerInput({ ...base, guardrails: "  Never publish content.  " });
+    assert.ok(created.ok);
+    assert.equal(created.data.guardrails, "Never publish content.");
+    assert.equal((validateMcpServerInput({ ...base, guardrails: "   " }) as { ok: true; data: { guardrails: unknown } }).data.guardrails, null);
+    const row = { id: "1", ...created.data, createdAt: new Date(), updatedAt: new Date() };
+    const updated = validateMcpServerInput({ enabled: false }, row);
+    assert.ok(updated.ok);
+    assert.equal(updated.data.guardrails, "Never publish content.");
+    const cleared = validateMcpServerInput({ guardrails: null }, row);
+    assert.ok(cleared.ok);
+    assert.equal(cleared.data.guardrails, null);
+  });
+
+  it("rejects non-strings and overlong text", () => {
+    assert.equal(validateMcpServerInput({ ...base, guardrails: 5 }).ok, false);
+    assert.equal(validateMcpServerInput({ ...base, guardrails: "x".repeat(MCP_GUARDRAILS_MAX + 1) }).ok, false);
+  });
+
+  it("are added to the prompt per server, only when set", () => {
+    const p = buildMcpServersPrompt([
+      { name: "social", description: null, transport: "http", guardrails: "Never publish content.\nDrafts only." },
+      { name: "pg", description: null, transport: "stdio", guardrails: null },
+    ]);
+    assert.match(p, /### MCP server guardrails/);
+    assert.match(p, /take precedence over the task description/);
+    assert.match(p, /\*\*social\*\*:\n> Never publish content\.\n> Drafts only\./);
+    assert.doesNotMatch(p, /\*\*pg\*\*:/);
+    assert.doesNotMatch(buildMcpServersPrompt([{ name: "pg", transport: "stdio" }]), /guardrails/);
+  });
+
+  it("show in the public view with the last test result", () => {
+    const now = new Date();
+    const pub = toPublicMcpServer({
+      id: "1", name: "social", description: null, transport: "http", command: null, args: "[]", env: "{}",
+      url: "https://x", headers: '{"Authorization":"Bearer s"}', guardrails: "No publishing", enabled: true,
+      lastTestStatus: "auth_required", lastTestMessage: "Not authenticated", lastTestedAt: now, createdAt: now, updatedAt: now,
+    });
+    assert.equal(pub.guardrails, "No publishing");
+    assert.deepEqual(pub.lastTest, { status: "auth_required", message: "Not authenticated", testedAt: now });
+    assert.equal(pub.headers.Authorization, MCP_SECRET_MASK);
+  });
+});
+
+describe("connection test helpers", () => {
+  it("parses SSE split across chunks", () => {
+    const parser = createSseParser();
+    assert.deepEqual(parser.push("event: endpoint\ndata: /messages?s"), []);
+    assert.deepEqual(parser.push("ession=1\n\n: ping\n\ndata: {\"a\":\r\ndata: 1}\r\n\r\n"), [
+      { event: "endpoint", data: "/messages?session=1" },
+      { event: "message", data: "{\"a\":\n1}" },
+    ]);
+  });
+
+  it("classifies HTTP failures", () => {
+    const unauth = describeHttpFailure(401, 'Bearer resource_metadata="https://x/.well-known/oauth-protected-resource"', "");
+    assert.equal(unauth.status, "auth_required");
+    assert.match(unauth.message, /Not authenticated \(HTTP 401/);
+    assert.match(unauth.message, /Authorization: Bearer/);
+    assert.equal(describeHttpFailure(403, null, "nope").status, "auth_required");
+    assert.equal(describeHttpFailure(404, null, "").status, "error");
+    assert.match(describeHttpFailure(500, null, "boom\n  stack").message, /HTTP 500: boom stack/);
+  });
+
+  it("recognises auth error messages", () => {
+    assert.equal(isAuthErrorMessage("Unauthorized: invalid token"), true);
+    assert.equal(isAuthErrorMessage("Invalid API key"), true);
+    assert.equal(isAuthErrorMessage("Method not found"), false);
+  });
+
+  it("summarises success and detects connection changes", () => {
+    assert.equal(describeTestSuccess({ serverName: "social", serverVersion: "1.2", tools: ["a"] }),
+      "Connected and authenticated — social 1.2 offers 1 tool.");
+    assert.equal(isMcpTestStatus("connected"), true);
+    assert.equal(isMcpTestStatus("nope"), false);
+    const conn = { transport: "http", command: null, args: "[]", env: "{}", url: "https://a", headers: "{}" };
+    assert.equal(connectionChanged(conn, { ...conn, transport: "http" }), false);
+    assert.equal(connectionChanged(conn, { ...conn, transport: "http", headers: '{"A":"b"}' }), true);
   });
 });
