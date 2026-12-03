@@ -27,6 +27,7 @@ import { ReviewTaskForm } from "@/components/ReviewTaskForm";
 
 import type { ChatMessage, ProposedTask, ChatbotLevel } from "@/lib/chat";
 import type { TaskAttachment, TaskContextFile, AIProvider } from "@/lib/types";
+import { lastTasksViewFromCookie, resolveTasksHome } from "@/lib/tasks-home";
 
 async function saveSetting(key: string, value: string) {
   const res = await fetch("/api/settings", {
@@ -35,6 +36,11 @@ async function saveSetting(key: string, value: string) {
     body: JSON.stringify({ key, value }),
   });
   if (!res.ok) throw new Error("Failed to save");
+}
+
+/** The tasks view (list or board) the user last used — where to land when the form closes. */
+function tasksHomeHref(homePage: string): string {
+  return resolveTasksHome({ lastView: lastTasksViewFromCookie(typeof document === "undefined" ? "" : document.cookie), homePage });
 }
 
 function ChatTab({ repoHistory, homePage }: { repoHistory: RepoHistory[]; homePage: string }) {
@@ -281,7 +287,7 @@ function ChatTab({ repoHistory, homePage }: { repoHistory: RepoHistory[]; homePa
       // If the homepage is the new-task page itself, navigate to the created task
       // so the form actually closes instead of staying on the same page.
       const destination = homePage === "/tasks/new"
-        ? (created.isRecurringTemplate ? "/tasks" : `/tasks/${created.id}`)
+        ? (created.isRecurringTemplate ? tasksHomeHref(homePage) : `/tasks/${created.id}`)
         : homePage;
       router.push(destination);
     } catch (err) {
@@ -1304,7 +1310,7 @@ function NewTaskPageContent() {
     });
     toast.success(`Created ${subtasks.length} linked subtasks`);
     // If the homepage is the new-task page itself, navigate to /tasks so the form closes.
-    router.push(homePage === "/tasks/new" ? "/tasks" : homePage);
+    router.push(homePage === "/tasks/new" ? tasksHomeHref(homePage) : homePage);
   }
 
   // Workload-specific part of the create payload. Sections the current plugin doesn't
@@ -1453,7 +1459,7 @@ function NewTaskPageContent() {
       // If the homepage is the new-task page itself, navigate to the created task
       // (or /tasks for recurring templates) so the form actually closes.
       const destination = homePage === "/tasks/new"
-        ? (isRecurring ? "/tasks" : `/tasks/${created.id}`)
+        ? (isRecurring ? tasksHomeHref(homePage) : `/tasks/${created.id}`)
         : homePage;
       router.push(destination);
     } catch (err) {

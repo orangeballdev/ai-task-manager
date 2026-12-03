@@ -11,6 +11,8 @@ import {
 } from "lucide-react";
 import { CronExpressionParser } from "cron-parser";
 import { prisma } from "@/lib/db";
+import { cookies } from "next/headers";
+import { TASKS_VIEW_COOKIE, resolveTasksHome } from "@/lib/tasks-home";
 import { getProvider } from "@/lib/smart-provider";
 import { StatusBadge } from "@/components/StatusBadge";
 import { PriorityBadge } from "@/components/PriorityBadge";
@@ -115,7 +117,19 @@ export async function generateMetadata({ params }: { params: Promise<{ id: strin
 export default async function TaskDetailPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ from?: string }> }) {
   const { id } = await params;
   const { from } = await searchParams;
-  const backHref = from === "kanban" ? "/tasks/kanban" : "/tasks";
+  // "← Tasks" goes back to the tasks view the user came from / last used (list or board), not
+  // always the list — e.g. straight after creating a task. See src/lib/tasks-home.ts.
+  const [cookieStore, homeRows] = await Promise.all([
+    cookies(),
+    prisma.setting.findMany({ where: { key: { in: ["home_page", "task_board_enabled"] } } }),
+  ]);
+  const homeSettings = new Map(homeRows.map((r: { key: string; value: string }) => [r.key, r.value]));
+  const backHref = resolveTasksHome({
+    from,
+    lastView: cookieStore.get(TASKS_VIEW_COOKIE)?.value,
+    homePage: homeSettings.get("home_page"),
+    boardEnabled: homeSettings.get("task_board_enabled") !== "false",
+  });
   const task = await prisma.task.findUnique({
     where: { id },
     include: {
@@ -375,7 +389,7 @@ export default async function TaskDetailPage({ params, searchParams }: { params:
     <div className="w-full">
       {/* ── Header ─────────────────────────────────────────────────────────── */}
       <header className="mb-6">
-        <BackLink href={backHref} label="← Tasks" />
+        <BackLink href={backHref} label={backHref === "/tasks/kanban" ? "← Board" : "← Tasks"} />
         <div className="flex items-start gap-3">
           {task.isRecurringTemplate && <Repeat className="size-5 text-sky-400 mt-1.5 shrink-0" />}
           <h1 className="text-2xl font-bold leading-tight min-w-0 flex-1 break-words">{task.title}</h1>
