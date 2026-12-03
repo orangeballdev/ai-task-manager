@@ -29,6 +29,9 @@ interface FileRecord {
   protected: boolean;
   createdAt: string;
   updatedAt: string;
+  /** The access before this one (opening this page records a new one) — src/lib/file-access.ts. */
+  lastAccessedAt?: string | null;
+  lastAccessedBy?: string | null;
   /** Files → Agent tools files (Library files, approved downloads): open/download/remove only. */
   agentTool?: AgentToolInfo;
 }
@@ -278,6 +281,18 @@ export default function FileDetailPage({ params }: { params: Promise<{ id: strin
                 <span>Updated <LocalDateTime iso={file.updatedAt} /></span>
                 <span className="text-muted-foreground/40">·</span>
                 <span>Created <LocalDateTime iso={file.createdAt} /></span>
+              </>
+            )}
+            {!file.isFolder && (
+              <>
+                <span className="text-muted-foreground/40">·</span>
+                <span>
+                  {file.lastAccessedAt ? (
+                    <>Last accessed <LocalDateTime iso={file.lastAccessedAt} /> by {file.lastAccessedBy === "agent" ? "an agent" : "a user"}</>
+                  ) : (
+                    "Not accessed before"
+                  )}
+                </span>
               </>
             )}
             {file.protected && (

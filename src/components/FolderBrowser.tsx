@@ -69,6 +69,10 @@ interface FileEntry {
   taskOutput?: boolean;
   protected: boolean;
   updatedAt: string;
+  /** When a user or agent last opened/used it (src/lib/file-access.ts); null = not recorded yet. */
+  lastAccessedAt?: string | null;
+  /** "user" | "agent" */
+  lastAccessedBy?: string | null;
   /** "Task outputs" / "Agent tools" at the root: open-only (src/lib/file-tree.ts). */
   virtual?: boolean;
   /**
@@ -1337,6 +1341,19 @@ export function FolderBrowser({ initialFolderId = null }: { initialFolderId?: st
                     {!isMobile && (
                       <span className={cn("text-xs whitespace-nowrap tabular-nums truncate", tool?.status === "failed" ? "text-destructive" : "text-muted-foreground")}>
                         {entry.virtual ? "--" : toolStatusLabel ?? (formatModified(entry.updatedAt) || "--")}
+                      </span>
+                    )}
+                    {!isMobile && (
+                      <span
+                        className="text-xs whitespace-nowrap tabular-nums truncate text-muted-foreground"
+                        title={entry.lastAccessedAt ? `Last accessed by ${entry.lastAccessedBy === "agent" ? "an agent" : "a user"}` : "Not accessed since tracking started"}
+                      >
+                        {entry.virtual || entry.isFolder || !entry.lastAccessedAt ? "--" : (
+                          <>
+                            {formatModified(entry.lastAccessedAt)}
+                            {entry.lastAccessedBy === "agent" && <span className="ml-1 text-[10px] text-muted-foreground/70">· agent</span>}
+                          </>
+                        )}
                       </span>
                     )}
                     <span className="text-xs text-muted-foreground text-right whitespace-nowrap tabular-nums">

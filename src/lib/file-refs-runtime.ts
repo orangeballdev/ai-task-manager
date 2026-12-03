@@ -7,6 +7,7 @@
 import fs from "fs";
 import path from "path";
 import { resolveTaskFilePath } from "./task-files";
+import { recordFileAccess } from "./file-access";
 import {
   FILES_INDEX_FILE,
   FILES_REF_DIR,
@@ -70,6 +71,7 @@ async function copyReferences(
   for (const ref of refs) expand(ref.id, ref.path, ref.isFolder, ref.mentioned, 0);
 
   const root = path.resolve(workspacePath, FILES_REF_DIR);
+  const accessed: string[] = [];
   for (const target of targets) {
     if (!isSafeRefPath(target.path)) {
       result.skipped.push(target.path);
@@ -93,11 +95,14 @@ async function copyReferences(
         await fs.promises.writeFile(dest, file.blob ? Buffer.from(file.blob) : Buffer.from(file.content ?? "", "utf-8"));
       }
       const stat = await fs.promises.stat(dest);
+      accessed.push(target.id);
       result.files.push({ path: target.path, size: stat.size, ...(target.mentioned && target.mentioned !== target.path ? { mentioned: target.mentioned } : {}) });
     } catch {
       result.skipped.push(target.path);
     }
   }
+  // Staged into an agent's workspace = accessed by an agent (Files → "Last accessed").
+  await recordFileAccess(prisma, accessed, "agent");
   return result;
 }
 

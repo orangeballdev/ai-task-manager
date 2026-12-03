@@ -65,6 +65,11 @@ model File {
   // True on a task's top-level output folder. Kept when the task is deleted (taskId is then
   // nulled), so the folder stays under Files → Task outputs instead of dropping to the root.
   taskOutput Boolean @default(false)
+  // When a user (opened/downloaded it) or an agent (staged into a workspace, read over MCP)
+  // last accessed it — see src/lib/file-access.ts. Recording it never bumps updatedAt.
+  lastAccessedAt DateTime?
+  // "user" | "agent"
+  lastAccessedBy String?
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -693,6 +698,9 @@ model LibraryFile {
   // Task whose agent saved it (.library-save.json), or null for a file the user uploaded.
   // Agents may replace files agents saved, never the user's own uploads.
   sourceTaskId String?
+  // Last access by a user (download/open) or an agent (a run that used its path) — src/lib/file-access.ts.
+  lastAccessedAt DateTime?
+  lastAccessedBy String?
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 }

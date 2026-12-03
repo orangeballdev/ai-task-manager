@@ -17,6 +17,8 @@ const fileSelect = {
   protected: true,
   createdAt: true,
   updatedAt: true,
+  lastAccessedAt: true,
+  lastAccessedBy: true,
 } as const;
 
 async function breadcrumbsFor(parentId: string | null) {
@@ -47,7 +49,7 @@ function virtualEntries() {
   const epoch = new Date(0).toISOString();
   return VIRTUAL_FOLDERS.map((f) => ({
     id: f.id, name: f.name, isFolder: true, virtual: true, mimeType: null, size: null, taskId: null, task: null,
-    parentId: null, protected: false, createdAt: epoch, updatedAt: epoch,
+    parentId: null, protected: false, createdAt: epoch, updatedAt: epoch, lastAccessedAt: null, lastAccessedBy: null,
   }));
 }
 

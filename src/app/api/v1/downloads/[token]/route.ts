@@ -5,6 +5,7 @@ import { getDownloadSecret } from "@/lib/download-links-runtime";
 import { serveDiskFile, serveFileRow } from "@/lib/file-download";
 import { resolveRealWorkspacePath } from "@/lib/api-v1-files";
 import { contentTypeFor } from "@/lib/storage";
+import { recordFileAccess } from "@/lib/file-access";
 
 // GET /api/v1/downloads/<token> — a signed, expiring link to one task output file, minted by
 // MCP get_download_url (src/lib/download-links-runtime.ts). The token is the credential: no
@@ -24,6 +25,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ toke
   if (target.kind === "file") {
     const file = await prisma.file.findUnique({ where: { id: target.fileId } });
     if (!file || file.isFolder) return NextResponse.json({ error: { message: "File not found.", code: "not_found" } }, { status: 404 });
+    void recordFileAccess(prisma, [file.id], "user");
     return serveFileRow(req, file);
   }
 

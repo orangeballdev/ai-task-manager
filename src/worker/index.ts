@@ -81,6 +81,7 @@ import { getWorkloadRuntime } from "../plugins/runtime";
 import { materializeSourceTaskFiles } from "../lib/design-handoff-runtime";
 import { HANDOFF_DIR } from "../lib/design-handoff";
 import { stageReferencedFiles, startFileRequestWatcher } from "../lib/file-refs-runtime";
+import { recordLibraryFileAccess } from "../lib/file-access";
 import { buildFileRequestsSection } from "../lib/file-refs";
 import { workloadPluginOrDefault } from "../plugins/registry";
 import { formatBytes, readStoredStorageSpec } from "../lib/storage";
@@ -512,6 +513,24 @@ async function createRequestedSubtasks(task: any): Promise<void> {
  * successful run; the file is renamed afterwards so a re-run doesn't save them twice. Never
  * throws — a problem is logged and leaves the task's own result alone. See src/lib/library.ts.
  */
+/** Marks the Library files a run's log mentions (by absolute path) as accessed by an agent. */
+async function recordLibraryUseFromLogs(taskId: string, files: { id: string; name: string }[], since: Date): Promise<void> {
+  if (files.length === 0) return;
+  try {
+    const used: string[] = [];
+    for (const f of files) {
+      const hit = await prisma.taskLog.findFirst({
+        where: { taskId, createdAt: { gte: since }, content: { contains: libraryFilePath(f) } },
+        select: { id: true },
+      });
+      if (hit) used.push(f.id);
+    }
+    await recordLibraryFileAccess(prisma, used, "agent");
+  } catch {
+    // Best effort — never fails a run.
+  }
+}
+
 async function saveRequestedLibraryFiles(taskId: string): Promise<void> {
   const workspace = getWorkspacePath(taskId);
   const filePath = path.join(workspace, LIBRARY_SAVE_FILE);
@@ -1207,9 +1226,11 @@ async function runTask(taskId: string) {
   // Library files offered to this workload (Settings → Library).
   const toolsPrompt = buildInstalledToolsPrompt(workloadPlugin, workerCapabilities, componentPromptDetails());
   let libraryPrompt = "";
+  let offeredLibraryFiles: { id: string; name: string }[] = [];
   try {
     const libraryFiles = presentOnDisk(libraryFilesForWorkload(await listLibraryFiles(prisma), task.workload));
     libraryPrompt = buildLibraryPrompt(libraryFiles, (f) => libraryFilePath(f));
+    offeredLibraryFiles = libraryFiles;
     if (libraryFiles.length > 0) await log(taskId, `Library: ${libraryFiles.map((f) => f.name).join(", ")}`, "system");
   } catch (err) {
     await log(taskId, `Couldn't read the library, continuing without it: ${err instanceof Error ? err.message : String(err)}`, "error");
@@ -1356,6 +1377,7 @@ async function runTask(taskId: string) {
   // `invoke_agent <task title>` span with no model or usage of its own, whose members are
   // `invoke_agent <member>` sub-agents carrying theirs (see runTeamPipeline).
   const taskAgentName = task.title.trim() || taskId;
+  const agentRunStartedAt = new Date();
   const stopFileRequestWatcher = fileRequestsPrompt
     ? startFileRequestWatcher({ prisma, workspacePath: getWorkspacePath(taskId), log: (m, level) => log(taskId, m, level ?? "system") })
     : () => {};
@@ -1398,6 +1420,9 @@ async function runTask(taskId: string) {
     stopFileRequestWatcher();
     return Promise.all([agentTools.cleanup(), mcpServers.cleanup()]);
   });
+
+  // Library files are read in place, so "the agent used it" = this run's log mentions its path.
+  await recordLibraryUseFromLogs(taskId, offeredLibraryFiles, agentRunStartedAt);
 
   if (tokenUpdateTimeout) clearTimeout(tokenUpdateTimeout);
 

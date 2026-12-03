@@ -12,7 +12,7 @@ import { setFilesViewMode, type FilesViewMode } from "@/lib/use-layout-preferenc
 export function fileListGrid(compact: boolean): string {
   return compact
     ? "grid grid-cols-[minmax(0,1fr)_4.5rem]"
-    : "grid grid-cols-[minmax(0,1fr)_10.5rem_5rem_9rem]";
+    : "grid grid-cols-[minmax(0,1fr)_10.5rem_10.5rem_5rem_9rem]";
 }
 
 export function ViewModeToggle({ view }: { view: FilesViewMode }) {
@@ -42,6 +42,7 @@ export function ViewModeToggle({ view }: { view: FilesViewMode }) {
 const COLUMNS: { key: FileSortKey; label: string; align?: "right"; wide?: boolean }[] = [
   { key: "name", label: "Name" },
   { key: "modified", label: "Date Modified", wide: true },
+  { key: "accessed", label: "Last Accessed", wide: true },
   { key: "size", label: "Size", align: "right" },
   { key: "kind", label: "Kind", wide: true },
 ];

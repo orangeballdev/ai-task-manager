@@ -3,6 +3,7 @@ import { prisma } from "@/lib/db";
 import { AGENT_TOOL_READ_ONLY, VIRTUAL_FOLDER_REFUSAL, isAgentToolEntryId, isVirtualFolderId } from "@/lib/file-tree";
 import { findAgentToolEntry, removeAgentToolEntry } from "@/lib/agent-tool-entries";
 import { sweepOrphanTaskFilesInBackground } from "@/lib/task-cleanup-store";
+import { recordFileAccess } from "@/lib/file-access";
 
 const fileSelect = {
   id: true,
@@ -17,6 +18,8 @@ const fileSelect = {
   protected: true,
   createdAt: true,
   updatedAt: true,
+  lastAccessedAt: true,
+  lastAccessedBy: true,
 } as const;
 
 export async function GET(_: NextRequest, { params }: { params: Promise<{ id: string }> }) {
@@ -27,6 +30,8 @@ export async function GET(_: NextRequest, { params }: { params: Promise<{ id: st
   }
   const file = await prisma.file.findUnique({ where: { id }, select: fileSelect });
   if (!file) return NextResponse.json({ error: "Not found" }, { status: 404 });
+  // Opening a file's page counts as an access (folders don't).
+  if (!file.isFolder) void recordFileAccess(prisma, [file.id], "user");
   return NextResponse.json(file);
 }
 

@@ -26,6 +26,7 @@ import {
   parseAgentToolEntryId,
   type AgentToolInfo,
 } from "@/lib/file-tree";
+import { recordLibraryFileAccess } from "@/lib/file-access";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type PrismaLike = any;
@@ -47,6 +48,9 @@ export interface AgentToolEntry {
   protected: false;
   createdAt: string;
   updatedAt: string;
+  /** Library files only: last opened by a user or used by an agent (src/lib/file-access.ts). */
+  lastAccessedAt: string | null;
+  lastAccessedBy: string | null;
   agentTool: AgentToolInfo;
 }
 
@@ -103,6 +107,8 @@ export async function listAgentToolEntries(prisma: PrismaLike, now: Date = new D
     taskOutput: false as const,
     parentId: AGENT_TOOLS_FOLDER_ID,
     protected: false as const,
+    lastAccessedAt: null,
+    lastAccessedBy: null,
   };
 
   const components: AgentToolEntry[] = allComponents()
@@ -175,6 +181,7 @@ export async function listAgentToolEntries(prisma: PrismaLike, now: Date = new D
 
   const libraryEntries: AgentToolEntry[] = library.map((f: {
     id: string; name: string; description: string; size: number; sourceTaskId?: string | null; createdAt?: Date; updatedAt?: Date;
+    lastAccessedAt?: Date | null; lastAccessedBy?: string | null;
   }): AgentToolEntry => {
     const task = f.sourceTaskId ? taskById.get(f.sourceTaskId) ?? null : null;
     return {
@@ -187,6 +194,8 @@ export async function listAgentToolEntries(prisma: PrismaLike, now: Date = new D
       task,
       createdAt: iso(f.createdAt),
       updatedAt: iso(f.updatedAt ?? f.createdAt),
+      lastAccessedAt: f.lastAccessedAt ? iso(f.lastAccessedAt) : null,
+      lastAccessedBy: f.lastAccessedBy ?? null,
       agentTool: {
         kind: "library",
         subtype: null,
@@ -242,6 +251,8 @@ export async function serveAgentToolFile(
 ): Promise<NextResponse | null> {
   const file = await agentToolDiskFile(prisma, id);
   if (!file) return null;
+  const ref = parseAgentToolEntryId(id);
+  if (ref?.kind === "library") void recordLibraryFileAccess(prisma, [ref.id], "user");
   return serveDiskFile(req, file.path, { name: file.name, mimeType: contentTypeFor(file.name), inline: opts.inline });
 }
 
