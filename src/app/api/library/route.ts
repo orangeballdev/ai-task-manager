@@ -3,7 +3,7 @@ import { prisma } from "@/lib/db";
 import { addLibraryFileFromUpload, libraryFilePath, listLibraryFiles } from "@/lib/library-store";
 import { parseLibraryWorkloads } from "@/lib/library";
 
-// The Library (Settings → Library): files agents can use on any task. See src/lib/library.ts.
+// The Library (Files → Agent tools → Library): files agents can use on any task. See src/lib/library.ts.
 
 /** GET /api/library — every library file, with the absolute path agents see. */
 export async function GET() {

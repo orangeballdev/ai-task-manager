@@ -55,7 +55,7 @@ export const WORKLOADS_DOC = {
     "`.env` or Helm's `plugins` value); its tools still need downloading.",
 
   libraryIntro:
-    "**Settings → Library** holds files you want agents to be able to use on any task, not just one: models (say a " +
+    "The **Library** (Files → Agent tools → Library) holds files you want agents to be able to use on any task, not just one: models (say a " +
     "Whisper `.bin` you already have), LUTs, fonts, logos and brand kits, reference documents. Upload a file, write " +
     "what it is and when to use it, and choose whether every workload gets it or only some (e.g. only Video).",
   libraryHow: [

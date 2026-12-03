@@ -1,4 +1,4 @@
-// The Library (Settings → Library): files uploaded once for agents to use on any task, such as
+// The Library (Files → Agent tools → Library): files uploaded once for agents to use on any task, such as
 // models (a Whisper .bin, a LoRA), LUTs, fonts, brand kits, logos or reference docs. Each has a
 // description that tells the agent what it is and when to use it, and can be offered to every
 // workload or only some. The worker lists the matching files in the system prompt by
@@ -190,7 +190,7 @@ Where your files end up:
 - \`output/\` is this task's result. After the run it's saved to the user's Files under "Task outputs" → this task. Later tasks don't see it.
 - You can't write into the user's Files folders, Files → "Agent tools" or the library folder (\`CTM_LIBRARY_DIR\`) directly. Don't create an \`agent-tools/\` or similar folder in \`output/\` expecting it to land there: it only becomes a subfolder of this task's output.
 
-When the user wants something kept for future tasks (a voice clone, a trained model, a LUT, a style guide, a prompt template), save it to the **Library** instead. The user sees it in Files → Agent tools and Settings → Library, and every later task is given its path automatically:
+When the user wants something kept for future tasks (a voice clone, a trained model, a LUT, a style guide, a prompt template), save it to the **Library** instead. The user sees it in Files → Agent tools, and every later task is given its path automatically:
 - Write a JSON array to \`${LIBRARY_SAVE_FILE}\` at the workspace root, one entry per file: \`[{"path": "work/voice/joe_voice.pt", "name": "joe_voice.pt", "description": "What it is and exactly how to use it", "workloads": ["video"]}]\`. \`path\` is relative to the workspace root; \`name\` (a plain file name) defaults to the file's own; \`workloads\` is optional (default: every workload).
 - Files only, not folders. The description is all a later agent sees, so put the usage instructions there (loading code, settings, gotchas) instead of a separate README.
 - The files are saved once you finish successfully, so don't wait for them. A name an agent saved before is replaced; a file the user uploaded with that name isn't, so pick another name.

@@ -1,5 +1,5 @@
 // Browser half of the chunked upload store (/api/uploads, src/lib/local-uploads.ts): used by
-// the task form's Files area (TaskFilesField) and Settings → Library.
+// the task form's Files area (TaskFilesField) and the Library manager (Files → Agent tools).
 import type { LocalInputFile } from "./storage";
 
 /** First chunk size; under the app's own 10 MB request buffer. */

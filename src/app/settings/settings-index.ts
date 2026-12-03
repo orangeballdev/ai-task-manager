@@ -390,15 +390,6 @@ export const SETTINGS_INDEX: SettingsIndexEntry[] = [
     description: "Live workers and the tools (ffmpeg, Whisper, …) each one reports, so you can see which plugins it can run.",
     keywords: ["worker", "heartbeat", "capabilities", "ffmpeg", "whisper", "hostname"],
   },
-  // ---- Library ----
-  {
-    title: "Library",
-    href: "/settings/library",
-    section: "Library",
-    anchor: "library-files",
-    description: "Files agents can use on any task — models, LUTs, fonts, brand assets, reference documents — uploaded once and offered to every workload or only some.",
-    keywords: ["library", "files", "upload", "model", "models", "whisper", "ggml", "lut", "font", "brand", "assets", "logo", "reference", "documents", "agent files"],
-  },
   // ---- MCP Servers ----
   {
     title: "MCP Servers",

@@ -209,7 +209,7 @@ export async function listAgentToolEntries(prisma: PrismaLike, now: Date = new D
         path: libraryFilePath(f),
         openable: true,
         removable: true,
-        manage: { href: "/settings/library", label: "Manage in Settings → Library" },
+        manage: { href: "/files?folder=agent-tools&library=1", label: "Edit in Library" },
       },
     };
   });

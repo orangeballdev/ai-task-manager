@@ -4,7 +4,7 @@
 //    which used to sit at the root next to the user's own files.
 //  - "Agent tools" isn't backed by File rows: it lists the plugin downloads, the packages and
 //    files approved from agents' tool requests (the worker's tools dir) and the Library files
-//    (Settings → Library, including ones agents saved via .library-save.json). They're served
+//    (managed from Files → Agent tools → Library, including ones agents saved via .library-save.json). They're served
 //    through the same /api/files endpoints as every other file (list, get, download,
 //    relative-path, delete, bulk delete) under ids made by agentToolEntryId(), so the browser
 //    treats them like normal files — see src/lib/agent-tool-entries.ts.

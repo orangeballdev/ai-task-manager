@@ -61,11 +61,6 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
         description: "External CLIs (like the GitHub CLI) agents may use, and their credentials.",
       },
       {
-        href: "/settings/library",
-        label: "Library",
-        description: "Files agents can use on any task: models, LUTs, fonts, brand assets and reference documents.",
-      },
-      {
         href: "/settings/storage",
         label: "Storage",
         description: "S3 and S3-compatible buckets tasks can read input files from and write outputs to.",

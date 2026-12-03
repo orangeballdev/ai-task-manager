@@ -27,7 +27,9 @@ import {
   Eye,
   Loader2,
   Settings2,
+  Library,
 } from "lucide-react";
+import { LibraryManager } from "@/components/LibraryManager";
 import { Button, buttonVariants } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -246,7 +248,7 @@ async function fetchFolderTree(folderId: string | null = null): Promise<FolderNo
   return nodes;
 }
 
-export function FolderBrowser({ initialFolderId = null }: { initialFolderId?: string | null }) {
+export function FolderBrowser({ initialFolderId = null, initialShowLibrary = false }: { initialFolderId?: string | null; initialShowLibrary?: boolean }) {
   const isMobile = useIsMobile();
   // Icons or list (toolbar toggle, shared with Settings → Layout); Finder opens in icons.
   const viewMode = useFilesViewMode("icons");
@@ -321,6 +323,8 @@ export function FolderBrowser({ initialFolderId = null }: { initialFolderId?: st
 
   // Modals
   const [showNewFolderDialog, setShowNewFolderDialog] = useState(false);
+  // Files → Agent tools → "Library": upload, describe and scope Library files (was Settings → Library).
+  const [showLibrary, setShowLibrary] = useState(initialShowLibrary);
   const [newFolderName, setNewFolderName] = useState("");
   const [creatingFolder, setCreatingFolder] = useState(false);
 
@@ -1128,6 +1132,18 @@ export function FolderBrowser({ initialFolderId = null }: { initialFolderId?: st
                   <span className="hidden sm:inline">Clean up deleted tasks&apos; outputs</span>
                 </Button>
               )}
+              {inAgentTools && (
+                <Button
+                  variant="default"
+                  size="sm"
+                  className="px-2 sm:px-3"
+                  onClick={() => setShowLibrary(true)}
+                  title="Upload and describe Library files agents can use on any task"
+                >
+                  <Library className="size-4 sm:mr-1.5" />
+                  <span className="hidden sm:inline">Library</span>
+                </Button>
+              )}
               {currentFolder !== null && !inVirtualFolder && (
                 <Button
                   variant="outline"
@@ -1828,6 +1844,16 @@ export function FolderBrowser({ initialFolderId = null }: { initialFolderId?: st
           )}
         </div>
       )}
+
+      {/* Library manager (Files → Agent tools) */}
+      <Dialog open={showLibrary} onOpenChange={setShowLibrary}>
+        <DialogContent className="sm:max-w-3xl max-h-[85vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle className="sr-only">Library</DialogTitle>
+          </DialogHeader>
+          <LibraryManager onChanged={() => { if (currentFolder === AGENT_TOOLS_FOLDER_ID) void loadFiles(AGENT_TOOLS_FOLDER_ID); }} />
+        </DialogContent>
+      </Dialog>
 
       {/* New Folder Dialog */}
       <Dialog open={showNewFolderDialog} onOpenChange={setShowNewFolderDialog}>

@@ -508,7 +508,7 @@ async function createRequestedSubtasks(task: any): Promise<void> {
 }
 
 /**
- * Adds the files the agent listed in `.library-save.json` to the Library (Settings → Library,
+ * Adds the files the agent listed in `.library-save.json` to the Library (Files → Agent tools → Library,
  * also shown in Files → Agent tools), so later tasks are given their paths. Called after a
  * successful run; the file is renamed afterwards so a re-run doesn't save them twice. Never
  * throws — a problem is logged and leaves the task's own result alone. See src/lib/library.ts.
@@ -1223,7 +1223,7 @@ async function runTask(taskId: string) {
 
   // Which of the workload's downloadable tools this worker has (Settings → Plugins), so the
   // agent relies only on those and tells the user what to download otherwise; and the
-  // Library files offered to this workload (Settings → Library).
+  // Library files offered to this workload (Files → Agent tools → Library).
   const toolsPrompt = buildInstalledToolsPrompt(workloadPlugin, workerCapabilities, componentPromptDetails());
   let libraryPrompt = "";
   let offeredLibraryFiles: { id: string; name: string }[] = [];

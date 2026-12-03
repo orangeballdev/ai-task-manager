@@ -19,7 +19,7 @@ export const FILES_DOC = {
   ],
   layoutNote:
     "You can't upload, create or move anything into Task outputs or Agent tools — they're filled by tasks and " +
-    "workers. Reference files you want agents to use on *every* task belong in **Settings → Library** instead " +
+    "workers. Reference files you want agents to use on *every* task belong in the **Library** (Files → Agent tools → Library) instead " +
     "(see [Workload plugins](/docs/workloads)).",
 
   outputsIntro:
