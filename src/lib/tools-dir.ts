@@ -7,3 +7,8 @@ export function getToolsDir(): string {
   const configured = process.env.TOOLS_PATH?.trim();
   return path.resolve(configured || path.join(process.cwd(), "data/tools"));
 }
+
+/** Where an approved agent tool request's `file` lands (the worker's CTM_AGENT_FILES_DIR). */
+export function agentFileDiskPath(name: string): string {
+  return path.join(getToolsDir(), "agent-packages", "files", name);
+}
