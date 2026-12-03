@@ -14,6 +14,7 @@ import { ANTHROPIC_MODELS, OPENAI_MODELS, CODEX_MODELS, DEFAULT_ASSISTANT_MODEL 
 import { EFFORT_LEVELS, EFFORT_LABELS, normalizeEffort, type TaskEffort } from "@/lib/effort";
 import type { ProviderHealthStatus } from "@/lib/health-check";
 import { ClaudeLoginPanel } from "@/components/ClaudeLoginPanel";
+import { AUTOCOMPACT_SETTING_KEY, DEFAULT_AUTOCOMPACT_PERCENT, MAX_AUTOCOMPACT_PERCENT, MIN_AUTOCOMPACT_PERCENT, resolveAutoCompactPercent } from "@/lib/auto-compact";
 
 async function saveSetting(key: string, value: string) {
   await fetch("/api/settings", {
@@ -725,6 +726,93 @@ function SmartProviderSettings({ onEnabledChange }: { onEnabledChange?: (enabled
             starts running. You can also select <strong>Smart Provider</strong> explicitly in a task&apos;s Advanced
             Settings.
           </p>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
+function ContextCompactionSettings() {
+  const [value, setValue] = useState("");
+  const [loaded, setLoaded] = useState(false);
+  const savedRef = useRef("");
+
+  useEffect(() => {
+    fetch("/api/settings")
+      .then((r) => r.json())
+      .then((data: Record<string, string>) => {
+        const raw = data[AUTOCOMPACT_SETTING_KEY] ?? "";
+        const pct = resolveAutoCompactPercent(raw);
+        const shown = pct === null ? "off" : String(pct);
+        setValue(shown);
+        savedRef.current = raw === "" ? String(DEFAULT_AUTOCOMPACT_PERCENT) : shown;
+        setLoaded(true);
+      })
+      .catch(() => setLoaded(true));
+  }, []);
+
+  async function commit(next: string) {
+    if (savedRef.current === next) return;
+    try {
+      await saveSetting(AUTOCOMPACT_SETTING_KEY, next);
+      savedRef.current = next;
+      toast.success("Saved");
+    } catch {
+      toast.error("Failed to save");
+    }
+  }
+
+  const off = value === "off";
+  if (!loaded) return <div className="h-24 bg-muted rounded animate-pulse" />;
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle id="context-compaction" className="text-base scroll-mt-24">Context compaction</CardTitle>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-4">
+        <p className="text-sm text-muted-foreground">
+          Every turn of an agent run re-sends the whole conversation so far. Claude Code summarises (&quot;compacts&quot;) it once it
+          reaches this share of the context window, so long runs and follow-up back-and-forths stop paying for stale tool
+          output. Lower = cheaper turns, but the agent keeps less verbatim detail. Claude Code&apos;s own default is ~95%.
+        </p>
+        <div className="flex items-center gap-3">
+          <button
+            type="button"
+            role="switch"
+            aria-checked={!off}
+            onClick={() => {
+              const next = off ? String(DEFAULT_AUTOCOMPACT_PERCENT) : "off";
+              setValue(next);
+              void commit(next);
+            }}
+            className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors focus:outline-none ${!off ? "bg-primary" : "bg-muted-foreground/30"}`}
+          >
+            <span className={`inline-block h-4 w-4 rounded-full bg-white shadow transition-transform ${!off ? "translate-x-4" : "translate-x-0.5"}`} />
+          </button>
+          <Label>Compact earlier than Claude Code&apos;s default</Label>
+        </div>
+        {!off && (
+          <div className="flex flex-col gap-2 max-w-xs">
+            <Label htmlFor="autocompact-pct">Compact at (% of context window)</Label>
+            <Input
+              id="autocompact-pct"
+              type="number"
+              min={MIN_AUTOCOMPACT_PERCENT}
+              max={MAX_AUTOCOMPACT_PERCENT}
+              value={value}
+              onChange={(e) => setValue(e.target.value)}
+              onBlur={() => {
+                const pct = resolveAutoCompactPercent(value);
+                const next = pct === null ? "off" : String(pct);
+                setValue(next);
+                void commit(next);
+              }}
+            />
+            <p className="text-xs text-muted-foreground">
+              {MIN_AUTOCOMPACT_PERCENT}–{MAX_AUTOCOMPACT_PERCENT}. Default {DEFAULT_AUTOCOMPACT_PERCENT}. Applies to Claude CLI providers from the next run.
+            </p>
+          </div>
         )}
       </CardContent>
     </Card>
@@ -1655,6 +1743,8 @@ export default function AISettingsPage() {
 
       <AutoSwitchSettings />
       <SmartProviderSettings onEnabledChange={setSmartPickerEnabled} />
+      <ContextCompactionSettings />
+
       <HealthCheckSettings />
       <WorkersSection />
       <MaxOutputTokensSettings />

@@ -147,6 +147,14 @@ export const SETTINGS_INDEX: SettingsIndexEntry[] = [
     keywords: ["smart", "provider", "picker", "auto"],
   },
   {
+    title: "Context compaction",
+    href: "/settings/ai",
+    section: "AI Providers",
+    anchor: "context-compaction",
+    description: "Compact agent conversations earlier to cut token use on long runs and follow-ups.",
+    keywords: ["compact", "compaction", "tokens", "cost", "context", "autocompact"],
+  },
+  {
     title: "Health Checks",
     href: "/settings/ai",
     section: "AI Providers",
