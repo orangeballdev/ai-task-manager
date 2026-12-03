@@ -26,7 +26,7 @@ Drag members to reorder them. Mark one team as the default so it's preselected o
 
 On the new-task form, switch on **Use a team** and pick one. A saved repository can also have a default team, so every task on that repo uses it unless you switch it off. Tasks created through the REST API, MCP, Slack, webhooks or email inherit it too.
 
-The task page shows a **Team progress** tracker: who has finished, who is working, how long each stage took and how many tokens it used. Every line in the activity log is tagged with the member that wrote it, and you can filter the log to one member.
+The task page's **Team** tab shows a progress tracker: who has finished, who is working, how long each stage took and how many tokens it used. Every line in the activity log is tagged with the member that wrote it, and you can filter the log to one member.
 
 ![A team task in progress](/screenshots/task-team.png)
 

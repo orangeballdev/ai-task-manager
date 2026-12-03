@@ -4,10 +4,10 @@ import Link from "next/link";
 import type { Metadata } from "next";
 import type React from "react";
 import {
-  AlertTriangle, Bot, CalendarClock, CheckCircle2, ChevronDown, Clock, ExternalLink, FileText, FolderOpen,
+  AlertTriangle, Bot, CalendarClock, CheckCircle2, ClipboardList, Clock, ExternalLink, FileText, FolderOpen,
   GitBranch, GitCommitHorizontal, GitPullRequest, Info, MinusCircle, Pencil, PlayCircle, Repeat, ScrollText,
   ListTree, SquareTerminal, Tag, Users, Eye, StickyNote, Clapperboard, Database, Cloud,
-  Package,
+  Package, Settings2,
 } from "lucide-react";
 import { CronExpressionParser } from "cron-parser";
 import { prisma } from "@/lib/db";
@@ -33,7 +33,6 @@ import { RunBacklogTaskButton } from "@/components/RunBacklogTaskButton";
 import { RunNowButton } from "@/components/RunNowButton";
 import { EditThrottledButton } from "@/components/EditThrottledButton";
 import { DisableTaskButton } from "@/components/DisableTaskButton";
-import { Card, CardContent } from "@/components/ui/card";
 import { buttonVariants } from "@/components/ui/button";
 import type { TaskStatus } from "@/lib/types";
 import { getDisplayStatus } from "@/lib/types";
@@ -49,6 +48,7 @@ import { FileOutputViewer } from "@/components/FileOutputViewer";
 import { TaskActionsDropdown } from "@/components/TaskActionsDropdown";
 import { RecurringAdvancedOptions } from "@/components/RecurringAdvancedOptions";
 import { BackLink } from "@/components/BackLink";
+import { TaskDetailTabs, type TaskDetailTab } from "@/components/TaskDetailTabs";
 import { getCheckoutCommand, getCommitUrl, getBranchUrl, getCompareUrl, parseCommitShas, parsePRUrls } from "@/lib/git-urls";
 import { TestPlanDisplay } from "@/components/TestPlanDisplay";
 import { loadGitProviderSettings } from "@/lib/git-auth";
@@ -326,12 +326,12 @@ export default async function TaskDetailPage({ params, searchParams }: { params:
       })
     : [];
 
-  // Accordion open-state logic:
-  // - Completed tasks with a result → open the Result accordion, close Logs
-  // - Running tasks → open Logs (live feed is most useful)
-  // - Paused/throttled → open Logs (show what happened before the rate limit hit)
-  // - Failed/killed/timedout → open Logs (diagnose what went wrong)
-  // - Pending tasks → open the prompt (nothing else to look at yet), or Logs when
+  // Default-tab inputs (see `defaultTab` below):
+  // - Completed tasks with a result → the Result tab
+  // - Running tasks → Activity (live feed is most useful)
+  // - Paused/throttled → Activity (show what happened before the rate limit hit)
+  // - Failed/killed/timedout → Activity (diagnose what went wrong)
+  // - Pending tasks → the prompt (nothing else to look at yet), or Activity when
   //   a follow-up has re-queued a task that already has history
   const isResultOpen = !task.isRecurringTemplate && (task.status === "completed" || task.status === "no_changes") && lastAiMessage !== null;
   const hasLogs = logCount > 0;
@@ -344,7 +344,6 @@ export default async function TaskDetailPage({ params, searchParams }: { params:
     (isTerminalTask && task.status !== "completed" && task.status !== "no_changes")
   );
   const showLogs = !reviewOnly && !task.isRecurringTemplate && (task.status !== "pending" || hasLogs);
-  const isPromptOpen = !isResultOpen && !isLogsOpen;
   const showComposer = !reviewOnly && !task.isRecurringTemplate && canMessageTask(task.status);
   const showTerminal = !reviewOnly && !task.isRecurringTemplate && (isTerminalTask || isRunning);
 
@@ -384,6 +383,216 @@ export default async function TaskDetailPage({ params, searchParams }: { params:
   const isScheduledInFuture = !!task.scheduledFor && task.status === "pending" && new Date(task.scheduledFor) > new Date();
   const providerLabel = displayProvider?.name ?? (isSmartPick ? "Smart pick" : task.provider);
   const modelLabel = task.model ?? displayProvider?.model ?? null;
+
+  // ── Main column tabs ──────────────────────────────────────────────────────
+  // What used to be a stack of collapsible cards is one tabbed panel; the sidebar
+  // keeps the metadata. Only tabs with something to show are included.
+  const showResultTab = !reviewOnly && !task.isRecurringTemplate && (
+    task.status === "failed" ||
+    task.status === "completed" ||
+    (isTerminalTask && !!lastAiMessage) ||
+    !!changesSummary ||
+    !!task.testPlan
+  );
+  const showDeliverablesTab = showFileReview || (!!remoteManifest && remoteManifest.files.length > 0);
+  const showTeamTab = !!team && !task.isRecurringTemplate;
+  const showActivityTab = showLogs;
+  const toolRequestNeedsUser = toolRequest?.status === "pending";
+  const teamNeedsUser = showTeamTab && task.status === "awaiting_approval" && !toolRequestNeedsUser;
+  const promptLabel = task.isRecurringTemplate ? "Prompt template" : reviewOnly ? "Description" : "Prompt";
+
+  const tabs: TaskDetailTab[] = [];
+  if (showResultTab) {
+    tabs.push({
+      id: "result",
+      label: task.status === "failed" && !lastAiMessage ? "Diagnosis" : "Result",
+      icon: <CheckCircle2 />,
+      content: (
+        <PanelStack>
+          {task.status === "failed" && <FailureDiagnosis taskId={task.id} />}
+          {isTerminalTask && lastAiMessage && (
+            <FileOutputViewer
+              taskId={task.id}
+              content={lastAiMessage.content}
+              contentTimestamp={new Date(lastAiMessage.createdAt).toISOString()}
+              branchName={task.branchName ?? null}
+            />
+          )}
+          {/* Completion verification result — triggered from the Actions dropdown */}
+          {task.status === "completed" && <CompletionVerifier taskId={task.id} />}
+          {changesSummary && (
+            <PanelSection
+              title="Changes summary"
+              icon={<GitCommitHorizontal className="size-4" />}
+              action={<CopyButton text={changesSummary} label="Copy changes summary to clipboard" />}
+            >
+              <MarkdownContent content={changesSummary} />
+            </PanelSection>
+          )}
+          {task.testPlan && (
+            <PanelSection title="Test plan" icon={<ClipboardList className="size-4" />}>
+              <TestPlanDisplay testPlan={task.testPlan} />
+            </PanelSection>
+          )}
+          {task.status === "completed" && !lastAiMessage && !changesSummary && !task.testPlan && (
+            <p className="text-sm text-muted-foreground">The agent didn&apos;t leave a written result for this run.</p>
+          )}
+        </PanelStack>
+      ),
+    });
+  }
+  if (showDeliverablesTab) {
+    tabs.push({
+      id: "deliverables",
+      label: "Deliverables",
+      icon: <FolderOpen />,
+      attention: showFileReview,
+      content: (
+        <PanelStack>
+          {/* Per-deliverable review (Approve / Request changes) — only while a file-based
+              output is sitting in review, see src/lib/file-review.ts. */}
+          {showFileReview && (
+            <PanelSection title="Review deliverables" icon={<FileText className="size-4" />}>
+              <FileReviewPanel taskId={task.id} deliverables={fileReviewDeliverables} initialReviews={fileReviewState} />
+            </PanelSection>
+          )}
+          {/* Remote storage outputs (S3/S3-compatible) — RemoteFilesPanel renders its own heading. */}
+          {remoteManifest && remoteManifest.files.length > 0 && (
+            <div className="min-w-0"><RemoteFilesPanel taskId={task.id} /></div>
+          )}
+        </PanelStack>
+      ),
+    });
+  }
+  if (toolRequest) {
+    tabs.push({
+      id: "tools",
+      label: "Tool request",
+      icon: <Package />,
+      attention: toolRequestNeedsUser,
+      // Keyed by request: a later request from the same task gets a fresh card (buttons, note).
+      content: <ToolRequestCard key={toolRequest.requestedAt} taskId={task.id} initial={toolRequest} />,
+    });
+  }
+  if (showTeamTab) {
+    tabs.push({
+      id: "team",
+      label: "Team",
+      icon: <Users />,
+      count: team!.members.length,
+      attention: teamNeedsUser,
+      content: (
+        <TeamProgressTracker
+          taskId={task.id}
+          initialStatus={task.status}
+          initialProgress={parseTeamProgress(task.teamProgress)}
+          initialRoster={team!.members}
+          model={modelLabel}
+          providerType={displayProvider?.type ?? task.provider ?? null}
+        />
+      ),
+    });
+  }
+  if (showActivityTab) {
+    tabs.push({
+      id: "activity",
+      label: "Activity",
+      icon: <ScrollText />,
+      content: <LogViewer taskId={task.id} initialStatus={task.status} />,
+    });
+  }
+  if (task.isRecurringTemplate) {
+    tabs.push({
+      id: "instances",
+      label: "Instances",
+      icon: <Repeat />,
+      count: instances.length,
+      content: instances.length > 0 ? (
+        <div className="flex flex-col gap-1 -mx-2">
+          {instances.map((inst: { id: string; createdAt: Date; status: string }) => (
+            <Link key={inst.id} href={`/tasks/${inst.id}`} className="flex items-center justify-between rounded-md px-2 py-2 hover:bg-muted text-sm transition-colors">
+              <span className="text-muted-foreground">{new Date(inst.createdAt).toLocaleString()}</span>
+              <StatusBadge status={inst.status as TaskStatus} />
+            </Link>
+          ))}
+        </div>
+      ) : (
+        <p className="text-sm text-muted-foreground">No instances yet. The worker will spawn one when the cron schedule fires.</p>
+      ),
+    });
+  }
+  tabs.push({
+    id: "prompt",
+    label: promptLabel,
+    icon: <FileText />,
+    content: (
+      <PanelStack>
+        <p className="text-card-foreground whitespace-pre-wrap break-words text-sm leading-relaxed">{task.description}</p>
+        {task.context && (
+          <PanelSection title="Context">
+            <p className="text-muted-foreground whitespace-pre-wrap break-words text-sm">{task.context}</p>
+          </PanelSection>
+        )}
+        {reviewOnly && typedTask.notes && (
+          <PanelSection title="Notes" icon={<StickyNote className="size-4" />}>
+            <p className="text-muted-foreground whitespace-pre-wrap break-words text-sm">{typedTask.notes}</p>
+          </PanelSection>
+        )}
+        {attachments.length > 0 && (
+          <PanelSection title="Attachments">
+            <div className="flex flex-wrap gap-3">
+              {attachments.map((att) => (
+                <div key={att.id} className="flex flex-col items-center gap-1">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={`/api/attachments/${att.id}.${att.name.split(".").pop()}`}
+                    alt={att.name}
+                    className="w-24 h-24 object-cover rounded-lg border border-border"
+                  />
+                  <span className="text-xs text-muted-foreground truncate max-w-24">{att.name}</span>
+                </div>
+              ))}
+            </div>
+          </PanelSection>
+        )}
+        {typedTask.systemPrompt && (
+          <PanelSection title="Custom system prompt">
+            <pre className="text-xs text-muted-foreground whitespace-pre-wrap font-mono bg-muted/50 rounded-md px-3 py-2 max-h-40 overflow-y-auto">{typedTask.systemPrompt}</pre>
+          </PanelSection>
+        )}
+      </PanelStack>
+    ),
+  });
+  if (showTerminal) {
+    tabs.push({
+      id: "terminal",
+      label: "Terminal",
+      icon: <SquareTerminal />,
+      content: <TaskExec taskId={task.id} repos={task.repos.map((r: { alias: string }) => ({ alias: r.alias }))} />,
+    });
+  }
+  if (task.isRecurringTemplate) {
+    tabs.push({
+      id: "options",
+      label: "Advanced options",
+      icon: <Settings2 />,
+      content: <RecurringAdvancedOptions taskId={task.id} isHailMary={task.isHailMary ?? false} />,
+    });
+  }
+
+  // Which tab opens first: whatever needs the user, else the most useful view for the
+  // task's state (live activity while it runs or after it failed, the result once it's
+  // done, the prompt while it waits to start).
+  const defaultTab =
+    toolRequestNeedsUser ? "tools"
+    : teamNeedsUser ? "team"
+    : showFileReview ? "deliverables"
+    : reviewOnly ? "prompt"
+    : task.isRecurringTemplate ? (instances.length > 0 ? "instances" : "prompt")
+    : isLogsOpen ? "activity"
+    : isResultOpen ? "result"
+    : task.status === "failed" && showResultTab ? "result"
+    : "prompt";
 
   return (
     <div className="w-full">
@@ -569,7 +778,7 @@ export default async function TaskDetailPage({ params, searchParams }: { params:
           being pinned at 20rem, so the cards keep up as the window grows and give the
           main column room back as it shrinks. Below lg it stacks under the main column. */}
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_clamp(17rem,26%,24rem)] items-start">
-        {/* ── Main column: the conversation with the agent ─────────────────── */}
+        {/* ── Main column: status banners, then the tabbed task content ───── */}
         <main className="flex flex-col gap-4 min-w-0">
           {isScheduledInFuture && (
             <Banner tone="info" icon={<CalendarClock className="size-4" />}>
@@ -599,171 +808,14 @@ export default async function TaskDetailPage({ params, searchParams }: { params:
             </Banner>
           )}
 
-          {/* AI-powered failure analysis — shown for failed tasks */}
-          {!task.isRecurringTemplate && task.status === "failed" && (
-            <FailureDiagnosis taskId={task.id} />
-          )}
+          <TaskDetailTabs taskId={task.id} tabs={tabs} defaultTab={defaultTab} />
 
-          {/* The prompt the agent was given */}
-          <Section title={task.isRecurringTemplate ? "Prompt template" : reviewOnly ? "Description" : "Prompt"} icon={<FileText className="size-4" />} defaultOpen={isPromptOpen || reviewOnly}>
-            <p className="text-card-foreground whitespace-pre-wrap break-words text-sm leading-relaxed">{task.description}</p>
-            {task.context && (
-              <div className="mt-4 pt-4 border-t border-border">
-                <p className="text-xs text-muted-foreground mb-1 uppercase tracking-wide font-medium">Context</p>
-                <p className="text-muted-foreground whitespace-pre-wrap break-words text-sm">{task.context}</p>
-              </div>
-            )}
-            {attachments.length > 0 && (
-              <div className="mt-4 pt-4 border-t border-border">
-                <p className="text-xs text-muted-foreground mb-2 uppercase tracking-wide font-medium">Attachments</p>
-                <div className="flex flex-wrap gap-3">
-                  {attachments.map((att) => (
-                    <div key={att.id} className="flex flex-col items-center gap-1">
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img
-                        src={`/api/attachments/${att.id}.${att.name.split(".").pop()}`}
-                        alt={att.name}
-                        className="w-24 h-24 object-cover rounded-lg border border-border"
-                      />
-                      <span className="text-xs text-muted-foreground truncate max-w-24">{att.name}</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-            {typedTask.systemPrompt && (
-              <div className="mt-4 pt-4 border-t border-border">
-                <p className="text-xs text-muted-foreground mb-1 uppercase tracking-wide font-medium">Custom System Prompt</p>
-                <pre className="text-xs text-muted-foreground whitespace-pre-wrap font-mono bg-muted/50 rounded-md px-3 py-2 max-h-40 overflow-y-auto">{typedTask.systemPrompt}</pre>
-              </div>
-            )}
-          </Section>
-
-          {reviewOnly && typedTask.notes && (
-            <Section title="Notes" icon={<StickyNote className="size-4" />} defaultOpen>
-              <p className="text-muted-foreground whitespace-pre-wrap break-words text-sm">{typedTask.notes}</p>
-            </Section>
-          )}
-
-          {/* Result — open by default for completed tasks */}
-          {!reviewOnly && !task.isRecurringTemplate && isTerminalTask && lastAiMessage && (
-            <FileOutputViewer
-              taskId={task.id}
-              content={lastAiMessage.content}
-              contentTimestamp={new Date(lastAiMessage.createdAt).toISOString()}
-              branchName={task.branchName ?? null}
-              defaultOpen={isResultOpen}
-            />
-          )}
-
-          {/* Completion verification result — triggered from the Actions dropdown */}
-          {!reviewOnly && !task.isRecurringTemplate && task.status === "completed" && (
-            <CompletionVerifier taskId={task.id} />
-          )}
-
-          {/* Per-deliverable review (Approve / Request changes) — only while a file-based
-              output is sitting in review, see src/lib/file-review.ts. */}
-          {showFileReview && (
-            <Section title="Review deliverables" icon={<FileText className="size-4" />} defaultOpen>
-              <FileReviewPanel taskId={task.id} deliverables={fileReviewDeliverables} initialReviews={fileReviewState} />
-            </Section>
-          )}
-
-          {/* Remote storage outputs (S3/S3-compatible) — video renders, large files, …
-              (RemoteFilesPanel renders its own "Remote outputs (bucket)" heading.) */}
-          {remoteManifest && remoteManifest.files.length > 0 && (
-            <div className="rounded-xl border border-border bg-card text-card-foreground shadow-sm p-4 sm:p-5 min-w-0">
-              <RemoteFilesPanel taskId={task.id} />
-            </div>
-          )}
-
-          {changesSummary && (
-            <Section
-              title="Changes summary"
-              icon={<GitCommitHorizontal className="size-4" />}
-              defaultOpen={isResultOpen}
-              action={<CopyButton text={changesSummary} label="Copy changes summary to clipboard" />}
-            >
-              <MarkdownContent content={changesSummary} />
-            </Section>
-          )}
-
-          {task.testPlan && <TestPlanDisplay testPlan={task.testPlan} />}
-
-          {toolRequest && (
-            <Section
-              title="Tools requested by the agent"
-              icon={<Package className="size-4" />}
-              // Open only while it needs the user (a decision) or is visibly working (downloading);
-              // a settled request is history, so it starts collapsed.
-              defaultOpen={toolRequest.status === "pending" || toolRequest.status === "installing"}
-            >
-              {/* Keyed by request: a later request from the same task gets a fresh card (buttons, note). */}
-              <ToolRequestCard key={toolRequest.requestedAt} taskId={task.id} initial={toolRequest} />
-            </Section>
-          )}
-
-          {team && !task.isRecurringTemplate && (
-            <Section title="Team progress" icon={<Users className="size-4" />} defaultOpen>
-              <TeamProgressTracker
-                taskId={task.id}
-                initialStatus={task.status}
-                initialProgress={parseTeamProgress(task.teamProgress)}
-                initialRoster={team.members}
-                model={modelLabel}
-                providerType={displayProvider?.type ?? task.provider ?? null}
-              />
-            </Section>
-          )}
-
-          {showLogs && (
-            <Section title="Activity" icon={<ScrollText className="size-4" />} defaultOpen={isLogsOpen}>
-              <LogViewer taskId={task.id} initialStatus={task.status} />
-            </Section>
-          )}
-
-          {/* Prompt composer — lives outside the logs so it's always reachable, and
-              sticks to the bottom of the viewport while scrolling the conversation. */}
+          {/* Prompt composer — outside the tabs so it's always reachable whichever tab is
+              open, and sticks to the bottom of the viewport while scrolling. */}
           {showComposer && (
             <div className="sticky bottom-4 z-20">
               <TaskComposer taskId={task.id} status={task.status} />
             </div>
-          )}
-
-          {showTerminal && (
-            <Section title="Terminal" icon={<SquareTerminal className="size-4" />}>
-              <TaskExec taskId={task.id} repos={task.repos.map((r: { alias: string }) => ({ alias: r.alias }))} />
-            </Section>
-          )}
-
-          {task.isRecurringTemplate && (
-            <Card>
-              <CardContent className="pt-4">
-                <h2 className="text-base font-semibold mb-3">Advanced Options</h2>
-                <RecurringAdvancedOptions taskId={task.id} isHailMary={task.isHailMary ?? false} />
-              </CardContent>
-            </Card>
-          )}
-
-          {task.isRecurringTemplate && instances.length > 0 && (
-            <Section title={`Instances (${instances.length})`} icon={<Repeat className="size-4" />} defaultOpen>
-              <div className="flex flex-col gap-1 -mx-3">
-                {instances.map((inst: { id: string; createdAt: Date; status: string }) => (
-                  <Link key={inst.id} href={`/tasks/${inst.id}`} className="flex items-center justify-between rounded-md px-3 py-2 hover:bg-muted text-sm transition-colors">
-                    <span className="text-muted-foreground">{new Date(inst.createdAt).toLocaleString()}</span>
-                    <StatusBadge status={inst.status as TaskStatus} />
-                  </Link>
-                ))}
-              </div>
-            </Section>
-          )}
-
-          {task.isRecurringTemplate && instances.length === 0 && (
-            <Card>
-              <CardContent className="pt-4">
-                <p className="text-sm text-muted-foreground">No instances yet. The worker will spawn one when the cron schedule fires.</p>
-              </CardContent>
-            </Card>
           )}
         </main>
 
@@ -1124,32 +1176,36 @@ export default async function TaskDetailPage({ params, searchParams }: { params:
   );
 }
 
-/** Collapsible card used for the main-column sections. */
-function Section({
+/** Stacks a tab panel's sections, with a divider between each one that renders. */
+function PanelStack({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="flex flex-col min-w-0 divide-y divide-border [&>*]:py-5 [&>*:first-child]:pt-0 [&>*:last-child]:pb-0">
+      {children}
+    </div>
+  );
+}
+
+/** A titled section inside a tab panel (no card of its own — the tab panel is the card). */
+function PanelSection({
   title,
   icon,
-  defaultOpen = false,
   action,
   children,
 }: {
   title: string;
   icon?: React.ReactNode;
-  defaultOpen?: boolean;
   action?: React.ReactNode;
   children: React.ReactNode;
 }) {
   return (
-    <details open={defaultOpen} className="group rounded-xl border border-border bg-card text-card-foreground shadow-sm">
-      <summary className="flex cursor-pointer items-center gap-2 px-4 sm:px-5 py-3.5 text-sm font-semibold select-none list-none [&::-webkit-details-marker]:hidden">
+    <section className="min-w-0">
+      <div className="flex items-center gap-2 mb-2">
         {icon && <span className="text-muted-foreground shrink-0">{icon}</span>}
-        <span className="min-w-0 break-words">{title}</span>
-        <span className="ml-auto flex items-center gap-2">
-          {action}
-          <ChevronDown className="size-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-180" />
-        </span>
-      </summary>
-      <div className="px-4 sm:px-5 pb-5 min-w-0">{children}</div>
-    </details>
+        <h3 className="text-sm font-semibold min-w-0 break-words">{title}</h3>
+        {action && <span className="ml-auto flex items-center">{action}</span>}
+      </div>
+      {children}
+    </section>
   );
 }
 

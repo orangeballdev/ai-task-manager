@@ -131,48 +131,42 @@ export function TestPlanDisplay({ testPlan, compact = false }: TestPlanDisplayPr
     );
   }
 
-  // Full mode for detail page
+  // Full mode for the task detail page — no card of its own; the page supplies the heading.
   return (
-    <div className="rounded-lg border border-border bg-card text-card-foreground shadow-sm">
-      <div className="flex items-center gap-2 px-6 py-4 border-b border-border">
-        <ClipboardList className="size-4 text-muted-foreground shrink-0" />
-        <h3 className="text-base font-semibold">Test Plan</h3>
-      </div>
-      <div className="px-6 py-4 flex flex-col gap-2">
-        {blocks.map((block, i) => {
-          if (block.type === "heading") {
-            return (
-              <p
-                key={i}
-                className={`font-semibold ${block.level === 1 ? "text-sm text-foreground" : "text-xs uppercase tracking-wide text-muted-foreground"} mt-2 first:mt-0`}
-              >
-                <InlineContent text={block.content} />
-              </p>
-            );
-          }
-          if (block.type === "bullet" || block.type === "numbered") {
-            return (
-              <div key={i} className="flex items-start gap-3">
-                {block.type === "numbered" ? (
-                  <span className="shrink-0 mt-0.5 size-5 rounded-full bg-primary/10 border border-primary/20 flex items-center justify-center text-[11px] font-semibold text-primary/70">
-                    {block.number}
-                  </span>
-                ) : (
-                  <span className="shrink-0 mt-[7px] size-2 rounded-full bg-muted-foreground/30 ring-1 ring-muted-foreground/20" />
-                )}
-                <span className="text-sm text-card-foreground leading-relaxed">
-                  <InlineContent text={block.content} />
-                </span>
-              </div>
-            );
-          }
+    <div className="flex flex-col gap-2">
+      {blocks.map((block, i) => {
+        if (block.type === "heading") {
           return (
-            <p key={i} className="text-sm text-card-foreground leading-relaxed">
+            <p
+              key={i}
+              className={`font-semibold ${block.level === 1 ? "text-sm text-foreground" : "text-xs uppercase tracking-wide text-muted-foreground"} mt-2 first:mt-0`}
+            >
               <InlineContent text={block.content} />
             </p>
           );
-        })}
-      </div>
+        }
+        if (block.type === "bullet" || block.type === "numbered") {
+          return (
+            <div key={i} className="flex items-start gap-3">
+              {block.type === "numbered" ? (
+                <span className="shrink-0 mt-0.5 size-5 rounded-full bg-primary/10 border border-primary/20 flex items-center justify-center text-[11px] font-semibold text-primary/70">
+                  {block.number}
+                </span>
+              ) : (
+                <span className="shrink-0 mt-[7px] size-2 rounded-full bg-muted-foreground/30 ring-1 ring-muted-foreground/20" />
+              )}
+              <span className="text-sm text-card-foreground leading-relaxed">
+                <InlineContent text={block.content} />
+              </span>
+            </div>
+          );
+        }
+        return (
+          <p key={i} className="text-sm text-card-foreground leading-relaxed">
+            <InlineContent text={block.content} />
+          </p>
+        );
+      })}
     </div>
   );
 }

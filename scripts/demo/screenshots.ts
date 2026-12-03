@@ -65,7 +65,8 @@ async function scrollToText(page: Page, text: string, offset = 100) {
 const SHOTS: Shot[] = [
   { name: "board", path: "/tasks/kanban", waitFor: ["Add saved searches"] },
   // Tall viewport, cropped: keeps the sticky "Guide the agent" box below the captured area.
-  { name: "task-team", path: (ids) => `/tasks/${ids.heroTaskId}`, waitFor: ["Team progress", "Wiring the menu"], height: 1900, crop: 1060 },
+  // The page opens on the Activity tab for a running task; `#team` selects the Team tab.
+  { name: "task-team", path: (ids) => `/tasks/${ids.heroTaskId}#team`, waitFor: ["Working now"], height: 1900, crop: 1060 },
   {
     name: "teams",
     path: "/teams",
