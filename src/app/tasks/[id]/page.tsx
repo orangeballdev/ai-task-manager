@@ -123,7 +123,7 @@ export default async function TaskDetailPage({ params, searchParams }: { params:
     cookies(),
     prisma.setting.findMany({ where: { key: { in: ["home_page", "task_board_enabled"] } } }),
   ]);
-  const homeSettings = new Map(homeRows.map((r: { key: string; value: string }) => [r.key, r.value]));
+  const homeSettings = new Map<string, string>(homeRows.map((r: { key: string; value: string }) => [r.key, r.value] as const));
   const backHref = resolveTasksHome({
     from,
     lastView: cookieStore.get(TASKS_VIEW_COOKIE)?.value,
