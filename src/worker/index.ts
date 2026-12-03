@@ -10,7 +10,7 @@ import { ensureSqliteWalMode } from "../lib/sqlite-pragmas";
 import { spawn } from "child_process";
 import { CronExpressionParser } from "cron-parser";
 import { createProvider } from "../lib/providers/index";
-import type { Provider, ExecutionResult, MessageFetcher, CancelChecker, TokenUpdateCallback } from "../lib/providers/index";
+import type { Provider, ExecutionResult, MessageFetcher, CancelChecker, TokenUpdateCallback, PromptContent } from "../lib/providers/index";
 import { cloneRepo, createAndCheckoutBranch, branchName, commitAll, pushBranch, generatePRSummary, safeEnv, openRepo, pullAndSyncWorkingRepo, rebaseOntoBase, syncWithBaseBranch, resolveRepoHadChanges, EMPTY_REPO_BASELINE, countCommitsAheadOfBase, resolveBaseBranch, verifyBranchPushed } from "../lib/git";
 import { loadGitCredentials, loadGitProviderSettings } from "../lib/git-auth";
 import { detectProvider, createGitHubPR, createGitLabMR, createGitHubPRComment, createGitLabMRComment, findOpenGitHubPR, findOpenGitLabMR } from "../lib/pr-creator";
@@ -90,6 +90,21 @@ import { teamStageFilesNote } from "../lib/stage-files";
 import { collectStageFiles } from "../lib/stage-files-runtime";
 import { syncDueSkillRepos } from "../lib/skills-sync";
 import { stageSkillsForTask } from "../lib/skills-runtime";
+import {
+  classifyTask,
+  describeSmartPlan,
+  executionPhasePrompt,
+  parseSmartModelSettings,
+  pickTeamStage,
+  planningPhasePrompt,
+  planSmartRun,
+  SMART_MODEL_PICKER_SETTING,
+  SMART_MODEL_SPLIT_SETTING,
+  SMART_PLAN_FILE,
+  COMPLEXITY_LABELS,
+  type Classification,
+  type SmartRunPlan,
+} from "../lib/smart-model";
 
 function resolveDbPath(): string {
   const rawUrl = process.env.DATABASE_URL ?? "file:./data/dev.db";
@@ -267,6 +282,9 @@ async function runTeamPipeline(
   toolAccessPrompt = "",
   agentSpan?: Pick<AgentSpanInfo, "providerType" | "requestModel" | "attributes">,
   recordedProgress: TeamProgress | null = null,
+  // Smart Model & Effort Picker: a provider sized for each member (planner → stronger model,
+  // implementer → the task's tier, docs/summary → lighter). Null = use `provider` as is.
+  stageProvider: ((member: TeamForRun["members"][number]) => StageProviderPick | null) | null = null,
 ): Promise<ExecutionResult & { awaitingApproval?: boolean }> {
   const members = team.members;
   await log(taskId, `Running as Team "${team.name}" — ${members.length} stage(s): ${members.map((m) => `${m.name}${stageNeedsApproval(m, members.indexOf(m), members.length) ? " (needs approval)" : ""}`).join(" → ")}`, "system");
@@ -283,7 +301,7 @@ async function runTeamPipeline(
   // approval) already stored on the task, so nothing is counted twice.
   let runUsage: TokenUsage = { ...ZERO_USAGE };
   let runCost: number | null = 0;
-  const pricedModel = agentSpan?.requestModel;
+  const defaultPricedModel = agentSpan?.requestModel;
   const withRunUsage = <T extends ExecutionResult>(r: T): T => ({ ...r, ...runUsage, costUsd: runCost });
   let previousOutput = resume?.previousOutput ?? "";
   let progress = resume?.progress ?? startTeamProgress(team, new Date());
@@ -334,6 +352,11 @@ async function runTeamPipeline(
       await log(taskId, chunk, level, member.name);
     };
 
+    const smartPick = stageProvider?.(member) ?? null;
+    const stageRunner = smartPick?.provider ?? provider;
+    const pricedModel = smartPick?.model ?? defaultPricedModel;
+    if (smartPick) await log(taskId, smartPick.label, "system", member.name);
+
     const baseUsage = runUsage;
     const baseCost = runCost;
     const stageOnTokenUpdate: TokenUpdateCallback = (u) =>
@@ -345,10 +368,10 @@ async function runTeamPipeline(
     const result = await withAgentSpan(taskId, {
       agentName: member.name,
       providerType: agentSpan?.providerType ?? "unknown",
-      requestModel: agentSpan?.requestModel,
+      requestModel: pricedModel,
       attributes: { ...agentSpan?.attributes, "ctm.team.name": team.name, "ctm.team.stage.index": i },
       prompt,
-    }, () => provider.execute(taskId, prompt, stageOnOutput, getNextMessage, cwd, isCancelled, stageOnTokenUpdate));
+    }, () => stageRunner.execute(taskId, prompt, stageOnOutput, getNextMessage, cwd, isCancelled, stageOnTokenUpdate));
 
     const stageUsage = usageOf(result);
     const stageCost = runCostOf(result, result.model ?? pricedModel);
@@ -405,6 +428,92 @@ async function runTeamPipeline(
   }
 
   return withRunUsage({ success: true, shouldRetry: false });
+}
+
+/** A provider the Smart Model & Effort Picker sized for one team member. */
+interface StageProviderPick {
+  provider: Provider;
+  model?: string;
+  label: string;
+}
+
+/**
+ * Smart Model & Effort Picker, single agent: a planning phase on a stronger model that only
+ * investigates and writes a plan, then the execution phase on a cheaper model that follows it.
+ * The plan is saved to SMART_PLAN_FILE (workspace root, outside every repo) so a resumed run
+ * reuses it instead of planning again. A planning phase that fails for a reason other than a
+ * rate limit / dead login / cancellation is skipped rather than failing the task — the plan is
+ * an optimisation, not a requirement. Returns one ExecutionResult covering both phases.
+ */
+async function runPlanThenExecute(opts: {
+  taskId: string;
+  prompt: PromptContent;
+  planProvider: Provider;
+  execProvider: Provider;
+  planModel?: string;
+  execModel?: string;
+  cwd: string;
+  getNextMessage: MessageFetcher;
+  isCancelled: CancelChecker;
+  onTokenUpdate: TokenUpdateCallback;
+  agentSpan: Pick<AgentSpanInfo, "providerType" | "requestModel" | "attributes">;
+}): Promise<ExecutionResult> {
+  const { taskId, prompt, cwd, getNextMessage, isCancelled, onTokenUpdate, agentSpan } = opts;
+  const planModel = opts.planModel ?? agentSpan.requestModel;
+  const execModel = opts.execModel ?? agentSpan.requestModel;
+
+  await log(taskId, `——— Planning phase (${planModel ?? "provider default"}) ———`, "system", "Planner");
+  let planText = "";
+  const planPrompt: PromptContent = { ...prompt, system: `${prompt.system}\n\n${planningPhasePrompt()}` };
+  const planResult = await withAgentSpan(taskId, {
+    agentName: "Planner",
+    ...agentSpan,
+    requestModel: planModel,
+    attributes: { ...agentSpan.attributes, "ctm.smart_model.phase": "plan" },
+    prompt: planPrompt,
+  }, () => opts.planProvider.execute(taskId, planPrompt, async (chunk: string, level: "info" | "error" | "system" = "info") => {
+    if (level === "info") planText += (planText ? "\n" : "") + chunk;
+    await log(taskId, chunk, level, "Planner");
+  }, getNextMessage, cwd, isCancelled, onTokenUpdate));
+
+  const planUsage = usageOf(planResult);
+  const planCost = runCostOf(planResult, planResult.model ?? planModel);
+  const withPlanUsage = (r: ExecutionResult): ExecutionResult => ({
+    ...r,
+    ...addUsage(planUsage, usageOf(r)),
+    costUsd: addCost(planCost, runCostOf(r, r.model ?? execModel)),
+  });
+
+  if (!planResult.success || planResult.budgetExceeded) {
+    // Paused (rate limit / dead login), killed or out of budget: stop here exactly as a
+    // single-phase run would, so the normal handling below takes over.
+    if (planResult.shouldRetry || planResult.authFailed || planResult.budgetExceeded || (await isCancelled())) {
+      return { ...planResult, costUsd: planCost };
+    }
+    await log(taskId, `Planning phase failed${planResult.error ? ` (${planResult.error})` : ""} — continuing without a plan.`, "system", "Planner");
+    planText = "";
+  } else if (planText.trim()) {
+    try {
+      fs.writeFileSync(path.join(cwd, SMART_PLAN_FILE), planText);
+    } catch { /* best effort — only used to skip re-planning on a resume */ }
+  }
+
+  await log(taskId, `——— Execution phase (${execModel ?? "provider default"}) ———`, "system");
+  const execPrompt: PromptContent = planText.trim()
+    ? { ...prompt, system: `${prompt.system}\n\n${executionPhasePrompt(planText)}` }
+    : prompt;
+  const execOnTokenUpdate: TokenUpdateCallback = (u) =>
+    onTokenUpdate({ ...addUsage(planUsage, u), costUsd: addCost(planCost, runCostOf(u, execModel)) });
+  const execResult = await withAgentSpan(taskId, {
+    agentName: "Executor",
+    ...agentSpan,
+    requestModel: execModel,
+    attributes: { ...agentSpan.attributes, "ctm.smart_model.phase": "execute" },
+    prompt: execPrompt,
+  }, () => opts.execProvider.execute(taskId, execPrompt, async (chunk: string, level: "info" | "error" | "system" = "info") => {
+    await log(taskId, chunk, level);
+  }, getNextMessage, cwd, isCancelled, execOnTokenUpdate));
+  return withPlanUsage(execResult);
 }
 
 /** The usage fields of a run result or live update. */
@@ -1172,8 +1281,55 @@ async function runTask(taskId: string) {
     }
   }
 
+  // Smart Model & Effort Picker (Settings → AI): size the task up and pick the model/effort for
+  // each phase — see src/lib/smart-model.ts. An explicit task model/effort always wins.
+  const smartSettings = parseSmartModelSettings(
+    (await prisma.setting.findUnique({ where: { key: SMART_MODEL_PICKER_SETTING } }))?.value,
+    (await prisma.setting.findUnique({ where: { key: SMART_MODEL_SPLIT_SETTING } }))?.value,
+  );
+  let smartClassification: Classification | null = null;
+  let smartPlan: SmartRunPlan | null = null;
+  if (smartSettings.enabled) {
+    smartClassification = classifyTask({
+      title: task.title,
+      description: task.description,
+      context: task.context,
+      repoCount: task.repos.length,
+      workload: task.workload,
+      retryCount: task.retryCount,
+      attachmentCount: prompt.attachments?.length ?? 0,
+      isRebaseOnly: !!isRebaseOnly,
+      isReviewPr: !!isReviewPr,
+    });
+    if (teamForPipeline) {
+      await log(taskId, `Smart model picker: ${COMPLEXITY_LABELS[smartClassification.complexity].toLowerCase()} task${smartClassification.reasons.length ? ` (${smartClassification.reasons.join(", ")})` : ""} — each team member gets a model and effort sized for its role.`, "system");
+    } else {
+      let existingPlan = "";
+      if (isResume) {
+        try { existingPlan = fs.readFileSync(path.join(getWorkspacePath(taskId), SMART_PLAN_FILE), "utf8"); } catch { /* no earlier plan */ }
+      }
+      smartPlan = planSmartRun({
+        classification: smartClassification,
+        providerType: providerMode,
+        taskModel,
+        taskEffort: task.effort,
+        connectionModel: settingsModel,
+        splitPlanning: smartSettings.splitPlanning,
+        allowSplit: !isRebaseOnly && !isReviewPr,
+        hasExistingPlan: existingPlan.trim().length > 0,
+      });
+      await log(taskId, describeSmartPlan(smartPlan, settingsModel), "system");
+      if (existingPlan.trim()) prompt.system = `${prompt.system}\n\n${executionPhasePrompt(existingPlan)}`;
+    }
+  }
+  const smartExecPhase = smartPlan?.phases[smartPlan.phases.length - 1];
+  const smartPlanPhase = smartPlan && smartPlan.phases.length > 1 ? smartPlan.phases[0] : undefined;
+  // The model/effort the (execution) agent runs with.
+  const runModel = taskModel || smartExecPhase?.model || settingsModel;
+  const runEffort = smartExecPhase?.effort ?? normalizeEffort(task.effort) ?? undefined;
+
   // Determine effective model for cost/token calculations
-  const liveEffectiveModel = taskModel || settingsModel || (providerMode === "api" || providerMode === "claude-pki" ? DEFAULT_ASSISTANT_MODEL : providerMode === "openai" ? "gpt-4o" : providerMode === "codex-cli" ? DEFAULT_CODEX_MODEL : "");
+  const liveEffectiveModel = runModel || (providerMode === "api" || providerMode === "claude-pki" ? DEFAULT_ASSISTANT_MODEL : providerMode === "openai" ? "gpt-4o" : providerMode === "codex-cli" ? DEFAULT_CODEX_MODEL : "");
 
   // Convert cost budget to token budget if provided
   let maxTokens: number | undefined = task.tokenBudget ?? undefined;
@@ -1191,12 +1347,8 @@ async function runTask(taskId: string) {
     : task.tokenBudget ? ` | Token budget: ${task.tokenBudget.toLocaleString()}` : "";
 
   const smartPickLabel = providerSource === "smart" ? " [smart-picked]" : providerSource === "fallback" ? " [fallback]" : "";
-  const effortLabel = normalizeEffort(task.effort) ? ` | Effort: ${normalizeEffort(task.effort)}` : "";
-  await log(taskId, `Provider: ${providerName} (${providerMode})${smartPickLabel} | Timeout: ${timeoutDisabled ? "disabled" : `${Math.round(timeoutMs / 60000)} min`} | Model: ${taskModel || settingsModel || "default"}${budgetLabel}${effortLabel}`, "system");
-
-  await log(taskId, `Provider: ${providerMode} | Timeout: ${timeoutDisabled ? "disabled" : `${Math.round(timeoutMs / 60000)} min`} | Model: ${taskModel || settingsModel || "default"}${task.tokenBudget ? ` | Token budget: ${task.tokenBudget.toLocaleString()}` : ""}`, "system");
-
-  await log(taskId, `Provider: ${providerMode} | Timeout: ${timeoutDisabled ? "disabled" : `${Math.round(timeoutMs / 60000)} min`} | Model: ${taskModel || settingsModel || "default"}${task.tokenBudget ? ` | Token budget: ${task.tokenBudget.toLocaleString()}` : ""}`, "system");
+  const effortLabel = runEffort ? ` | Effort: ${runEffort}` : "";
+  await log(taskId, `Provider: ${providerName} (${providerMode})${smartPickLabel} | Timeout: ${timeoutDisabled ? "disabled" : `${Math.round(timeoutMs / 60000)} min`} | Model: ${runModel || "default"}${budgetLabel}${effortLabel}`, "system");
 
   // Per-task external tool access (Settings → Agent Tools + the task's own overrides):
   // tokens for granted CLIs, stripped credentials + a PATH shim for denied ones. See
@@ -1287,21 +1439,45 @@ async function runTask(taskId: string) {
     await log(taskId, `Subtask creation enabled — the agent can queue follow-up tasks via ${SUBTASKS_FILE}`, "system");
   }
 
-  const provider = createProvider(providerMode, {
+  const makeProvider = (model: string | undefined, effort: string | undefined, phaseTimeoutMs = timeoutMs) => createProvider(providerMode, {
     agentEnv: agentTools.env,
     mcp: mcpServers.mcp,
     apiKey,
-    model: taskModel || settingsModel,
+    model,
     baseURL,
-    timeoutMs,
+    timeoutMs: phaseTimeoutMs,
     maxTokens,
     configDir,
     maxOutputTokens,
     pkiCert,
     pkiPassphrase,
     proxyUrl,
-    effort: normalizeEffort(task.effort) ?? undefined,
+    effort,
   });
+  const provider = makeProvider(runModel, runEffort);
+  // Planning gets at most a third of the time budget, so it can't eat the execution phase's.
+  const planProvider = smartPlanPhase
+    ? makeProvider(smartPlanPhase.model || runModel, smartPlanPhase.effort ?? runEffort, timeoutDisabled ? 0 : Math.max(60_000, Math.round(timeoutMs / 3)))
+    : null;
+  const teamStageProvider = smartClassification && teamForPipeline
+    ? (member: TeamForRun["members"][number]): StageProviderPick => {
+        const pick = pickTeamStage({
+          classification: smartClassification!,
+          providerType: providerMode,
+          memberName: member.name,
+          memberInstructions: member.instructions,
+          taskModel,
+          taskEffort: task.effort,
+          connectionModel: settingsModel,
+        });
+        const model = taskModel || pick.model || settingsModel;
+        return {
+          provider: makeProvider(model, pick.effort),
+          model: model || undefined,
+          label: `Smart model picker: ${pick.role} role → ${model || "provider default"}${pick.effort ? ` @ ${pick.effort} effort` : ""}.`,
+        };
+      }
+    : null;
 
   const getNextMessage = async () => {
     const msg = await prisma.taskMessage.findFirst({
@@ -1416,9 +1592,38 @@ async function runTask(taskId: string) {
         [agentTools.promptSection, mcpServers.promptSection, toolsPrompt, libraryPrompt, skillsPrompt, fileRequestsPrompt, librarySavePrompt, subtasksPrompt].filter(Boolean).join("\n\n"),
         agentSpan,
         parseTeamProgress(task.teamProgress),
+        teamStageProvider,
       ).then((executed) => {
         const errorType = agentRunErrorType(executed);
         if (errorType) markSpanFailed(executed.error ?? "Team pipeline failed", errorType);
+        return executed;
+      }))
+    : planProvider
+    // Smart Model & Effort Picker split: planning (stronger model) → execution (cheaper model).
+    // Like a team run, the task's span carries no usage; the two phases are sub-agents.
+    ? withTaskSpan(taskId, `invoke_agent ${taskAgentName.slice(0, 120)}`, {
+        "gen_ai.operation.name": "invoke_agent",
+        "gen_ai.agent.name": taskAgentName,
+        "gen_ai.agent.id": taskId,
+        "gen_ai.conversation.id": taskId,
+        "gen_ai.provider.name": genAiProviderName(providerMode),
+        "ctm.provider.type": providerMode,
+        "ctm.provider.name": providerName,
+      }, () => runPlanThenExecute({
+        taskId,
+        prompt,
+        planProvider,
+        execProvider: provider,
+        planModel: smartPlanPhase?.model || runModel,
+        execModel: runModel,
+        cwd: getWorkspacePath(taskId),
+        getNextMessage,
+        isCancelled,
+        onTokenUpdate,
+        agentSpan,
+      }).then((executed) => {
+        const errorType = agentRunErrorType(executed);
+        if (errorType) markSpanFailed(executed.error ?? "Agent run failed", errorType);
         return executed;
       }))
     : withAgentSpan(taskId, { agentName: taskAgentName, agentId: taskId, ...agentSpan, prompt }, () =>
