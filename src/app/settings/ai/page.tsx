@@ -539,7 +539,6 @@ function ProviderForm({
             value={form.model}
             onChange={(e) => onChange({ model: e.target.value })}
             placeholder="e.g. my-custom-model-id"
-            autoFocus
           />
         )}
         <p className="text-xs text-muted-foreground">Used for all tasks on this provider unless overridden per-task.</p>
@@ -1381,7 +1380,6 @@ function AssistantModelSettings() {
               onChange={(e) => setModel(e.target.value)}
               onBlur={() => commitModel(model)}
               placeholder="e.g. my-custom-model-id"
-              autoFocus
             />
           )}
         </div>

@@ -548,7 +548,6 @@ function SlackBotCard() {
                   value={model}
                   onChange={(e) => setModel(e.target.value)}
                   placeholder="e.g. my-custom-model-id"
-                  autoFocus
                 />
               )}
               <p className="text-xs text-muted-foreground">
