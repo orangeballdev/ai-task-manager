@@ -2,7 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { Space_Grotesk, JetBrains_Mono } from "next/font/google";
 import "./globals.css";
 import Link from "next/link";
-import { Settings } from "lucide-react";
+import { BookOpen, Settings } from "lucide-react";
 import { prisma } from "@/lib/db";
 import { AboutButton } from "@/components/AboutModal";
 import { getBuildInfo } from "@/lib/build-info";
@@ -108,13 +108,13 @@ export default async function RootLayout({ children }: { children: React.ReactNo
             <Link href="/teams" className="hover:text-foreground transition-colors hidden md:block shrink-0">Teams</Link>
             <Link href="/skills" className="hover:text-foreground transition-colors hidden md:block shrink-0">Skills</Link>
             <Link href="/webhooks" className="hover:text-foreground transition-colors hidden md:block shrink-0">Webhooks</Link>
-            <a href={PUBLIC_DOCS_URL} target="_blank" rel="noopener noreferrer" className="hover:text-foreground transition-colors hidden md:block shrink-0">Docs</a>
             <Link href="/tasks/new" className={buttonVariants({ size: "sm" }) + " shrink-0 whitespace-nowrap"}>+ New Task</Link>
             <div className="ml-auto flex items-center gap-3 sm:gap-4 shrink-0">
               <NavSearch />
               <HealthIndicator />
+              <a href={PUBLIC_DOCS_URL} target="_blank" rel="noopener noreferrer" className="hover:text-foreground transition-colors hidden md:flex items-center" aria-label="Docs" title="Docs"><BookOpen size={20} /></a>
               <AboutButton buildInfo={buildInfo} />
-              <Link href="/settings" className="hover:text-foreground transition-colors" aria-label="Settings"><Settings size={20} /></Link>
+              <Link href="/settings" className="hover:text-foreground transition-colors flex items-center" aria-label="Settings" title="Settings"><Settings size={20} /></Link>
               {session ? (
                 <UserMenu email={session.user.email} name={session.user.name} />
               ) : (
