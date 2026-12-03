@@ -808,7 +808,9 @@ function NewTaskPageContent() {
         }
         // Pre-fill the Effort field from the configured default (unless cloning an
         // existing task, which carries over its own effort override instead).
-        if (!fromId && !fromFileId && !fromFolderId && !attachFileId) {
+        // …except while the Smart Model & Effort Picker is on: an unset effort is what lets
+        // it choose one per task (src/lib/smart-model.ts).
+        if (!fromId && !fromFileId && !fromFolderId && !attachFileId && data.smart_model_picker !== "true") {
           const defaultEffort = normalizeEffort(data.default_effort);
           if (defaultEffort) setEffort(defaultEffort);
         }

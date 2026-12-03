@@ -181,6 +181,8 @@ export function AdvancedOptions({
   // will run on, it just has to wait for that time first.
   const [smartProviderThrottledUntil, setSmartProviderThrottledUntil] = useState<string | null>(null);
   const [modelSelectValue, setModelSelectValue] = useState<string>(model ?? "");
+  // Smart Model & Effort Picker (Settings → AI): an unset model/effort means "picked per task".
+  const [smartModelPicker, setSmartModelPicker] = useState(false);
   // Once expanded we keep fetching provider/model data on change, even if the
   // panel is collapsed again — re-fetching on every toggle would be wasteful.
   const [everOpened, setEverOpened] = useState(eager || controlledOpen === true);
@@ -198,6 +200,10 @@ export function AdvancedOptions({
     fetch("/api/providers")
       .then((r) => r.json())
       .then((data: AIProvider[]) => setProviders(data))
+      .catch(() => {});
+    fetch("/api/settings")
+      .then((r) => r.json())
+      .then((data: Record<string, string>) => setSmartModelPicker(data.smart_model_picker === "true"))
       .catch(() => {});
 
     // Ask the server which provider would actually run this task rather than picking the
@@ -373,11 +379,11 @@ export function AdvancedOptions({
                 onValueChange={(v) => update({ effort: v === "__default__" ? null : v }, "effort")}
               >
                 <SelectTrigger id={id("effort")} className="mt-1">
-                  <SelectValue>{normalizeEffort(effort) ? EFFORT_LABELS[normalizeEffort(effort) as TaskEffort] : "Provider default"}</SelectValue>
+                  <SelectValue>{normalizeEffort(effort) ? EFFORT_LABELS[normalizeEffort(effort) as TaskEffort] : smartModelPicker ? "Auto (smart picker)" : "Provider default"}</SelectValue>
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="__default__">
-                    Provider default
+                    {smartModelPicker ? "Auto (smart picker)" : "Provider default"}
                   </SelectItem>
                   {EFFORT_LEVELS.map((level) => (
                     <SelectItem key={level} value={level}>
@@ -544,11 +550,11 @@ export function AdvancedOptions({
                 }}
               >
                 <SelectTrigger id={id("model")} className="mt-1">
-                  <SelectValue placeholder={providerDefaultModel ? `Provider default (${providerDefaultModel})` : "Provider default"} />
+                  <SelectValue placeholder={smartModelPicker ? "Auto (smart picker)" : providerDefaultModel ? `Provider default (${providerDefaultModel})` : "Provider default"} />
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="provider-default">
-                    {providerDefaultModel ? `Provider default (${providerDefaultModel})` : "Provider default"}
+                    {smartModelPicker ? "Auto (smart picker)" : providerDefaultModel ? `Provider default (${providerDefaultModel})` : "Provider default"}
                   </SelectItem>
                   {availableModels.map((m) => (
                     <SelectItem key={m.id} value={m.id}>
@@ -570,6 +576,11 @@ export function AdvancedOptions({
               {!useSmartProvider && (
                 <p className="text-xs text-muted-foreground mt-1">
                   {hints.model ?? "Use a different model for this task only."}
+                </p>
+              )}
+              {smartModelPicker && !model && (
+                <p className="text-xs text-muted-foreground mt-1">
+                  The Smart Model &amp; Effort Picker sizes this task up when it starts and picks the model (and, with Effort on Auto, the effort) for it. Bigger tasks are planned by a stronger model and carried out by a cheaper one.
                 </p>
               )}
             </div>

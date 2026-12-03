@@ -147,6 +147,14 @@ export const SETTINGS_INDEX: SettingsIndexEntry[] = [
     keywords: ["smart", "provider", "picker", "auto"],
   },
   {
+    title: "Smart Model & Effort Picker",
+    href: "/settings/ai",
+    section: "AI Providers",
+    anchor: "smart-model-picker",
+    description: "Run each task on the cheapest model and effort that fits it, planning big tasks with a stronger model.",
+    keywords: ["smart", "model", "effort", "picker", "auto", "tokens", "cost", "planning", "haiku", "sonnet", "opus"],
+  },
+  {
     title: "Context compaction",
     href: "/settings/ai",
     section: "AI Providers",

@@ -14,6 +14,7 @@ import { ANTHROPIC_MODELS, OPENAI_MODELS, CODEX_MODELS, DEFAULT_ASSISTANT_MODEL 
 import { EFFORT_LEVELS, EFFORT_LABELS, normalizeEffort, type TaskEffort } from "@/lib/effort";
 import type { ProviderHealthStatus } from "@/lib/health-check";
 import { ClaudeLoginPanel } from "@/components/ClaudeLoginPanel";
+import { SMART_MODEL_PICKER_SETTING, SMART_MODEL_SPLIT_SETTING, parseSmartModelSettings } from "@/lib/smart-model";
 import { AUTOCOMPACT_SETTING_KEY, DEFAULT_AUTOCOMPACT_PERCENT, MAX_AUTOCOMPACT_PERCENT, MIN_AUTOCOMPACT_PERCENT, resolveAutoCompactPercent } from "@/lib/auto-compact";
 
 async function saveSetting(key: string, value: string) {
@@ -726,6 +727,99 @@ function SmartProviderSettings({ onEnabledChange }: { onEnabledChange?: (enabled
             starts running. You can also select <strong>Smart Provider</strong> explicitly in a task&apos;s Advanced
             Settings.
           </p>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
+function Toggle({ checked, onClick, label }: { checked: boolean; onClick: () => void; label: string }) {
+  return (
+    <div className="flex items-center gap-3">
+      <button
+        type="button"
+        role="switch"
+        aria-checked={checked}
+        aria-label={label}
+        onClick={onClick}
+        className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors focus:outline-none ${checked ? "bg-primary" : "bg-muted-foreground/30"}`}
+      >
+        <span className={`inline-block h-4 w-4 rounded-full bg-white shadow transition-transform ${checked ? "translate-x-4" : "translate-x-0.5"}`} />
+      </button>
+      <Label className="cursor-pointer" onClick={onClick}>{label}</Label>
+    </div>
+  );
+}
+
+function SmartModelSettings() {
+  const [enabled, setEnabled] = useState(false);
+  const [splitPlanning, setSplitPlanning] = useState(true);
+  const [loaded, setLoaded] = useState(false);
+
+  useEffect(() => {
+    fetch("/api/settings")
+      .then((r) => r.json())
+      .then((data: Record<string, string>) => {
+        const parsed = parseSmartModelSettings(data[SMART_MODEL_PICKER_SETTING], data[SMART_MODEL_SPLIT_SETTING]);
+        setEnabled(parsed.enabled);
+        setSplitPlanning(parsed.splitPlanning);
+        setLoaded(true);
+      })
+      .catch(() => setLoaded(true));
+  }, []);
+
+  function save(key: string, value: boolean) {
+    saveSetting(key, value ? "true" : "false")
+      .then(() => toast.success("Saved"))
+      .catch(() => toast.error("Failed to save"));
+  }
+
+  if (!loaded) return <div className="h-24 bg-muted rounded animate-pulse" />;
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle id="smart-model-picker" className="text-base scroll-mt-24">Smart Model &amp; Effort Picker</CardTitle>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-4">
+        <p className="text-sm text-muted-foreground">
+          Run each task on the cheapest model and lowest effort that should still do it well, instead of always using
+          the connection&apos;s biggest model. When a task starts, it is sized up from its description, context, the
+          number of repos and any earlier failed attempts. This costs no tokens, because no model is asked.
+        </p>
+        <ul className="text-sm text-muted-foreground list-disc ml-4 flex flex-col gap-1">
+          <li>Trivial changes (typos, renames, copy tweaks) run on a light model (e.g. Haiku) at low effort</li>
+          <li>Everyday work runs on a balanced model (e.g. Sonnet) at low or medium effort</li>
+          <li>Bigger tasks are split: a stronger model (e.g. Opus) plans first, then a cheaper model does the work by following the plan</li>
+          <li>Team members are sized for their role: planners and reviewers get the stronger model, docs and summary members a lighter one</li>
+          <li>A model or effort chosen on the task itself always wins, and connections pinned to a custom model are left alone</li>
+        </ul>
+        <Toggle
+          checked={enabled}
+          label="Pick the model and effort for each task automatically"
+          onClick={() => {
+            const next = !enabled;
+            setEnabled(next);
+            save(SMART_MODEL_PICKER_SETTING, next);
+          }}
+        />
+        {enabled && (
+          <>
+            <Toggle
+              checked={splitPlanning}
+              label="Plan with a stronger model, then hand the work to a cheaper one"
+              onClick={() => {
+                const next = !splitPlanning;
+                setSplitPlanning(next);
+                save(SMART_MODEL_SPLIT_SETTING, next);
+              }}
+            />
+            <p className="text-xs text-muted-foreground bg-muted/50 rounded px-3 py-2">
+              Leave a task&apos;s <strong>Model</strong> and <strong>Effort</strong> on &ldquo;Auto&rdquo; in Advanced
+              Options to let the picker choose. New tasks are no longer pre-filled with the default effort while this is on.
+              Each run&apos;s log says what was picked and why. The planning phase gets at most a third of the task timeout.
+            </p>
+          </>
         )}
       </CardContent>
     </Card>
@@ -1743,6 +1837,7 @@ export default function AISettingsPage() {
 
       <AutoSwitchSettings />
       <SmartProviderSettings onEnabledChange={setSmartPickerEnabled} />
+      <SmartModelSettings />
       <ContextCompactionSettings />
 
       <HealthCheckSettings />
