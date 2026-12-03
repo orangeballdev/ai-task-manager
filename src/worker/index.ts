@@ -57,6 +57,7 @@ import { prepareMcpServers, type PreparedMcpServers } from "../lib/mcp-servers-r
 import { initTelemetry } from "../lib/otel";
 import { registerDbSizeGauges, withDbTelemetry } from "../lib/db-telemetry";
 import { agentRunErrorType } from "../lib/gen-ai-telemetry";
+import { AUTOCOMPACT_SETTING_KEY, autoCompactEnv } from "@/lib/auto-compact";
 import { emitTaskLog, genAiProviderName, registerWorkerGauges, traceTaskRun, markSpanFailed, recordTaskMessagePrompt, withAgentSpan, withTaskSpan, type AgentSpanInfo } from "./telemetry";
 import { AWAITING_APPROVAL_STATUS, MAX_STAGE_OUTPUT_CHARS, markStageAwaitingApproval, markStageCompleted, markStageEnded, markStageRunning, memberLogPrefix, parseTeamProgress, planTeamResume, serializeTeamProgress, stageNeedsApproval, startTeamProgress, type TeamProgress } from "../lib/team-progress";
 import { SUBTASKS_FILE, SUBTASKS_PROCESSED_FILE, buildSubtaskContext, buildSubtasksPromptSection, parseSubtaskRequests } from "../lib/subtasks";
@@ -232,6 +233,8 @@ interface TeamForRun {
 // Cap on how much of one stage's output gets carried forward into the next stage's
 // prompt, so a verbose stage can't blow past the next stage's context budget.
 const MAX_TEAM_CARRY_FORWARD_CHARS = MAX_STAGE_OUTPUT_CHARS;
+/** Characters kept of each prior log line in a resumed run's prompt. */
+const PRIOR_LOG_LINE_MAX_CHARS = 800;
 
 // Runs a Team's members sequentially (in `position` order), feeding each stage's
 // output/context into the next one, and returns a single ExecutionResult that the
@@ -685,7 +688,10 @@ async function runTask(taskId: string) {
       take: 25,
     });
     if (logs.length > 0) {
-      priorLogs = logs.reverse().map((l: { content: string; member: string | null }) => l.content.trim() && `${memberLogPrefix(l.member)}${l.content.trim()}`).filter(Boolean).join("\n");
+      // Each line is capped: one giant tool dump in the last 25 lines would otherwise be
+      // paid for on every turn of the resumed run.
+      const capLine = (text: string) => (text.length > PRIOR_LOG_LINE_MAX_CHARS ? `${text.slice(0, PRIOR_LOG_LINE_MAX_CHARS)} … [trimmed]` : text);
+      priorLogs = logs.reverse().map((l: { content: string; member: string | null }) => l.content.trim() && `${memberLogPrefix(l.member)}${capLine(l.content.trim())}`).filter(Boolean).join("\n");
     }
   }
 
@@ -1177,6 +1183,10 @@ async function runTask(taskId: string) {
     await prisma.task.update({ where: { id: taskId }, data: { status: "failed" } });
     return;
   }
+  // Compact the agent's conversation earlier than the CLI's default (~95% of the context
+  // window), so long runs don't keep paying for stale tool output — see src/lib/auto-compact.ts.
+  const autoCompactSetting = await prisma.setting.findUnique({ where: { key: AUTOCOMPACT_SETTING_KEY } });
+  Object.assign(agentTools.env.set, autoCompactEnv(autoCompactSetting?.value));
   if (agentTools.summary.length > 0) await log(taskId, `Tool access — ${agentTools.summary.join(" | ")}`, "system");
   if (agentTools.promptSection) prompt.system = `${prompt.system}\n\n${agentTools.promptSection}`;
 
