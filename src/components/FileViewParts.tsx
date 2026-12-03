@@ -1,6 +1,6 @@
 "use client";
 
-// Shared bits of the Finder-style Files views (FolderBrowser, AgentToolsPanel): the
+// Shared bits of the Finder-style Files views (FolderBrowser): the
 // icons/list toggle, the list view's sortable column header and the container that lays the
 // items out as a grid of tiles or as rows.
 import { ArrowDown, ArrowUp, LayoutGrid, LayoutList } from "lucide-react";

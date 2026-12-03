@@ -24,6 +24,9 @@ import {
   ChevronDown,
   FolderInput,
   Copy,
+  Eye,
+  Loader2,
+  Settings2,
 } from "lucide-react";
 import { Button, buttonVariants } from "@/components/ui/button";
 import {
@@ -49,8 +52,8 @@ import { FileEntriesView, ViewModeToggle, fileListGrid } from "@/components/File
 import { nextFileSort, parseFileSort, sortFileEntries, type FileSortKey } from "@/lib/file-sort";
 import { setFilesSort, useFilesSortRaw, useFilesViewMode } from "@/lib/use-layout-preferences";
 import { useIsMobile } from "@/hooks/useIsMobile";
-import { AgentToolsPanel } from "@/components/AgentToolsPanel";
-import { AGENT_TOOLS_FOLDER_ID, TASK_OUTPUTS_FOLDER_ID, VIRTUAL_FOLDER_REFUSAL, isVirtualFolderId } from "@/lib/file-tree";
+import { AGENT_TOOL_STATUS_LABELS, agentToolIcon } from "@/components/agent-tool-icon";
+import { AGENT_TOOLS_FOLDER_ID, AGENT_TOOL_BUSY_STATUSES, TASK_OUTPUTS_FOLDER_ID, VIRTUAL_FOLDER_REFUSAL, isVirtualFolderId, type AgentToolInfo } from "@/lib/file-tree";
 import { confirm } from "@/components/ui/confirm-dialog";
 import { formatBytes } from "@/lib/storage";
 
@@ -68,6 +71,21 @@ interface FileEntry {
   updatedAt: string;
   /** "Task outputs" / "Agent tools" at the root: open-only (src/lib/file-tree.ts). */
   virtual?: boolean;
+  /**
+   * Set on Files → Agent tools items (plugin downloads, approved packages/files, Library files).
+   * They come from the same /api/files endpoints and behave like files, but can only be opened,
+   * downloaded and removed — not renamed, moved or protected.
+   */
+  agentTool?: AgentToolInfo;
+}
+
+/** Whether an entry has bytes to open/download: every normal file, and Agent tools files. */
+function isOpenableFile(entry: FileEntry): boolean {
+  return !entry.isFolder && !entry.virtual && (entry.agentTool ? entry.agentTool.openable : true);
+}
+
+function canDelete(entry: FileEntry): boolean {
+  return !entry.virtual && (entry.agentTool ? entry.agentTool.removable : true);
 }
 
 interface FolderNode {
@@ -411,6 +429,20 @@ export function FolderBrowser({ initialFolderId = null }: { initialFolderId?: st
     return () => { cancelled = true; };
   }, [currentFolder]);
 
+  // Files → Agent tools: refresh quietly while something is downloading or being removed.
+  const agentToolsBusy = currentFolder === AGENT_TOOLS_FOLDER_ID &&
+    entries.some((e) => e.agentTool && AGENT_TOOL_BUSY_STATUSES.has(e.agentTool.status));
+  useEffect(() => {
+    if (!agentToolsBusy) return;
+    let cancelled = false;
+    const t = setInterval(() => {
+      fetchFolderListing(AGENT_TOOLS_FOLDER_ID)
+        .then((data) => { if (!cancelled) setEntries(data.entries); })
+        .catch(() => {});
+    }, 4000);
+    return () => { cancelled = true; clearInterval(t); };
+  }, [agentToolsBusy]);
+
   useEffect(() => {
     let cancelled = false;
     fetchFolderTree().then((tree) => {
@@ -465,7 +497,6 @@ export function FolderBrowser({ initialFolderId = null }: { initialFolderId?: st
       if (t?.closest("input, textarea, select, [contenteditable=true], [role=dialog], [role=menu]")) return;
       if (e.key === "Escape") { setSelected(new Set()); return; }
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "a") {
-        if (currentFolder === AGENT_TOOLS_FOLDER_ID) return;
         e.preventDefault();
         const list = (searchResults ?? entries).filter((x) => !x.virtual);
         setSelected(new Set(list.map((x) => x.id)));
@@ -478,7 +509,7 @@ export function FolderBrowser({ initialFolderId = null }: { initialFolderId?: st
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [currentFolder, entries, searchResults, selected]);
+  }, [entries, searchResults, selected]);
 
   // --- Folder creation ---
   const createFolder = async () => {
@@ -535,10 +566,15 @@ export function FolderBrowser({ initialFolderId = null }: { initialFolderId?: st
     if (!deleteTarget) return;
     setDeleting(true);
     try {
-      const res = await fetch(`/api/files/${deleteTarget.id}`, { method: "DELETE" });
-      if (!res.ok) throw new Error("Delete failed");
+      const res = await fetch(`/api/files/${encodeURIComponent(deleteTarget.id)}`, { method: "DELETE" });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({})) as { error?: string };
+        throw new Error(data.error ?? "Delete failed");
+      }
       toast.success(
-        `${deleteTarget.isFolder ? "Folder" : "File"} "${deleteTarget.name}" deleted`,
+        deleteTarget.agentTool
+          ? `Removed "${deleteTarget.name}"`
+          : `${deleteTarget.isFolder ? "Folder" : "File"} "${deleteTarget.name}" deleted`,
       );
       setDeleteTarget(null);
       if (deleteTarget.isFolder && deleteTarget.id === currentFolder) {
@@ -560,7 +596,7 @@ export function FolderBrowser({ initialFolderId = null }: { initialFolderId?: st
   // the worker copies the file (or folder) into that same path in the agent's workspace.
   const copyRelativePath = async (entry: FileEntry) => {
     const fetchPath = async () => {
-      const res = await fetch(`/api/files/${entry.id}/relative-path`);
+      const res = await fetch(`/api/files/${encodeURIComponent(entry.id)}/relative-path`);
       const data = await res.json().catch(() => ({})) as { path?: string; error?: string };
       if (!res.ok || !data.path) throw new Error(data.error ?? "Couldn't get the file's path");
       return data.path;
@@ -579,7 +615,11 @@ export function FolderBrowser({ initialFolderId = null }: { initialFolderId?: st
         copied = await fetchPath();
         await navigator.clipboard.writeText(copied);
       }
-      toast.success(`Copied ${copied}`, { description: "Paste it into a task's description or context — the agent gets the file at that path." });
+      toast.success(`Copied ${copied}`, {
+        description: entry.agentTool
+          ? "Every task's agent can already read it at that path."
+          : "Paste it into a task's description or context — the agent gets the file at that path.",
+      });
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Couldn't copy the path");
     }
@@ -724,7 +764,7 @@ export function FolderBrowser({ initialFolderId = null }: { initialFolderId?: st
 
   const openEntry = (entry: FileEntry) => {
     if (entry.isFolder) navigate(entry.id);
-    else router.push(`/files/${entry.id}`);
+    else if (isOpenableFile(entry)) router.push(`/files/${encodeURIComponent(entry.id)}`);
   };
 
   const toggleChecked = (entry: FileEntry) => {
@@ -818,8 +858,11 @@ export function FolderBrowser({ initialFolderId = null }: { initialFolderId?: st
   const inVirtualFolder = isVirtualFolderId(currentFolder);
   const hasDeletedTaskOutputs =
     currentFolder === TASK_OUTPUTS_FOLDER_ID && entries.some((e) => e.taskOutput && !e.taskId);
-  const showAgentTools = currentFolder === AGENT_TOOLS_FOLDER_ID && !isSearchMode;
-  const selectedEntries = showAgentTools ? [] : displayedEntries.filter((e) => !e.virtual && selected.has(e.id));
+  const inAgentTools = currentFolder === AGENT_TOOLS_FOLDER_ID && !isSearchMode;
+  const selectedEntries = displayedEntries.filter((e) => !e.virtual && selected.has(e.id));
+  // Agent tools items can only be opened, downloaded and removed.
+  const selectionHasAgentTools = selectedEntries.some((e) => e.agentTool);
+  const selectionDeletable = selectedEntries.every(canDelete);
   const selectedIds = selectedEntries.map((e) => e.id);
   const selectedSingleFolder = selectedEntries.length === 1 && selectedEntries[0]!.isFolder ? selectedEntries[0]! : null;
   const openMoveDialog = () => {
@@ -990,14 +1033,14 @@ export function FolderBrowser({ initialFolderId = null }: { initialFolderId?: st
                   <ChevronDown className="size-3.5" />
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end">
-                  {selectedEntries.length === 1 && (
+                  {selectedEntries.length === 1 && (selectedEntries[0]!.isFolder || isOpenableFile(selectedEntries[0]!)) && (
                     <DropdownMenuItem onClick={() => openEntry(selectedEntries[0]!)}>
                       <FolderOpen />
                       Open
                     </DropdownMenuItem>
                   )}
-                  {selectedEntries.length === 1 && !selectedEntries[0]!.isFolder && (
-                    <DropdownMenuItem render={<a href={`/api/files/${selectedEntries[0]!.id}/download`} download={selectedEntries[0]!.name} />}>
+                  {selectedEntries.length === 1 && isOpenableFile(selectedEntries[0]!) && (
+                    <DropdownMenuItem render={<a href={`/api/files/${encodeURIComponent(selectedEntries[0]!.id)}/download`} download={selectedEntries[0]!.name} />}>
                       <Download />
                       Download
                     </DropdownMenuItem>
@@ -1008,27 +1051,35 @@ export function FolderBrowser({ initialFolderId = null }: { initialFolderId?: st
                       Create task from folder
                     </DropdownMenuItem>
                   )}
-                  <DropdownMenuItem onClick={openMoveDialog}>
-                    <FolderInput />
-                    Move to…
-                  </DropdownMenuItem>
-                  {selectedEntries.some((e) => !e.protected) && (
+                  {!selectionHasAgentTools && (
+                    <DropdownMenuItem onClick={openMoveDialog}>
+                      <FolderInput />
+                      Move to…
+                    </DropdownMenuItem>
+                  )}
+                  {!selectionHasAgentTools && selectedEntries.some((e) => !e.protected) && (
                     <DropdownMenuItem onClick={() => void bulkAction("protect", selectedIds)}>
                       <Shield />
                       Protect from cleanup
                     </DropdownMenuItem>
                   )}
-                  {selectedEntries.some((e) => e.protected) && (
+                  {!selectionHasAgentTools && selectedEntries.some((e) => e.protected) && (
                     <DropdownMenuItem onClick={() => void bulkAction("unprotect", selectedIds)}>
                       <ShieldOff />
                       Unprotect
                     </DropdownMenuItem>
                   )}
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem variant="destructive" onClick={() => setShowBulkDelete(true)}>
-                    <Trash2 />
-                    {selectedEntries.length === 1 ? "Delete" : `Delete ${selectedEntries.length} items`}
-                  </DropdownMenuItem>
+                  {selectionDeletable && (
+                    <>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem variant="destructive" onClick={() => setShowBulkDelete(true)}>
+                        <Trash2 />
+                        {selectionHasAgentTools
+                          ? (selectedEntries.length === 1 ? "Remove" : `Remove ${selectedEntries.length} items`)
+                          : (selectedEntries.length === 1 ? "Delete" : `Delete ${selectedEntries.length} items`)}
+                      </DropdownMenuItem>
+                    </>
+                  )}
                 </DropdownMenuContent>
               </DropdownMenu>
               <Button variant="ghost" size="sm" className="px-2" onClick={() => setSelected(new Set())} title="Clear selection (Esc)" aria-label="Clear selection">
@@ -1119,7 +1170,7 @@ export function FolderBrowser({ initialFolderId = null }: { initialFolderId?: st
         {/* File grid drop zone */}
         <div
           ref={gridRef}
-          onMouseDown={showAgentTools ? undefined : handleGridMouseDown}
+          onMouseDown={handleGridMouseDown}
           className={cn(
             "relative flex-1 overflow-y-auto p-4 transition-colors",
             marquee && "select-none",
@@ -1145,9 +1196,7 @@ export function FolderBrowser({ initialFolderId = null }: { initialFolderId?: st
               }}
             />
           )}
-          {showAgentTools ? (
-            <AgentToolsPanel />
-          ) : loading || searching ? (
+          {loading || searching ? (
             <div className="flex items-center justify-center h-40 text-muted-foreground text-sm gap-2">
               <RefreshCw className="size-4 animate-spin" />
               Loading…
@@ -1169,7 +1218,7 @@ export function FolderBrowser({ initialFolderId = null }: { initialFolderId?: st
             ) : (
               inVirtualFolder ? (
                 <div className="flex flex-col items-center justify-center h-40 gap-2 text-muted-foreground">
-                  <p className="text-sm">No task has saved any files yet.</p>
+                  <p className="text-sm">{inAgentTools ? "Nothing downloaded yet." : "No task has saved any files yet."}</p>
                 </div>
               ) : (
               <div className="flex flex-col items-center justify-center h-40 gap-3 text-muted-foreground">
@@ -1198,7 +1247,9 @@ export function FolderBrowser({ initialFolderId = null }: { initialFolderId?: st
                 const isSelected = !entry.virtual && selected.has(entry.id);
                 // On touch, a tap opens (selection is via the checkbox); with a mouse, a click
                 // selects and a double-click opens, like Finder.
-                const href = entry.isFolder || !isMobile ? undefined : `/files/${entry.id}`;
+                const href = !isMobile || !isOpenableFile(entry) ? undefined : `/files/${encodeURIComponent(entry.id)}`;
+                const tool = entry.agentTool;
+                const toolStatusLabel = tool && tool.status !== "installed" ? AGENT_TOOL_STATUS_LABELS[tool.status] ?? null : null;
                 const isList = viewMode === "list";
                 const deletedTaskOutput =
                   currentFolder === TASK_OUTPUTS_FOLDER_ID && !isSearchMode && entry.taskOutput && !entry.taskId;
@@ -1211,8 +1262,20 @@ export function FolderBrowser({ initialFolderId = null }: { initialFolderId?: st
                       <Folder className={cn(folderSize, "shrink-0 text-amber-400", !isList && "drop-shadow-md")} />
                     )
                   ) : (
+                    (tool && agentToolIcon(tool, iconSize)) ??
                     getFileIcon({ name: entry.name, ext: getFileExt(entry.name), mimeType: entry.mimeType }, iconSize)
                   );
+
+                // Agent tools: a spinner while downloading/removing, a warning when it failed.
+                const toolBadge = tool && (AGENT_TOOL_BUSY_STATUSES.has(tool.status) ? (
+                  <span className="absolute -bottom-0.5 -right-0.5 flex items-center justify-center size-4 rounded-full bg-card border border-border">
+                    <Loader2 className="size-2.5 animate-spin" />
+                  </span>
+                ) : tool.status === "failed" ? (
+                  <span className="absolute -bottom-0.5 -right-0.5 flex items-center justify-center size-4 rounded-full bg-card border border-border text-destructive">
+                    <AlertCircle className="size-2.5" />
+                  </span>
+                ) : null);
 
                 const protectedBadge = entry.protected && (
                   <span
@@ -1231,7 +1294,7 @@ export function FolderBrowser({ initialFolderId = null }: { initialFolderId?: st
                         {isImage ? (
                           // eslint-disable-next-line @next/next/no-img-element
                           <img
-                            src={`/api/files/${entry.id}/download`}
+                            src={`/api/files/${encodeURIComponent(entry.id)}/download`}
                             alt=""
                             className="size-5 object-cover rounded-sm border border-border"
                             draggable={false}
@@ -1245,6 +1308,7 @@ export function FolderBrowser({ initialFolderId = null }: { initialFolderId?: st
                             aria-label="Protected from automatic cleanup"
                           />
                         )}
+                        {toolBadge}
                       </span>
                       <span className="flex flex-col min-w-0 flex-1">
                         <MiddleTruncate text={entry.name} className="text-sm text-foreground" title={entry.name} />
@@ -1259,16 +1323,16 @@ export function FolderBrowser({ initialFolderId = null }: { initialFolderId?: st
                       </span>
                     </span>
                     {!isMobile && (
-                      <span className="text-xs text-muted-foreground whitespace-nowrap tabular-nums truncate">
-                        {entry.virtual ? "--" : formatModified(entry.updatedAt)}
+                      <span className={cn("text-xs whitespace-nowrap tabular-nums truncate", tool?.status === "failed" ? "text-destructive" : "text-muted-foreground")}>
+                        {entry.virtual ? "--" : toolStatusLabel ?? (formatModified(entry.updatedAt) || "--")}
                       </span>
                     )}
                     <span className="text-xs text-muted-foreground text-right whitespace-nowrap tabular-nums">
-                      {entry.isFolder ? "--" : formatSize(entry.size)}
+                      {entry.isFolder ? "--" : formatSize(entry.size) || "--"}
                     </span>
                     {!isMobile && (
                       <span className="text-xs text-muted-foreground truncate">
-                        {getFileKindLabel({ name: entry.name, isFolder: entry.isFolder, mimeType: entry.mimeType })}
+                        {tool?.kindLabel ?? getFileKindLabel({ name: entry.name, isFolder: entry.isFolder, mimeType: entry.mimeType })}
                       </span>
                     )}
                   </>
@@ -1280,7 +1344,7 @@ export function FolderBrowser({ initialFolderId = null }: { initialFolderId?: st
                       {isImage ? (
                         // eslint-disable-next-line @next/next/no-img-element
                         <img
-                          src={`/api/files/${entry.id}/download`}
+                          src={`/api/files/${encodeURIComponent(entry.id)}/download`}
                           alt={entry.name}
                           className="w-full h-full object-cover rounded-lg border border-border"
                           draggable={false}
@@ -1289,6 +1353,7 @@ export function FolderBrowser({ initialFolderId = null }: { initialFolderId?: st
                         icon("size-9 sm:size-12", "size-10 sm:size-14")
                       )}
                       {protectedBadge}
+                      {toolBadge}
                     </div>
 
                     {/* Name: wraps onto two lines, then is shortened in the middle like Finder */}
@@ -1313,8 +1378,12 @@ export function FolderBrowser({ initialFolderId = null }: { initialFolderId?: st
                       />
                     )}
 
-                    {/* File size */}
-                    {!entry.isFolder && entry.size != null && (
+                    {/* File size (or, for Agent tools, its download status) */}
+                    {toolStatusLabel ? (
+                      <span className={cn("text-[10px]", tool?.status === "failed" ? "text-destructive" : "text-muted-foreground/60")}>
+                        {toolStatusLabel}
+                      </span>
+                    ) : !entry.isFolder && entry.size != null && (
                       <span className="text-[10px] text-muted-foreground/60">
                         {formatSize(entry.size)}
                       </span>
@@ -1325,8 +1394,9 @@ export function FolderBrowser({ initialFolderId = null }: { initialFolderId?: st
                 return (
                   <div
                     key={entry.id}
-                    draggable={!isSearchMode && !entry.virtual}
-                    onDragStart={(e) => !isSearchMode && !entry.virtual && handleItemDragStart(e, entry)}
+                    title={tool ? [tool.description, tool.status === "failed" && tool.detail ? `Failed: ${tool.detail}` : null].filter(Boolean).join("\n") : undefined}
+                    draggable={!isSearchMode && !entry.virtual && !tool}
+                    onDragStart={(e) => !isSearchMode && !entry.virtual && !tool && handleItemDragStart(e, entry)}
                     onDragEnd={handleItemDragEnd}
                     onDragOver={(e) => {
                       if (!isSearchMode && entry.isFolder) {
@@ -1385,7 +1455,7 @@ export function FolderBrowser({ initialFolderId = null }: { initialFolderId?: st
                             "flex flex-col items-center gap-1.5 sm:gap-2 p-2 sm:p-3 rounded-xl border border-transparent transition-all hover:border-border hover:bg-muted/50",
                             isSelected && "border-blue-400/60 bg-blue-500/15 hover:border-blue-400/70 hover:bg-blue-500/20",
                           ),
-                      entry.isFolder || entry.virtual ? "cursor-pointer" : "cursor-default",
+                      entry.isFolder || entry.virtual || (tool && isOpenableFile(entry)) ? "cursor-pointer" : "cursor-default",
                       isDragging && "opacity-40",
                       isDragTarget && (isList
                         ? "border-blue-400/60 bg-blue-500/10 ring-2 ring-blue-400/30"
@@ -1455,9 +1525,9 @@ export function FolderBrowser({ initialFolderId = null }: { initialFolderId?: st
                           <ListPlus className="size-3" />
                         </button>
                       )}
-                      {!entry.isFolder && (
+                      {isOpenableFile(entry) && (
                         <a
-                          href={`/api/files/${entry.id}/download`}
+                          href={`/api/files/${encodeURIComponent(entry.id)}/download`}
                           download={entry.name}
                           onClick={(e) => e.stopPropagation()}
                           className="p-1 rounded bg-card/70 backdrop-blur-sm sm:bg-transparent hover:bg-muted text-muted-foreground hover:text-foreground transition-colors"
@@ -1467,7 +1537,7 @@ export function FolderBrowser({ initialFolderId = null }: { initialFolderId?: st
                           <Download className="size-3" />
                         </a>
                       )}
-                      {!isSearchMode && (
+                      {!isSearchMode && !tool && (
                         <button
                           type="button"
                           className={cn(
@@ -1494,18 +1564,20 @@ export function FolderBrowser({ initialFolderId = null }: { initialFolderId?: st
                           )}
                         </button>
                       )}
-                      <button
-                        type="button"
-                        className="p-1 rounded bg-card/70 backdrop-blur-sm sm:bg-transparent hover:bg-destructive/10 text-muted-foreground hover:text-destructive transition-colors"
-                        title="Delete"
-                        aria-label="Delete"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setDeleteTarget(entry);
-                        }}
-                      >
-                        <Trash2 className="size-3" />
-                      </button>
+                      {canDelete(entry) && (
+                        <button
+                          type="button"
+                          className="p-1 rounded bg-card/70 backdrop-blur-sm sm:bg-transparent hover:bg-destructive/10 text-muted-foreground hover:text-destructive transition-colors"
+                          title={tool ? "Remove" : "Delete"}
+                          aria-label={tool ? "Remove" : "Delete"}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setDeleteTarget(entry);
+                          }}
+                        >
+                          <Trash2 className="size-3" />
+                        </button>
+                      )}
                     </div>
                   </div>
                 );
@@ -1544,38 +1616,44 @@ export function FolderBrowser({ initialFolderId = null }: { initialFolderId?: st
           onClick={(e) => e.stopPropagation()}
         >
           <div className="px-3 py-1.5 text-xs text-muted-foreground">{selectedEntries.length} items</div>
-          <button
-            type="button"
-            className="w-full flex items-center gap-2 px-3 py-2 hover:bg-muted transition-colors text-left"
-            onClick={() => { setContextMenu(null); openMoveDialog(); }}
-          >
-            <FolderInput className="size-3.5" />
-            Move to…
-          </button>
-          <button
-            type="button"
-            className="w-full flex items-center gap-2 px-3 py-2 hover:bg-muted transition-colors text-left"
-            onClick={() => { setContextMenu(null); void bulkAction("protect", selectedIds); }}
-          >
-            <Shield className="size-3.5" />
-            Protect from cleanup
-          </button>
-          <button
-            type="button"
-            className="w-full flex items-center gap-2 px-3 py-2 hover:bg-muted transition-colors text-left"
-            onClick={() => { setContextMenu(null); void bulkAction("unprotect", selectedIds); }}
-          >
-            <ShieldOff className="size-3.5" />
-            Unprotect
-          </button>
-          <button
-            type="button"
-            className="w-full flex items-center gap-2 px-3 py-2 hover:bg-destructive/10 text-destructive transition-colors text-left"
-            onClick={() => { setContextMenu(null); setShowBulkDelete(true); }}
-          >
-            <Trash2 className="size-3.5" />
-            Delete {selectedEntries.length} items
-          </button>
+          {!selectionHasAgentTools && (
+            <>
+              <button
+                type="button"
+                className="w-full flex items-center gap-2 px-3 py-2 hover:bg-muted transition-colors text-left"
+                onClick={() => { setContextMenu(null); openMoveDialog(); }}
+              >
+                <FolderInput className="size-3.5" />
+                Move to…
+              </button>
+              <button
+                type="button"
+                className="w-full flex items-center gap-2 px-3 py-2 hover:bg-muted transition-colors text-left"
+                onClick={() => { setContextMenu(null); void bulkAction("protect", selectedIds); }}
+              >
+                <Shield className="size-3.5" />
+                Protect from cleanup
+              </button>
+              <button
+                type="button"
+                className="w-full flex items-center gap-2 px-3 py-2 hover:bg-muted transition-colors text-left"
+                onClick={() => { setContextMenu(null); void bulkAction("unprotect", selectedIds); }}
+              >
+                <ShieldOff className="size-3.5" />
+                Unprotect
+              </button>
+            </>
+          )}
+          {selectionDeletable && (
+            <button
+              type="button"
+              className="w-full flex items-center gap-2 px-3 py-2 hover:bg-destructive/10 text-destructive transition-colors text-left"
+              onClick={() => { setContextMenu(null); setShowBulkDelete(true); }}
+            >
+              <Trash2 className="size-3.5" />
+              {selectionHasAgentTools ? "Remove" : "Delete"} {selectedEntries.length} items
+            </button>
+          )}
         </div>
       )}
       {contextMenu && !(selectedEntries.length > 1 && selected.has(contextMenu.entry.id)) && (
@@ -1584,9 +1662,22 @@ export function FolderBrowser({ initialFolderId = null }: { initialFolderId?: st
           style={{ top: contextMenu.y, left: contextMenu.x }}
           onClick={(e) => e.stopPropagation()}
         >
-          {!contextMenu.entry.isFolder && (
+          {isOpenableFile(contextMenu.entry) && (
+            <button
+              type="button"
+              className="w-full flex items-center gap-2 px-3 py-2 hover:bg-muted transition-colors text-left"
+              onClick={() => {
+                openEntry(contextMenu.entry);
+                setContextMenu(null);
+              }}
+            >
+              <Eye className="size-3.5" />
+              Open
+            </button>
+          )}
+          {isOpenableFile(contextMenu.entry) && (
             <a
-              href={`/api/files/${contextMenu.entry.id}/download`}
+              href={`/api/files/${encodeURIComponent(contextMenu.entry.id)}/download`}
               download={contextMenu.entry.name}
               className="flex items-center gap-2 px-3 py-2 hover:bg-muted transition-colors cursor-pointer"
               onClick={() => setContextMenu(null)}
@@ -1595,7 +1686,7 @@ export function FolderBrowser({ initialFolderId = null }: { initialFolderId?: st
               Download
             </a>
           )}
-          {!contextMenu.entry.virtual && (
+          {!contextMenu.entry.virtual && (!contextMenu.entry.agentTool || contextMenu.entry.agentTool.path) && (
             <button
               type="button"
               className="w-full flex items-center gap-2 px-3 py-2 hover:bg-muted transition-colors text-left"
@@ -1605,8 +1696,18 @@ export function FolderBrowser({ initialFolderId = null }: { initialFolderId?: st
               }}
             >
               <Copy className="size-3.5" />
-              Copy relative path
+              {contextMenu.entry.agentTool ? "Copy path" : "Copy relative path"}
             </button>
+          )}
+          {contextMenu.entry.agentTool?.manage && (
+            <Link
+              href={contextMenu.entry.agentTool.manage.href}
+              className="w-full flex items-center gap-2 px-3 py-2 hover:bg-muted transition-colors text-left"
+              onClick={() => setContextMenu(null)}
+            >
+              <Settings2 className="size-3.5" />
+              {contextMenu.entry.agentTool.manage.label}
+            </Link>
           )}
           {contextMenu.entry.isFolder && (
             <button
@@ -1634,6 +1735,7 @@ export function FolderBrowser({ initialFolderId = null }: { initialFolderId?: st
               Create Task
             </button>
           )}
+          {!contextMenu.entry.agentTool && (
           <button
             type="button"
             className="w-full flex items-center gap-2 px-3 py-2 hover:bg-muted transition-colors text-left"
@@ -1646,6 +1748,8 @@ export function FolderBrowser({ initialFolderId = null }: { initialFolderId?: st
             <FolderInput className="size-3.5" />
             Move to…
           </button>
+          )}
+          {!contextMenu.entry.agentTool && (
           <button
             type="button"
             className="w-full flex items-center gap-2 px-3 py-2 hover:bg-muted transition-colors text-left"
@@ -1666,6 +1770,8 @@ export function FolderBrowser({ initialFolderId = null }: { initialFolderId?: st
               </>
             )}
           </button>
+          )}
+          {canDelete(contextMenu.entry) && (
           <button
             type="button"
             className="w-full flex items-center gap-2 px-3 py-2 hover:bg-destructive/10 text-destructive transition-colors text-left"
@@ -1675,8 +1781,9 @@ export function FolderBrowser({ initialFolderId = null }: { initialFolderId?: st
             }}
           >
             <Trash2 className="size-3.5" />
-            Delete
+            {contextMenu.entry.agentTool ? "Remove" : "Delete"}
           </button>
+          )}
         </div>
       )}
 
@@ -1730,11 +1837,18 @@ export function FolderBrowser({ initialFolderId = null }: { initialFolderId?: st
       <Dialog open={!!deleteTarget} onOpenChange={(open) => !open && setDeleteTarget(null)}>
         <DialogContent className="max-w-sm">
           <DialogHeader>
-            <DialogTitle>Delete {deleteTarget?.isFolder ? "Folder" : "File"}</DialogTitle>
+            <DialogTitle>{deleteTarget?.agentTool ? "Remove" : `Delete ${deleteTarget?.isFolder ? "Folder" : "File"}`}</DialogTitle>
           </DialogHeader>
           <p className="text-sm text-muted-foreground py-2">
-            Are you sure you want to delete{" "}
+            Are you sure you want to {deleteTarget?.agentTool ? "remove" : "delete"}{" "}
             <strong className="text-foreground">&ldquo;{deleteTarget?.name}&rdquo;</strong>?
+            {deleteTarget?.agentTool && (
+              <span className="block mt-1 text-xs">
+                {deleteTarget.agentTool.kind === "library"
+                  ? "It's deleted from the Library for good, and later tasks won't be given it."
+                  : "Later tasks won't have it until it's downloaded again (Settings → Plugins, or when an agent asks for it)."}
+              </span>
+            )}
             {deleteTarget?.isFolder && (
               <span className="block mt-1 text-destructive text-xs">
                 This will delete the folder and all its contents.
@@ -1762,7 +1876,7 @@ export function FolderBrowser({ initialFolderId = null }: { initialFolderId?: st
               onClick={() => void deleteEntry()}
               disabled={deleting}
             >
-              {deleting ? "Deleting…" : "Delete"}
+              {deleting ? (deleteTarget?.agentTool ? "Removing…" : "Deleting…") : (deleteTarget?.agentTool ? "Remove" : "Delete")}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -1773,7 +1887,7 @@ export function FolderBrowser({ initialFolderId = null }: { initialFolderId?: st
         <DialogContent className="max-w-sm">
           <DialogHeader>
             <DialogTitle>
-              Delete {selectedEntries.length === 1 ? `"${selectedEntries[0]?.name}"` : `${selectedEntries.length} items`}?
+              {selectionHasAgentTools ? "Remove" : "Delete"} {selectedEntries.length === 1 ? `"${selectedEntries[0]?.name}"` : `${selectedEntries.length} items`}?
             </DialogTitle>
           </DialogHeader>
           <div className="text-sm text-muted-foreground py-2 space-y-1">

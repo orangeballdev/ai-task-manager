@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
-import { VIRTUAL_FOLDER_REFUSAL, isVirtualFolderId } from "@/lib/file-tree";
+import { AGENT_TOOL_READ_ONLY, VIRTUAL_FOLDER_REFUSAL, isAgentToolEntryId, isVirtualFolderId } from "@/lib/file-tree";
+import { removeAgentToolEntry } from "@/lib/agent-tool-entries";
 import { sweepOrphanTaskFilesInBackground } from "@/lib/task-cleanup-store";
 
 const MAX_IDS = 500;
@@ -40,6 +41,19 @@ export async function POST(req: NextRequest) {
   if (ids.length > MAX_IDS) return NextResponse.json({ error: `At most ${MAX_IDS} items at a time` }, { status: 400 });
   if (ids.some(isVirtualFolderId)) {
     return NextResponse.json({ error: "Task outputs and Agent tools can't be changed" }, { status: 400 });
+  }
+
+  // Files → Agent tools items (not File rows) can only be removed.
+  if (ids.some(isAgentToolEntryId)) {
+    if (body.action !== "delete") return NextResponse.json({ error: AGENT_TOOL_READ_ONLY }, { status: 400 });
+    if (!ids.every(isAgentToolEntryId)) {
+      return NextResponse.json({ error: "Agent tools can't be deleted together with other files" }, { status: 400 });
+    }
+    for (const id of ids) {
+      const result = await removeAgentToolEntry(prisma, id);
+      if (!result.ok && result.status !== 404) return NextResponse.json({ error: result.error }, { status: result.status });
+    }
+    return NextResponse.json({ deleted: ids.length });
   }
 
   const rows: { id: string; name: string; parentId: string | null }[] = await prisma.file.findMany({ where: { id: { in: ids } }, select: { id: true, name: true, parentId: true } });

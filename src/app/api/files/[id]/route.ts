@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
-import { VIRTUAL_FOLDER_REFUSAL, isVirtualFolderId } from "@/lib/file-tree";
+import { AGENT_TOOL_READ_ONLY, VIRTUAL_FOLDER_REFUSAL, isAgentToolEntryId, isVirtualFolderId } from "@/lib/file-tree";
+import { findAgentToolEntry, removeAgentToolEntry } from "@/lib/agent-tool-entries";
 import { sweepOrphanTaskFilesInBackground } from "@/lib/task-cleanup-store";
 
 const fileSelect = {
@@ -20,6 +21,10 @@ const fileSelect = {
 
 export async function GET(_: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
+  if (isAgentToolEntryId(id)) {
+    const entry = await findAgentToolEntry(prisma, id);
+    return entry ? NextResponse.json(entry) : NextResponse.json({ error: "Not found" }, { status: 404 });
+  }
   const file = await prisma.file.findUnique({ where: { id }, select: fileSelect });
   if (!file) return NextResponse.json({ error: "Not found" }, { status: 404 });
   return NextResponse.json(file);
@@ -41,6 +46,7 @@ async function isDescendant(id: string, parentId: string): Promise<boolean> {
 
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
+  if (isAgentToolEntryId(id)) return NextResponse.json({ error: AGENT_TOOL_READ_ONLY }, { status: 400 });
   const body = await req.json() as { name?: string; content?: string; parentId?: string | null; protected?: boolean };
   const { name, content, parentId } = body;
   const isProtected = body.protected;
@@ -91,6 +97,11 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
 
 export async function DELETE(_: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
+  if (isAgentToolEntryId(id)) {
+    // Files → Agent tools: deletes a Library file, or stops wanting a package/plugin download.
+    const result = await removeAgentToolEntry(prisma, id);
+    return result.ok ? new NextResponse(null, { status: 204 }) : NextResponse.json({ error: result.error }, { status: result.status });
+  }
   try {
     await prisma.file.delete({ where: { id } });
     // Large outputs keep their bytes on disk; remove the ones no row points at any more.

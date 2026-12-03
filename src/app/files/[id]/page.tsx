@@ -3,7 +3,7 @@
 import { useState, useEffect, use } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, ChevronRight, Edit2, Save, Trash2, X, Eye, Code, Download, Maximize2, Minimize2, ListPlus, Shield, ShieldOff } from "lucide-react";
+import { ArrowLeft, ChevronRight, Edit2, Save, Trash2, X, Eye, Code, Download, Maximize2, Minimize2, ListPlus, Shield, ShieldOff, Settings2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
@@ -14,6 +14,7 @@ import { FileContentView } from "@/components/FileContentView";
 import { getFileIcon, getFileExt } from "@/lib/file-icons";
 import { VideoPlayer } from "@/components/VideoPlayer";
 import { contentTypeFor } from "@/lib/storage";
+import type { AgentToolInfo } from "@/lib/file-tree";
 
 interface FileRecord {
   id: string;
@@ -28,6 +29,8 @@ interface FileRecord {
   protected: boolean;
   createdAt: string;
   updatedAt: string;
+  /** Files → Agent tools files (Library files, approved downloads): open/download/remove only. */
+  agentTool?: AgentToolInfo;
 }
 
 interface Breadcrumb {
@@ -43,6 +46,9 @@ export default function FileDetailPage({ params }: { params: Promise<{ id: strin
   const [loading, setLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
   const isBinary = file !== null && !file.isFolder && file.content === null;
+  const tool = file?.agentTool ?? null;
+  // The id goes in URLs; Agent tools ids contain colons.
+  const fileUrl = `/api/files/${encodeURIComponent(id)}`;
   // Older rows can lack a MIME type, so fall back to the extension.
   const mediaType = file ? (file.mimeType && file.mimeType !== "application/octet-stream" ? file.mimeType : contentTypeFor(file.name)) : "";
   const isImage = isBinary && mediaType.startsWith("image/");
@@ -62,7 +68,7 @@ export default function FileDetailPage({ params }: { params: Promise<{ id: strin
   const [deleting, setDeleting] = useState(false);
 
   useEffect(() => {
-    fetch(`/api/files/${id}`)
+    fetch(`/api/files/${encodeURIComponent(id)}`)
       .then((r) => {
         if (r.status === 404) { setNotFound(true); return null; }
         return r.json() as Promise<FileRecord>;
@@ -115,7 +121,7 @@ export default function FileDetailPage({ params }: { params: Promise<{ id: strin
     if (!file) return;
     setSaving(true);
     try {
-      const res = await fetch(`/api/files/${id}`, {
+      const res = await fetch(fileUrl, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ name: editName.trim() || file.name, content: editContent }),
@@ -136,7 +142,7 @@ export default function FileDetailPage({ params }: { params: Promise<{ id: strin
   function downloadFile() {
     if (!file) return;
     if (isBinary) {
-      window.location.href = `/api/files/${file.id}/download`;
+      window.location.href = `${fileUrl}/download`;
       return;
     }
     // Extension-less (legacy) files are rendered as markdown, so download them as .md.
@@ -154,7 +160,7 @@ export default function FileDetailPage({ params }: { params: Promise<{ id: strin
     if (!file) return;
     const nextProtected = !file.protected;
     try {
-      const res = await fetch(`/api/files/${id}`, {
+      const res = await fetch(fileUrl, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ protected: nextProtected }),
@@ -170,7 +176,14 @@ export default function FileDetailPage({ params }: { params: Promise<{ id: strin
 
   async function deleteFile() {
     if (!file) return;
-    const ok = await confirm({
+    const ok = await confirm(tool ? {
+      title: `Remove ${file.name}?`,
+      description: tool.kind === "library"
+        ? "It's deleted from the Library for good, and later tasks won't be given it."
+        : "Later tasks won't have it. An agent that needs it again will ask for it, and you can approve it then.",
+      confirmLabel: "Remove",
+      variant: "destructive",
+    } : {
       title: "Delete file",
       description: `Delete "${file.name}"? This cannot be undone.`,
       confirmLabel: "Delete",
@@ -179,9 +192,9 @@ export default function FileDetailPage({ params }: { params: Promise<{ id: strin
     if (!ok) return;
     setDeleting(true);
     try {
-      const res = await fetch(`/api/files/${id}`, { method: "DELETE" });
+      const res = await fetch(fileUrl, { method: "DELETE" });
       if (!res.ok) throw new Error("Delete failed");
-      toast.success("File deleted");
+      toast.success(tool ? `Removed ${file.name}` : "File deleted");
       router.push(file.parentId ? `/files?folder=${encodeURIComponent(file.parentId)}` : "/files");
     } catch {
       toast.error("Failed to delete file");
@@ -254,34 +267,28 @@ export default function FileDetailPage({ params }: { params: Promise<{ id: strin
               <Link href={`/tasks/${file.task.id}`} className="hover:text-foreground transition-colors">
                 ↳ {file.task.title}
               </Link>
-            ) : (
-              <div className="flex items-center gap-2.5 min-w-0">
-                {getFileIcon({ name: file.name, ext: getFileExt(file.name) || "md" }, "size-6")}
-                <h1 className="text-2xl font-bold truncate">{file.name}</h1>
-              </div>
+            ) : !tool && file.taskId === null && (
+              <span className="italic">Task deleted</span>
             )}
-            <div className="flex items-center gap-2 mt-1.5 text-xs text-muted-foreground flex-wrap">
-              {file.task ? (
-                <Link href={`/tasks/${file.task.id}`} className="hover:text-foreground transition-colors">
-                  ↳ {file.task.title}
-                </Link>
-              ) : (
-                <span className="italic">Task deleted</span>
-              )}
-              <span className="text-muted-foreground/40">·</span>
-              <span>Updated <LocalDateTime iso={file.updatedAt} /></span>
-              <span className="text-muted-foreground/40">·</span>
-              <span>Created <LocalDateTime iso={file.createdAt} /></span>
-              {file.protected && (
-                <>
-                  <span className="text-muted-foreground/40">·</span>
-                  <span className="flex items-center gap-1 text-emerald-400" title="Exempt from automatic file cleanup">
-                    <Shield className="size-3 fill-current" />
-                    Protected
-                  </span>
-                </>
-              )}
-            </div>
+            {tool ? (
+              <span className="whitespace-pre-line">{tool.description}</span>
+            ) : (
+              <>
+                <span className="text-muted-foreground/40">·</span>
+                <span>Updated <LocalDateTime iso={file.updatedAt} /></span>
+                <span className="text-muted-foreground/40">·</span>
+                <span>Created <LocalDateTime iso={file.createdAt} /></span>
+              </>
+            )}
+            {file.protected && (
+              <>
+                <span className="text-muted-foreground/40">·</span>
+                <span className="flex items-center gap-1 text-emerald-400" title="Exempt from automatic file cleanup">
+                  <Shield className="size-3 fill-current" />
+                  Protected
+                </span>
+              </>
+            )}
           </div>
         )}
 
@@ -289,7 +296,15 @@ export default function FileDetailPage({ params }: { params: Promise<{ id: strin
         <div className="flex items-center gap-2 self-end">
           {!editing ? (
             <>
-              {!isBinary && (
+              {tool?.manage && (
+                <Link href={tool.manage.href} className="contents">
+                  <Button variant="outline" size="sm">
+                    <Settings2 size={14} />
+                    {tool.manage.label}
+                  </Button>
+                </Link>
+              )}
+              {!isBinary && !tool && (
                 <Link href={`/tasks/new?fromFile=${file.id}`} className="contents">
                   <Button variant="outline" size="sm">
                     <ListPlus size={14} />
@@ -301,30 +316,34 @@ export default function FileDetailPage({ params }: { params: Promise<{ id: strin
                 <Download size={14} />
                 Download
               </Button>
-              {!isBinary && (
+              {!isBinary && !tool && (
                 <Button variant="outline" size="sm" onClick={startEditing}>
                   <Edit2 size={14} />
                   Edit
                 </Button>
               )}
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => void toggleProtect()}
-                className={file.protected ? "text-emerald-400 hover:text-emerald-300" : undefined}
-              >
-                {file.protected ? <Shield size={14} className="fill-current" /> : <ShieldOff size={14} />}
-                {file.protected ? "Unprotect" : "Protect"}
-              </Button>
-              <Button
-                variant="destructive"
-                size="sm"
-                onClick={() => void deleteFile()}
-                disabled={deleting}
-              >
-                <Trash2 size={14} />
-                {deleting ? "Deleting…" : "Delete"}
-              </Button>
+              {!tool && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => void toggleProtect()}
+                  className={file.protected ? "text-emerald-400 hover:text-emerald-300" : undefined}
+                >
+                  {file.protected ? <Shield size={14} className="fill-current" /> : <ShieldOff size={14} />}
+                  {file.protected ? "Unprotect" : "Protect"}
+                </Button>
+              )}
+              {(!tool || tool.removable) && (
+                <Button
+                  variant="destructive"
+                  size="sm"
+                  onClick={() => void deleteFile()}
+                  disabled={deleting}
+                >
+                  <Trash2 size={14} />
+                  {tool ? (deleting ? "Removing…" : "Remove") : (deleting ? "Deleting…" : "Delete")}
+                </Button>
+              )}
             </>
           ) : (
             <>
@@ -353,16 +372,16 @@ export default function FileDetailPage({ params }: { params: Promise<{ id: strin
           isImage ? (
             // eslint-disable-next-line @next/next/no-img-element
             <img
-              src={`/api/files/${file.id}/download`}
+              src={`${fileUrl}/download`}
               alt={file.name}
               className="max-w-full max-h-[700px] mx-auto"
             />
           ) : (isVideo || isAudio) && !playbackFailed ? (
             <div className="bg-black flex justify-center">
               {isVideo ? (
-                <VideoPlayer src={`/api/files/${file.id}/download?inline=1`} className="max-w-full max-h-[700px]" onError={() => setPlaybackFailed(true)} />
+                <VideoPlayer src={`${fileUrl}/download?inline=1`} className="max-w-full max-h-[700px]" onError={() => setPlaybackFailed(true)} />
               ) : (
-                <audio controls preload="metadata" src={`/api/files/${file.id}/download?inline=1`} className="w-full p-4" onError={() => setPlaybackFailed(true)} />
+                <audio controls preload="metadata" src={`${fileUrl}/download?inline=1`} className="w-full p-4" onError={() => setPlaybackFailed(true)} />
               )}
             </div>
           ) : (
