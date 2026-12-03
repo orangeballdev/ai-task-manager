@@ -137,7 +137,31 @@ export class CliProvider implements Provider {
     this.effort = effort;
   }
 
+  // Set by runOnce() when the CLI rejected `--model` as unknown (`unrecognized_model`).
+  private modelRejected = false;
+
   async execute(
+    taskId: string,
+    prompt: import("./index").PromptContent,
+    onOutput: (chunk: string, level?: "info" | "error" | "system") => void,
+    getNextMessage?: import("./index").MessageFetcher,
+    cwd?: string,
+    isCancelled?: CancelChecker,
+    onTokenUpdate?: TokenUpdateCallback,
+  ): Promise<ExecutionResult> {
+    this.modelRejected = false;
+    const result = await this.runOnce(taskId, prompt, onOutput, getNextMessage, cwd, isCancelled, onTokenUpdate);
+    // A model id the installed CLI doesn't know (e.g. a smart pick newer than the CLI) must not
+    // fail the task: retry once without `--model`, so the CLI uses its own default model.
+    if (!result.success && this.model && this.modelRejected) {
+      onOutput(`Claude CLI doesn't recognise model "${this.model}" — retrying with the CLI's default model.`, "system");
+      this.model = undefined;
+      return this.runOnce(taskId, prompt, onOutput, getNextMessage, cwd, isCancelled, onTokenUpdate);
+    }
+    return result;
+  }
+
+  private async runOnce(
     taskId: string,
     prompt: import("./index").PromptContent,
     onOutput: (chunk: string, level?: "info" | "error" | "system") => void,
@@ -303,6 +327,11 @@ export class CliProvider implements Provider {
         // limits in Claude's own discussion should not trigger a retry).
         if (!completed) {
           const errText = stderrOutput.join("") + "\n" + errorOutput.join("\n");
+          if (/unrecognized_model/.test(errText + "\n" + infoOutput.join("\n"))) {
+            this.modelRejected = true;
+            resolve({ success: false, shouldRetry: false, error: "Unrecognized model", ...getTokens() });
+            return;
+          }
           const errParsed = parseOutput(errText, { includeAmbiguous: true });
           if (errParsed.shouldRetry) {
             resolve({ success: false, shouldRetry: true, retryAfter: errParsed.retryAfter, ...getTokens() });
