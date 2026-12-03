@@ -9,6 +9,16 @@ user-noticeable fixes. Each entry is a `## YYYY-MM-DD · Title` heading, a one-p
 summary (shown on the homepage and in the feed), then optional detail. Link docs pages
 as root paths, e.g. `/docs/teams`.
 
+## 2026-12-03 · Right-size the model and effort for every task
+
+Turn on the Smart Model & Effort Picker and each task runs on the cheapest model and effort that fits it, which saves tokens. Bigger tasks are planned by a stronger model and then carried out by a cheaper one.
+
+- Typos and small tweaks run on a light model. Everyday work runs on a balanced one.
+- Team members get a model sized for their role, such as a stronger model for planners and reviewers.
+- A model or effort you set on a task always wins.
+
+See [Connections](/docs/connections).
+
 ## 2026-12-03 · Review a team member's files before you approve
 
 When a team pauses for your approval, the approval card now lists the files that member wrote, and you can open each one right there before letting the next member start. Team members also save their files as they finish each stage, instead of leaving it to the end of the pipeline.

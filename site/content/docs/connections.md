@@ -48,6 +48,17 @@ Turn on **Smart Provider Picker** and each task gets the best connection availab
 
 A connection marked **Exclude from Smart Pick** is still available when you pick it by name.
 
+## Smart model and effort picker
+
+The **Smart Model & Effort Picker** (Settings → AI) chooses which model and how much effort each task gets, so small jobs don't burn your biggest model's tokens. When a task starts, it's sized up from its description, context, the number of repos and any earlier failed attempts. No model is asked, so sizing costs no tokens.
+
+- **Trivial** changes, such as typos, renames and copy tweaks, run on a light model (Haiku, GPT-5.6 Luna) at low effort.
+- **Everyday** work runs on a balanced model (Sonnet, GPT-5.6 Terra).
+- **Bigger** tasks are split in two. A stronger model (Opus, GPT-5.6 Sol) investigates and writes a plan without changing anything. Then a cheaper model does the work by following that plan. If the task is resumed later, the saved plan is reused instead of planning again. You can turn the split off and keep only the sizing.
+- **Team** members are sized for their role: planners, architects and reviewers get the stronger model, implementers the task's size, and docs or summary members a lighter one.
+
+A model or effort you choose on the task itself always wins. Leave them on **Auto** in Advanced Options to let the picker decide. A connection pinned to a custom model, such as a gateway alias, is left alone. Each run's activity log says what was picked and why.
+
 ## When a connection runs out
 
 - **Rate limited:** with **Auto-switch provider** on, the task moves to another connection with capacity. Otherwise it pauses and resumes when the window resets.

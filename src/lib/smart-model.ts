@@ -328,6 +328,31 @@ export const SMART_PLAN_FILE = ".smart-plan.md";
 /** Upper bound on the plan carried into the execution prompt. */
 export const SMART_PLAN_MAX_CHARS = 20_000;
 
+/**
+ * Fingerprint of what a plan was written for. A follow-up re-queues the task in the same
+ * workspace with a new request in its context, and must not inherit the previous plan.
+ */
+export function smartPlanFingerprint(description: string | null | undefined, context: string | null | undefined): string {
+  const text = `${description ?? ""}\u0000${context ?? ""}`;
+  let h = 5381;
+  for (let i = 0; i < text.length; i++) h = ((h * 33) ^ text.charCodeAt(i)) >>> 0;
+  return h.toString(16);
+}
+
+const PLAN_HEADER = /^<!-- smart-plan:([0-9a-f]+) -->\n/;
+
+/** File contents for SMART_PLAN_FILE: the plan, tagged with what it was written for. */
+export function serializeSmartPlan(plan: string, fingerprint: string): string {
+  return `<!-- smart-plan:${fingerprint} -->\n${plan}`;
+}
+
+/** The saved plan, or "" when there is none or it was written for a different request. */
+export function readSavedSmartPlan(fileContents: string | null | undefined, fingerprint: string): string {
+  const m = fileContents?.match(PLAN_HEADER);
+  if (!m || m[1] !== fingerprint) return "";
+  return fileContents!.slice(m[0].length);
+}
+
 /** Extra system-prompt section for the planning phase. */
 export function planningPhasePrompt(): string {
   return [

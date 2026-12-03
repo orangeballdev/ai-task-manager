@@ -14,6 +14,9 @@ import {
   describeSmartPlan,
   executionPhasePrompt,
   parseSmartModelSettings,
+  readSavedSmartPlan,
+  serializeSmartPlan,
+  smartPlanFingerprint,
   pickTeamStage,
   planSmartRun,
   SMART_PLAN_MAX_CHARS,
@@ -154,5 +157,16 @@ describe("executionPhasePrompt", () => {
     assert.match(executionPhasePrompt("1. Edit foo.ts"), /1\. Edit foo\.ts/);
     const huge = executionPhasePrompt("x".repeat(SMART_PLAN_MAX_CHARS + 100));
     assert.match(huge, /plan truncated/);
+  });
+});
+
+describe("saved plans", () => {
+  it("are reused only for the same request", () => {
+    const fp = smartPlanFingerprint("Add export", "ctx");
+    const file = serializeSmartPlan("1. Do it", fp);
+    assert.equal(readSavedSmartPlan(file, fp), "1. Do it");
+    assert.equal(readSavedSmartPlan(file, smartPlanFingerprint("Add export", "ctx\n## Follow-up")), "");
+    assert.equal(readSavedSmartPlan("no header", fp), "");
+    assert.equal(readSavedSmartPlan(undefined, fp), "");
   });
 });

@@ -102,6 +102,9 @@ import {
   SMART_MODEL_SPLIT_SETTING,
   SMART_PLAN_FILE,
   COMPLEXITY_LABELS,
+  readSavedSmartPlan,
+  serializeSmartPlan,
+  smartPlanFingerprint,
   type Classification,
   type SmartRunPlan,
 } from "../lib/smart-model";
@@ -457,6 +460,8 @@ async function runPlanThenExecute(opts: {
   isCancelled: CancelChecker;
   onTokenUpdate: TokenUpdateCallback;
   agentSpan: Pick<AgentSpanInfo, "providerType" | "requestModel" | "attributes">;
+  /** smartPlanFingerprint() of the request, saved with the plan. */
+  planFingerprint: string;
 }): Promise<ExecutionResult> {
   const { taskId, prompt, cwd, getNextMessage, isCancelled, onTokenUpdate, agentSpan } = opts;
   const planModel = opts.planModel ?? agentSpan.requestModel;
@@ -494,7 +499,7 @@ async function runPlanThenExecute(opts: {
     planText = "";
   } else if (planText.trim()) {
     try {
-      fs.writeFileSync(path.join(cwd, SMART_PLAN_FILE), planText);
+      fs.writeFileSync(path.join(cwd, SMART_PLAN_FILE), serializeSmartPlan(planText, opts.planFingerprint));
     } catch { /* best effort — only used to skip re-planning on a resume */ }
   }
 
@@ -1306,7 +1311,9 @@ async function runTask(taskId: string) {
     } else {
       let existingPlan = "";
       if (isResume) {
-        try { existingPlan = fs.readFileSync(path.join(getWorkspacePath(taskId), SMART_PLAN_FILE), "utf8"); } catch { /* no earlier plan */ }
+        try {
+          existingPlan = readSavedSmartPlan(fs.readFileSync(path.join(getWorkspacePath(taskId), SMART_PLAN_FILE), "utf8"), smartPlanFingerprint(task.description, task.context));
+        } catch { /* no earlier plan */ }
       }
       smartPlan = planSmartRun({
         classification: smartClassification,
@@ -1621,6 +1628,7 @@ async function runTask(taskId: string) {
         isCancelled,
         onTokenUpdate,
         agentSpan,
+        planFingerprint: smartPlanFingerprint(task.description, task.context),
       }).then((executed) => {
         const errorType = agentRunErrorType(executed);
         if (errorType) markSpanFailed(executed.error ?? "Agent run failed", errorType);
