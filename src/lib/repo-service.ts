@@ -9,7 +9,7 @@
 // find the same preset — and adding a repo that's already saved in the other form
 // is a duplicate.
 import { normalizeScope } from "./git-urls";
-import { isTaskEffort } from "./effort";
+import { normalizeEffortChoice } from "./effort";
 import { isTaskPriority } from "./priority";
 import {
   DuplicateRepoUrlError,
@@ -101,7 +101,7 @@ export function parseRepoSettingsInput(body: Record<string, unknown>): { ok: tru
     } else if (key === "defaultPriority") {
       if (!isTaskPriority(v)) error = "must be one of: low, normal, high, urgent";
     } else if (key === "defaultEffort") {
-      if (!isTaskEffort(v)) error = "must be one of: low, medium, high, xhigh, max";
+      if (!normalizeEffortChoice(v)) error = "must be one of: low, medium, high, xhigh, max, smart";
     } else if (key === "defaultGitMode") {
       if (!isRepoGitMode(v)) error = `must be one of: ${REPO_GIT_MODES.join(", ")}`;
     } else if (key === "defaultLabels") {

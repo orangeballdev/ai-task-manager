@@ -11,15 +11,11 @@ import {
   canSwapModel,
   classifyMemberRole,
   classifyTask,
-  describeSmartPlan,
-  executionPhasePrompt,
+  describeSmartPick,
   parseSmartModelSettings,
-  readSavedSmartPlan,
-  serializeSmartPlan,
-  smartPlanFingerprint,
   pickTeamStage,
   planSmartRun,
-  SMART_PLAN_MAX_CHARS,
+  resolveSmartChoices,
   type Classification,
 } from "../smart-model";
 
@@ -36,10 +32,23 @@ const LONG_FEATURE = `Implement a new plugin system for exports. ${"We need to d
 const of = (complexity: Classification["complexity"]): Classification => ({ complexity, score: 0, reasons: [] });
 
 describe("parseSmartModelSettings", () => {
-  it("is off by default and splits by default once on", () => {
-    assert.deepEqual(parseSmartModelSettings(undefined, undefined), { enabled: false, splitPlanning: true });
-    assert.deepEqual(parseSmartModelSettings("true", null), { enabled: true, splitPlanning: true });
-    assert.deepEqual(parseSmartModelSettings("true", "false"), { enabled: true, splitPlanning: false });
+  it("is off by default", () => {
+    assert.deepEqual(parseSmartModelSettings(undefined), { enabled: false });
+    assert.deepEqual(parseSmartModelSettings("false"), { enabled: false });
+    assert.deepEqual(parseSmartModelSettings("true"), { enabled: true });
+  });
+});
+
+describe("resolveSmartChoices", () => {
+  it("treats 'smart' as a per-task opt-in for model and effort separately", () => {
+    assert.deepEqual(resolveSmartChoices({ model: "smart", effort: "high" }, false), { smartModel: true, smartEffort: false, taskModel: undefined, taskEffort: "high" });
+    assert.deepEqual(resolveSmartChoices({ model: "claude-opus-5-5", effort: "smart" }, false), { smartModel: false, smartEffort: true, taskModel: "claude-opus-5-5", taskEffort: undefined });
+  });
+
+  it("leaves unset values alone unless the global setting is on", () => {
+    assert.deepEqual(resolveSmartChoices({ model: null, effort: null }, false), { smartModel: false, smartEffort: false, taskModel: undefined, taskEffort: undefined });
+    assert.deepEqual(resolveSmartChoices({ model: null, effort: null }, true), { smartModel: true, smartEffort: true, taskModel: undefined, taskEffort: undefined });
+    assert.equal(resolveSmartChoices({ model: "claude-sonnet-5-5", effort: "low" }, true).smartModel, false);
   });
 });
 
@@ -54,6 +63,16 @@ describe("classifyTask", () => {
     assert.ok(c.reasons.length > 0);
   });
 
+  it("doesn't count common words or negated ones as heavy", () => {
+    const c = classifyTask({ description: "Implement the auth plugin system schema field. Don't refactor anything." });
+    assert.ok(!c.reasons.includes("design/debugging wording"));
+  });
+
+  it("doesn't read 'comment' or 'format' as a small change", () => {
+    assert.ok(!classifyTask({ description: "Comment-keyword auto-DM for Instagram" }).reasons.includes("small-change wording"));
+    assert.ok(!classifyTask({ description: "Support a new export format" }).reasons.includes("small-change wording"));
+  });
+
   it("treats rebase-only runs as simple", () => {
     assert.equal(classifyTask({ description: LONG_FEATURE, isRebaseOnly: true }).complexity, "simple");
   });
@@ -66,56 +85,41 @@ describe("classifyTask", () => {
 });
 
 describe("planSmartRun", () => {
-  const base = { providerType: "cli", splitPlanning: true, allowSplit: true };
+  const base = { providerType: "cli", smartModel: true, smartEffort: true };
+  const pick = (complexity: Classification["complexity"], extra: Partial<Parameters<typeof planSmartRun>[0]> = {}) =>
+    planSmartRun({ ...base, classification: of(complexity), ...extra });
 
-  it("runs a trivial task in one phase on the light model at low effort", () => {
-    const plan = planSmartRun({ ...base, classification: of("trivial") });
-    assert.deepEqual(plan.phases, [{ kind: "execute", model: "claude-haiku-5-5", effort: "low" }]);
+  it("only steps clearly small tasks down", () => {
+    assert.deepEqual([pick("trivial").model, pick("trivial").effort], ["claude-haiku-5-5", "low"]);
+    assert.deepEqual([pick("simple").model, pick("simple").effort], ["claude-sonnet-5-5", "low"]);
+    assert.deepEqual([pick("standard").model, pick("standard").effort], ["claude-opus-5-5", "medium"]);
+    assert.deepEqual([pick("complex").model, pick("complex").effort], ["claude-opus-5-5", "high"]);
   });
 
-  it("splits a complex task: strong planner, cheaper executor", () => {
-    const plan = planSmartRun({ ...base, classification: of("complex") });
-    assert.equal(plan.phases.length, 2);
-    assert.deepEqual(plan.phases[0], { kind: "plan", model: "claude-opus-5-5", effort: "xhigh" });
-    assert.deepEqual(plan.phases[1], { kind: "execute", model: "claude-sonnet-5-5", effort: "high" });
-  });
-
-  it("doesn't split when the split is off, not allowed, or a plan already exists", () => {
-    assert.equal(planSmartRun({ ...base, splitPlanning: false, classification: of("complex") }).phases.length, 1);
-    assert.equal(planSmartRun({ ...base, allowSplit: false, classification: of("complex") }).phases.length, 1);
-    const resumed = planSmartRun({ ...base, hasExistingPlan: true, classification: of("complex") });
-    assert.equal(resumed.phases.length, 1);
-    assert.equal(resumed.phases[0].kind, "execute");
-  });
-
-  it("keeps an explicit task model and never splits", () => {
-    const plan = planSmartRun({ ...base, taskModel: "claude-fable-5-2", classification: of("complex") });
-    assert.equal(plan.phases.length, 1);
-    assert.equal(plan.phases[0].model, undefined);
-    assert.equal(plan.phases[0].effort, "high");
-  });
-
-  it("keeps an explicit effort for every phase", () => {
-    const plan = planSmartRun({ ...base, taskEffort: "max", classification: of("standard") });
-    assert.ok(plan.phases.every((p) => p.effort === "max"));
-    assert.equal(plan.phases.length, 2);
+  it("only picks what was asked for", () => {
+    const effortOnly = pick("complex", { smartModel: false });
+    assert.equal(effortOnly.model, undefined);
+    assert.equal(effortOnly.effort, "high");
+    const modelOnly = pick("trivial", { smartEffort: false });
+    assert.equal(modelOnly.model, "claude-haiku-5-5");
+    assert.equal(modelOnly.effort, undefined);
   });
 
   it("leaves a connection pinned to a custom model alone", () => {
-    const plan = planSmartRun({ ...base, connectionModel: "my-proxy-model", classification: of("complex") });
-    assert.equal(plan.phases.length, 1);
-    assert.equal(plan.phases[0].model, undefined);
-    assert.match(plan.notes.join(" "), /custom model/);
+    const p = pick("complex", { connectionModel: "my-proxy-model" });
+    assert.equal(p.model, undefined);
+    assert.match(p.notes.join(" "), /custom model/);
   });
 
   it("uses the provider's own model family", () => {
-    assert.equal(planSmartRun({ ...base, providerType: "codex-cli", classification: of("trivial") }).phases[0].model, "gpt-5.6-luna");
-    assert.equal(planSmartRun({ ...base, providerType: "openai", classification: of("standard"), splitPlanning: false }).phases[0].model, "gpt-4.1");
+    assert.equal(pick("trivial", { providerType: "codex-cli" }).model, "gpt-5.6-luna");
+    assert.equal(pick("complex", { providerType: "codex-cli" }).model, "gpt-5.6-sol");
+    assert.equal(pick("simple", { providerType: "openai" }).model, "gpt-4.1");
   });
 
   it("describes the decision in one line", () => {
-    const line = describeSmartPlan(planSmartRun({ ...base, classification: of("complex") }));
-    assert.match(line, /plan with claude-opus-5-5 @ xhigh effort, then execute with claude-sonnet-5-5 @ high effort/);
+    assert.match(describeSmartPick(pick("complex")), /complex task → run with claude-opus-5-5 \(picked\) @ high effort \(picked\)/);
+    assert.match(describeSmartPick(pick("complex", { smartModel: false }), { model: "claude-sonnet-5-5" }), /run with claude-sonnet-5-5 @ high effort \(picked\)/);
   });
 });
 
@@ -139,34 +143,16 @@ describe("team stages", () => {
   });
 
   it("gives the planner the strong model and a docs member a lighter one", () => {
-    const common = { classification: of("standard"), providerType: "cli" };
+    const common = { classification: of("standard"), providerType: "cli", smartModel: true, smartEffort: true };
     assert.equal(pickTeamStage({ ...common, memberName: "Planner" }).model, "claude-opus-5-5");
-    assert.equal(pickTeamStage({ ...common, memberName: "Developer" }).model, "claude-sonnet-5-5");
-    assert.equal(pickTeamStage({ ...common, memberName: "Docs" }).model, "claude-haiku-5-5");
+    assert.equal(pickTeamStage({ ...common, memberName: "Developer" }).model, "claude-opus-5-5");
+    assert.equal(pickTeamStage({ ...common, memberName: "Docs" }).model, "claude-sonnet-5-5");
     assert.equal(pickTeamStage({ ...common, memberName: "Reviewer" }).model, "claude-opus-5-5");
   });
 
-  it("respects an explicit task model", () => {
-    const pick = pickTeamStage({ classification: of("complex"), providerType: "cli", memberName: "Planner", taskModel: "claude-sonnet-5-5" });
+  it("leaves the model alone when only the effort is smart", () => {
+    const pick = pickTeamStage({ classification: of("complex"), providerType: "cli", memberName: "Planner", smartModel: false, smartEffort: true });
     assert.equal(pick.model, undefined);
-  });
-});
-
-describe("executionPhasePrompt", () => {
-  it("carries the plan and truncates a huge one", () => {
-    assert.match(executionPhasePrompt("1. Edit foo.ts"), /1\. Edit foo\.ts/);
-    const huge = executionPhasePrompt("x".repeat(SMART_PLAN_MAX_CHARS + 100));
-    assert.match(huge, /plan truncated/);
-  });
-});
-
-describe("saved plans", () => {
-  it("are reused only for the same request", () => {
-    const fp = smartPlanFingerprint("Add export", "ctx");
-    const file = serializeSmartPlan("1. Do it", fp);
-    assert.equal(readSavedSmartPlan(file, fp), "1. Do it");
-    assert.equal(readSavedSmartPlan(file, smartPlanFingerprint("Add export", "ctx\n## Follow-up")), "");
-    assert.equal(readSavedSmartPlan("no header", fp), "");
-    assert.equal(readSavedSmartPlan(undefined, fp), "");
+    assert.equal(pick.effort, "xhigh");
   });
 });

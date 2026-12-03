@@ -3,7 +3,7 @@
 // (src/lib/mcp/tools.ts), so both document the same fields the same way.
 // Pure data — no I/O, safe to import from client components.
 import { PRIORITY_LEVELS } from "./priority";
-import { EFFORT_LEVELS } from "./effort";
+import { EFFORT_LEVELS, SMART_CHOICE } from "./effort";
 
 const GIT_MODES = ["branch", "target", "main", "pr"] as const;
 
@@ -22,12 +22,12 @@ export const REPO_SETTING_FIELDS: RepoFieldSpec[] = [
   { name: "defaultTargetBranch", type: "string", schema: { type: "string" }, description: "Branch to push to. Required when defaultGitMode is 'target', ignored otherwise." },
   { name: "defaultContext", type: "string", schema: { type: "string" }, description: "Instructions added to every task for this repo (the Context field)." },
   { name: "defaultPriority", type: "string", schema: { type: "string", enum: [...PRIORITY_LEVELS] }, description: "Queue priority: 'low', 'normal', 'high' or 'urgent'." },
-  { name: "defaultEffort", type: "string", schema: { type: "string", enum: [...EFFORT_LEVELS] }, description: "Thinking effort: 'low', 'medium', 'high', 'xhigh' or 'max'." },
+  { name: "defaultEffort", type: "string", schema: { type: "string", enum: [...EFFORT_LEVELS, SMART_CHOICE] }, description: "Thinking effort: 'low', 'medium', 'high', 'xhigh', 'max', or 'smart' (picked per task by size)." },
   { name: "defaultCostBudget", type: "number", schema: { type: "number", exclusiveMinimum: 0 }, description: "Max spend in USD per task before the agent commits and stops." },
   { name: "defaultTokenBudget", type: "number", schema: { type: "number", exclusiveMinimum: 0 }, description: "Max total tokens per task before the agent commits and stops." },
   { name: "defaultAiProviderId", type: "string", schema: { type: "string" }, description: "AI provider connection id that runs this repo's tasks (see list_providers). Setting it turns defaultUseSmartProvider off." },
   { name: "defaultUseSmartProvider", type: "boolean", schema: { type: "boolean" }, description: "Let the smart picker choose the provider. Overrides defaultAiProviderId." },
-  { name: "defaultModel", type: "string", schema: { type: "string" }, description: "Model id to pin for this repo's tasks." },
+  { name: "defaultModel", type: "string", schema: { type: "string" }, description: "Model id to pin for this repo's tasks, or 'smart' to pick one per task by size." },
   { name: "defaultLabels", type: "array", schema: { type: "array", items: { type: "string" } }, description: "Labels added to every task for this repo (stored lower-case, de-duplicated)." },
   { name: "defaultCreateValidationTask", type: "boolean", schema: { type: "boolean" }, description: "Queue a follow-up validation task when a task completes." },
   { name: "defaultAllowSubtasks", type: "boolean", schema: { type: "boolean" }, description: "Let agents create subtasks of their own." },

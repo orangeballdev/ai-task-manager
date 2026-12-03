@@ -4,7 +4,7 @@ import { prisma } from "@/lib/db";
 import { deleteOutputRows, planTaskOutputDeletion, releaseTaskResourcesInBackground, resourcesOfTasks } from "@/lib/task-cleanup-store";
 import { cleanWorkspacesInBackground } from "@/lib/workspace";
 import { normalizePriority } from "@/lib/priority";
-import { normalizeEffort } from "@/lib/effort";
+import { normalizeEffortChoice } from "@/lib/effort";
 import { serializeToolAccess } from "@/lib/agent-tools";
 import { normalizeOutputType } from "@/lib/output-type";
 import { normalizeMaxRuns } from "@/lib/max-runs";
@@ -123,7 +123,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     ...(status === "pending" && { teamProgress: null }),
     ...(position !== undefined && { position }),
     ...(priority !== undefined && { priority: normalizePriority(priority) }),
-    ...(effort !== undefined && { effort: normalizeEffort(effort) }),
+    ...(effort !== undefined && { effort: normalizeEffortChoice(effort) }),
     ...(toolAccess !== undefined && { toolAccess: serializeToolAccess(toolAccess) }),
     ...(nextRetryAt !== undefined && { nextRetryAt: nextRetryAt === null ? null : new Date(nextRetryAt) }),
     ...(retryCount !== undefined && { retryCount }),

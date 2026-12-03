@@ -43,7 +43,7 @@ import { isKnownWorkload } from "../plugins/registry";
 import { prisma } from "./db";
 import { normalizeScope } from "./knowledge";
 import { isTaskPriority, priorityWeight, type TaskPriority } from "./priority";
-import { isTaskEffort, type TaskEffort } from "./effort";
+import { normalizeEffortChoice, type TaskEffortChoice } from "./effort";
 
 /**
  * What happens to the agent's work once a task completes — the "After task
@@ -96,7 +96,7 @@ export interface RepoTaskDefaults {
   /** Queue priority for tasks created against this repo. */
   defaultPriority?: TaskPriority;
   /** Thinking effort (`--effort`) for tasks created against this repo. */
-  defaultEffort?: TaskEffort;
+  defaultEffort?: TaskEffortChoice;
   /** Max spend in USD before the agent commits and stops. */
   defaultCostBudget?: number;
   /** Max total tokens before the agent commits and stops. */
@@ -220,7 +220,7 @@ function normalizeDefaults(rec: Record<string, unknown>): RepoTaskDefaults {
         ? rec.defaultContext
         : undefined,
     defaultPriority: isTaskPriority(rec.defaultPriority) ? rec.defaultPriority : undefined,
-    defaultEffort: isTaskEffort(rec.defaultEffort) ? rec.defaultEffort : undefined,
+    defaultEffort: normalizeEffortChoice(rec.defaultEffort) ?? undefined,
     defaultCostBudget: normalizeBudget(rec.defaultCostBudget),
     defaultTokenBudget: normalizeBudget(rec.defaultTokenBudget),
     defaultAiProviderId: normalizeText(rec.defaultAiProviderId),

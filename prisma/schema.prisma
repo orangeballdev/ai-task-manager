@@ -129,6 +129,10 @@ model Task {
   // the Anthropic API (see src/lib/providers/cli.ts and api.ts).
   effort        String?
   retryCount    Int       @default(0)
+  // Agent runs that ended in failure or a timeout since the task last succeeded. Unlike
+  // retryCount, rate-limit pauses, auth hand-offs and approvals don't count. The Smart Model
+  // & Effort Picker sizes a task up by this (src/lib/smart-model.ts).
+  failedAttempts Int      @default(0)
   // Counts "Review PR" self-review re-runs (see review-pr route + src/lib/review-pr.ts),
   // tracked separately from retryCount. A review re-run — whether the agent finds nothing
   // to change or makes revisions — is an expected iteration step, not a failure/retry, so

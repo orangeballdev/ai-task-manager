@@ -10,7 +10,7 @@ import { recordTaskReview } from "./task-evaluation";
 import { buildFollowUpContext } from "./follow-up-context";
 import { prisma } from "@/lib/db";
 import { normalizePriority } from "@/lib/priority";
-import { normalizeEffort } from "@/lib/effort";
+import { normalizeEffortChoice } from "@/lib/effort";
 import { serializeToolAccess } from "@/lib/agent-tools";
 import { normalizeOutputType } from "@/lib/output-type";
 import { gitFieldsForMode, resolveRepoBranches, resolveRepoDefaults } from "@/lib/repos";
@@ -238,7 +238,7 @@ export async function createTaskFromInput(input: CreateTaskInput): Promise<Actio
       context: context?.trim() || null,
       position,
       priority: normalizePriority(priority),
-      effort: normalizeEffort(effort),
+      effort: normalizeEffortChoice(effort),
       toolAccess: serializeToolAccess(toolAccess),
       allowSubtasks: Boolean(allowSubtasks),
       ...workloadColumns(wl.value),

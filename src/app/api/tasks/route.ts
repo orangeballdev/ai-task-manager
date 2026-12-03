@@ -3,7 +3,7 @@ import { prisma } from "@/lib/db";
 import { releaseTaskResourcesInBackground, resourcesOfTasks } from "@/lib/task-cleanup-store";
 import { getProvider } from "@/lib/smart-provider";
 import { normalizePriority } from "@/lib/priority";
-import { normalizeEffort } from "@/lib/effort";
+import { normalizeEffortChoice } from "@/lib/effort";
 import { serializeToolAccess } from "@/lib/agent-tools";
 import { resolveTaskWorkload, workloadColumns } from "@/lib/task-actions";
 import { getEnabledPlugins, listHeartbeats } from "@/lib/workload-settings";
@@ -217,7 +217,7 @@ export async function POST(req: NextRequest) {
       context: context ?? null,
       position,
       priority: resolvedPriority,
-      effort: normalizeEffort(fromCaller(effort, repoDefaults.defaultEffort)),
+      effort: normalizeEffortChoice(fromCaller(effort, repoDefaults.defaultEffort)),
       // Per-task tool grants/denials (e.g. {"github-cli": true}). Anything left out
       // follows Settings → Agent Tools at run time — see src/lib/agent-tools.ts.
       toolAccess: serializeToolAccess(toolAccess),

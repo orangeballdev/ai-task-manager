@@ -18,7 +18,7 @@ import { DEFAULT_WORKLOAD, workloadPluginOrDefault } from "@/plugins/registry";
 import type { WorkloadOptions } from "@/plugins/types";
 import type { StorageInputSpec, StorageOutputSpec } from "@/lib/storage";
 import { DEFAULT_PRIORITY, normalizePriority } from "@/lib/priority";
-import { normalizeEffort } from "@/lib/effort";
+import { normalizeEffort, normalizeEffortChoice } from "@/lib/effort";
 import { normalizeToolAccess, type ToolAccessMap } from "@/lib/agent-tools";
 import { getModelsForProviderType, DEFAULT_ASSISTANT_MODEL } from "@/lib/models";
 import { useSpeechDictation } from "@/hooks/useSpeechDictation";
@@ -849,7 +849,7 @@ function NewTaskPageContent() {
         }
         if (draft.outputType) setOutputType(draft.outputType);
         if (draft.priority) setPriority(normalizePriority(draft.priority));
-        if (draft.effort) setEffort(normalizeEffort(draft.effort));
+        if (draft.effort) setEffort(normalizeEffortChoice(draft.effort));
         if (draft.toolAccess) setToolAccess(normalizeToolAccess(draft.toolAccess));
         if (draft.aiProviderId) setAiProviderId(draft.aiProviderId);
         if (draft.useSmartProvider) setUseSmartProvider(draft.useSmartProvider);
@@ -988,7 +988,7 @@ function NewTaskPageContent() {
         setAiProviderId(task.aiProviderId ?? null);
         setTaskModel(task.model ?? null);
         setPriority(normalizePriority(task.priority));
-        setEffort(normalizeEffort(task.effort));
+        setEffort(normalizeEffortChoice(task.effort));
         setToolAccess(normalizeToolAccess(task.toolAccess));
         setAllowSubtasks(Boolean(task.allowSubtasks));
         // Carry over context-file selection when cloning

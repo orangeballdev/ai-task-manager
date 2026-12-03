@@ -10,7 +10,7 @@ import type { OutputType } from "@/components/OutputTypeSelector";
 import { normalizeOutputType } from "@/lib/output-type";
 import { PromptBuilderModal } from "@/components/PromptBuilderModal";
 import { DEFAULT_PRIORITY, normalizePriority } from "@/lib/priority";
-import { normalizeEffort } from "@/lib/effort";
+import { normalizeEffortChoice } from "@/lib/effort";
 import { normalizeToolAccess, type ToolAccessMap } from "@/lib/agent-tools";
 import { ReviewTaskForm, reviewFormValuesFromTask } from "@/components/ReviewTaskForm";
 import { workloadPluginOrDefault } from "@/plugins/registry";
@@ -161,7 +161,7 @@ function EditTaskPageContent({ id }: { id: string }) {
         setDependsOnTaskId((t as { dependsOnTaskId?: string | null }).dependsOnTaskId ?? null);
         setTeamId((t as { teamId?: string | null }).teamId ?? null);
         setPriority(normalizePriority((t as { priority?: string | null }).priority));
-        setEffort(normalizeEffort((t as { effort?: string | null }).effort));
+        setEffort(normalizeEffortChoice((t as { effort?: string | null }).effort));
         setToolAccess(normalizeToolAccess((t as { toolAccess?: string | null }).toolAccess));
         setSystemPrompt((t as { systemPrompt?: string | null }).systemPrompt ?? null);
         setCreateValidationTask(Boolean((t as { createValidationTask?: boolean }).createValidationTask));

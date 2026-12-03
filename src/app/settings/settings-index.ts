@@ -151,8 +151,8 @@ export const SETTINGS_INDEX: SettingsIndexEntry[] = [
     href: "/settings/ai",
     section: "AI Providers",
     anchor: "smart-model-picker",
-    description: "Run each task on the cheapest model and effort that fits it, planning big tasks with a stronger model.",
-    keywords: ["smart", "model", "effort", "picker", "auto", "tokens", "cost", "planning", "haiku", "sonnet", "opus"],
+    description: "Run clearly small tasks on a lighter model and lower effort to save tokens.",
+    keywords: ["smart", "model", "effort", "picker", "auto", "tokens", "cost", "haiku", "sonnet", "opus"],
   },
   {
     title: "Context compaction",

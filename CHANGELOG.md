@@ -11,11 +11,11 @@ as root paths, e.g. `/docs/teams`.
 
 ## 2026-12-03 · Right-size the model and effort for every task
 
-Turn on the Smart Model & Effort Picker and each task runs on the cheapest model and effort that fits it, which saves tokens. Bigger tasks are planned by a stronger model and then carried out by a cheaper one.
+Choose Smart model or Smart effort on a task and clearly small tasks run on a lighter model and lower effort, which saves tokens. Bigger work keeps the strongest model.
 
-- Typos and small tweaks run on a light model. Everyday work runs on a balanced one.
+- Typos and small tweaks run on a light model, simple contained changes on a balanced one.
 - Team members get a model sized for their role, such as a stronger model for planners and reviewers.
-- A model or effort you set on a task always wins.
+- Pick **Smart model** or **Smart effort** on any task, or turn the picker on in Settings → AI to make it the default.
 
 See [Connections](/docs/connections).
 

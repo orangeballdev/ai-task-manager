@@ -14,7 +14,7 @@ import { ANTHROPIC_MODELS, OPENAI_MODELS, CODEX_MODELS, DEFAULT_ASSISTANT_MODEL 
 import { EFFORT_LEVELS, EFFORT_LABELS, normalizeEffort, type TaskEffort } from "@/lib/effort";
 import type { ProviderHealthStatus } from "@/lib/health-check";
 import { ClaudeLoginPanel } from "@/components/ClaudeLoginPanel";
-import { SMART_MODEL_PICKER_SETTING, SMART_MODEL_SPLIT_SETTING, parseSmartModelSettings } from "@/lib/smart-model";
+import { SMART_MODEL_PICKER_SETTING, parseSmartModelSettings } from "@/lib/smart-model";
 import { AUTOCOMPACT_SETTING_KEY, DEFAULT_AUTOCOMPACT_PERCENT, MAX_AUTOCOMPACT_PERCENT, MIN_AUTOCOMPACT_PERCENT, resolveAutoCompactPercent } from "@/lib/auto-compact";
 
 async function saveSetting(key: string, value: string) {
@@ -753,16 +753,13 @@ function Toggle({ checked, onClick, label }: { checked: boolean; onClick: () => 
 
 function SmartModelSettings() {
   const [enabled, setEnabled] = useState(false);
-  const [splitPlanning, setSplitPlanning] = useState(true);
   const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
     fetch("/api/settings")
       .then((r) => r.json())
       .then((data: Record<string, string>) => {
-        const parsed = parseSmartModelSettings(data[SMART_MODEL_PICKER_SETTING], data[SMART_MODEL_SPLIT_SETTING]);
-        setEnabled(parsed.enabled);
-        setSplitPlanning(parsed.splitPlanning);
+        setEnabled(parseSmartModelSettings(data[SMART_MODEL_PICKER_SETTING]).enabled);
         setLoaded(true);
       })
       .catch(() => setLoaded(true));
@@ -783,20 +780,22 @@ function SmartModelSettings() {
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
         <p className="text-sm text-muted-foreground">
-          Run each task on the cheapest model and lowest effort that should still do it well, instead of always using
-          the connection&apos;s biggest model. When a task starts, it is sized up from its description, context, the
-          number of repos and any earlier failed attempts. This costs no tokens, because no model is asked.
+          Run clearly small tasks on a lighter model and lower effort, instead of always using the connection&apos;s
+          biggest model. Any task can ask for it with <strong>Smart model</strong> / <strong>Smart effort</strong> in
+          Advanced Options; this switch makes it the default for tasks that leave Model or Effort unset. When a task
+          starts, it is sized up from its title and description, the number of repos and any attachments. This costs
+          no tokens, because no model is asked.
         </p>
         <ul className="text-sm text-muted-foreground list-disc ml-4 flex flex-col gap-1">
-          <li>Trivial changes (typos, renames, copy tweaks) run on a light model (e.g. Haiku) at low effort</li>
-          <li>Everyday work runs on a balanced model (e.g. Sonnet) at low or medium effort</li>
-          <li>Bigger tasks are split: a stronger model (e.g. Opus) plans first, then a cheaper model does the work by following the plan</li>
+          <li>Trivial changes (typos, version bumps, copy tweaks) run on a light model (e.g. Haiku) at low effort</li>
+          <li>Simple, contained changes run on a balanced model (e.g. Sonnet) at low effort</li>
+          <li>Everything bigger runs on the strongest model (e.g. Opus), with more effort for complex tasks</li>
           <li>Team members are sized for their role: planners and reviewers get the stronger model, docs and summary members a lighter one</li>
           <li>A model or effort chosen on the task itself always wins, and connections pinned to a custom model are left alone</li>
         </ul>
         <Toggle
           checked={enabled}
-          label="Pick the model and effort for each task automatically"
+          label="Use Smart model and Smart effort for tasks that leave them unset"
           onClick={() => {
             const next = !enabled;
             setEnabled(next);
@@ -804,22 +803,11 @@ function SmartModelSettings() {
           }}
         />
         {enabled && (
-          <>
-            <Toggle
-              checked={splitPlanning}
-              label="Plan with a stronger model, then hand the work to a cheaper one"
-              onClick={() => {
-                const next = !splitPlanning;
-                setSplitPlanning(next);
-                save(SMART_MODEL_SPLIT_SETTING, next);
-              }}
-            />
-            <p className="text-xs text-muted-foreground bg-muted/50 rounded px-3 py-2">
-              Leave a task&apos;s <strong>Model</strong> and <strong>Effort</strong> on &ldquo;Auto&rdquo; in Advanced
-              Options to let the picker choose. New tasks are no longer pre-filled with the default effort while this is on.
-              Each run&apos;s log says what was picked and why. The planning phase gets at most a third of the task timeout.
-            </p>
-          </>
+          <p className="text-xs text-muted-foreground bg-muted/50 rounded px-3 py-2">
+            Tasks with Model or Effort on &ldquo;Provider default&rdquo; are picked smartly while this is on. New tasks are
+            no longer pre-filled with the default effort.
+            Each run&apos;s log says what was picked and why.
+          </p>
         )}
       </CardContent>
     </Card>

@@ -21,7 +21,7 @@ import type { Prisma, Task, TaskLog, TaskRepo } from "@/generated/prisma/client"
 
 type TaskWithRepos = Task & { repos: TaskRepo[] };
 import { PRIORITY_LEVELS } from "@/lib/priority";
-import { EFFORT_LEVELS } from "@/lib/effort";
+import { EFFORT_LEVELS, SMART_CHOICE } from "@/lib/effort";
 import { REPO_GIT_MODES, gitFieldsForMode, resolveRepoBranches, type RepoGitMode } from "@/lib/repos";
 import { AGENT_TOOLS } from "@/lib/agent-tools";
 import {
@@ -977,8 +977,8 @@ const createTask: Tool = {
       },
       targetBranch: { type: "string", description: "Branch to push to when afterCompletion is 'target'." },
       priority: { type: "string", enum: [...PRIORITY_LEVELS] },
-      effort: { type: "string", enum: [...EFFORT_LEVELS], description: "Thinking effort for the agent." },
-      model: { type: "string", description: "Model id override, e.g. claude-opus-5-5." },
+      effort: { type: "string", enum: [...EFFORT_LEVELS, SMART_CHOICE], description: "Thinking effort for the agent. 'smart' = picked per task by size when it runs." },
+      model: { type: "string", description: "Model id override, e.g. claude-opus-5-5, or 'smart' to pick one per task by size when it runs." },
       labels: { type: "array", items: { type: "string" } },
       autoStart: { type: "boolean", description: "false = create it in the backlog without running (start later with start_task). Default true." },
       scheduledFor: { type: "string", description: "ISO-8601 time to run it at instead of now." },
@@ -1069,7 +1069,7 @@ const createTask: Tool = {
       storageInputs: args.storageInputs,
       storageOutput: args.storageOutput,
       priority: argEnum(args, "priority", PRIORITY_LEVELS),
-      effort: argEnum(args, "effort", EFFORT_LEVELS),
+      effort: argEnum(args, "effort", [...EFFORT_LEVELS, SMART_CHOICE]),
       model: argString(args, "model"),
       labels: argStringList(args, "labels"),
       ...(git && { pushToMain: git.pushToMain, createPR: git.createPR, targetBranch: git.targetBranch ?? undefined }),
@@ -1129,8 +1129,8 @@ const updateTask: Tool = {
       description: { type: "string" },
       context: { type: "string", description: "Replaces the context. Pass an empty string to clear it." },
       priority: { type: "string", enum: [...PRIORITY_LEVELS] },
-      effort: { type: "string", enum: [...EFFORT_LEVELS, ""], description: "Empty string = provider default." },
-      model: { type: "string", description: "Empty string = provider default." },
+      effort: { type: "string", enum: [...EFFORT_LEVELS, SMART_CHOICE, ""], description: "'smart' = picked per task by size when it runs. Empty string = provider default." },
+      model: { type: "string", description: "'smart' = picked per task by size when it runs. Empty string = provider default." },
       labels: { type: "array", items: { type: "string" }, description: "Replaces all labels." },
       addLabels: { type: "array", items: { type: "string" } },
       removeLabels: { type: "array", items: { type: "string" } },

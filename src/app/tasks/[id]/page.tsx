@@ -38,6 +38,7 @@ import type { TaskStatus } from "@/lib/types";
 import { getDisplayStatus } from "@/lib/types";
 import { isFileBasedOutput, isReadOnlyOutput, isResultOutput, getTaskFilesHref } from "@/lib/output-type";
 import { formatRunUsage, hasReachedRunLimit } from "@/lib/max-runs";
+import { SMART_CHOICE } from "@/lib/effort";
 import { LiveTokenUsage } from "@/components/LiveTokenUsage";
 import { TaskExec } from "@/components/TaskExec";
 import { CopyButton } from "@/components/CopyButton";
@@ -382,7 +383,7 @@ export default async function TaskDetailPage({ params, searchParams }: { params:
     : [];
   const isScheduledInFuture = !!task.scheduledFor && task.status === "pending" && new Date(task.scheduledFor) > new Date();
   const providerLabel = displayProvider?.name ?? (isSmartPick ? "Smart pick" : task.provider);
-  const modelLabel = task.model ?? displayProvider?.model ?? null;
+  const modelLabel = task.model === SMART_CHOICE ? "Smart model" : task.model ?? displayProvider?.model ?? null;
 
   // ── Main column tabs ──────────────────────────────────────────────────────
   // What used to be a stack of collapsible cards is one tabbed panel; the sidebar
