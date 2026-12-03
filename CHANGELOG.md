@@ -9,6 +9,10 @@ user-noticeable fixes. Each entry is a `## YYYY-MM-DD · Title` heading, a one-p
 summary (shown on the homepage and in the feed), then optional detail. Link docs pages
 as root paths, e.g. `/docs/teams`.
 
+## 2026-12-03 · Follow-ups keep earlier output files
+
+Agents that produce files now give them descriptive names taken from the task, such as `podcast-intro-teaser.mp4` instead of `final.mp4`. When you send a follow-up or re-run a task, the new version is saved next to the old one as `_v2`, `_v3` and so on, so the earlier file is never overwritten.
+
 ## 2026-12-03 · Prompts in your OpenTelemetry traces
 
 When OpenTelemetry export is on, the prompts sent to models are now recorded too, so you can see exactly what each agent run, assistant helper and API proxy request asked the model in your observability backend.

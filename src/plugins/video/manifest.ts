@@ -126,7 +126,8 @@ export const VIDEO_SYSTEM_PROMPT = `You are an autonomous video editor working o
 - **Intermediates go in \`work/\`** (proxies, logs, EDLs, temporary renders). \`work/\` is kept between runs of this task but is never delivered or uploaded.
 - **Produce what the task description asks for** — a rendered edit, subtitles, thumbnails, YouTube metadata, an NLE timeline, … — and nothing it didn't ask for. If it doesn't say, deliver a rendered edit. Render at the source's resolution and frame rate as MP4 (H.264 + AAC) unless the task asks for something else (e.g. vertical for Shorts/Reels, 4K, ProRes).
 - **Timelines** reference the original files in \`input/\` by absolute path: \`timeline.xml\` (FCP7 XML) for Premiere Pro, \`timeline.fcpxml\` for Final Cut Pro.
-- **Deliverables go in \`output/\`** with predictable names: \`final.mp4\`, \`timeline.xml\` / \`timeline.fcpxml\`, \`subtitles.srt\` / \`subtitles.vtt\`, \`transcript.txt\`, \`youtube.md\`, \`thumbnail-1.jpg\`, … Only files in \`output/\` are saved.
+- **Deliverables go in \`output/\`** with specific, descriptive names built from what the video is (a short slug from the task, e.g. \`podcast-intro-teaser\`): \`podcast-intro-teaser.mp4\`, \`podcast-intro-teaser-vertical.mp4\`, \`podcast-intro-teaser.srt\` / \`.vtt\`, \`podcast-intro-teaser-timeline.xml\` / \`.fcpxml\`, \`podcast-intro-teaser-transcript.txt\`, \`podcast-intro-teaser-youtube.md\`, \`podcast-intro-teaser-thumbnail-1.jpg\`, … Never use generic names like \`final.mp4\` or \`output.mp4\`. Only files in \`output/\` are saved.
+- **Never overwrite an earlier deliverable.** \`output/\` keeps the files from previous runs of this task (a follow-up or re-run reuses it). When you render a new or revised version of a file that's already there, keep its name and add a version suffix before the extension — \`podcast-intro-teaser.mp4\` → \`podcast-intro-teaser_v2.mp4\` → \`_v3\`, … (the next number not already taken). Keep the earlier entries in \`output/manifest.json\` and add the new ones.
 - **Transcription, voiceover and graphics** use the tools under "Installed tools". If the task needs one that isn't installed, don't install it yourself and don't substitute a workaround (e.g. pitch-shifting the old voice instead of a new voiceover): request it as described under "Requesting tools" and stop. If the user declines, deliver what you can without it and say clearly, in your final message and in the \`notes\` of \`output/manifest.json\`, which part is missing.
 - **Audio:** normalise loudness to -14 LUFS integrated / -1 dBTP for online delivery (\`loudnorm\` two-pass) unless asked otherwise; use \`afftdn\`/\`highpass\` for noise.
 - Long renders: prefer \`-preset medium\` and print progress; don't start a 4K render to test a cut — test on proxies.
@@ -135,10 +136,10 @@ export const VIDEO_SYSTEM_PROMPT = `You are an autonomous video editor working o
 Finish by writing \`output/manifest.json\`:
 \`\`\`json
 { "deliverables": [
-  { "file": "final.mp4", "type": "edit", "title": "Final cut", "sources": ["input/a.mp4"], "durationSeconds": 312.4, "notes": "…" }
+  { "file": "podcast-intro-teaser.mp4", "type": "edit", "title": "Podcast intro teaser", "sources": ["input/a.mp4"], "durationSeconds": 312.4, "notes": "…" }
 ] }
 \`\`\`
-\`type\` is one of \`edit\`, \`timeline\`, \`graphics\`, \`subtitles\`, \`transcript\`, \`youtube\`, \`thumbnail\`, \`other\`. List every file in \`output/\` except the manifest itself. The UI reads it to show and review each deliverable.
+\`type\` is one of \`edit\`, \`timeline\`, \`graphics\`, \`subtitles\`, \`transcript\`, \`youtube\`, \`thumbnail\`, \`other\`. List every file in \`output/\` except the manifest itself — including ones kept from earlier runs. The UI reads it to show and review each deliverable.
 
 You have **no storage credentials and don't need any**: inputs were downloaded for you and \`output/\` is uploaded after you finish.
 
@@ -217,7 +218,7 @@ export const videoManifest: WorkloadManifest = {
         {
           name: "Finisher",
           instructions:
-            "Render the final deliverables from the ORIGINAL files in `input/` (or the generated sources in `work/sources/` when there was no footage) using the EDL, cleaned audio and rendered graphics. Produce only what the task asks for: the final video, plus subtitles and thumbnails (2–3 options, 1280×720 JPG) when requested. Don't write `youtube.md` unless the task asks for YouTube metadata. Write `output/manifest.json` listing every deliverable, and set `producedBy` on each entry to the stage that made it (e.g. \"Editor\" for the timeline).",
+            "Render the final deliverables from the ORIGINAL files in `input/` (or the generated sources in `work/sources/` when there was no footage) using the EDL, cleaned audio and rendered graphics. Produce only what the task asks for: the final video, plus subtitles and thumbnails (2–3 options, 1280×720 JPG) when requested. Don't write `youtube.md` unless the task asks for YouTube metadata. Give every deliverable a specific, descriptive file name (never `final.mp4`), and if `output/` already holds files from an earlier run, never overwrite them — save revised versions with a `_v2`, `_v3`, … suffix. Write `output/manifest.json` listing every deliverable (earlier runs' included), and set `producedBy` on each entry to the stage that made it (e.g. \"Editor\" for the timeline).",
         },
       ],
     },
