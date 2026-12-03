@@ -315,7 +315,7 @@ function EditTaskPageContent({ id }: { id: string }) {
 
   if (loading) {
     return (
-      <div className="max-w-7xl mx-auto">
+      <div className="w-full">
         <div className="h-8 w-32 bg-muted rounded animate-pulse mb-6" />
         <div className="h-48 bg-muted rounded animate-pulse" />
       </div>
@@ -324,7 +324,7 @@ function EditTaskPageContent({ id }: { id: string }) {
 
   if (!task) {
     return (
-      <div className="max-w-7xl mx-auto">
+      <div className="w-full">
         <p className="text-muted-foreground">Task not found.</p>
         <Link href="/tasks" className={buttonVariants({ variant: "outline" }) + " mt-4"}>Back</Link>
       </div>
@@ -335,7 +335,7 @@ function EditTaskPageContent({ id }: { id: string }) {
   // review metadata) instead of the run settings.
   if (task.reviewOnly) {
     return (
-      <div className="max-w-3xl mx-auto">
+      <div className="w-full">
         <h1 className="text-2xl font-bold mb-6">Edit Review Ticket</h1>
         <ReviewTaskForm mode="edit" taskId={task.id} initial={reviewFormValuesFromTask(task)} cancelHref={`/tasks/${task.id}`} />
       </div>
@@ -343,7 +343,7 @@ function EditTaskPageContent({ id }: { id: string }) {
   }
 
   return (
-    <div className="max-w-7xl mx-auto">
+    <div className="w-full">
       <h1 className="text-2xl font-bold mb-6">Edit Task</h1>
 
       <form onSubmit={handleSubmit} className="flex flex-col gap-6">

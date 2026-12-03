@@ -512,7 +512,7 @@ export default function SkillsPage() {
   }
 
   return (
-    <div className="max-w-7xl mx-auto flex flex-col gap-6">
+    <div className="w-full flex flex-col gap-6">
       <div className="flex items-start justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold">Skills Library</h1>

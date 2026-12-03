@@ -207,7 +207,7 @@ export default function FileDetailPage({ params }: { params: Promise<{ id: strin
 
   if (loading) {
     return (
-      <div className="max-w-7xl mx-auto">
+      <div className="w-full">
         <p className="text-muted-foreground text-sm">Loading…</p>
       </div>
     );
@@ -215,7 +215,7 @@ export default function FileDetailPage({ params }: { params: Promise<{ id: strin
 
   if (notFound || !file) {
     return (
-      <div className="max-w-7xl mx-auto">
+      <div className="w-full">
         <Link href="/files" className="flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground mb-6 w-fit transition-colors">
           <ArrowLeft size={14} /> Back to Files
         </Link>
@@ -225,7 +225,7 @@ export default function FileDetailPage({ params }: { params: Promise<{ id: strin
   }
 
   return (
-    <div className="max-w-7xl mx-auto flex flex-col gap-4">
+    <div className="w-full flex flex-col gap-4">
       {/* Header */}
       <div className="flex flex-col gap-3">
         <div className="flex items-center gap-1 text-sm flex-wrap w-fit">

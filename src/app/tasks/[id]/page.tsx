@@ -372,7 +372,7 @@ export default async function TaskDetailPage({ params, searchParams }: { params:
   const modelLabel = task.model ?? displayProvider?.model ?? null;
 
   return (
-    <div className="max-w-7xl 2xl:max-w-[96rem] mx-auto">
+    <div className="w-full">
       {/* ── Header ─────────────────────────────────────────────────────────── */}
       <header className="mb-6">
         <BackLink href={backHref} label="← Tasks" />

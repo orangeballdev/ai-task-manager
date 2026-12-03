@@ -20,7 +20,7 @@ export default async function TaskFilesPage({
   if (!task || task.isRecurringTemplate) notFound();
 
   return (
-    <div className="max-w-7xl mx-auto">
+    <div className="w-full">
       <div className="mb-6">
         <BackLink href={`/tasks/${id}`} label={`← ${task.title}`} />
       </div>

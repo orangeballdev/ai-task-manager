@@ -20,7 +20,7 @@ export default async function KanbanPage() {
   });
 
   return (
-    <div className="max-w-7xl mx-auto">
+    <div className="w-full">
       <KanbanBoard tasks={tasks} />
     </div>
   );

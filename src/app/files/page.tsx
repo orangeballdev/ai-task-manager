@@ -6,7 +6,7 @@ export const dynamic = "force-dynamic";
 export default async function FilesPage({ searchParams }: { searchParams: Promise<{ folder?: string; library?: string }> }) {
   const { folder, library } = await searchParams;
   return (
-    <div className="max-w-7xl mx-auto">
+    <div className="w-full">
       <div className="mb-6 flex items-center gap-3">
         <FolderOpen className="size-6 text-amber-400 shrink-0" />
         <div>

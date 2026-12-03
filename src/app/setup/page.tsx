@@ -68,7 +68,7 @@ export default function SetupPage() {
   const allDone = STEPS.slice(0, 3).every((s) => statuses[s.id] === "ok");
 
   return (
-    <div className="max-w-7xl mx-auto">
+    <div className="w-full">
       <div className="mb-8">
         <h1 className="text-2xl font-bold">Setup Guide</h1>
         <p className="text-zinc-400 mt-1">Follow these steps to configure Claude Task Manager.</p>
