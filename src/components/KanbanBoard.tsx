@@ -1376,7 +1376,7 @@ function KanbanColumn({ col, tasks, collapsed, onToggleCollapsed, ...cardProps }
   const allSelected = columnTaskIds.length > 0 && columnTaskIds.every((id) => cardProps.selectedIds?.has(id));
 
   return (
-    <div className={isCollapsed ? "md:min-w-[40px]" : "md:flex-1 md:min-w-[280px] md:max-w-[340px] flex flex-col"}>
+    <div className={isCollapsed ? "md:min-w-[40px]" : "md:flex-1 md:basis-0 md:min-w-[280px] flex flex-col"}>
       <div className="flex items-center justify-between mb-2 px-1">
         <button
           type="button"
