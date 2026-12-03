@@ -63,7 +63,11 @@ export function FileListHeader({
       className={cn(
         fileListGrid(compact),
         compact ? "pr-[5.5rem]" : "pr-2",
-        "sticky top-0 z-[5] items-center gap-3 pl-7 py-1.5 mb-1 border-b border-border bg-background/95 backdrop-blur-sm text-xs text-muted-foreground font-medium",
+        // The list sits in a scroll container with 1rem of padding (FolderBrowser's `p-4`, which
+        // FileEntriesView cancels with `-mt-4`). Sticking at `-top-4` pins the header to the
+        // scroller's very top edge — at `top-0` it stuck 1rem lower and rows showed through the
+        // gap above it. Opaque and above the rows so nothing bleeds through while scrolling.
+        "sticky -top-4 z-20 items-center gap-3 pl-7 py-2 mb-1 border-b border-border bg-card text-xs text-muted-foreground font-medium",
       )}
     >
       {COLUMNS.filter((c) => !compact || !c.wide).map((c) => {

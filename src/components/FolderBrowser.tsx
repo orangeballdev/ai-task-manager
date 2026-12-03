@@ -865,6 +865,12 @@ export function FolderBrowser({ initialFolderId = null }: { initialFolderId?: st
   const selectionDeletable = selectedEntries.every(canDelete);
   const selectedIds = selectedEntries.map((e) => e.id);
   const selectedSingleFolder = selectedEntries.length === 1 && selectedEntries[0]!.isFolder ? selectedEntries[0]! : null;
+  // "Create task with this file/folder attached": the new-task form references the item by its
+  // `files/…` path, which the worker copies into the agent's workspace. Virtual folders and
+  // Agent tools have no such path (agents already get Agent tools at their absolute path).
+  const canAttachToTask = (entry: FileEntry) => !entry.virtual && !entry.agentTool;
+  const createTaskWith = (entry: FileEntry) => router.push(`/tasks/new?attachFile=${encodeURIComponent(entry.id)}`);
+  const selectedSingleAttachable = selectedEntries.length === 1 && canAttachToTask(selectedEntries[0]!) ? selectedEntries[0]! : null;
   const openMoveDialog = () => {
     setMoveDestination(null);
     setShowMoveDialog(true);
@@ -1045,10 +1051,16 @@ export function FolderBrowser({ initialFolderId = null }: { initialFolderId?: st
                       Download
                     </DropdownMenuItem>
                   )}
-                  {selectedSingleFolder && (
+                  {selectedSingleAttachable && (
+                    <DropdownMenuItem onClick={() => createTaskWith(selectedSingleAttachable)}>
+                      <ListPlus />
+                      Create task with this {selectedSingleAttachable.isFolder ? "folder" : "file"}
+                    </DropdownMenuItem>
+                  )}
+                  {selectedSingleFolder && selectedSingleAttachable && (
                     <DropdownMenuItem onClick={() => router.push(`/tasks/new?fromFolder=${encodeURIComponent(selectedSingleFolder.id)}`)}>
                       <ListPlus />
-                      Create task from folder
+                      Create task from folder contents
                     </DropdownMenuItem>
                   )}
                   {!selectionHasAgentTools && (
@@ -1722,7 +1734,20 @@ export function FolderBrowser({ initialFolderId = null }: { initialFolderId?: st
               Open
             </button>
           )}
-          {contextMenu.entry.isFolder && (
+          {canAttachToTask(contextMenu.entry) && (
+            <button
+              type="button"
+              className="w-full flex items-center gap-2 px-3 py-2 hover:bg-muted transition-colors text-left"
+              onClick={() => {
+                createTaskWith(contextMenu.entry);
+                setContextMenu(null);
+              }}
+            >
+              <ListPlus className="size-3.5" />
+              Create task with this {contextMenu.entry.isFolder ? "folder" : "file"}
+            </button>
+          )}
+          {contextMenu.entry.isFolder && canAttachToTask(contextMenu.entry) && (
             <button
               type="button"
               className="w-full flex items-center gap-2 px-3 py-2 hover:bg-muted transition-colors text-left"
@@ -1732,7 +1757,7 @@ export function FolderBrowser({ initialFolderId = null }: { initialFolderId?: st
               }}
             >
               <ListPlus className="size-3.5" />
-              Create Task
+              Create task from folder contents
             </button>
           )}
           {!contextMenu.entry.agentTool && (
