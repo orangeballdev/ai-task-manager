@@ -19,7 +19,9 @@ import { spawn } from "child_process";
 import { runCodexText } from "@/lib/providers/codex-exec";
 import { DEFAULT_ASSISTANT_MODEL } from "@/lib/models";
 import { writeCliCredentials, type ChatMessage } from "@/lib/chat";
-import { claudeCliText, reportAnthropicUsage, reportOpenAIUsage } from "./llm-usage-context";
+import {
+  claudeCliText, reportAnthropicUsage, reportOpenAIUsage, reportAnthropicPrompt, reportOpenAIPrompt, reportTextPrompt,
+} from "./llm-usage-context";
 
 export type { ChatMessage };
 
@@ -90,6 +92,7 @@ export async function runRepoChatWithCli(
   // whole snapshot as fresh input tokens on every question the user asks.
   const systemPrompt = buildRepoChatSystemPrompt(repo);
   const prompt = `Conversation so far:\n${conversation}\n\nAssistant:`;
+  reportTextPrompt(systemPrompt, prompt);
 
   // Codex is a different binary with a different flag set and its own auth file, and it
   // runs sandboxed read-only here — same guarantee `--tools ""` gives the Claude CLI.
@@ -152,13 +155,18 @@ export async function runRepoChatWithApi(
 ): Promise<{ reply: string }> {
   const client = new Anthropic({ apiKey, ...(baseURL ? { baseURL } : {}) });
 
+  // The snapshot dominates the prompt and is identical for every turn of the
+  // conversation, so cache it rather than re-billing it on each question.
+  const requestSystem: Anthropic.MessageCreateParams["system"] = [
+    { type: "text", text: buildRepoChatSystemPrompt(repo), cache_control: { type: "ephemeral" } },
+  ];
+  const requestMessages = messages.map((m) => ({ role: m.role, content: m.content }));
+  reportAnthropicPrompt({ system: requestSystem, messages: requestMessages });
   const response = await client.messages.create({
     model: model ?? DEFAULT_ASSISTANT_MODEL,
     ...assistantRequestOptions(model ?? DEFAULT_ASSISTANT_MODEL, MAX_REPLY_TOKENS, "medium"),
-    // The snapshot dominates the prompt and is identical for every turn of the
-    // conversation, so cache it rather than re-billing it on each question.
-    system: [{ type: "text", text: buildRepoChatSystemPrompt(repo), cache_control: { type: "ephemeral" } }],
-    messages: messages.map((m) => ({ role: m.role, content: m.content })),
+    system: requestSystem,
+    messages: requestMessages,
   });
   reportAnthropicUsage(response);
 
@@ -176,13 +184,15 @@ export async function runRepoChatWithOpenAI(
 ): Promise<{ reply: string }> {
   const client = new OpenAI({ apiKey, ...(baseURL ? { baseURL } : {}) });
 
+  const requestMessages: OpenAI.ChatCompletionMessageParam[] = [
+    { role: "system", content: buildRepoChatSystemPrompt(repo) },
+    ...messages.map((m) => ({ role: m.role, content: m.content }) as OpenAI.ChatCompletionMessageParam),
+  ];
+  reportOpenAIPrompt({ messages: requestMessages });
   const response = await client.chat.completions.create({
     model: model ?? "gpt-4o",
     max_tokens: MAX_REPLY_TOKENS,
-    messages: [
-      { role: "system", content: buildRepoChatSystemPrompt(repo) },
-      ...messages.map((m) => ({ role: m.role, content: m.content })),
-    ],
+    messages: requestMessages,
   });
   reportOpenAIUsage(response);
 

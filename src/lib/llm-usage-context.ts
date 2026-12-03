@@ -9,11 +9,17 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import {
   anthropicMessageUsage, openaiCompletionUsage, parseClaudeCliJson, type GenAiUsage,
 } from "./gen-ai-telemetry";
+import { anthropicPrompt, openaiPrompt, textPrompt, type PromptRecord } from "./prompt-telemetry";
 
 export interface LlmCallUsage {
   usage: GenAiUsage;
   /** Model calls folded into this one (a Slack turn's tool loop makes several). */
   calls: number;
+  /**
+   * Builds the prompt of the latest model call (a tool loop's last call carries the whole
+   * history). Kept as a builder so nothing is converted or redacted unless it gets recorded.
+   */
+  prompt?: () => PromptRecord;
 }
 
 export const llmCallStorage = new AsyncLocalStorage<LlmCallUsage>();
@@ -58,4 +64,32 @@ export function claudeCliText(output: string): string {
   if (!parsed) return output;
   reportLlmUsage(parsed.usage);
   return parsed.text;
+}
+
+/**
+ * Reports the prompt sent by the traced call in progress; `traceLlmCall()` records it when
+ * Settings → Observability → "Record prompts" is on. The latest report wins. Outside a traced
+ * call it is a no-op, and the conversion is skipped too.
+ */
+export function reportLlmPrompt(build: () => PromptRecord): void {
+  const call = llmCallStorage.getStore();
+  if (call) call.prompt = build;
+}
+
+/** Reports a plain system + user prompt (a `claude -p` / `codex exec` helper call). */
+export function reportTextPrompt(system: string | null | undefined, user: string | null | undefined): void {
+  reportLlmPrompt(() => textPrompt(system, user));
+}
+
+/** Reports an Anthropic Messages API request's prompt (`system` + `messages`). */
+export function reportAnthropicPrompt(params: Parameters<typeof anthropicPrompt>[0]): void {
+  // Snapshot the array: a tool loop keeps appending to it after the call.
+  const snapshot = { system: params.system, messages: params.messages ? [...params.messages] : params.messages };
+  reportLlmPrompt(() => anthropicPrompt(snapshot));
+}
+
+/** Reports an OpenAI Chat Completions request's prompt. */
+export function reportOpenAIPrompt(params: Parameters<typeof openaiPrompt>[0]): void {
+  const snapshot = { messages: params.messages ? [...params.messages] : params.messages };
+  reportLlmPrompt(() => openaiPrompt(snapshot));
 }

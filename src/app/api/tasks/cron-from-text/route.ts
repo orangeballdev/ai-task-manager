@@ -6,7 +6,9 @@ import { spawn } from "child_process";
 import { writeFileSync, mkdirSync, existsSync } from "fs";
 import { getProvider, providerUnavailableMessage } from "@/lib/smart-provider";
 import { runCodexText } from "@/lib/providers/codex-exec";
-import { claudeCliText, reportAnthropicUsage, reportOpenAIUsage } from "@/lib/llm-usage-context";
+import {
+  claudeCliText, reportAnthropicUsage, reportOpenAIUsage, reportAnthropicPrompt, reportOpenAIPrompt, reportTextPrompt,
+} from "@/lib/llm-usage-context";
 import { traceLlmCall } from "@/lib/gen-ai-otel";
 
 const SYSTEM_PROMPT = `You are a cron expression generator. Convert natural language schedule descriptions into standard 5-field cron expressions (minute hour day-of-month month day-of-week).
@@ -29,6 +31,7 @@ async function runWithCli(
   text: string, configDir?: string, model?: string, credentialsJson?: string, providerType?: string,
 ): Promise<string> {
   const prompt = `${SYSTEM_PROMPT}\n\nSchedule: ${text}\nCron expression:`;
+  reportTextPrompt(SYSTEM_PROMPT, `Schedule: ${text}\nCron expression:`);
   // Codex writes its own auth.json inside runCodexText; writeCliCredentials targets the Claude CLI's format.
   if (providerType === "codex-cli") {
     return runCodexText(prompt, { configDir, model, credentialsJson });
@@ -77,11 +80,16 @@ async function runWithApi(
   text: string, apiKey: string, baseURL?: string, model?: string,
 ): Promise<string> {
   const client = new Anthropic({ apiKey, ...(baseURL ? { baseURL } : {}) });
+  const system: Anthropic.MessageCreateParams["system"] = [
+    { type: "text", text: SYSTEM_PROMPT, cache_control: { type: "ephemeral" } },
+  ];
+  const messages = [{ role: "user" as const, content: `Schedule: ${text}\nCron expression:` }];
+  reportAnthropicPrompt({ system, messages });
   const response = await client.messages.create({
     model: model ?? "claude-haiku-4-5",
     ...assistantRequestOptions(model ?? "claude-haiku-4-5", 50),
-    system: [{ type: "text", text: SYSTEM_PROMPT, cache_control: { type: "ephemeral" } }],
-    messages: [{ role: "user", content: `Schedule: ${text}\nCron expression:` }],
+    system,
+    messages,
   });
   reportAnthropicUsage(response);
   return replyText(response);
@@ -91,13 +99,15 @@ async function runWithOpenAI(
   text: string, apiKey: string, baseURL?: string, model?: string,
 ): Promise<string> {
   const client = new OpenAI({ apiKey, ...(baseURL ? { baseURL } : {}) });
+  const messages: OpenAI.ChatCompletionMessageParam[] = [
+    { role: "system", content: SYSTEM_PROMPT },
+    { role: "user", content: `Schedule: ${text}\nCron expression:` },
+  ];
+  reportOpenAIPrompt({ messages });
   const response = await client.chat.completions.create({
     model: model ?? "gpt-4o-mini",
     max_tokens: 50,
-    messages: [
-      { role: "system", content: SYSTEM_PROMPT },
-      { role: "user", content: `Schedule: ${text}\nCron expression:` },
-    ],
+    messages,
   });
   reportOpenAIUsage(response);
   return response.choices[0].message.content?.trim() ?? "";

@@ -57,7 +57,7 @@ import { prepareMcpServers, type PreparedMcpServers } from "../lib/mcp-servers-r
 import { initTelemetry } from "../lib/otel";
 import { registerDbSizeGauges, withDbTelemetry } from "../lib/db-telemetry";
 import { agentRunErrorType } from "../lib/gen-ai-telemetry";
-import { emitTaskLog, genAiProviderName, registerWorkerGauges, traceTaskRun, markSpanFailed, withAgentSpan, withTaskSpan, type AgentSpanInfo } from "./telemetry";
+import { emitTaskLog, genAiProviderName, registerWorkerGauges, traceTaskRun, markSpanFailed, recordTaskMessagePrompt, withAgentSpan, withTaskSpan, type AgentSpanInfo } from "./telemetry";
 import { AWAITING_APPROVAL_STATUS, MAX_STAGE_OUTPUT_CHARS, markStageAwaitingApproval, markStageCompleted, markStageEnded, markStageRunning, memberLogPrefix, parseTeamProgress, planTeamResume, serializeTeamProgress, stageNeedsApproval, startTeamProgress, type TeamProgress } from "../lib/team-progress";
 import { SUBTASKS_FILE, SUBTASKS_PROCESSED_FILE, buildSubtaskContext, buildSubtasksPromptSection, parseSubtaskRequests } from "../lib/subtasks";
 import { copyAttachmentsToWorkspace } from "../lib/attachments";
@@ -340,6 +340,7 @@ async function runTeamPipeline(
       providerType: agentSpan?.providerType ?? "unknown",
       requestModel: agentSpan?.requestModel,
       attributes: { ...agentSpan?.attributes, "ctm.team.name": team.name, "ctm.team.stage.index": i },
+      prompt,
     }, () => provider.execute(taskId, prompt, stageOnOutput, getNextMessage, cwd, isCancelled, stageOnTokenUpdate));
 
     const stageUsage = usageOf(result);
@@ -1273,6 +1274,7 @@ async function runTask(taskId: string) {
     // at send time (so it shows up immediately in the UI). Don't log it again here —
     // this just marks the message consumed and hands its content to the provider to
     // inject into the live conversation.
+    recordTaskMessagePrompt(taskId, msg.content);
     return { id: msg.id, content: msg.content };
   };
 
@@ -1378,7 +1380,7 @@ async function runTask(taskId: string) {
         if (errorType) markSpanFailed(executed.error ?? "Team pipeline failed", errorType);
         return executed;
       }))
-    : withAgentSpan(taskId, { agentName: taskAgentName, agentId: taskId, ...agentSpan }, () =>
+    : withAgentSpan(taskId, { agentName: taskAgentName, agentId: taskId, ...agentSpan, prompt }, () =>
         provider.execute(taskId, prompt, async (chunk: string, level: "info" | "error" | "system" = "info") => {
           await log(taskId, chunk, level);
         }, getNextMessage, getWorkspacePath(taskId), isCancelled, onTokenUpdate))

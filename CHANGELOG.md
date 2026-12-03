@@ -9,6 +9,14 @@ user-noticeable fixes. Each entry is a `## YYYY-MM-DD · Title` heading, a one-p
 summary (shown on the homepage and in the feed), then optional detail. Link docs pages
 as root paths, e.g. `/docs/teams`.
 
+## 2026-12-03 · Prompts in your OpenTelemetry traces
+
+When OpenTelemetry export is on, the prompts sent to models are now recorded too, so you can see exactly what each agent run, assistant helper and API proxy request asked the model in your observability backend.
+
+- Prompts are attached to each model call's span using the standard GenAI fields, and also exported as log events, including messages you send to a running task.
+- Model replies aren't recorded. Values that look like secrets are masked and very long prompts are shortened.
+- On by default whenever telemetry is enabled; turn it off with **Record prompts** in Settings → Observability.
+
 ## 2026-12-03 · Test MCP servers and give each one guardrails
 
 In Settings → MCP Servers you can now check that a server is reachable and accepts its credentials before an agent relies on it, and give each server its own rules for agents, such as "never publish a piece of content" for a social media server.

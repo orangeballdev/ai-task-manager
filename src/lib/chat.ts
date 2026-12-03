@@ -6,7 +6,9 @@ import { writeFileSync, mkdirSync, existsSync } from "fs";
 import { DEFAULT_ASSISTANT_MODEL } from "@/lib/models";
 import { runCodexText } from "@/lib/providers/codex-exec";
 import { normalizeMaxRuns } from "@/lib/max-runs";
-import { claudeCliText, reportAnthropicUsage, reportOpenAIUsage } from "./llm-usage-context";
+import {
+  claudeCliText, reportAnthropicUsage, reportOpenAIUsage, reportAnthropicPrompt, reportOpenAIPrompt, reportTextPrompt,
+} from "./llm-usage-context";
 import { isKnownWorkload } from "@/plugins/registry";
 
 /** Minimal shape needed to describe a workload to the assistant/tool schema. */
@@ -273,6 +275,7 @@ export async function runWithCli(
   // conversation gets sent as new text each turn.
   const systemPrompt = `${buildSystemPrompt(gitContext, repoHistory, level, selectedRepoUrl, enabledWorkloads)}\n${cliToolInstructions(enabledWorkloads)}`;
   const prompt = `Conversation so far:\n${conversation}\n\nAssistant:`;
+  reportTextPrompt(systemPrompt, prompt);
 
   // Codex is a different binary with a different flag set and its own auth file. It runs
   // sandboxed read-only, which gives the same guarantee `--tools ""` gives the Claude CLI:
@@ -387,12 +390,17 @@ export async function runWithApi(
     },
   };
 
+  const requestSystem: Anthropic.MessageCreateParams["system"] = [
+    { type: "text", text: systemPrompt, cache_control: { type: "ephemeral" } },
+  ];
+  const requestMessages = messages.map((m) => ({ role: m.role, content: m.content }));
+  reportAnthropicPrompt({ system: requestSystem, messages: requestMessages });
   const response = await client.messages.create({
     model: model ?? DEFAULT_ASSISTANT_MODEL,
     ...assistantRequestOptions(model ?? DEFAULT_ASSISTANT_MODEL, 1024, "medium"),
-    system: [{ type: "text", text: systemPrompt, cache_control: { type: "ephemeral" } }],
+    system: requestSystem,
     tools: [proposeTaskTool],
-    messages: messages.map((m) => ({ role: m.role, content: m.content })),
+    messages: requestMessages,
   });
   reportAnthropicUsage(response);
   if (response.stop_reason === "refusal") throw new ModelRefusalError();
@@ -474,14 +482,16 @@ export async function runWithOpenAI(
     },
   };
 
+  const requestMessages: OpenAI.ChatCompletionMessageParam[] = [
+    { role: "system", content: systemPrompt },
+    ...messages.map((m) => ({ role: m.role, content: m.content }) as OpenAI.ChatCompletionMessageParam),
+  ];
+  reportOpenAIPrompt({ messages: requestMessages });
   const response = await client.chat.completions.create({
     model: model ?? "gpt-4o",
     max_tokens: 1024,
     tools: [proposeTaskTool],
-    messages: [
-      { role: "system", content: systemPrompt },
-      ...messages.map((m) => ({ role: m.role, content: m.content })),
-    ],
+    messages: requestMessages,
   });
   reportOpenAIUsage(response);
 

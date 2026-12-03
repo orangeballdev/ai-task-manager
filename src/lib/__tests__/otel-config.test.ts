@@ -116,6 +116,16 @@ test("database spans default off", () => {
   assert.equal(parseOtelSettings({ otel_tool_arguments: "true" }).toolArguments, true);
 });
 
+test("prompt recording defaults on and doesn't restart the exporters", () => {
+  assert.equal(parseOtelSettings({}).recordPrompts, true);
+  assert.equal(parseOtelSettings({ otel_prompts: "false" }).recordPrompts, false);
+  const base = { otel_enabled: "true", otel_endpoint: "http://collector:4318" };
+  assert.equal(
+    otelConfigFingerprint(parseOtelSettings(base)),
+    otelConfigFingerprint(parseOtelSettings({ ...base, otel_prompts: "false" })),
+  );
+});
+
 test("shouldRecordSpan drops root-level Prisma spans and follows the parent otherwise", () => {
   assert.equal(shouldRecordSpan("prisma:client:operation", undefined), false);
   assert.equal(shouldRecordSpan("prisma:client:operation", { sampled: true }), true);

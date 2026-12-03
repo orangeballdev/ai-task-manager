@@ -7,7 +7,9 @@ import { writeFileSync, mkdirSync, existsSync } from "fs";
 import { getProvider, providerUnavailableMessage } from "@/lib/smart-provider";
 import { DEFAULT_ASSISTANT_MODEL } from "@/lib/models";
 import { runCodexText } from "@/lib/providers/codex-exec";
-import { claudeCliText, reportAnthropicUsage, reportOpenAIUsage } from "@/lib/llm-usage-context";
+import {
+  claudeCliText, reportAnthropicUsage, reportOpenAIUsage, reportAnthropicPrompt, reportOpenAIPrompt, reportTextPrompt,
+} from "@/lib/llm-usage-context";
 import { traceLlmCall } from "@/lib/gen-ai-otel";
 
 const SYSTEM_PROMPT = `You are a task-cost estimator for an AI coding/automation agent. Given a task title and description, estimate an appropriate USD cost budget.
@@ -54,7 +56,9 @@ async function runWithCli(
   title: string, description: string,
   configDir?: string, model?: string, credentialsJson?: string, providerType?: string,
 ): Promise<{ costBudget: number; reasoning: string }> {
-  const prompt = `${SYSTEM_PROMPT}\n\n${buildUserMessage(title, description)}`;
+  const userMessage = buildUserMessage(title, description);
+  const prompt = `${SYSTEM_PROMPT}\n\n${userMessage}`;
+  reportTextPrompt(SYSTEM_PROMPT, userMessage);
   // Codex writes its own auth.json inside runCodexText; writeCliCredentials targets the Claude CLI's format.
   if (providerType === "codex-cli") {
     const raw = await runCodexText(prompt, { configDir, model, credentialsJson });
@@ -109,11 +113,16 @@ async function runWithApi(
   apiKey: string, baseURL?: string, model?: string,
 ): Promise<{ costBudget: number; reasoning: string }> {
   const client = new Anthropic({ apiKey, ...(baseURL ? { baseURL } : {}) });
+  const system: Anthropic.MessageCreateParams["system"] = [
+    { type: "text", text: SYSTEM_PROMPT, cache_control: { type: "ephemeral" } },
+  ];
+  const messages = [{ role: "user" as const, content: buildUserMessage(title, description) }];
+  reportAnthropicPrompt({ system, messages });
   const response = await client.messages.create({
     model: model ?? DEFAULT_ASSISTANT_MODEL,
     ...assistantRequestOptions(model ?? DEFAULT_ASSISTANT_MODEL, 200),
-    system: [{ type: "text", text: SYSTEM_PROMPT, cache_control: { type: "ephemeral" } }],
-    messages: [{ role: "user", content: buildUserMessage(title, description) }],
+    system,
+    messages,
   });
   reportAnthropicUsage(response);
   const raw = replyText(response);
@@ -127,14 +136,16 @@ async function runWithOpenAI(
   apiKey: string, baseURL?: string, model?: string,
 ): Promise<{ costBudget: number; reasoning: string }> {
   const client = new OpenAI({ apiKey, ...(baseURL ? { baseURL } : {}) });
+  const messages: OpenAI.ChatCompletionMessageParam[] = [
+    { role: "system", content: SYSTEM_PROMPT },
+    { role: "user", content: buildUserMessage(title, description) },
+  ];
+  reportOpenAIPrompt({ messages });
   const response = await client.chat.completions.create({
     model: model ?? "gpt-4o",
     max_tokens: 200,
     response_format: { type: "json_object" },
-    messages: [
-      { role: "system", content: SYSTEM_PROMPT },
-      { role: "user", content: buildUserMessage(title, description) },
-    ],
+    messages,
   });
   reportOpenAIUsage(response);
   const raw = response.choices[0].message.content?.trim() ?? "";
