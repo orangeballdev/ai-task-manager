@@ -9,6 +9,15 @@ user-noticeable fixes. Each entry is a `## YYYY-MM-DD · Title` heading, a one-p
 summary (shown on the homepage and in the feed), then optional detail. Link docs pages
 as root paths, e.g. `/docs/teams`.
 
+## 2026-12-03 · See when files were last used, and cheaper follow-ups
+
+Files now show when each file was last accessed, and whether it was you or an agent, so you can tell what's still in use before cleaning up. Back-and-forth follow-ups on a task and long agent runs also use fewer tokens.
+
+- A sortable "Last Accessed" column in Files, and the date on each file's page. Opening or downloading a file counts as you; a task that gets the file (or reads a Library file) counts as an agent.
+- Follow-ups keep a short, trimmed history of earlier requests instead of repeating every previous description in full.
+- Settings → AI → Context compaction: agent conversations are summarised at 70% of the context window by default instead of near the limit.
+- The Library is managed from Files → Agent tools → Library; it's no longer a separate settings page.
+
 ## 2026-12-03 · Follow-ups keep earlier output files
 
 Agents that produce files now give them descriptive names taken from the task, such as `podcast-intro-teaser.mp4` instead of `final.mp4`. When you send a follow-up or re-run a task, the new version is saved next to the old one as `_v2`, `_v3` and so on, so the earlier file is never overwritten.
