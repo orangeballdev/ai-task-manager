@@ -8,6 +8,13 @@ import { applyEnvOverlay, type AgentEnvOverlay } from "../agent-tools";
 import type { AgentMcpConfig } from "../mcp-servers";
 import { ToolSpanTracker } from "./tool-spans";
 import { CliUsageTracker, type CliApiUsage, type CliModelUsage } from "./cli-usage";
+import {
+  describeModelFallback,
+  describeUnrecognizedModelWarning,
+  detectCliModelRejection,
+  parseUnrecognizedModelWarning,
+  type CliModelRejection,
+} from "./cli-model-errors";
 
 const TASK_COMPLETE_MARKER = "---TASK_COMPLETE---";
 
@@ -137,8 +144,9 @@ export class CliProvider implements Provider {
     this.effort = effort;
   }
 
-  // Set by runOnce() when the CLI rejected `--model` as unknown (`unrecognized_model`).
-  private modelRejected = false;
+  // Set by runOnce() when the CLI refused to run `--model` (see cli-model-errors.ts). Its
+  // `[claude-code:unrecognized_model]` stderr warning is *not* a refusal: the run continues.
+  private modelRejection: CliModelRejection | null = null;
 
   async execute(
     taskId: string,
@@ -149,12 +157,12 @@ export class CliProvider implements Provider {
     isCancelled?: CancelChecker,
     onTokenUpdate?: TokenUpdateCallback,
   ): Promise<ExecutionResult> {
-    this.modelRejected = false;
+    this.modelRejection = null;
     const result = await this.runOnce(taskId, prompt, onOutput, getNextMessage, cwd, isCancelled, onTokenUpdate);
-    // A model id the installed CLI doesn't know (e.g. a smart pick newer than the CLI) must not
-    // fail the task: retry once without `--model`, so the CLI uses its own default model.
-    if (!result.success && this.model && this.modelRejected) {
-      onOutput(`Claude CLI doesn't recognise model "${this.model}" — retrying with the CLI's default model.`, "system");
+    // A model the CLI refuses outright (doesn't exist, or needs a newer CLI) must not fail the
+    // task: retry once without `--model`, so the CLI uses its own default model.
+    if (!result.success && this.model && this.modelRejection) {
+      onOutput(describeModelFallback(this.model, this.modelRejection), "system");
       this.model = undefined;
       return this.runOnce(taskId, prompt, onOutput, getNextMessage, cwd, isCancelled, onTokenUpdate);
     }
@@ -202,6 +210,10 @@ export class CliProvider implements Provider {
         }
         const r = processStreamEvent(event, trackingOnOutput, bashTracker);
         if (r.completed) completed = true;
+        // The CLI reports a refused model as an error result (subtype "success", is_error true).
+        if (event.type === "result" && event.is_error && event.result && this.model) {
+          this.modelRejection ??= detectCliModelRejection(event.result);
+        }
         if (event.type === "result" && (event.usage || event.modelUsage)) {
           if (event.stop_reason) finalStopReason = event.stop_reason;
           usageTracker.result(event.usage, event.modelUsage, responseModel);
@@ -327,9 +339,9 @@ export class CliProvider implements Provider {
         // limits in Claude's own discussion should not trigger a retry).
         if (!completed) {
           const errText = stderrOutput.join("") + "\n" + errorOutput.join("\n");
-          if (/unrecognized_model/.test(errText + "\n" + infoOutput.join("\n"))) {
-            this.modelRejected = true;
-            resolve({ success: false, shouldRetry: false, error: "Unrecognized model", ...getTokens() });
+          if (this.model && code !== 0) this.modelRejection ??= detectCliModelRejection(errText);
+          if (this.modelRejection) {
+            resolve({ success: false, shouldRetry: false, error: `Model ${this.model} refused by the Claude CLI`, ...getTokens() });
             return;
           }
           const errParsed = parseOutput(errText, { includeAmbiguous: true });
@@ -384,7 +396,15 @@ export class CliProvider implements Provider {
       child.stderr.on("data", (data: Buffer) => {
         const chunk = data.toString();
         stderrOutput.push(chunk);
-        onOutput(chunk.trimEnd(), "error");
+        // A model newer than the installed CLI only gets a warning; the run carries on with it.
+        const lines = chunk.trimEnd().split("\n");
+        const rest = lines.filter((line) => {
+          const model = parseUnrecognizedModelWarning(line);
+          if (model === null) return true;
+          onOutput(describeUnrecognizedModelWarning(model), "system");
+          return false;
+        });
+        if (rest.join("").trim()) onOutput(rest.join("\n"), "error");
       });
 
       child.on("close", finish);
