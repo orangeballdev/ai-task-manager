@@ -549,7 +549,15 @@ function teamProgressSummary(raw: string | null, status: string) {
     current: view.currentIndex !== null ? view.stages[view.currentIndex].name : null,
     // A stage waiting on manual approval (see approve_team_stage), with what it produced.
     ...(view.awaitingIndex !== null && {
-      awaitingApproval: { member: view.stages[view.awaitingIndex].name, output: view.stages[view.awaitingIndex].output },
+      awaitingApproval: {
+        member: view.stages[view.awaitingIndex].name,
+        output: view.stages[view.awaitingIndex].output,
+        // Workspace files the stage wrote — readable with read_task_file before deciding.
+        ...(view.stages[view.awaitingIndex].files && {
+          files: view.stages[view.awaitingIndex].files!.map((f) => f.path),
+          ...(view.stages[view.awaitingIndex].filesOmitted > 0 && { filesOmitted: view.stages[view.awaitingIndex].filesOmitted }),
+        }),
+      },
     }),
     stages: view.stages.map((s) => ({
       member: s.name, status: s.status, startedAt: s.startedAt, finishedAt: s.finishedAt,
@@ -1328,7 +1336,7 @@ const approveTeamStage: Tool = {
   description:
     "Decide on a team task that is awaiting_approval — its pipeline stopped after a member marked \"Require approval\" " +
     "(e.g. a Planner) and is waiting for a human before the next member runs. Read the stage's output first with " +
-    "get_task (teamProgress) or get_task_logs. decision \"approve\" continues with the next member (feedback = optional " +
+    "get_task (teamProgress — awaitingApproval.files lists the files it wrote, readable with read_task_file) or get_task_logs. decision \"approve\" continues with the next member (feedback = optional " +
     "notes passed to it); \"revise\" re-runs the same member with feedback (required). Only do this when the user asked you to.",
   inputSchema: {
     type: "object",

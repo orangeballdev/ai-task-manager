@@ -252,3 +252,22 @@ test("requestStageRestartByName sends the pipeline back to the producing stage",
   assert.equal(requestStageRestartByName(p, "Nobody", "x"), null);
   assert.equal(requestStageRestartByName(p, "Coder", "  "), null);
 });
+
+test("files a stage wrote are stored on approval, survive a round-trip and reach the view", () => {
+  const team = { id: "t", name: "T", members: [{ id: "a", name: "Writer", requiresApproval: true }, { id: "b", name: "Publisher" }] };
+  let p = startTeamProgress(team, new Date("2026-01-01T00:00:00Z"));
+  p = markStageRunning(p, 0, new Date("2026-01-01T00:00:00Z"));
+  p = markStageAwaitingApproval(p, 0, new Date("2026-01-01T00:05:00Z"), {
+    output: "done",
+    files: [{ path: "output/draft.md", size: 12, modifiedAt: "2026-01-01T00:04:00.000Z" }],
+    filesOmitted: 3,
+  });
+  const parsed = parseTeamProgress(serializeTeamProgress(p));
+  assert.deepEqual(parsed?.stages[0].files, [{ path: "output/draft.md", size: 12, modifiedAt: "2026-01-01T00:04:00.000Z" }]);
+  assert.equal(parsed?.stages[0].filesOmitted, 3);
+  const view = buildTeamProgressView(parsed, [], AWAITING_APPROVAL_STATUS);
+  assert.equal(view.awaitingIndex, 0);
+  assert.equal(view.stages[0].files?.[0].path, "output/draft.md");
+  assert.equal(view.stages[0].filesOmitted, 3);
+  assert.equal(view.stages[1].files, null);
+});

@@ -86,6 +86,8 @@ import { buildFileRequestsSection } from "../lib/file-refs";
 import { workloadPluginOrDefault } from "../plugins/registry";
 import { formatBytes, readStoredStorageSpec } from "../lib/storage";
 import { stageStorageInputs, uploadStorageOutputs, saveOutputDirToFiles } from "../lib/storage-runtime";
+import { teamStageFilesNote } from "../lib/stage-files";
+import { collectStageFiles } from "../lib/stage-files-runtime";
 import { syncDueSkillRepos } from "../lib/skills-sync";
 import { stageSkillsForTask } from "../lib/skills-runtime";
 
@@ -313,6 +315,7 @@ async function runTeamPipeline(
       revision
         ? `### Revision Requested\nYour previous attempt at this stage was reviewed by a human, who asked for changes before the pipeline continues. Redo this stage, addressing their feedback.\n\n#### Feedback\n${revision.feedback}\n\n#### Your Previous Output\n${revision.previousOutput || "(no output was captured)"}`
         : null,
+      teamStageFilesNote(member.name, stageNeedsApproval(member, i, members.length), members[i + 1]?.name ?? null),
       promptTask.context ? `### Additional Task Context\n${promptTask.context}` : null,
     ].filter(Boolean).join("\n\n");
 
@@ -384,9 +387,15 @@ async function runTeamPipeline(
       : stageOutput;
 
     if (stageNeedsApproval(member, i, members.length)) {
-      progress = markStageAwaitingApproval(progress, i, new Date(), stageDetails);
+      // Record what the stage wrote so the reviewer can open those files before approving.
+      const written = await collectStageFiles(cwd, progress.stages[i]?.startedAt ?? null);
+      progress = markStageAwaitingApproval(progress, i, new Date(), { ...stageDetails, files: written.files, filesOmitted: written.omitted });
       await saveTeamProgress(taskId, progress);
       await log(taskId, `——— Team pipeline — ${stageLabel} complete. Waiting for manual approval before "${members[i + 1].name}" starts. Approve it (or request changes) from the task page. ———`, "system", member.name);
+      if (written.files.length > 0) {
+        const rest = Math.max(0, written.files.length - 20) + written.omitted;
+        await log(taskId, `Files written by ${member.name} (open them from the approval card before approving):\n${written.files.slice(0, 20).map((f) => `- ${f.path}`).join("\n")}${rest > 0 ? `\n…and ${rest} more` : ""}`, "system", member.name);
+      }
       return withRunUsage({ success: true, shouldRetry: false, awaitingApproval: true });
     }
 

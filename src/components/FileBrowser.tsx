@@ -56,7 +56,8 @@ type ViewState =
   | { mode: "directory"; path: string }
   | { mode: "file"; path: string };
 
-function FileViewer({ taskId, filePath }: { taskId: string; filePath: string }) {
+/** Shows one file from a task's workspace (text/markdown/code; binaries get an error). Key it by path. */
+export function FileViewer({ taskId, filePath }: { taskId: string; filePath: string }) {
   const [content, setContent] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);

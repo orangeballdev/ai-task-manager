@@ -9,6 +9,12 @@ user-noticeable fixes. Each entry is a `## YYYY-MM-DD · Title` heading, a one-p
 summary (shown on the homepage and in the feed), then optional detail. Link docs pages
 as root paths, e.g. `/docs/teams`.
 
+## 2026-12-03 · Review a team member's files before you approve
+
+When a team pauses for your approval, the approval card now lists the files that member wrote, and you can open each one right there before letting the next member start. Team members also save their files as they finish each stage, instead of leaving it to the end of the pipeline.
+
+See [Teams](/docs/teams).
+
 ## 2026-12-03 · See when files were last used, and cheaper follow-ups
 
 Files now show when each file was last accessed, and whether it was you or an agent, so you can tell what's still in use before cleaning up. Back-and-forth follow-ups on a task and long agent runs also use fewer tokens.

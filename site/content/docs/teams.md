@@ -34,7 +34,7 @@ The task page shows a **Team progress** tracker: who has finished, who is workin
 
 Turn on **Wait for my approval before the next member** for a member, typically the Planner. When it finishes, the pipeline stops and the task goes back to the top of **To Do** to wait for you. It doesn't hold a worker slot (or a slot on a repo with a concurrency limit) while it waits, so other queued tasks run in the meantime. Nothing is committed or pushed yet.
 
-The tracker shows that member's output with two buttons:
+The tracker shows that member's output, plus every file it wrote or changed during its stage (drafts in `output/`, edited repo files). Click a file to preview it right there, or use **Browse workspace** to look around the whole workspace. Every member is told to save its files as it goes rather than leaving them to the last member, so what you review is what the next member will build on. Then choose:
 
 - **Approve & continue:** the next member starts, with the approved output and any notes you added.
 - **Request changes:** the same member runs again, with your feedback and its previous attempt.
