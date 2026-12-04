@@ -102,6 +102,7 @@ import {
   type SmartPick,
 } from "../lib/smart-model";
 import { claudeEntrypointEnv } from "@/lib/claude-entrypoint";
+import { undeliveredMessagesNote } from "@/lib/live-message";
 
 function resolveDbPath(): string {
   const rawUrl = process.env.DATABASE_URL ?? "file:./data/dev.db";
@@ -640,6 +641,40 @@ async function getProviderWithinUsageCap(
     result = await getProvider(options);
   }
   return result;
+}
+
+/**
+ * Messages the user sent while the task ran ("Guide the agent") that the agent never got:
+ * they arrived after its last turn, or the provider can't take live input (Codex). Never
+ * leave them silently unread. A run that will resume (rate limit, auth hand-off) gets them
+ * folded into its context, like a message sent to a paused task; otherwise the log says
+ * they weren't delivered, so the user knows to send them as a follow-up.
+ */
+async function settleUndeliveredMessages(taskId: string, result: ExecutionResult): Promise<void> {
+  try {
+    const pending = await prisma.taskMessage.findMany({
+      where: { taskId, sentAt: null },
+      orderBy: { createdAt: "asc" },
+    });
+    if (pending.length === 0) return;
+    await prisma.taskMessage.updateMany({
+      where: { id: { in: pending.map((m: { id: string }) => m.id) } },
+      data: { sentAt: new Date() },
+    });
+    if (result.shouldRetry || result.authFailed) {
+      const task = await prisma.task.findUnique({ where: { id: taskId }, select: { context: true } });
+      const extra = pending.map((m: { content: string }) => `### Additional instructions (sent while the task was running)\n${m.content}`);
+      await prisma.task.update({
+        where: { id: taskId },
+        data: { context: [task?.context, ...extra].filter(Boolean).join("\n\n") },
+      });
+      await log(taskId, "Messages sent during this run will be included when the task resumes.", "system");
+      return;
+    }
+    await log(taskId, undeliveredMessagesNote(pending.length), "system");
+  } catch (err) {
+    await log(taskId, `Warning: couldn't check for undelivered messages: ${err instanceof Error ? err.message : String(err)}`, "system");
+  }
 }
 
 async function runTask(taskId: string) {
@@ -1512,6 +1547,8 @@ async function runTask(taskId: string) {
     stopFileRequestWatcher();
     return Promise.all([agentTools.cleanup(), mcpServers.cleanup()]);
   });
+
+  await settleUndeliveredMessages(taskId, result);
 
   // Library files are read in place, so "the agent used it" = this run's log mentions its path.
   await recordLibraryUseFromLogs(taskId, offeredLibraryFiles, agentRunStartedAt);

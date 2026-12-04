@@ -16,6 +16,7 @@ import {
   type CliModelRejection,
 } from "./cli-model-errors";
 import { claudeEntrypointEnv } from "@/lib/claude-entrypoint";
+import { cliUserMessageLine, formatLiveUserMessage, LIVE_MESSAGE_DELIVERED } from "../live-message";
 
 const TASK_COMPLETE_MARKER = "---TASK_COMPLETE---";
 
@@ -174,7 +175,7 @@ export class CliProvider implements Provider {
     taskId: string,
     prompt: import("./index").PromptContent,
     onOutput: (chunk: string, level?: "info" | "error" | "system") => void,
-    _getNextMessage?: import("./index").MessageFetcher,
+    getNextMessage?: import("./index").MessageFetcher,
     cwd?: string,
     isCancelled?: CancelChecker,
     onTokenUpdate?: TokenUpdateCallback,
@@ -211,6 +212,8 @@ export class CliProvider implements Provider {
         }
         const r = processStreamEvent(event, trackingOnOutput, bashTracker);
         if (r.completed) completed = true;
+        // Each turn ends with a result event; stdin stays open until the last one.
+        if (event.type === "result") onTurnResult(Boolean(event.is_error) || (event.subtype !== undefined && event.subtype !== "success"));
         // The CLI reports a refused model as an error result (subtype "success", is_error true).
         if (event.type === "result" && event.is_error && event.result && this.model) {
           this.modelRejection ??= detectCliModelRejection(event.result);
@@ -257,14 +260,19 @@ export class CliProvider implements Provider {
       // provider runs (copyAttachmentsToWorkspace() in runTask), so every provider
       // type — and every team stage — sees them, and a missing file is logged.
 
-      const cliArgs = ["--system-prompt", prompt.system, "-p", prompt.user, "--output-format", "stream-json", "--verbose", "--dangerously-skip-permissions"];
+      // The prompt goes in over stdin as stream-json, and stdin stays open for the whole
+      // run: that's how messages the user sends while the task runs ("Guide the agent")
+      // reach the live session. The CLI folds a message written mid-turn into that turn,
+      // or runs it as a new turn after it; it exits once stdin is closed and every queued
+      // turn is done. See the message delivery below.
+      const cliArgs = ["--system-prompt", prompt.system, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--dangerously-skip-permissions"];
       if (this.model) cliArgs.push("--model", this.model);
       if (this.effort) cliArgs.push("--effort", this.effort);
       // Settings → MCP Servers: additive to any .mcp.json the cloned repos bring along.
       if (this.mcp?.claudeConfigPath) cliArgs.push("--mcp-config", this.mcp.claudeConfigPath);
 
       const child = spawn("claude", cliArgs, {
-        stdio: ["ignore", "pipe", "pipe"],
+        stdio: ["pipe", "pipe", "pipe"],
         cwd,
         env: applyEnvOverlay({
           ...process.env,
@@ -277,13 +285,68 @@ export class CliProvider implements Provider {
         }, this.agentEnv),
       });
 
-      killProcess = () => child.kill("SIGTERM");
+      // ── Live input: the prompt, then any message the user sends while the task runs ──
+      let inputOpen = true;
+      // Serializes the message poller and the end-of-turn check, so a message is never
+      // written after stdin was closed, and two checks can't race for the same message.
+      let inputQueue: Promise<void> = Promise.resolve();
+      const writeInput = (text: string): boolean => {
+        if (!inputOpen || !child.stdin || child.stdin.destroyed) return false;
+        try {
+          child.stdin.write(cliUserMessageLine(text));
+          return true;
+        } catch {
+          return false;
+        }
+      };
+      const closeInput = () => {
+        if (!inputOpen) return;
+        inputOpen = false;
+        if (messagePoller) { clearInterval(messagePoller); messagePoller = null; }
+        try { child.stdin?.end(); } catch { /* already gone */ }
+      };
+      /** Delivers the oldest unsent message, if any. Returns whether one was delivered. */
+      const deliverNextMessage = async (): Promise<boolean> => {
+        if (!getNextMessage || !inputOpen) return false;
+        const msg = await getNextMessage();
+        if (!msg) return false;
+        if (!writeInput(formatLiveUserMessage(msg.content))) return false;
+        onOutput(LIVE_MESSAGE_DELIVERED, "system");
+        return true;
+      };
+      const enqueueInput = (fn: () => Promise<void>) => {
+        inputQueue = inputQueue.then(fn).catch(() => { /* a DB hiccup must never fail the run */ });
+      };
+      // A turn just ended. Hand the agent anything the user sent meanwhile; with nothing
+      // left to say, close stdin so the CLI exits. An error result (rate limit, refused
+      // model, …) ends the run outright.
+      const onTurnResult = (isError: boolean) => {
+        enqueueInput(async () => {
+          if (!inputOpen) return;
+          if (!isError && await deliverNextMessage()) return;
+          closeInput();
+        });
+      };
+
+      child.stdin?.on("error", () => { /* EPIPE once the CLI has exited — nothing to do */ });
+      writeInput(prompt.user);
+
+      let messagePoller: ReturnType<typeof setInterval> | null = getNextMessage
+        ? setInterval(() => {
+            enqueueInput(async () => {
+              while (await deliverNextMessage()) { /* drain everything queued */ }
+            });
+          }, 2000)
+        : null;
+
+      killProcess = () => { closeInput(); child.kill("SIGTERM"); };
       onOutput(`Claude CLI started (PID: ${child.pid})`, "system");
 
       const timer = this.timeoutMs > 0
         ? setTimeout(() => {
             if (resolved) return;
             resolved = true;
+            closeInput();
             child.kill("SIGTERM");
             const minutes = Math.round(this.timeoutMs / 60000);
             onOutput(`Task timed out after ${minutes} minute${minutes !== 1 ? "s" : ""}`, "error");
@@ -298,6 +361,7 @@ export class CliProvider implements Provider {
             if (await isCancelled()) {
               clearInterval(cancelPoller!);
               cancelPoller = null;
+              closeInput();
               child.kill("SIGTERM");
               if (!resolved) {
                 resolved = true;
@@ -312,6 +376,7 @@ export class CliProvider implements Provider {
 
       const finish = (code: number | null) => {
         if (cancelPoller) { clearInterval(cancelPoller); cancelPoller = null; }
+        closeInput();
         if (timer) clearTimeout(timer);
         if (resolved) return;
         resolved = true;
@@ -412,6 +477,7 @@ export class CliProvider implements Provider {
       child.on("close", finish);
       child.on("error", (err) => {
         if (cancelPoller) { clearInterval(cancelPoller); cancelPoller = null; }
+        closeInput();
         clearTimeout(timer);
         if (resolved) return;
         resolved = true;
