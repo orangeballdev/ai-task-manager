@@ -11,6 +11,7 @@ import {
   claudeCliText, reportAnthropicUsage, reportOpenAIUsage, reportAnthropicPrompt, reportOpenAIPrompt, reportTextPrompt,
 } from "@/lib/llm-usage-context";
 import { traceLlmCall } from "@/lib/gen-ai-otel";
+import { claudeEntrypointEnv } from "@/lib/claude-entrypoint";
 
 const SYSTEM_PROMPT = `You are a workload estimator for an AI coding/automation agent. Given a task title and description, classify complexity and estimate how long it will take an AI agent to complete.
 
@@ -84,6 +85,7 @@ async function runWithCli(
       stdio: ["ignore", "pipe", "pipe"],
       env: {
         ...process.env,
+        ...claudeEntrypointEnv(),
         ANTHROPIC_API_KEY: undefined,
         PATH: [process.env.PATH ?? "", process.env.CLAUDE_PATH].filter(Boolean).join(":"),
         ...(configDir ? { CLAUDE_CONFIG_DIR: configDir } : {}),

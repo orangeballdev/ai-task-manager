@@ -101,6 +101,7 @@ import {
   type Classification,
   type SmartPick,
 } from "../lib/smart-model";
+import { claudeEntrypointEnv } from "@/lib/claude-entrypoint";
 
 function resolveDbPath(): string {
   const rawUrl = process.env.DATABASE_URL ?? "file:./data/dev.db";
@@ -2454,6 +2455,7 @@ async function refreshCliCredentials(): Promise<void> {
           stdio: ["ignore", "pipe", "pipe"],
           env: {
             ...process.env,
+            ...claudeEntrypointEnv(),
             CLAUDE_CONFIG_DIR: effectiveConfigDir,
             PATH: [process.env.PATH ?? "", process.env.CLAUDE_PATH].filter(Boolean).join(":"),
           },

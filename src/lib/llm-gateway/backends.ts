@@ -48,6 +48,7 @@ import {
 import { applyCliToolCalls, buildCliPrompt, resolveGatewayModel, type CliPrompt } from "./routing";
 import { loadEnabledMcpServers, prepareMcpServers } from "@/lib/mcp-servers-runtime";
 import { buildCodexMcpArgs } from "@/lib/mcp-servers";
+import { claudeEntrypointEnv } from "@/lib/claude-entrypoint";
 
 type AEvent = Anthropic.RawMessageStreamEvent;
 type OAIChunk = OpenAI.Chat.ChatCompletionChunk;
@@ -367,6 +368,7 @@ async function* claudeCliEvents(
     stdio: [withStdin ? "pipe" : "ignore", "pipe", "pipe"],
     env: {
       ...process.env,
+      ...claudeEntrypointEnv(),
       ANTHROPIC_API_KEY: undefined,
       PATH: [process.env.PATH ?? "", process.env.CLAUDE_PATH].filter(Boolean).join(":"),
       ...(provider.configDir ? { CLAUDE_CONFIG_DIR: provider.configDir } : {}),

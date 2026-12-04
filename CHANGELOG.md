@@ -9,6 +9,12 @@ user-noticeable fixes. Each entry is a `## YYYY-MM-DD · Title` heading, a one-p
 summary (shown on the homepage and in the feed), then optional detail. Link docs pages
 as root paths, e.g. `/docs/teams`.
 
+## 2026-12-04 · Claude subscription tasks use less of your usage window
+
+Tasks and assistant features that run on a Claude subscription now count against your 5-hour window at the same rate as using Claude Code yourself. Before, the same work could use about twice as much of the window.
+
+- This covers task runs, team stages, the assistant buttons on the task form, Slack, chat and the API proxy.
+
 ## 2026-12-03 · Right-size the model and effort for every task
 
 Choose Smart model or Smart effort on a task and clearly small tasks run on a lighter model and lower effort, which saves tokens. Bigger work keeps the strongest model.

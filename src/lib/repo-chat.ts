@@ -22,6 +22,7 @@ import { writeCliCredentials, type ChatMessage } from "@/lib/chat";
 import {
   claudeCliText, reportAnthropicUsage, reportOpenAIUsage, reportAnthropicPrompt, reportOpenAIPrompt, reportTextPrompt,
 } from "./llm-usage-context";
+import { claudeEntrypointEnv } from "@/lib/claude-entrypoint";
 
 export type { ChatMessage };
 
@@ -114,6 +115,7 @@ export async function runRepoChatWithCli(
       stdio: ["ignore", "pipe", "pipe"],
       env: {
         ...process.env,
+        ...claudeEntrypointEnv(),
         ANTHROPIC_API_KEY: undefined,
         PATH: [process.env.PATH ?? "", process.env.CLAUDE_PATH].filter(Boolean).join(":"),
         ...(configDir ? { CLAUDE_CONFIG_DIR: configDir } : {}),

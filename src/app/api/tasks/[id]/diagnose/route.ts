@@ -13,6 +13,7 @@ import {
   claudeCliText, reportAnthropicUsage, reportOpenAIUsage, reportAnthropicPrompt, reportOpenAIPrompt, reportTextPrompt,
 } from "@/lib/llm-usage-context";
 import { traceLlmCall } from "@/lib/gen-ai-otel";
+import { claudeEntrypointEnv } from "@/lib/claude-entrypoint";
 
 const DIAGNOSIS_SYSTEM = `You are a diagnostic assistant for an AI agent execution system. A Claude AI agent ran a task and it failed. Analyze the task description and execution logs to explain what went wrong.
 
@@ -63,6 +64,7 @@ async function runWithCli(
       stdio: ["ignore", "pipe", "pipe"],
       env: {
         ...process.env,
+        ...claudeEntrypointEnv(),
         ANTHROPIC_API_KEY: undefined,
         PATH: [process.env.PATH ?? "", process.env.CLAUDE_PATH].filter(Boolean).join(":"),
         ...(configDir ? { CLAUDE_CONFIG_DIR: configDir } : {}),

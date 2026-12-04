@@ -15,6 +15,7 @@ import {
   parseUnrecognizedModelWarning,
   type CliModelRejection,
 } from "./cli-model-errors";
+import { claudeEntrypointEnv } from "@/lib/claude-entrypoint";
 
 const TASK_COMPLETE_MARKER = "---TASK_COMPLETE---";
 
@@ -267,6 +268,7 @@ export class CliProvider implements Provider {
         cwd,
         env: applyEnvOverlay({
           ...process.env,
+          ...claudeEntrypointEnv(),
           PATH: [process.env.PATH ?? "", process.env.CLAUDE_PATH].filter(Boolean).join(":"),
           ...(this.configDir ? { CLAUDE_CONFIG_DIR: this.configDir } : {}),
           ...(this.maxOutputTokens ? { CLAUDE_CODE_MAX_OUTPUT_TOKENS: String(this.maxOutputTokens) } : {}),

@@ -9,6 +9,7 @@ import { DEFAULT_ASSISTANT_MODEL } from "@/lib/models";
 import { runCodexText } from "@/lib/providers/codex-exec";
 import { reportAnthropicPrompt, reportOpenAIPrompt, reportTextPrompt } from "@/lib/llm-usage-context";
 import { traceLlmCall } from "@/lib/gen-ai-otel";
+import { claudeEntrypointEnv } from "@/lib/claude-entrypoint";
 
 const BASE_SYSTEM_PROMPT = `You are a Prompt Builder assistant. Your job is to help users write clear, detailed, actionable task descriptions for an AI coding agent.
 
@@ -104,6 +105,7 @@ async function runWithCli(messages: ChatMessage[], configDir?: string, model?: s
       stdio: ["ignore", "pipe", "pipe"],
       env: {
         ...process.env,
+        ...claudeEntrypointEnv(),
         ANTHROPIC_API_KEY: undefined,
         PATH: [process.env.PATH ?? "", process.env.CLAUDE_PATH].filter(Boolean).join(":"),
         ...(configDir ? { CLAUDE_CONFIG_DIR: configDir } : {}),

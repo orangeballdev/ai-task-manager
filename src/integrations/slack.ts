@@ -57,6 +57,7 @@ import { DEFAULT_APP_HOST } from "../lib/app-host";
 import { getEnabledPlugins } from "../lib/workload-settings";
 import { resolveTaskWorkload, workloadColumns } from "../lib/task-actions";
 import type { WorkloadSummary } from "../lib/chat";
+import { claudeEntrypointEnv } from "@/lib/claude-entrypoint";
 
 async function getAppUrl(): Promise<string> {
   const settings = await prisma.setting.findMany();
@@ -703,6 +704,7 @@ function spawnCli(prompt: string, provider: { type?: string; configDir?: string;
       stdio: ["ignore", "pipe", "pipe"],
       env: {
         ...process.env,
+        ...claudeEntrypointEnv(),
         ANTHROPIC_API_KEY: undefined,
         PATH: [process.env.PATH ?? "", process.env.CLAUDE_PATH].filter(Boolean).join(":"),
         ...(provider.configDir ? { CLAUDE_CONFIG_DIR: provider.configDir } : {}),
