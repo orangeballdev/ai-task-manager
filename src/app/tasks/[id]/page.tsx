@@ -210,7 +210,7 @@ export default async function TaskDetailPage({ params, searchParams }: { params:
   // once the cap is hit the worker stops spawning instances, so suppress "next runs" here.
   const runLimitReached = task.isRecurringTemplate && hasReachedRunLimit(task);
 
-  const [instances, recurringTemplate, taskDuration, taskStartedAt, lastAiMessage, gitProviderSettings, logCount] = await Promise.all([
+  const [instances, recurringTemplate, taskDuration, taskStartedAt, lastAiMessage, gitProviderSettings, logCount, errorLogCount] = await Promise.all([
     task.isRecurringTemplate
       ? prisma.task.findMany({ where: { recurringTemplateId: id }, orderBy: { createdAt: "desc" } })
       : Promise.resolve([]),
@@ -259,6 +259,8 @@ export default async function TaskDetailPage({ params, searchParams }: { params:
     // Whether this task has any history — a follow-up re-queues a finished task to
     // "pending", and its earlier conversation should stay visible while it waits.
     task.isRecurringTemplate ? Promise.resolve(0) : prisma.taskLog.count({ where: { taskId: id } }),
+    // Error lines in the activity log, flagged on the Activity tab so they aren't missed.
+    task.isRecurringTemplate ? Promise.resolve(0) : prisma.taskLog.count({ where: { taskId: id, level: "error" } }),
   ]);
   const gitDefaultBaseBranch = gitProviderSettings.defaultBaseBranch;
 
@@ -499,6 +501,7 @@ export default async function TaskDetailPage({ params, searchParams }: { params:
       id: "activity",
       label: "Activity",
       icon: <ScrollText />,
+      errorCount: errorLogCount,
       content: <LogViewer taskId={task.id} initialStatus={task.status} />,
     });
   }

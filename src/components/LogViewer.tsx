@@ -223,6 +223,13 @@ const FILTER_LABELS: Record<FilterMode, string> = {
   errors: "Errors",
 };
 
+/** Fired by LogViewer whenever the number of error-level lines in a task's log changes. */
+export const TASK_LOG_ERRORS_EVENT = "task-log-errors";
+export interface TaskLogErrorsDetail {
+  taskId: string;
+  count: number;
+}
+
 export function LogViewer({ taskId, initialStatus }: { taskId: string; initialStatus: string }) {
   const [logs, setLogs] = useState<LogEntry[]>([]);
   const [done, setDone] = useState(TERMINAL_STATUSES.has(initialStatus));
@@ -292,6 +299,16 @@ export function LogViewer({ taskId, initialStatus }: { taskId: string; initialSt
         });
       });
   }, [taskId, done]);
+
+  // Tell the task page's tab strip how many errors the log holds (all members, not
+  // just the filtered one), so the Activity tab can flag them while another tab is open.
+  const totalErrorCount = logs.filter((l) => l.level === "error").length;
+  useEffect(() => {
+    if (logs.length === 0) return; // not loaded yet — keep the server-rendered count
+    window.dispatchEvent(new CustomEvent<TaskLogErrorsDetail>(TASK_LOG_ERRORS_EVENT, {
+      detail: { taskId, count: totalErrorCount },
+    }));
+  }, [taskId, totalErrorCount, logs.length]);
 
   // Messages are sent from the page-level TaskComposer. When a follow-up re-queues a
   // finished task, reconnect the live stream (and the status poll below, which
