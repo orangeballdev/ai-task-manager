@@ -88,7 +88,7 @@ A task belongs to a **workload**, which decides the form fields, the system prom
 
 Turn plugins on or off in **Settings → Plugins**, which also shows whether a live worker has every tool a plugin needs. A plugin's extra tools are downloads you pick there, so you only fetch what your work needs: Video requires **FFmpeg**, and offers **Speech-to-text** (faster-whisper with a Whisper model, `small.en` by default) for subtitles and cutting by dialogue, and **Motion graphics** (HyperFrames + headless Chromium) for animated titles and videos made from scratch. The worker downloads them into `TOOLS_PATH` (`/data/tools` on the Docker volume), shows progress on the page, and tells each agent which tools it has; an agent whose task needs a missing tool tells you which one to download. On bare metal you can install them with your package manager instead (the page lists the commands).
 
-**Settings → Library** holds files agents can use on any task: models, LUTs, fonts, brand assets, reference documents. Each has a description the agent reads and can be offered to every workload or only some; agents get them by absolute path, nothing is copied per task.
+The **Library** (Files → Agent tools → "Library") holds files agents can use on any task: models, LUTs, fonts, brand assets, reference documents. Each has a description the agent reads and can be offered to every workload or only some; agents get them by absolute path, nothing is copied per task.
 
 ### Storage connections
 

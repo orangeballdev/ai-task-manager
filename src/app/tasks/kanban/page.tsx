@@ -1,5 +1,6 @@
 import { KanbanBoard } from "@/components/KanbanBoard";
 import { prisma } from "@/lib/db";
+import { RememberTasksView } from "@/components/RememberTasksView";
 import type { Task } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
@@ -20,7 +21,8 @@ export default async function KanbanPage() {
   });
 
   return (
-    <div className="max-w-7xl mx-auto">
+    <div className="w-full">
+      <RememberTasksView view="kanban" />
       <KanbanBoard tasks={tasks} />
     </div>
   );

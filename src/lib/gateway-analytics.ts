@@ -14,7 +14,7 @@
  *
  * Buckets use the server's local time, like the rest of /analytics.
  */
-import { estimateCostForCli } from "@/lib/token-cost";
+import { usageCost } from "@/lib/token-cost";
 
 export interface GatewayUsageRow {
   createdAt: Date;
@@ -116,12 +116,21 @@ const SUBSCRIPTION_TYPES = new Set(["cli", "codex-cli"]);
 
 const pad = (n: number) => n.toString().padStart(2, "0");
 
-export function gatewayRowCost(row: Pick<GatewayUsageRow, "estimatedCost" | "providerType" | "model" | "inputTokens" | "outputTokens">): RowCost {
+export function gatewayRowCost(
+  row: Pick<GatewayUsageRow, "estimatedCost" | "providerType" | "model" | "inputTokens" | "outputTokens"> &
+    Partial<Pick<GatewayUsageRow, "cacheReadTokens" | "cacheCreationTokens">>,
+): RowCost {
   if (row.estimatedCost != null) {
     return { billed: row.estimatedCost, estimated: row.estimatedCost, atApiPricing: false };
   }
   if (row.providerType && SUBSCRIPTION_TYPES.has(row.providerType)) {
-    const estimate = estimateCostForCli(row.model, row.inputTokens, row.outputTokens);
+    // Cache writes are priced at the 5-minute rate: rows don't keep the TTL split.
+    const estimate = usageCost(row.model, {
+      inputTokens: row.inputTokens,
+      outputTokens: row.outputTokens,
+      cacheReadTokens: row.cacheReadTokens ?? 0,
+      cacheCreationTokens: row.cacheCreationTokens ?? 0,
+    });
     if (estimate != null) return { billed: 0, estimated: estimate, atApiPricing: true };
   }
   return { billed: 0, estimated: null, atApiPricing: false };

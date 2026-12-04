@@ -1,6 +1,6 @@
 // Approving an agent's tool request (src/lib/agent-packages.ts), shared by the user's
 // decision (decideToolRequest() in task-actions.ts — UI, MCP) and the worker's auto-approve
-// (collectToolRequest() in src/worker/tool-requests.ts, when Settings → Plugins → "Approve
+// (collectToolRequest() in src/worker/tool-requests.ts, when Settings → Agent Tools → "Approve
 // agent tool requests automatically" is on). Takes the Prisma client as an argument so the
 // worker can pass its own.
 import {

@@ -48,9 +48,11 @@ export function setCompactView(value: boolean): void {
   emitChange();
 }
 
-export function getFilesViewMode(): FilesViewMode {
-  if (typeof window === "undefined") return "list";
-  return localStorage.getItem(FILES_VIEW_MODE_KEY) === "icons" ? "icons" : "list";
+/** The saved files view, or `fallback` when none has been chosen yet. */
+export function getFilesViewMode(fallback: FilesViewMode = "list"): FilesViewMode {
+  if (typeof window === "undefined") return fallback;
+  const saved = localStorage.getItem(FILES_VIEW_MODE_KEY);
+  return saved === "icons" || saved === "list" ? saved : fallback;
 }
 
 export function setFilesViewMode(mode: FilesViewMode): void {
@@ -70,9 +72,13 @@ export function useCompactView(): boolean {
   return useSyncExternalStore(subscribe, getCompactView, () => false);
 }
 
-/** Reactive read of the files list/icons view preference. */
-export function useFilesViewMode(): FilesViewMode {
-  return useSyncExternalStore(subscribe, getFilesViewMode, () => "list");
+/**
+ * Reactive read of the files list/icons view preference (shared by the Files page, task
+ * workspaces and Settings → Layout). `fallback` is used until the user picks one: the Files
+ * page opens in icons like Finder, workspaces in a list.
+ */
+export function useFilesViewMode(fallback: FilesViewMode = "list"): FilesViewMode {
+  return useSyncExternalStore(subscribe, () => getFilesViewMode(fallback), () => fallback);
 }
 
 const EMPTY_COLLAPSED: string[] = [];
@@ -121,4 +127,27 @@ export function toggleKanbanColumnCollapsed(key: string): void {
   const current = getCollapsedKanbanColumns();
   const next = current.includes(key) ? current.filter((k) => k !== key) : [...current, key];
   setCollapsedKanbanColumns(next);
+}
+
+const FILES_SORT_KEY = "files-sort";
+
+function getFilesSortRaw(): string | null {
+  if (typeof window === "undefined") return null;
+  return localStorage.getItem(FILES_SORT_KEY);
+}
+
+/**
+ * Reactive read of the Files page's sort order, as stored ("name:asc", "size:desc", …; null =
+ * the server's order). Parse it with `parseFileSort()` from src/lib/file-sort.ts.
+ */
+export function useFilesSortRaw(): string | null {
+  return useSyncExternalStore(subscribe, getFilesSortRaw, () => null);
+}
+
+export function setFilesSort(sort: { key: string; dir: string } | null): void {
+  try {
+    if (sort) localStorage.setItem(FILES_SORT_KEY, `${sort.key}:${sort.dir}`);
+    else localStorage.removeItem(FILES_SORT_KEY);
+  } catch { /* ignore */ }
+  emitChange();
 }

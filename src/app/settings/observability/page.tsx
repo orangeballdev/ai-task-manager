@@ -39,6 +39,7 @@ const DEFAULTS: OtelSettings = {
   [K.logsEnabled]: "true",
   [K.dbSpans]: "false",
   [K.toolArguments]: "false",
+  [K.recordPrompts]: "true",
   [K.captureConsole]: "true",
   [K.forwardToAgent]: "false",
   [K.agentDestination]: "",
@@ -539,7 +540,7 @@ export default function ObservabilitySettingsPage() {
               <ToggleRow
                 id="otel-tool-arguments"
                 label="Record tool call arguments"
-                description="Add what each agent tool call was asked to do to its execute_tool span (gen_ai.tool.call.arguments): the Bash command and its description, file paths, search patterns, URLs. File contents, edits, prompts and tool output are never recorded. Values that look like secrets (tokens, passwords, keys, credentials in URLs) are masked, but that is best effort — leave this off if commands may contain secrets in other forms. Takes effect on the next tool call."
+                description="Add what each agent tool call was asked to do to its execute_tool span (gen_ai.tool.call.arguments): the Bash command and its description, file paths, search patterns, URLs. File contents, edits and tool output are never recorded. Values that look like secrets (tokens, passwords, keys, credentials in URLs) are masked, but that is best effort — leave this off if commands may contain secrets in other forms. Takes effect on the next tool call."
                 checked={on(K.toolArguments)}
                 onChange={() => toggle(K.toolArguments)}
               />
@@ -584,6 +585,15 @@ export default function ObservabilitySettingsPage() {
                 onChange={() => toggle(K.captureConsole)}
               />
             </div>
+          )}
+          {(on(K.tracesEnabled) || on(K.logsEnabled)) && (
+            <ToggleRow
+              id="otel-record-prompts"
+              label="Record prompts"
+              description="Add the prompt sent to the model to each model-call span (gen_ai.system_instructions and gen_ai.input.messages): the full prompt every agent run and team stage starts with, the assistant helpers' prompts (title suggestions, chat, Slack, …) and the messages of each API proxy request. Each prompt, and every message you send to a running task, is also exported as a gen_ai.client.inference.operation.details log event when logs are on. Model replies aren't recorded. Values that look like secrets are masked (best effort) and very long prompts are truncated. Takes effect on the next model call."
+              checked={on(K.recordPrompts)}
+              onChange={() => toggle(K.recordPrompts)}
+            />
           )}
         </CardContent>
       </Card>

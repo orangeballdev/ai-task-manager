@@ -356,7 +356,7 @@ export function TaskList({ initialTasks, viewMode = "list" }: { initialTasks: Ta
       description: `Delete ${label}? This cannot be undone.`,
       confirmLabel: "Delete",
       variant: "destructive",
-      option: deleteOutputsOption({ status }, 2),
+      option: await deleteOutputsOption({ status }, 2),
     });
     if (!confirmed) return;
     setClearing(true);

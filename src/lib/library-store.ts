@@ -7,7 +7,7 @@ import fsp from "fs/promises";
 import path from "path";
 import { getAttachmentsDir } from "./attachments";
 import { deleteUpload, getUploadStatus, uploadPath } from "./local-uploads";
-import { parseLibraryFields, type LibraryFileLike } from "./library";
+import { parseLibraryFields, planLibrarySave, type LibraryFileLike, type LibrarySaveRequest } from "./library";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type PrismaLike = any;
@@ -63,6 +63,49 @@ export async function addLibraryFileFromUpload(
     return { ok: false, status: 500, error: `Couldn't store the file: ${err instanceof Error ? err.message : String(err)}` };
   }
   return { ok: true, value: row };
+}
+
+/**
+ * Saves a file an agent asked to keep (.library-save.json) into the library: creates it, or
+ * replaces a file an agent saved earlier under the same name (planLibrarySave()); a file the
+ * user uploaded is never overwritten. The bytes are copied, the source is left in place.
+ */
+export async function saveLibraryFileFromPath(
+  prisma: PrismaLike,
+  src: string,
+  req: Pick<LibrarySaveRequest, "name" | "description" | "workloads">,
+  sourceTaskId: string,
+): Promise<LibraryResult<{ file: LibraryFileLike; replaced: boolean }>> {
+  const stat = await fsp.stat(src).catch(() => null);
+  if (!stat) return { ok: false, status: 404, error: "the file doesn't exist" };
+  if (!stat.isFile()) return { ok: false, status: 400, error: "it isn't a regular file (folders can't be saved)" };
+
+  const existing = await prisma.libraryFile.findUnique({ where: { name: req.name } });
+  const plan = planLibrarySave(existing);
+  if (plan.action === "refuse") return { ok: false, status: 409, error: plan.reason };
+
+  const data = { description: req.description, workloads: req.workloads, size: stat.size, sourceTaskId };
+  const row: LibraryFileLike = plan.action === "replace"
+    ? existing
+    : await prisma.libraryFile.create({ data: { name: req.name, ...data } });
+  const dest = libraryFilePath(row);
+  const tmp = `${dest}.saving-${process.pid}`;
+  try {
+    await fsp.mkdir(path.dirname(dest), { recursive: true });
+    await fsp.copyFile(src, tmp);
+    await fsp.chmod(tmp, 0o444);
+    // rename() replaces the old (read-only) bytes atomically: a task reading it never sees half a file.
+    await fsp.rename(tmp, dest);
+  } catch (err) {
+    await fsp.rm(tmp, { force: true }).catch(() => {});
+    if (plan.action === "create") {
+      await prisma.libraryFile.delete({ where: { id: row.id } }).catch(() => {});
+      await fsp.rm(path.join(getLibraryDir(), row.id), { recursive: true, force: true });
+    }
+    return { ok: false, status: 500, error: `couldn't store it: ${err instanceof Error ? err.message : String(err)}` };
+  }
+  const file = plan.action === "replace" ? await prisma.libraryFile.update({ where: { id: row.id }, data }) : row;
+  return { ok: true, value: { file, replaced: plan.action === "replace" } };
 }
 
 export async function updateLibraryFile(

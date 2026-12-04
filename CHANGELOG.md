@@ -9,6 +9,111 @@ user-noticeable fixes. Each entry is a `## YYYY-MM-DD · Title` heading, a one-p
 summary (shown on the homepage and in the feed), then optional detail. Link docs pages
 as root paths, e.g. `/docs/teams`.
 
+## 2026-12-04 · Claude subscription tasks use less of your usage window
+
+Tasks and assistant features that run on a Claude subscription now count against your 5-hour window at the same rate as using Claude Code yourself. Before, the same work could use about twice as much of the window.
+
+- This covers task runs, team stages, the assistant buttons on the task form, Slack, chat and the API proxy.
+
+## 2026-12-03 · Right-size the model and effort for every task
+
+Choose Smart model or Smart effort on a task and clearly small tasks run on a lighter model and lower effort, which saves tokens. Bigger work keeps the strongest model.
+
+- Typos and small tweaks run on a light model, simple contained changes on a balanced one.
+- Team members get a model sized for their role, such as a stronger model for planners and reviewers.
+- Pick **Smart model** or **Smart effort** on any task, or turn the picker on in Settings → AI to make it the default.
+
+See [Connections](/docs/connections).
+
+## 2026-12-03 · Review a team member's files before you approve
+
+When a team pauses for your approval, the approval card now lists the files that member wrote, and you can open each one right there before letting the next member start. Team members also save their files as they finish each stage, instead of leaving it to the end of the pipeline.
+
+See [Teams](/docs/teams).
+
+## 2026-12-03 · See when files were last used, and cheaper follow-ups
+
+Files now show when each file was last accessed, and whether it was you or an agent, so you can tell what's still in use before cleaning up. Back-and-forth follow-ups on a task and long agent runs also use fewer tokens.
+
+- A sortable "Last Accessed" column in Files, and the date on each file's page. Opening or downloading a file counts as you; a task that gets the file (or reads a Library file) counts as an agent.
+- Follow-ups keep a short, trimmed history of earlier requests instead of repeating every previous description in full.
+- Settings → AI → Context compaction: agent conversations are summarised at 70% of the context window by default instead of near the limit.
+- The Library is managed from Files → Agent tools → Library; it's no longer a separate settings page.
+
+## 2026-12-03 · Follow-ups keep earlier output files
+
+Agents that produce files now give them descriptive names taken from the task, such as `podcast-intro-teaser.mp4` instead of `final.mp4`. When you send a follow-up or re-run a task, the new version is saved next to the old one as `_v2`, `_v3` and so on, so the earlier file is never overwritten.
+
+## 2026-12-03 · Prompts in your OpenTelemetry traces
+
+When OpenTelemetry export is on, the prompts sent to models are now recorded too, so you can see exactly what each agent run, assistant helper and API proxy request asked the model in your observability backend.
+
+- Prompts are attached to each model call's span using the standard GenAI fields, and also exported as log events, including messages you send to a running task.
+- Model replies aren't recorded. Values that look like secrets are masked and very long prompts are shortened.
+- On by default whenever telemetry is enabled; turn it off with **Record prompts** in Settings → Observability.
+
+## 2026-12-03 · Test MCP servers and give each one guardrails
+
+In Settings → MCP Servers you can now check that a server is reachable and accepts its credentials before an agent relies on it, and give each server its own rules for agents, such as "never publish a piece of content" for a social media server.
+
+- **Test connection** runs the standard MCP handshake and lists the server's tools. It tells you whether the server is connected, rejected its credentials, or couldn't be reached. Use it in the form before saving, or on any saved server, which then shows when it was last tested.
+- **Guardrails** is an optional text box per server. Its rules go into every agent's instructions and take priority over the task itself. They guide the agent but the server doesn't enforce them, so for hard limits also restrict the credentials you give the server.
+
+## 2026-12-02 · Manage saved repositories from the API and MCP
+
+Your own scripts and AI assistants can now save, update and remove repositories, and their task defaults, instead of only listing them. A repository that's already saved, even under its SSH or HTTPS address, isn't added twice.
+
+- New [REST API](/docs/api) endpoints: `GET`, `POST`, `PATCH` and `DELETE /api/v1/repos`, using your API key.
+- New [MCP](/docs/mcp) tools: `add_repository`, `update_repository` and `remove_repository`. `list_repositories` now returns every setting, so an assistant can read a repository, change it and save it back.
+- Removing a repository only removes the saved entry. Tasks and task history are not touched.
+
+## 2026-12-02 · Tasks waiting for approval no longer hold up the queue
+
+A task waiting for your approval (a team stage or a tool request) now goes back to the top of To Do while it waits, and other queued tasks run in the meantime, even on repos with a concurrency limit.
+
+## 2026-12-02 · Skills Library
+
+Keep all your agent skills in one place: write them on the new Skills page, or point it at a Git repository and every skill file in it is kept in sync. Every task's agent gets the whole library, and the AI assistants you use yourself can connect over MCP to use the same skills.
+
+- Watch one or more repositories (branch and skills folder of your choice); each is pulled every 5 minutes by default, or straight away with "Sync now". New, changed and deleted skill files are picked up, and sync problems are shown on the page.
+- Skills from a repository are read-only and show the repository and commit they came from; edit them by committing to the repository.
+- Sync only ever pulls, and private repositories use the Git credentials already saved in Settings.
+- Task agents get every skill on each run, so edits apply from the next run. Claude Code agents load them as their own skills, and other agents are told where to find them.
+- Connect Claude Code, Claude Desktop, Cursor or VS Code to the [MCP server](/docs/mcp) to use the library from there, with the new `list_skills`, `get_skill`, `create_skill`, `update_skill` and `delete_skill` tools.
+
+## 2026-12-01 · Accurate task costs
+
+A task's cost now includes everything the model read from its prompt cache, which is most of what an agent sends, so the figure on the task page matches what the API bills. A task that pauses, retries or is re-run keeps a running total instead of starting again from zero.
+
+- Cache reads and cache writes appear next to input and output tokens on the task page, team stages and exports, and in the REST API and MCP `get_task`.
+- Claude subscription and Codex runs show their cost at API prices, marked with "~".
+- Prices are updated for the current GPT models, and the API proxy prices cached tokens too.
+- Costs already stored on finished tasks are unchanged.
+
+## 2026-12-01 · Agents can save files for later tasks
+
+Ask a task to keep something for future work, such as a clone of your voice, a trained model or a style guide, and the agent now saves it to your Library. Every later task is given it automatically, and you'll find it in Files → Agent tools.
+
+- The agent writes a description of how to use each file, which is what later tasks see.
+- An agent can update a file an agent saved earlier, but never replaces one you uploaded.
+- Library files now also show in Files → Agent tools, next to downloaded tools. Hover one to see what it is and which task saved it.
+
+## 2026-12-01 · Tasks find files in your Files section
+
+A task that mentions one of your files — say `Ai reference/reference_v2.m4a` — now gets it even if you didn't attach it. The agent receives files you name by their Files path, with or without the `files/` prefix, and can look up and fetch any other file from your Files section while it works instead of reporting it missing.
+
+- Paths written the way they appear in Files are copied into the task's workspace before the agent starts.
+- The agent sees a list of your files and can fetch the one a task only describes ("my reference recording").
+
+## 2026-12-01 · Task page adapts to your window size
+
+The task details page now resizes properly on small and large screens. The sidebar and its token and cost boxes grow and shrink with the window, and nothing spills off the edge on a phone.
+
+- Input, output, total and cost now sit in boxes that rearrange themselves to fit the space available.
+- On tablets the sidebar cards sit two side by side under the main content instead of each taking the full width.
+- On very wide screens the page uses more of the width, and the activity log grows with the window height.
+- Result, remote-output and terminal toolbars wrap onto a new line instead of overflowing, and video and image previews resize to fit.
+
 ## 2026-11-30 · Download task outputs from your AI assistant
 
 Assistants connected over MCP (Claude Code, Claude Desktop, Cursor, …) can now download the files a task produced, from the Files section or from remote storage, including large videos and images. When a task has output files, the assistant asks whether you want them downloaded instead of fetching them unasked.

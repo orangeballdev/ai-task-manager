@@ -29,3 +29,18 @@ export function isTaskEffort(v: unknown): v is TaskEffort {
 export function normalizeEffort(v: unknown): TaskEffort | null {
   return isTaskEffort(v) ? v : null;
 }
+
+/**
+ * "Smart" stored in `Task.effort` / `Task.model`: the Smart Model & Effort Picker chooses the
+ * value per task when it runs (src/lib/smart-model.ts). Like Smart Provider, it's a choice the
+ * user makes on the task, and it is copied wherever the task's options are (subtasks,
+ * recurring runs, clones, per-repo defaults).
+ */
+export const SMART_CHOICE = "smart";
+
+export type TaskEffortChoice = TaskEffort | typeof SMART_CHOICE;
+
+/** For storing a task's effort: a level, "smart", or null (provider default). */
+export function normalizeEffortChoice(v: unknown): TaskEffortChoice | null {
+  return v === SMART_CHOICE ? SMART_CHOICE : normalizeEffort(v);
+}

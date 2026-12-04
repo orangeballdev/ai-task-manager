@@ -7,6 +7,8 @@
  * this module is pure so it can be unit-tested; the worker does the DB writes.
  */
 
+import { parseStageFiles, type StageFile } from "./stage-files";
+
 export type TeamStageStatus = "pending" | "running" | "completed" | "awaiting_approval" | "failed" | "stopped" | "skipped";
 
 /** What the UI shows. Adds states that only make sense next to the task's own status. */
@@ -30,6 +32,10 @@ export interface TeamStageProgress {
   /** Tokens the stage used, so a pipeline resumed after an approval still reports its total. */
   inputTokens?: number;
   outputTokens?: number;
+  cacheReadTokens?: number;
+  cacheCreationTokens?: number;
+  /** The stage's cost at API prices, priced per request by the provider (null = unpriced model). */
+  costUsd?: number | null;
   /** Set once a human approved this stage's output. */
   approval?: "approved" | null;
   approvedAt?: string | null;
@@ -40,6 +46,13 @@ export interface TeamStageProgress {
    * `pending`, `output` still holds the attempt being revised.
    */
   revisionFeedback?: string | null;
+  /**
+   * Workspace files the stage wrote or changed (paths relative to the workspace root),
+   * recorded when it stops for approval so the reviewer can open them first.
+   */
+  files?: StageFile[];
+  /** How many more changed files there were beyond `files`. */
+  filesOmitted?: number;
 }
 
 export interface TeamProgress {
@@ -95,6 +108,11 @@ export interface StageResultDetails {
   output?: string | null;
   inputTokens?: number;
   outputTokens?: number;
+  cacheReadTokens?: number;
+  cacheCreationTokens?: number;
+  costUsd?: number | null;
+  files?: StageFile[];
+  filesOmitted?: number;
 }
 
 function resultPatch(details: StageResultDetails | undefined): Partial<TeamStageProgress> {
@@ -103,6 +121,10 @@ function resultPatch(details: StageResultDetails | undefined): Partial<TeamStage
     ...(details.output !== undefined && { output: truncate(details.output, MAX_STAGE_OUTPUT_CHARS) }),
     ...(details.inputTokens !== undefined && { inputTokens: details.inputTokens }),
     ...(details.outputTokens !== undefined && { outputTokens: details.outputTokens }),
+    ...(details.cacheReadTokens !== undefined && { cacheReadTokens: details.cacheReadTokens }),
+    ...(details.cacheCreationTokens !== undefined && { cacheCreationTokens: details.cacheCreationTokens }),
+    ...(details.costUsd !== undefined && { costUsd: details.costUsd }),
+    ...(details.files !== undefined && { files: details.files, filesOmitted: details.filesOmitted ?? 0 }),
   };
 }
 
@@ -303,7 +325,7 @@ export function markStageEnded(
   status: "failed" | "stopped",
   note: string | null,
   now: Date,
-  details?: Pick<StageResultDetails, "inputTokens" | "outputTokens">,
+  details?: Omit<StageResultDetails, "output">,
 ): TeamProgress {
   const iso = now.toISOString();
   return {
@@ -352,10 +374,15 @@ export function parseTeamProgress(raw: string | null | undefined): TeamProgress 
       ...(str(st.output) !== null && { output: str(st.output) }),
       ...(num(st.inputTokens) !== undefined && { inputTokens: num(st.inputTokens) }),
       ...(num(st.outputTokens) !== undefined && { outputTokens: num(st.outputTokens) }),
+      ...(num(st.cacheReadTokens) !== undefined && { cacheReadTokens: num(st.cacheReadTokens) }),
+      ...(num(st.cacheCreationTokens) !== undefined && { cacheCreationTokens: num(st.cacheCreationTokens) }),
+      ...(num(st.costUsd) !== undefined && { costUsd: num(st.costUsd) }),
       ...(st.approval === "approved" && { approval: "approved" as const }),
       ...(str(st.approvedAt) !== null && { approvedAt: str(st.approvedAt) }),
       ...(str(st.approvalNote) !== null && { approvalNote: str(st.approvalNote) }),
       ...(str(st.revisionFeedback) !== null && { revisionFeedback: str(st.revisionFeedback) }),
+      ...(parseStageFiles(st.files) && { files: parseStageFiles(st.files) }),
+      ...(num(st.filesOmitted) !== undefined && { filesOmitted: num(st.filesOmitted) }),
     });
   }
   return {
@@ -380,6 +407,13 @@ export interface TeamStageView {
   /** Tokens the stage used, once it has finished (null while running or never run). */
   inputTokens: number | null;
   outputTokens: number | null;
+  cacheReadTokens: number | null;
+  cacheCreationTokens: number | null;
+  /** Cost at API prices worked out by the run (null when not recorded — older runs). */
+  costUsd: number | null;
+  /** Files the stage wrote (recorded when it stopped for approval; null = not recorded). */
+  files: StageFile[] | null;
+  filesOmitted: number;
 }
 
 export interface TeamProgressView {
@@ -415,6 +449,7 @@ export function buildTeamProgressView(
       stages: roster.map((m) => ({
         key: m.id, name: m.name, status: "pending", startedAt: null, finishedAt: null, note: null,
         requiresApproval: Boolean(m.requiresApproval), output: null, inputTokens: null, outputTokens: null,
+        cacheReadTokens: null, cacheCreationTokens: null, costUsd: null, files: null, filesOmitted: 0,
       })),
       completed: 0,
       total: roster.length,
@@ -447,6 +482,11 @@ export function buildTeamProgressView(
       output: s.output ?? null,
       inputTokens: s.inputTokens ?? null,
       outputTokens: s.outputTokens ?? null,
+      cacheReadTokens: s.cacheReadTokens ?? null,
+      cacheCreationTokens: s.cacheCreationTokens ?? null,
+      costUsd: s.costUsd ?? null,
+      files: s.files ?? null,
+      filesOmitted: s.filesOmitted ?? 0,
     };
   });
   return {

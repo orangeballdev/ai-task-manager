@@ -22,14 +22,13 @@ import { buildPrompt, extractTestPlan } from "../lib/prompt-builder";
 import { isFileBasedOutput, isReadOnlyOutput } from "../lib/output-type";
 import { getRepoDest, getWorkspacePath, ensureWorkspace } from "../lib/workspace";
 import { runCleanup } from "../lib/cleanup";
-import { calculateCost, estimateCostForCli, findPricing } from "../lib/token-cost";
+import { addUsage, findPricing, isSubscriptionProvider, usageCost, ZERO_USAGE, type TokenUsage } from "../lib/token-cost";
 import { recordProviderAuthFailure } from "../lib/provider-auth-otel";
 import { getNotificationSettings, sendTaskNotification, sendProviderAuthFailureNotification, sendEmailTaskResultReply, getAppHost } from "../lib/notifications";
 import { extractOAuthAccessToken, fetchOAuthUsage, extractExpiresAt, isUsageExhausted, describeUsageExhaustion, detectUsageLimit, usageResetTime, readCliExtraUsage, creditGateMayBeStale, isOverUsageCap } from "../lib/health-check";
 import { revalidateProviderThrottle } from "../lib/provider-throttle";
 import { enforceUsageCap, describeUsageCapHit } from "../lib/usage-cap";
 import { comparePriorityThenPosition } from "../lib/priority";
-import { normalizeEffort } from "../lib/effort";
 import { hasReachedRunLimit } from "../lib/max-runs";
 import { getSavedRepos } from "../lib/repos";
 import {
@@ -38,6 +37,7 @@ import {
   repoLimitWaitMessage,
   selectTasksWithinRepoLimits,
   type ConcurrencyTask,
+  PARKED_TASK_STATUSES,
 } from "../lib/repo-concurrency";
 import { shouldResumeTask } from "../lib/resume";
 import { readVerifications } from "../lib/verification-state";
@@ -56,7 +56,8 @@ import { prepareMcpServers, type PreparedMcpServers } from "../lib/mcp-servers-r
 import { initTelemetry } from "../lib/otel";
 import { registerDbSizeGauges, withDbTelemetry } from "../lib/db-telemetry";
 import { agentRunErrorType } from "../lib/gen-ai-telemetry";
-import { emitTaskLog, genAiProviderName, registerWorkerGauges, traceTaskRun, markSpanFailed, withAgentSpan, withTaskSpan, type AgentSpanInfo } from "./telemetry";
+import { AUTOCOMPACT_SETTING_KEY, autoCompactEnv } from "@/lib/auto-compact";
+import { emitTaskLog, genAiProviderName, registerWorkerGauges, traceTaskRun, markSpanFailed, recordTaskMessagePrompt, withAgentSpan, withTaskSpan, type AgentSpanInfo } from "./telemetry";
 import { AWAITING_APPROVAL_STATUS, MAX_STAGE_OUTPUT_CHARS, markStageAwaitingApproval, markStageCompleted, markStageEnded, markStageRunning, memberLogPrefix, parseTeamProgress, planTeamResume, serializeTeamProgress, stageNeedsApproval, startTeamProgress, type TeamProgress } from "../lib/team-progress";
 import { SUBTASKS_FILE, SUBTASKS_PROCESSED_FILE, buildSubtaskContext, buildSubtasksPromptSection, parseSubtaskRequests } from "../lib/subtasks";
 import { copyAttachmentsToWorkspace } from "../lib/attachments";
@@ -71,16 +72,36 @@ import {
 } from "./components";
 import { buildInstalledToolsPrompt } from "../lib/plugin-components";
 import { advanceToolRequests, collectToolRequest, toolRequestPromptSections } from "./tool-requests";
-import { buildLibraryPrompt, libraryFilesForWorkload } from "../lib/library";
-import { getLibraryDir, libraryFilePath, listLibraryFiles, presentOnDisk } from "../lib/library-store";
+import { buildLibraryPrompt, buildLibrarySaveSection, libraryFilesForWorkload, LIBRARY_SAVE_FILE, LIBRARY_SAVE_PROCESSED_FILE, parseLibrarySaveRequests } from "../lib/library";
+import { getLibraryDir, libraryFilePath, listLibraryFiles, presentOnDisk, saveLibraryFileFromPath } from "../lib/library-store";
 import { HEARTBEAT_INTERVAL_MS, HEARTBEAT_STALE_MS, runnableWorkloads } from "../lib/capabilities";
 import { getEnabledPlugins, seedEnabledStarterTeams } from "../lib/workload-settings";
 import { getWorkloadRuntime } from "../plugins/runtime";
 import { materializeSourceTaskFiles } from "../lib/design-handoff-runtime";
 import { HANDOFF_DIR } from "../lib/design-handoff";
+import { stageReferencedFiles, startFileRequestWatcher } from "../lib/file-refs-runtime";
+import { recordLibraryFileAccess } from "../lib/file-access";
+import { buildFileRequestsSection } from "../lib/file-refs";
 import { workloadPluginOrDefault } from "../plugins/registry";
-import { readStoredStorageSpec } from "../lib/storage";
+import { formatBytes, readStoredStorageSpec } from "../lib/storage";
 import { stageStorageInputs, uploadStorageOutputs, saveOutputDirToFiles } from "../lib/storage-runtime";
+import { teamStageFilesNote } from "../lib/stage-files";
+import { collectStageFiles } from "../lib/stage-files-runtime";
+import { syncDueSkillRepos } from "../lib/skills-sync";
+import { stageSkillsForTask } from "../lib/skills-runtime";
+import {
+  classifyTask,
+  describeSmartPick,
+  parseSmartModelSettings,
+  pickTeamStage,
+  resolveSmartChoices,
+  planSmartRun,
+  SMART_MODEL_PICKER_SETTING,
+  COMPLEXITY_LABELS,
+  type Classification,
+  type SmartPick,
+} from "../lib/smart-model";
+import { claudeEntrypointEnv } from "@/lib/claude-entrypoint";
 
 function resolveDbPath(): string {
   const rawUrl = process.env.DATABASE_URL ?? "file:./data/dev.db";
@@ -227,6 +248,8 @@ interface TeamForRun {
 // Cap on how much of one stage's output gets carried forward into the next stage's
 // prompt, so a verbose stage can't blow past the next stage's context budget.
 const MAX_TEAM_CARRY_FORWARD_CHARS = MAX_STAGE_OUTPUT_CHARS;
+/** Characters kept of each prior log line in a resumed run's prompt. */
+const PRIOR_LOG_LINE_MAX_CHARS = 800;
 
 // Runs a Team's members sequentially (in `position` order), feeding each stage's
 // output/context into the next one, and returns a single ExecutionResult that the
@@ -256,6 +279,9 @@ async function runTeamPipeline(
   toolAccessPrompt = "",
   agentSpan?: Pick<AgentSpanInfo, "providerType" | "requestModel" | "attributes">,
   recordedProgress: TeamProgress | null = null,
+  // Smart Model & Effort Picker: a provider sized for each member (planner → stronger model,
+  // implementer → the task's tier, docs/summary → lighter). Null = use `provider` as is.
+  stageProvider: ((member: TeamForRun["members"][number]) => StageProviderPick | null) | null = null,
 ): Promise<ExecutionResult & { awaitingApproval?: boolean }> {
   const members = team.members;
   await log(taskId, `Running as Team "${team.name}" — ${members.length} stage(s): ${members.map((m) => `${m.name}${stageNeedsApproval(m, members.indexOf(m), members.length) ? " (needs approval)" : ""}`).join(" → ")}`, "system");
@@ -268,8 +294,12 @@ async function runTeamPipeline(
   }
   const startIndex = resume?.startIndex ?? 0;
 
-  let cumulativeInput = resume?.inputTokens ?? 0;
-  let cumulativeOutput = resume?.outputTokens ?? 0;
+  // This run's usage only: runTask adds it to what earlier runs (e.g. the stages before an
+  // approval) already stored on the task, so nothing is counted twice.
+  let runUsage: TokenUsage = { ...ZERO_USAGE };
+  let runCost: number | null = 0;
+  const defaultPricedModel = agentSpan?.requestModel;
+  const withRunUsage = <T extends ExecutionResult>(r: T): T => ({ ...r, ...runUsage, costUsd: runCost });
   let previousOutput = resume?.previousOutput ?? "";
   let progress = resume?.progress ?? startTeamProgress(team, new Date());
   await saveTeamProgress(taskId, progress);
@@ -300,6 +330,7 @@ async function runTeamPipeline(
       revision
         ? `### Revision Requested\nYour previous attempt at this stage was reviewed by a human, who asked for changes before the pipeline continues. Redo this stage, addressing their feedback.\n\n#### Feedback\n${revision.feedback}\n\n#### Your Previous Output\n${revision.previousOutput || "(no output was captured)"}`
         : null,
+      teamStageFilesNote(member.name, stageNeedsApproval(member, i, members.length), members[i + 1]?.name ?? null),
       promptTask.context ? `### Additional Task Context\n${promptTask.context}` : null,
     ].filter(Boolean).join("\n\n");
 
@@ -308,7 +339,7 @@ async function runTeamPipeline(
     // later stages are always a fresh forward pass within this same run. A stage that
     // starts fresh after an approval decision isn't a resume either.
     const stageIsResume = i === startIndex && isResume && !(resume?.freshStage);
-    const prompt = await buildPrompt(stageTask, stageIsResume, stageIsResume ? priorLogs : undefined, globalInstructions, enableAgentDelegation, promptTask.stagedInputs ?? []);
+    const prompt = await buildPrompt(stageTask, stageIsResume, stageIsResume ? priorLogs : undefined, globalInstructions, enableAgentDelegation, promptTask.stagedInputs ?? [], promptTask.referencedFiles ?? []);
     prompt.system = `${prompt.system}\n\nA team of agents is handling this task in sequence. You are currently playing the "${member.name}" role (stage ${i + 1} of ${members.length}). Do the work described in your instructions, then stop — do not attempt later stages.`;
     if (toolAccessPrompt) prompt.system = `${prompt.system}\n\n${toolAccessPrompt}`;
 
@@ -318,9 +349,15 @@ async function runTeamPipeline(
       await log(taskId, chunk, level, member.name);
     };
 
-    const baseInput = cumulativeInput;
-    const baseOutput = cumulativeOutput;
-    const stageOnTokenUpdate: TokenUpdateCallback = (inp, out) => onTokenUpdate(baseInput + inp, baseOutput + out);
+    const smartPick = stageProvider?.(member) ?? null;
+    const stageRunner = smartPick?.provider ?? provider;
+    const pricedModel = smartPick?.model ?? defaultPricedModel;
+    if (smartPick) await log(taskId, smartPick.label, "system", member.name);
+
+    const baseUsage = runUsage;
+    const baseCost = runCost;
+    const stageOnTokenUpdate: TokenUpdateCallback = (u) =>
+      onTokenUpdate({ ...addUsage(baseUsage, u), costUsd: addCost(baseCost, runCostOf(u, pricedModel)) });
 
     // gen_ai semantic conventions: each stage is its own `invoke_agent {agent name}` span — a
     // sub-agent of the task's `invoke_agent` span — and carries that stage's usage (the
@@ -328,13 +365,23 @@ async function runTeamPipeline(
     const result = await withAgentSpan(taskId, {
       agentName: member.name,
       providerType: agentSpan?.providerType ?? "unknown",
-      requestModel: agentSpan?.requestModel,
+      requestModel: pricedModel,
       attributes: { ...agentSpan?.attributes, "ctm.team.name": team.name, "ctm.team.stage.index": i },
-    }, () => provider.execute(taskId, prompt, stageOnOutput, getNextMessage, cwd, isCancelled, stageOnTokenUpdate));
+      prompt,
+    }, () => stageRunner.execute(taskId, prompt, stageOnOutput, getNextMessage, cwd, isCancelled, stageOnTokenUpdate));
 
-    cumulativeInput += result.inputTokens ?? 0;
-    cumulativeOutput += result.outputTokens ?? 0;
-    const stageDetails = { output: stageOutput, inputTokens: result.inputTokens ?? 0, outputTokens: result.outputTokens ?? 0 };
+    const stageUsage = usageOf(result);
+    const stageCost = runCostOf(result, result.model ?? pricedModel);
+    runUsage = addUsage(runUsage, stageUsage);
+    runCost = addCost(runCost, stageCost);
+    const stageDetails = {
+      output: stageOutput,
+      inputTokens: stageUsage.inputTokens,
+      outputTokens: stageUsage.outputTokens,
+      cacheReadTokens: stageUsage.cacheReadTokens ?? 0,
+      cacheCreationTokens: stageUsage.cacheCreationTokens ?? 0,
+      costUsd: stageCost,
+    };
 
     if (!result.success) {
       // A rate limit / dead login (shouldRetry, authFailed) parks the task to resume
@@ -345,14 +392,14 @@ async function runTeamPipeline(
         await saveTeamProgress(taskId, progress);
       }
       await log(taskId, `Team pipeline stopped: ${stageLabel} failed${result.error ? ` — ${result.error}` : "."} Later stages were not run.`, "error", member.name);
-      return { ...result, inputTokens: cumulativeInput, outputTokens: cumulativeOutput };
+      return withRunUsage(result);
     }
 
     if (result.budgetExceeded) {
       progress = markStageEnded(progress, i, "stopped", "Budget reached", new Date(), stageDetails);
       await saveTeamProgress(taskId, progress);
       await log(taskId, `Team pipeline stopped early: budget reached during ${stageLabel}. Later stages were not run.`, "system", member.name);
-      return { ...result, inputTokens: cumulativeInput, outputTokens: cumulativeOutput };
+      return withRunUsage(result);
     }
 
     previousOutput = stageOutput.length > MAX_TEAM_CARRY_FORWARD_CHARS
@@ -360,10 +407,16 @@ async function runTeamPipeline(
       : stageOutput;
 
     if (stageNeedsApproval(member, i, members.length)) {
-      progress = markStageAwaitingApproval(progress, i, new Date(), stageDetails);
+      // Record what the stage wrote so the reviewer can open those files before approving.
+      const written = await collectStageFiles(cwd, progress.stages[i]?.startedAt ?? null);
+      progress = markStageAwaitingApproval(progress, i, new Date(), { ...stageDetails, files: written.files, filesOmitted: written.omitted });
       await saveTeamProgress(taskId, progress);
       await log(taskId, `——— Team pipeline — ${stageLabel} complete. Waiting for manual approval before "${members[i + 1].name}" starts. Approve it (or request changes) from the task page. ———`, "system", member.name);
-      return { success: true, shouldRetry: false, awaitingApproval: true, inputTokens: cumulativeInput, outputTokens: cumulativeOutput };
+      if (written.files.length > 0) {
+        const rest = Math.max(0, written.files.length - 20) + written.omitted;
+        await log(taskId, `Files written by ${member.name} (open them from the approval card before approving):\n${written.files.slice(0, 20).map((f) => `- ${f.path}`).join("\n")}${rest > 0 ? `\n…and ${rest} more` : ""}`, "system", member.name);
+      }
+      return withRunUsage({ success: true, shouldRetry: false, awaitingApproval: true });
     }
 
     progress = markStageCompleted(progress, i, new Date(), stageDetails);
@@ -371,7 +424,38 @@ async function runTeamPipeline(
     await log(taskId, `——— Team pipeline — ${stageLabel} complete ———`, "system", member.name);
   }
 
-  return { success: true, shouldRetry: false, inputTokens: cumulativeInput, outputTokens: cumulativeOutput };
+  return withRunUsage({ success: true, shouldRetry: false });
+}
+
+/** A provider the Smart Model & Effort Picker sized for one team member. */
+interface StageProviderPick {
+  provider: Provider;
+  model?: string;
+  label: string;
+}
+
+/** The usage fields of a run result or live update. */
+function usageOf(r: Partial<TokenUsage>): TokenUsage {
+  return {
+    inputTokens: r.inputTokens ?? 0,
+    outputTokens: r.outputTokens ?? 0,
+    cacheReadTokens: r.cacheReadTokens ?? 0,
+    cacheCreationTokens: r.cacheCreationTokens ?? 0,
+    cacheCreation1hTokens: r.cacheCreation1hTokens ?? 0,
+  };
+}
+
+/**
+ * A run's cost at API prices: the provider's own per-request figure when it worked one out,
+ * else the summed usage priced at the model's base rates. Null when the model has no price.
+ */
+function runCostOf(r: Partial<TokenUsage> & { costUsd?: number | null }, model: string | null | undefined): number | null {
+  return r.costUsd !== undefined ? r.costUsd : usageCost(model, usageOf(r));
+}
+
+/** Adds two costs; unknown (null) stays unknown, since a partial sum would read as the whole. */
+function addCost(a: number | null, b: number | null): number | null {
+  return a == null || b == null ? null : a + b;
 }
 
 /**
@@ -456,6 +540,65 @@ async function createRequestedSubtasks(task: any): Promise<void> {
     const msg = err instanceof Error ? err.message : String(err);
     await log(taskId, `Warning: failed to create subtasks: ${msg}`, "system");
     console.error("Subtask creation error (non-fatal):", err);
+  }
+}
+
+/**
+ * Adds the files the agent listed in `.library-save.json` to the Library (Files → Agent tools → Library,
+ * also shown in Files → Agent tools), so later tasks are given their paths. Called after a
+ * successful run; the file is renamed afterwards so a re-run doesn't save them twice. Never
+ * throws — a problem is logged and leaves the task's own result alone. See src/lib/library.ts.
+ */
+/** Marks the Library files a run's log mentions (by absolute path) as accessed by an agent. */
+async function recordLibraryUseFromLogs(taskId: string, files: { id: string; name: string }[], since: Date): Promise<void> {
+  if (files.length === 0) return;
+  try {
+    const used: string[] = [];
+    for (const f of files) {
+      const hit = await prisma.taskLog.findFirst({
+        where: { taskId, createdAt: { gte: since }, content: { contains: libraryFilePath(f) } },
+        select: { id: true },
+      });
+      if (hit) used.push(f.id);
+    }
+    await recordLibraryFileAccess(prisma, used, "agent");
+  } catch {
+    // Best effort — never fails a run.
+  }
+}
+
+async function saveRequestedLibraryFiles(taskId: string): Promise<void> {
+  const workspace = getWorkspacePath(taskId);
+  const filePath = path.join(workspace, LIBRARY_SAVE_FILE);
+  let raw: string;
+  try {
+    raw = await fs.promises.readFile(filePath, "utf8");
+  } catch {
+    return; // nothing to save
+  }
+  try {
+    const { requests, warnings } = parseLibrarySaveRequests(raw);
+    for (const w of warnings) await log(taskId, `Library: ${w}`, "system");
+    const root = await fs.promises.realpath(workspace);
+    for (const req of requests) {
+      // Resolve symlinks too, so an entry can't point the save at a file outside the workspace.
+      const src = await fs.promises.realpath(path.join(workspace, req.path)).catch(() => null);
+      if (!src || !src.startsWith(root + path.sep)) {
+        await log(taskId, `Library: couldn't save ${req.path}: the file doesn't exist in the workspace.`, "system");
+        continue;
+      }
+      const r = await saveLibraryFileFromPath(prisma, src, req, taskId);
+      await log(
+        taskId,
+        r.ok
+          ? `${r.value.replaced ? "Updated" : "Saved"} ${req.name} in the Library (${formatBytes(r.value.file.size)}). Later tasks will be given it.`
+          : `Library: couldn't save ${req.path} as ${req.name}: ${r.error}.`,
+        "system",
+      );
+    }
+    await fs.promises.rename(filePath, path.join(workspace, LIBRARY_SAVE_PROCESSED_FILE)).catch(() => {});
+  } catch (err) {
+    await log(taskId, `Warning: failed to save files to the Library: ${err instanceof Error ? err.message : String(err)}`, "system");
   }
 }
 
@@ -600,7 +743,10 @@ async function runTask(taskId: string) {
       take: 25,
     });
     if (logs.length > 0) {
-      priorLogs = logs.reverse().map((l: { content: string; member: string | null }) => l.content.trim() && `${memberLogPrefix(l.member)}${l.content.trim()}`).filter(Boolean).join("\n");
+      // Each line is capped: one giant tool dump in the last 25 lines would otherwise be
+      // paid for on every turn of the resumed run.
+      const capLine = (text: string) => (text.length > PRIOR_LOG_LINE_MAX_CHARS ? `${text.slice(0, PRIOR_LOG_LINE_MAX_CHARS)} … [trimmed]` : text);
+      priorLogs = logs.reverse().map((l: { content: string; member: string | null }) => l.content.trim() && `${memberLogPrefix(l.member)}${capLine(l.content.trim())}`).filter(Boolean).join("\n");
     }
   }
 
@@ -837,6 +983,20 @@ async function runTask(taskId: string) {
     }
     stagedInputs = staged.files;
   }
+  // Files-section paths the task mentions (`files/…` from "Copy relative path", or the same path
+  // without the prefix): copy those files into `files/…` in the workspace (outside every repo,
+  // never committed). Also writes `.files-index.txt` so the agent can fetch others mid-run.
+  let referencedFiles: { path: string; size: number; mentioned?: string }[] = [];
+  let indexedUserFiles = 0;
+  try {
+    const staged = await stageReferencedFiles({ prisma, workspacePath: getWorkspacePath(taskId), texts: [task.description, task.context] });
+    referencedFiles = staged.files;
+    indexedUserFiles = staged.indexed;
+    if (staged.files.length > 0) await log(taskId, `Copied ${staged.files.length} referenced file(s) from Files into files/: ${staged.files.slice(0, 5).map((f) => f.path).join(", ")}${staged.files.length > 5 ? ", …" : ""}`, "system");
+    if (staged.skipped.length > 0) await log(taskId, `Couldn't copy ${staged.skipped.length} referenced file(s): ${staged.skipped.slice(0, 5).join(", ")}`, "error");
+  } catch (err: unknown) {
+    await log(taskId, `Couldn't copy referenced files: ${err instanceof Error ? err.message : String(err)}`, "error");
+  }
   // "Implement this design" hand-off: copy the source task's files into design/ (outside
   // every repo, so they're never committed) — the task's context files point there.
   if (task.sourceTaskId) {
@@ -872,9 +1032,9 @@ async function runTask(taskId: string) {
     : isReviewPr
     ? { ...task, context: effectiveContext, description: "Review the pull request for this task per the instructions in the Context section, make any necessary changes, and end with a PR review comment." }
     : { ...task, context: effectiveContext };
-  const prompt = await buildPrompt(promptTask, isResume, priorLogs, globalInstructions, enableAgentDelegation, stagedInputs);
+  const prompt = await buildPrompt(promptTask, isResume, priorLogs, globalInstructions, enableAgentDelegation, stagedInputs, referencedFiles);
   // Team stages build their own prompts from promptTask (runTeamPipeline()).
-  Object.assign(promptTask, { stagedInputs });
+  Object.assign(promptTask, { stagedInputs, referencedFiles });
 
   // Surface the verification carry-over so it's visible why a resumed run skips
   // a rebuild (or why it doesn't).
@@ -974,7 +1134,13 @@ async function runTask(taskId: string) {
   // the Claude CLI) is a guaranteed hard failure, so drop the mismatch and let the provider
   // use its own default instead. Unrecognised ids still pass through untouched, since
   // proxied/self-hosted deployments legitimately use arbitrary model names.
-  let taskModel = task.model || undefined;
+  // Smart Model & Effort Picker: "smart" on the task (or unset while the global setting is on)
+  // means the picker chooses — see src/lib/smart-model.ts. `taskModel` never holds "smart".
+  const smartChoices = resolveSmartChoices(
+    task,
+    parseSmartModelSettings((await prisma.setting.findUnique({ where: { key: SMART_MODEL_PICKER_SETTING } }))?.value).enabled,
+  );
+  let taskModel = smartChoices.taskModel;
   if (taskModel && !modelFitsProvider(taskModel, providerMode)) {
     await log(taskId, `Task model "${taskModel}" isn't a ${providerMode} model — using provider "${providerName}"'s default instead.`, "system");
     taskModel = undefined;
@@ -1039,8 +1205,40 @@ async function runTask(taskId: string) {
     }
   }
 
+  // Smart Model & Effort Picker: size the task up and pick whichever of model/effort it asks for.
+  let smartClassification: Classification | null = null;
+  let smartPick: SmartPick | null = null;
+  if (smartChoices.smartModel || smartChoices.smartEffort) {
+    smartClassification = classifyTask({
+      title: task.title,
+      description: task.description,
+      repoCount: task.repos.length,
+      workload: task.workload,
+      retryCount: task.retryCount,
+      failedAttempts: task.failedAttempts,
+      attachmentCount: prompt.attachments?.length ?? 0,
+      isRebaseOnly: !!isRebaseOnly,
+      isReviewPr: !!isReviewPr,
+    });
+    if (teamForPipeline) {
+      await log(taskId, `Smart model picker: ${COMPLEXITY_LABELS[smartClassification.complexity].toLowerCase()} task${smartClassification.reasons.length ? ` (${smartClassification.reasons.join(", ")})` : ""} — each team member gets a model and effort sized for its role.`, "system");
+    } else {
+      smartPick = planSmartRun({
+        classification: smartClassification,
+        providerType: providerMode,
+        smartModel: smartChoices.smartModel && !taskModel,
+        smartEffort: smartChoices.smartEffort,
+        connectionModel: settingsModel,
+      });
+      await log(taskId, describeSmartPick(smartPick, { model: taskModel || settingsModel, effort: smartChoices.taskEffort }), "system");
+    }
+  }
+  // The model/effort the agent runs with.
+  const runModel = taskModel || smartPick?.model || settingsModel;
+  const runEffort = smartPick?.effort ?? smartChoices.taskEffort;
+
   // Determine effective model for cost/token calculations
-  const liveEffectiveModel = taskModel || settingsModel || (providerMode === "api" || providerMode === "claude-pki" ? DEFAULT_ASSISTANT_MODEL : providerMode === "openai" ? "gpt-4o" : providerMode === "codex-cli" ? DEFAULT_CODEX_MODEL : "");
+  const liveEffectiveModel = runModel || (providerMode === "api" || providerMode === "claude-pki" ? DEFAULT_ASSISTANT_MODEL : providerMode === "openai" ? "gpt-4o" : providerMode === "codex-cli" ? DEFAULT_CODEX_MODEL : "");
 
   // Convert cost budget to token budget if provided
   let maxTokens: number | undefined = task.tokenBudget ?? undefined;
@@ -1048,7 +1246,7 @@ async function runTask(taskId: string) {
     const pricing = findPricing(liveEffectiveModel);
     if (pricing) {
       // Use output token price (more expensive per token) for a conservative estimate
-      const pricePerToken = pricing.outputPerMTok / 1_000_000;
+      const pricePerToken = pricing.output / 1_000_000;
       maxTokens = Math.floor(task.costBudget / pricePerToken);
     }
   }
@@ -1058,12 +1256,8 @@ async function runTask(taskId: string) {
     : task.tokenBudget ? ` | Token budget: ${task.tokenBudget.toLocaleString()}` : "";
 
   const smartPickLabel = providerSource === "smart" ? " [smart-picked]" : providerSource === "fallback" ? " [fallback]" : "";
-  const effortLabel = normalizeEffort(task.effort) ? ` | Effort: ${normalizeEffort(task.effort)}` : "";
-  await log(taskId, `Provider: ${providerName} (${providerMode})${smartPickLabel} | Timeout: ${timeoutDisabled ? "disabled" : `${Math.round(timeoutMs / 60000)} min`} | Model: ${taskModel || settingsModel || "default"}${budgetLabel}${effortLabel}`, "system");
-
-  await log(taskId, `Provider: ${providerMode} | Timeout: ${timeoutDisabled ? "disabled" : `${Math.round(timeoutMs / 60000)} min`} | Model: ${taskModel || settingsModel || "default"}${task.tokenBudget ? ` | Token budget: ${task.tokenBudget.toLocaleString()}` : ""}`, "system");
-
-  await log(taskId, `Provider: ${providerMode} | Timeout: ${timeoutDisabled ? "disabled" : `${Math.round(timeoutMs / 60000)} min`} | Model: ${taskModel || settingsModel || "default"}${task.tokenBudget ? ` | Token budget: ${task.tokenBudget.toLocaleString()}` : ""}`, "system");
+  const effortLabel = runEffort ? ` | Effort: ${runEffort}` : "";
+  await log(taskId, `Provider: ${providerName} (${providerMode})${smartPickLabel} | Timeout: ${timeoutDisabled ? "disabled" : `${Math.round(timeoutMs / 60000)} min`} | Model: ${runModel || "default"}${budgetLabel}${effortLabel}`, "system");
 
   // Per-task external tool access (Settings → Agent Tools + the task's own overrides):
   // tokens for granted CLIs, stripped credentials + a PATH shim for denied ones. See
@@ -1078,6 +1272,10 @@ async function runTask(taskId: string) {
     await prisma.task.update({ where: { id: taskId }, data: { status: "failed" } });
     return;
   }
+  // Compact the agent's conversation earlier than the CLI's default (~95% of the context
+  // window), so long runs don't keep paying for stale tool output — see src/lib/auto-compact.ts.
+  const autoCompactSetting = await prisma.setting.findUnique({ where: { key: AUTOCOMPACT_SETTING_KEY } });
+  Object.assign(agentTools.env.set, autoCompactEnv(autoCompactSetting?.value));
   if (agentTools.summary.length > 0) await log(taskId, `Tool access — ${agentTools.summary.join(" | ")}`, "system");
   if (agentTools.promptSection) prompt.system = `${prompt.system}\n\n${agentTools.promptSection}`;
 
@@ -1095,15 +1293,27 @@ async function runTask(taskId: string) {
 
   // Which of the workload's downloadable tools this worker has (Settings → Plugins), so the
   // agent relies only on those and tells the user what to download otherwise; and the
-  // Library files offered to this workload (Settings → Library).
+  // Library files offered to this workload (Files → Agent tools → Library).
   const toolsPrompt = buildInstalledToolsPrompt(workloadPlugin, workerCapabilities, componentPromptDetails());
   let libraryPrompt = "";
+  let offeredLibraryFiles: { id: string; name: string }[] = [];
   try {
     const libraryFiles = presentOnDisk(libraryFilesForWorkload(await listLibraryFiles(prisma), task.workload));
     libraryPrompt = buildLibraryPrompt(libraryFiles, (f) => libraryFilePath(f));
+    offeredLibraryFiles = libraryFiles;
     if (libraryFiles.length > 0) await log(taskId, `Library: ${libraryFiles.map((f) => f.name).join(", ")}`, "system");
   } catch (err) {
     await log(taskId, `Couldn't read the library, continuing without it: ${err instanceof Error ? err.message : String(err)}`, "error");
+  }
+  // Skills Library: every skill is written into the workspace (the Claude CLI discovers them as
+  // project skills) and listed in the prompt for every provider. See src/lib/skills-runtime.ts.
+  let skillsPrompt = "";
+  try {
+    const staged = await stageSkillsForTask(getWorkspacePath(taskId));
+    skillsPrompt = staged.promptSection;
+    if (staged.skills.length > 0) await log(taskId, `Skills: ${staged.skills.map((s) => s.name).join(", ")}`, "system");
+  } catch (err) {
+    await log(taskId, `Couldn't prepare the Skills Library, continuing without it: ${err instanceof Error ? err.message : String(err)}`, "error");
   }
   // Every workload: how to ask for a missing tool (the task pauses for approval instead of the
   // agent installing or working around it), what earlier approvals installed, and — once —
@@ -1116,7 +1326,13 @@ async function runTask(taskId: string) {
       await log(taskId, `Couldn't prepare the tool-request instructions, continuing without them: ${err instanceof Error ? err.message : String(err)}`, "error");
     }
   }
-  for (const section of [toolsPrompt, libraryPrompt, ...toolRequestSections]) {
+  // The user's Files section: how to look a file up in .files-index.txt and fetch it mid-run
+  // (startFileRequestWatcher() below serves the requests while the agent runs).
+  const fileRequestsPrompt = isRebaseOnly || isReviewPr ? "" : buildFileRequestsSection(indexedUserFiles);
+  // Where output/ ends up, and how to keep something for later tasks (.library-save.json,
+  // saved after the run by saveRequestedLibraryFiles()).
+  const librarySavePrompt = isRebaseOnly || isReviewPr ? "" : buildLibrarySaveSection();
+  for (const section of [toolsPrompt, libraryPrompt, skillsPrompt, fileRequestsPrompt, librarySavePrompt, ...toolRequestSections]) {
     if (section) prompt.system = `${prompt.system}\n\n${section}`;
   }
 
@@ -1132,11 +1348,11 @@ async function runTask(taskId: string) {
     await log(taskId, `Subtask creation enabled — the agent can queue follow-up tasks via ${SUBTASKS_FILE}`, "system");
   }
 
-  const provider = createProvider(providerMode, {
+  const makeProvider = (model: string | undefined, effort: string | undefined) => createProvider(providerMode, {
     agentEnv: agentTools.env,
     mcp: mcpServers.mcp,
     apiKey,
-    model: taskModel || settingsModel,
+    model,
     baseURL,
     timeoutMs,
     maxTokens,
@@ -1145,8 +1361,29 @@ async function runTask(taskId: string) {
     pkiCert,
     pkiPassphrase,
     proxyUrl,
-    effort: normalizeEffort(task.effort) ?? undefined,
+    effort,
   });
+  const provider = makeProvider(runModel, runEffort);
+  const teamStageProvider = smartClassification && teamForPipeline
+    ? (member: TeamForRun["members"][number]): StageProviderPick => {
+        const pick = pickTeamStage({
+          classification: smartClassification!,
+          providerType: providerMode,
+          memberName: member.name,
+          memberInstructions: member.instructions,
+          smartModel: smartChoices.smartModel && !taskModel,
+          smartEffort: smartChoices.smartEffort,
+          connectionModel: settingsModel,
+        });
+        const model = taskModel || pick.model || settingsModel;
+        const effort = pick.effort ?? smartChoices.taskEffort;
+        return {
+          provider: makeProvider(model, effort),
+          model: model || undefined,
+          label: `Smart model picker: ${pick.role} role → ${model || "provider default"}${effort ? ` @ ${effort} effort` : ""}.`,
+        };
+      }
+    : null;
 
   const getNextMessage = async () => {
     const msg = await prisma.taskMessage.findFirst({
@@ -1159,6 +1396,7 @@ async function runTask(taskId: string) {
     // at send time (so it shows up immediately in the UI). Don't log it again here —
     // this just marks the message consumed and hands its content to the provider to
     // inject into the live conversation.
+    recordTaskMessagePrompt(taskId, msg.content);
     return { id: msg.id, content: msg.content };
   };
 
@@ -1182,16 +1420,41 @@ async function runTask(taskId: string) {
     }
   }
 
+  // Usage is stored as a running total over every run of the task: a resume (rate limit,
+  // provider hand-off, approval, tool request, requested changes, re-run) adds to what the
+  // earlier runs spent instead of replacing it. `estimatedCost` is what the metered
+  // providers billed, or for subscription CLIs (Claude, Codex) the same usage at API prices.
+  const priorUsage = usageOf({
+    inputTokens: task.inputTokens ?? 0,
+    outputTokens: task.outputTokens ?? 0,
+    cacheReadTokens: task.cacheReadTokens ?? 0,
+    cacheCreationTokens: task.cacheCreationTokens ?? 0,
+  });
+  const priorHasUsage = priorUsage.inputTokens + priorUsage.outputTokens + (priorUsage.cacheReadTokens ?? 0) + (priorUsage.cacheCreationTokens ?? 0) > 0;
+  // A task that ran before costs were stored (or on an unpriced model) is re-priced from its
+  // stored tokens where possible, so the total doesn't stay unknown forever.
+  const priorCost: number | null = task.estimatedCost ?? (priorHasUsage ? usageCost(liveEffectiveModel, priorUsage) : 0);
+  const usageColumns = (run: Partial<TokenUsage> & { costUsd?: number | null }, model: string | null | undefined) => {
+    const total = addUsage(priorUsage, usageOf(run));
+    const cost = addCost(priorCost, runCostOf(run, model || liveEffectiveModel));
+    return {
+      data: {
+        inputTokens: total.inputTokens,
+        outputTokens: total.outputTokens,
+        cacheReadTokens: total.cacheReadTokens ?? 0,
+        cacheCreationTokens: total.cacheCreationTokens ?? 0,
+        ...(cost !== null ? { estimatedCost: cost } : {}),
+      },
+      total,
+      cost,
+    };
+  };
+
   let tokenUpdateTimeout: ReturnType<typeof setTimeout> | null = null;
-  const onTokenUpdate = (inputTokens: number, outputTokens: number) => {
+  const onTokenUpdate: TokenUpdateCallback = (live) => {
     if (tokenUpdateTimeout) clearTimeout(tokenUpdateTimeout);
     tokenUpdateTimeout = setTimeout(() => {
-      const liveCost = calculateCost(liveEffectiveModel, providerMode, inputTokens, outputTokens)
-        ?? (providerMode === "cli" ? estimateCostForCli(liveEffectiveModel, inputTokens, outputTokens) : null);
-      prisma.task.update({
-        where: { id: taskId },
-        data: { inputTokens, outputTokens, ...(liveCost !== null ? { estimatedCost: liveCost } : {}) },
-      }).catch(() => {});
+      prisma.task.update({ where: { id: taskId }, data: usageColumns(live, liveEffectiveModel).data }).catch(() => {});
     }, 2000);
   };
 
@@ -1205,6 +1468,10 @@ async function runTask(taskId: string) {
   // `invoke_agent <task title>` span with no model or usage of its own, whose members are
   // `invoke_agent <member>` sub-agents carrying theirs (see runTeamPipeline).
   const taskAgentName = task.title.trim() || taskId;
+  const agentRunStartedAt = new Date();
+  const stopFileRequestWatcher = fileRequestsPrompt
+    ? startFileRequestWatcher({ prisma, workspacePath: getWorkspacePath(taskId), log: (m, level) => log(taskId, m, level ?? "system") })
+    : () => {};
   const result: ExecutionResult & { awaitingApproval?: boolean } = await (teamForPipeline
     ? withTaskSpan(taskId, `invoke_agent ${taskAgentName.slice(0, 120)}`, {
         "gen_ai.operation.name": "invoke_agent",
@@ -1228,19 +1495,26 @@ async function runTask(taskId: string) {
         getNextMessage,
         isCancelled,
         onTokenUpdate,
-        [agentTools.promptSection, mcpServers.promptSection, toolsPrompt, libraryPrompt, subtasksPrompt].filter(Boolean).join("\n\n"),
+        [agentTools.promptSection, mcpServers.promptSection, toolsPrompt, libraryPrompt, skillsPrompt, fileRequestsPrompt, librarySavePrompt, subtasksPrompt].filter(Boolean).join("\n\n"),
         agentSpan,
         parseTeamProgress(task.teamProgress),
+        teamStageProvider,
       ).then((executed) => {
         const errorType = agentRunErrorType(executed);
         if (errorType) markSpanFailed(executed.error ?? "Team pipeline failed", errorType);
         return executed;
       }))
-    : withAgentSpan(taskId, { agentName: taskAgentName, agentId: taskId, ...agentSpan }, () =>
+    : withAgentSpan(taskId, { agentName: taskAgentName, agentId: taskId, ...agentSpan, prompt }, () =>
         provider.execute(taskId, prompt, async (chunk: string, level: "info" | "error" | "system" = "info") => {
           await log(taskId, chunk, level);
         }, getNextMessage, getWorkspacePath(taskId), isCancelled, onTokenUpdate))
-  ).finally(() => Promise.all([agentTools.cleanup(), mcpServers.cleanup()]));
+  ).finally(() => {
+    stopFileRequestWatcher();
+    return Promise.all([agentTools.cleanup(), mcpServers.cleanup()]);
+  });
+
+  // Library files are read in place, so "the agent used it" = this run's log mentions its path.
+  await recordLibraryUseFromLogs(taskId, offeredLibraryFiles, agentRunStartedAt);
 
   if (tokenUpdateTimeout) clearTimeout(tokenUpdateTimeout);
 
@@ -1286,52 +1560,34 @@ async function runTask(taskId: string) {
     } catch (err) { await log(taskId, `Warning: failed to sync Codex auth.json: ${err instanceof Error ? err.message : String(err)}`, "system"); }
   }
 
-  const computeCost = (model: string, mode: string, inp: number, out: number): number | null => {
-    const real = calculateCost(model, mode, inp, out);
-    if (real !== null) return real;
-    if (mode === "cli") return estimateCostForCli(model, inp, out);
-    return null;
+  // This run's cost (for the budget message below) and the task's running totals.
+  const thisRunCost = runCostOf(result, result.model || liveEffectiveModel);
+  const saveUsage = async () => {
+    const run = usageOf(result);
+    const hasRunUsage = run.inputTokens + run.outputTokens + (run.cacheReadTokens ?? 0) + (run.cacheCreationTokens ?? 0) > 0;
+    if (!hasRunUsage) return;
+    const { data, total, cost } = usageColumns(result, result.model);
+    await prisma.task.update({ where: { id: taskId }, data });
+    const fmt = (n: number | undefined) => (n ?? 0).toLocaleString();
+    const priced = isSubscriptionProvider(providerMode) ? " (at API prices)" : "";
+    await log(
+      taskId,
+      `Tokens used this run: input ${fmt(run.inputTokens)}, output ${fmt(run.outputTokens)}, cache read ${fmt(run.cacheReadTokens)}, cache write ${fmt(run.cacheCreationTokens)}` +
+        (thisRunCost !== null ? ` | Cost${priced}: $${thisRunCost.toFixed(5)}` : " | Cost: unknown (no price for this model)") +
+        (priorHasUsage ? ` | Task total: input ${fmt(total.inputTokens)}, output ${fmt(total.outputTokens)}${cost !== null ? `, $${cost.toFixed(5)}` : ""}` : ""),
+      "system",
+    );
   };
 
   const current = await prisma.task.findUnique({ where: { id: taskId }, select: { status: true } });
   if (current?.status === "killed" || current?.status === "failed") {
     // Still save token usage even if killed
-    if (result.inputTokens !== undefined || result.outputTokens !== undefined) {
-      const inputTokens = result.inputTokens ?? 0;
-      const outputTokens = result.outputTokens ?? 0;
-      const estimatedCost = computeCost(liveEffectiveModel, providerMode, inputTokens, outputTokens);
-      await prisma.task.update({
-        where: { id: taskId },
-        data: {
-          inputTokens,
-          outputTokens,
-          ...(estimatedCost !== null ? { estimatedCost } : {}),
-        },
-      });
-      if (inputTokens > 0 || outputTokens > 0) {
-        await log(taskId, `Tokens used: input ${inputTokens.toLocaleString()}, output: ${outputTokens.toLocaleString()}${estimatedCost !== null ? ` | Est. cost: $${estimatedCost.toFixed(5)}` : ""}`, "system");
-      }
-    }
+    await saveUsage();
     return;
   }
 
   // Save token usage regardless of result
-  if (result.inputTokens !== undefined || result.outputTokens !== undefined) {
-    const inputTokens = result.inputTokens ?? 0;
-    const outputTokens = result.outputTokens ?? 0;
-    const estimatedCost = computeCost(liveEffectiveModel, providerMode, inputTokens, outputTokens);
-    await prisma.task.update({
-      where: { id: taskId },
-      data: {
-        inputTokens,
-        outputTokens,
-        ...(estimatedCost !== null ? { estimatedCost } : {}),
-      },
-    });
-    if (inputTokens > 0 || outputTokens > 0) {
-      await log(taskId, `Tokens used: input ${inputTokens.toLocaleString()}, output: ${outputTokens.toLocaleString()}${estimatedCost !== null ? ` | Est. cost: $${estimatedCost.toFixed(5)}` : ""}`, "system");
-    }
-  }
+  await saveUsage();
 
   // A team member that needs manual approval just finished: park the task until a human
   // approves its output (or asks for a revision) on the task page. Nothing is committed or
@@ -1434,7 +1690,7 @@ async function runTask(taskId: string) {
     if (result.budgetExceeded) {
       const used = (result.inputTokens ?? 0) + (result.outputTokens ?? 0);
       if (task.costBudget) {
-        const actualCost = computeCost(liveEffectiveModel, providerMode, result.inputTokens ?? 0, result.outputTokens ?? 0) ?? 0;
+        const actualCost = thisRunCost ?? 0;
         await log(taskId, `Cost budget reached ($${actualCost.toFixed(4)} spent / $${task.costBudget.toFixed(2)} budget). Committing work completed so far.`, "system");
       } else {
         await log(taskId, `Token budget reached (${used.toLocaleString()} / ${task.tokenBudget?.toLocaleString()} tokens used). Committing work completed so far.`, "system");
@@ -1810,7 +2066,7 @@ async function runTask(taskId: string) {
       }
     } else {
       const finalStatus = noChangesOnly ? "no_changes" : "completed";
-      await prisma.task.update({ where: { id: taskId }, data: { status: finalStatus } });
+      await prisma.task.update({ where: { id: taskId }, data: { status: finalStatus, failedAttempts: 0 } });
       if (noChangesOnly) {
         await log(
           taskId,
@@ -1828,6 +2084,11 @@ async function runTask(taskId: string) {
       // Turn any subtasks the agent asked for into real tasks.
       if (task.allowSubtasks && !isRebaseOnly && !isReviewPr) {
         await createRequestedSubtasks(task);
+      }
+
+      // Keep any files the agent asked to save for later tasks.
+      if (!isRebaseOnly && !isReviewPr) {
+        await saveRequestedLibraryFiles(taskId);
       }
 
       // Spawn a follow-up validation task if requested
@@ -1984,6 +2245,7 @@ async function runTask(taskId: string) {
         data: {
           status: "pending",
           retryCount: { increment: 1 },
+          failedAttempts: { increment: 1 },
         },
       });
       return;
@@ -1991,7 +2253,7 @@ async function runTask(taskId: string) {
 
     await prisma.task.update({
       where: { id: taskId },
-      data: { status: timedOut ? "timedout" : "failed" },
+      data: { status: timedOut ? "timedout" : "failed", failedAttempts: { increment: 1 } },
     });
     if (!timedOut) {
       await log(taskId, `Task failed: ${result.error ?? "unknown error"}`, "error");
@@ -2193,6 +2455,7 @@ async function refreshCliCredentials(): Promise<void> {
           stdio: ["ignore", "pipe", "pipe"],
           env: {
             ...process.env,
+            ...claudeEntrypointEnv(),
             CLAUDE_CONFIG_DIR: effectiveConfigDir,
             PATH: [process.env.PATH ?? "", process.env.CLAUDE_PATH].filter(Boolean).join(":"),
           },
@@ -2504,7 +2767,10 @@ async function getInFlightTasksWithRepos(
     where: {
       OR: [
         { status: "running" },
-        ...(ids.length > 0 ? [{ id: { in: ids } }] : []),
+        // Tasks this process has just picked up (not yet flipped to "running") count too —
+        // but a task that has parked itself waiting for approval never holds a repo slot,
+        // even in the moment before its run's bookkeeping lets go of it.
+        ...(ids.length > 0 ? [{ id: { in: ids }, status: { notIn: [...PARKED_TASK_STATUSES] } }] : []),
       ],
     },
     select: { id: true, repos: { select: { url: true } } },
@@ -2559,6 +2825,9 @@ async function main() {
   let lastPRSyncAt = 0;
   const PR_SYNC_INTERVAL_MS = 2 * 60 * 1000;
   let restartPendingWarnedAt = 0;
+  // Skills Library: watched Git repos are pulled on their own interval (default 5 min);
+  // the poll only checks which are due. One pass at a time.
+  let skillSyncRunning = false;
   const RESTART_WARN_INTERVAL_MS = 60 * 1000;
 
   while (true) {
@@ -2606,6 +2875,16 @@ async function main() {
     if (Date.now() - lastPRSyncAt >= PR_SYNC_INTERVAL_MS) {
       lastPRSyncAt = Date.now();
       syncPRStatuses().catch((err) => console.error("PR status sync error:", err));
+    }
+
+    if (!skillSyncRunning) {
+      skillSyncRunning = true;
+      syncDueSkillRepos()
+        .then((results) => {
+          for (const r of results) if (!r.ok && r.status === "error") console.error(`Skills sync failed: ${r.message}`);
+        })
+        .catch((err) => console.error("Skills sync error:", err))
+        .finally(() => { skillSyncRunning = false; });
     }
 
     // Hail Mary burst detector: non-blocking, runs on its own interval.

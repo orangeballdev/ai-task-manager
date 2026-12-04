@@ -23,6 +23,14 @@
 
 import { normalizeScope } from "./git-urls";
 
+/**
+ * Statuses of a task that is waiting on a human (a team stage to approve, a tool
+ * request to decide) rather than running. Such a task holds neither a global worker
+ * slot nor a per-repo slot, so other queued work — including for the same repo —
+ * runs while it waits; approving re-queues it like any other pending task.
+ */
+export const PARKED_TASK_STATUSES = ["awaiting_approval"] as const;
+
 /** Minimal shape of a task for limit purposes: its id and the repos it touches. */
 export interface ConcurrencyTask {
   id: string;

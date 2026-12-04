@@ -20,7 +20,7 @@ export function DeleteTaskButton({ taskId }: { taskId: string }) {
       description: "Are you sure you want to delete this task? This cannot be undone.",
       confirmLabel: "Delete",
       variant: "destructive",
-      option: deleteOutputsOption({ ids: [taskId] }, 1),
+      option: await deleteOutputsOption({ ids: [taskId] }, 1),
     });
     if (!confirmed) {
       return;

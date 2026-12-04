@@ -21,8 +21,8 @@ import type { Prisma, Task, TaskLog, TaskRepo } from "@/generated/prisma/client"
 
 type TaskWithRepos = Task & { repos: TaskRepo[] };
 import { PRIORITY_LEVELS } from "@/lib/priority";
-import { EFFORT_LEVELS } from "@/lib/effort";
-import { REPO_GIT_MODES, gitFieldsForMode, getSavedRepos, resolveRepoBranches, type RepoGitMode } from "@/lib/repos";
+import { EFFORT_LEVELS, SMART_CHOICE } from "@/lib/effort";
+import { REPO_GIT_MODES, gitFieldsForMode, resolveRepoBranches, type RepoGitMode } from "@/lib/repos";
 import { AGENT_TOOLS } from "@/lib/agent-tools";
 import {
   OUTPUT_TYPES,
@@ -79,6 +79,8 @@ import {
   type McpServerConfig,
   type McpToolDefinition,
 } from "./protocol";
+import { SKILL_TOOLS } from "./skill-tools";
+import { REPO_TOOLS } from "./repo-tools";
 
 /** Per-request context handed to every tool handler. */
 export interface McpToolContext {
@@ -459,6 +461,8 @@ const getTask: Tool = {
       testPlan: task.testPlan,
       inputTokens: task.inputTokens,
       outputTokens: task.outputTokens,
+      cacheReadTokens: task.cacheReadTokens,
+      cacheCreationTokens: task.cacheCreationTokens,
       tokenBudget: task.tokenBudget,
       costBudget: task.costBudget,
       reviewIterationCount: task.reviewIterationCount,
@@ -545,7 +549,15 @@ function teamProgressSummary(raw: string | null, status: string) {
     current: view.currentIndex !== null ? view.stages[view.currentIndex].name : null,
     // A stage waiting on manual approval (see approve_team_stage), with what it produced.
     ...(view.awaitingIndex !== null && {
-      awaitingApproval: { member: view.stages[view.awaitingIndex].name, output: view.stages[view.awaitingIndex].output },
+      awaitingApproval: {
+        member: view.stages[view.awaitingIndex].name,
+        output: view.stages[view.awaitingIndex].output,
+        // Workspace files the stage wrote — readable with read_task_file before deciding.
+        ...(view.stages[view.awaitingIndex].files && {
+          files: view.stages[view.awaitingIndex].files!.map((f) => f.path),
+          ...(view.stages[view.awaitingIndex].filesOmitted > 0 && { filesOmitted: view.stages[view.awaitingIndex].filesOmitted }),
+        }),
+      },
     }),
     stages: view.stages.map((s) => ({
       member: s.name, status: s.status, startedAt: s.startedAt, finishedAt: s.finishedAt,
@@ -781,20 +793,6 @@ const getDownloadUrl: Tool = {
   },
 };
 
-const listRepositories: Tool = {
-  name: "list_repositories",
-  title: "List saved repositories",
-  access: "read",
-  description:
-    "Repositories saved on the Repositories page, with their per-repo task defaults (branch, after-completion mode, " +
-    "priority, labels, …). Use the URL from here when creating a task.",
-  inputSchema: { type: "object", properties: {}, additionalProperties: false },
-  async handler() {
-    const repos = await getSavedRepos();
-    return { repositories: repos };
-  },
-};
-
 interface ProviderRow {
   id: string;
   name: string;
@@ -979,8 +977,8 @@ const createTask: Tool = {
       },
       targetBranch: { type: "string", description: "Branch to push to when afterCompletion is 'target'." },
       priority: { type: "string", enum: [...PRIORITY_LEVELS] },
-      effort: { type: "string", enum: [...EFFORT_LEVELS], description: "Thinking effort for the agent." },
-      model: { type: "string", description: "Model id override, e.g. claude-opus-5-5." },
+      effort: { type: "string", enum: [...EFFORT_LEVELS, SMART_CHOICE], description: "Thinking effort for the agent. 'smart' = picked per task by size when it runs." },
+      model: { type: "string", description: "Model id override, e.g. claude-opus-5-5, or 'smart' to pick one per task by size when it runs." },
       labels: { type: "array", items: { type: "string" } },
       autoStart: { type: "boolean", description: "false = create it in the backlog without running (start later with start_task). Default true." },
       scheduledFor: { type: "string", description: "ISO-8601 time to run it at instead of now." },
@@ -1071,7 +1069,7 @@ const createTask: Tool = {
       storageInputs: args.storageInputs,
       storageOutput: args.storageOutput,
       priority: argEnum(args, "priority", PRIORITY_LEVELS),
-      effort: argEnum(args, "effort", EFFORT_LEVELS),
+      effort: argEnum(args, "effort", [...EFFORT_LEVELS, SMART_CHOICE]),
       model: argString(args, "model"),
       labels: argStringList(args, "labels"),
       ...(git && { pushToMain: git.pushToMain, createPR: git.createPR, targetBranch: git.targetBranch ?? undefined }),
@@ -1131,8 +1129,8 @@ const updateTask: Tool = {
       description: { type: "string" },
       context: { type: "string", description: "Replaces the context. Pass an empty string to clear it." },
       priority: { type: "string", enum: [...PRIORITY_LEVELS] },
-      effort: { type: "string", enum: [...EFFORT_LEVELS, ""], description: "Empty string = provider default." },
-      model: { type: "string", description: "Empty string = provider default." },
+      effort: { type: "string", enum: [...EFFORT_LEVELS, SMART_CHOICE, ""], description: "'smart' = picked per task by size when it runs. Empty string = provider default." },
+      model: { type: "string", description: "'smart' = picked per task by size when it runs. Empty string = provider default." },
       labels: { type: "array", items: { type: "string" }, description: "Replaces all labels." },
       addLabels: { type: "array", items: { type: "string" } },
       removeLabels: { type: "array", items: { type: "string" } },
@@ -1338,7 +1336,7 @@ const approveTeamStage: Tool = {
   description:
     "Decide on a team task that is awaiting_approval — its pipeline stopped after a member marked \"Require approval\" " +
     "(e.g. a Planner) and is waiting for a human before the next member runs. Read the stage's output first with " +
-    "get_task (teamProgress) or get_task_logs. decision \"approve\" continues with the next member (feedback = optional " +
+    "get_task (teamProgress — awaitingApproval.files lists the files it wrote, readable with read_task_file) or get_task_logs. decision \"approve\" continues with the next member (feedback = optional " +
     "notes passed to it); \"revise\" re-runs the same member with feedback (required). Only do this when the user asked you to.",
   inputSchema: {
     type: "object",
@@ -1556,7 +1554,8 @@ export const MCP_TOOLS: Tool[] = [
   listTaskFiles,
   readTaskFile,
   getDownloadUrl,
-  listRepositories,
+  // Saved repositories: list_repositories (read); add_repository, update_repository, remove_repository (write).
+  ...REPO_TOOLS,
   listTeamsTool,
   listStorageConnections,
   listProviders,
@@ -1570,6 +1569,8 @@ export const MCP_TOOLS: Tool[] = [
   decideToolRequestTool,
   sendMessage,
   reviewTask,
+  // Skills Library: list_skills, get_skill (read); create_skill, update_skill, delete_skill (write).
+  ...SKILL_TOOLS,
 ];
 
 // ---------------------------------------------------------------------------
@@ -1651,6 +1652,11 @@ export const MCP_INSTRUCTIONS = [
     "reviewOnly: true and reviewMetadata (repo, branch, commits, prUrl): it goes straight to In Review and never runs.",
   "For questions about the Task Manager itself (setup, the REST API, the OpenAI/Anthropic-compatible endpoint, " +
     "this MCP server), read its docs with get_docs instead of guessing.",
+  "Repositories saved on the Repositories page carry per-repo task defaults (branch, after-completion mode, " +
+    "priority, team, …): list_repositories reads them, and add_repository, update_repository and remove_repository " +
+    "manage them. Removing a repository only removes the saved entry, never task history.",
+  "The Skills Library holds reusable agent instructions: list_skills/get_skill read them, and create_skill, " +
+    "update_skill and delete_skill manage manual ones. Skills synced from a Git repository are read-only.",
   "To change things: create_task, update_task, start_task, cancel_task, approve_team_stage, send_task_message, review_task. " +
     "Confirm with the user before cancelling tasks or creating more than a couple of tasks at once.",
 ].join("\n\n");

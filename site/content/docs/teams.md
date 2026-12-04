@@ -26,15 +26,15 @@ Drag members to reorder them. Mark one team as the default so it's preselected o
 
 On the new-task form, switch on **Use a team** and pick one. A saved repository can also have a default team, so every task on that repo uses it unless you switch it off. Tasks created through the REST API, MCP, Slack, webhooks or email inherit it too.
 
-The task page shows a **Team progress** tracker: who has finished, who is working, how long each stage took and how many tokens it used. Every line in the activity log is tagged with the member that wrote it, and you can filter the log to one member.
+The task page's **Team** tab shows a progress tracker: who has finished, who is working, how long each stage took and how many tokens it used. Every line in the activity log is tagged with the member that wrote it, and you can filter the log to one member.
 
 ![A team task in progress](/screenshots/task-team.png)
 
 ## Approval gates
 
-Turn on **Wait for my approval before the next member** for a member, typically the Planner. When it finishes, the pipeline stops and the task waits in **In Progress**. Nothing is committed or pushed yet.
+Turn on **Wait for my approval before the next member** for a member, typically the Planner. When it finishes, the pipeline stops and the task goes back to the top of **To Do** to wait for you. It doesn't hold a worker slot (or a slot on a repo with a concurrency limit) while it waits, so other queued tasks run in the meantime. Nothing is committed or pushed yet.
 
-The tracker shows that member's output with two buttons:
+The tracker shows that member's output, plus every file it wrote or changed during its stage (drafts in `output/`, edited repo files). Click a file to preview it right there, or use **Browse workspace** to look around the whole workspace. Every member is told to save its files as it goes rather than leaving them to the last member, so what you review is what the next member will build on. Then choose:
 
 - **Approve & continue:** the next member starts, with the approved output and any notes you added.
 - **Request changes:** the same member runs again, with your feedback and its previous attempt.

@@ -65,8 +65,6 @@ interface Props {
   contentTimestamp: string;
   /** Branch name from the parent task — required to enable the Request Change button. */
   branchName: string | null;
-  /** Whether the details accordion should start open. */
-  defaultOpen?: boolean;
 }
 
 /** The task's change requests, or null when they couldn't be fetched. */
@@ -84,7 +82,6 @@ export function FileOutputViewer({
   content,
   contentTimestamp,
   branchName,
-  defaultOpen,
 }: Props) {
   const [requestOpen, setRequestOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -142,64 +139,30 @@ export function FileOutputViewer({
 
   return (
     <>
-      <details
-        className="group rounded-lg border border-border bg-card text-card-foreground shadow-sm"
-        open={defaultOpen || undefined}
-      >
-        <summary className="flex cursor-pointer items-center justify-between px-6 py-4 text-base font-semibold select-none list-none">
-          Result
-          {/* Toolbar buttons — stopPropagation prevents the click from toggling the details. */}
-          <div
-            className="flex items-center gap-2 ml-auto mr-3"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <Button
-              size="sm"
-              variant="secondary"
-              onClick={() => {
-                setHistoryOpen(true);
-              }}
-            >
+      <section className="min-w-0">
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+          <h3 className="text-sm font-semibold">Result</h3>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button size="sm" variant="secondary" onClick={() => setHistoryOpen(true)}>
               <History className="size-3.5" />
               Change History
             </Button>
             {branchName && (
-              <Button
-                size="sm"
-                variant="secondary"
-                onClick={() => {
-                  setRequestOpen(true);
-                }}
-              >
+              <Button size="sm" variant="secondary" onClick={() => setRequestOpen(true)}>
                 <MessageSquarePlus className="size-3.5" />
                 Request Change
               </Button>
             )}
           </div>
-          {/* Chevron — matches the other <details> accordions on this page. */}
-          <svg
-            xmlns="http://www.w3.org/2000/svg"
-            className="h-4 w-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-180"
-            viewBox="0 0 20 20"
-            fill="currentColor"
-          >
-            <path
-              fillRule="evenodd"
-              d="M5.293 7.293a1 1 0 011.414 0L10 10.586l3.293-3.293a1 1 0 111.414 1.414l-4 4a1 1 0 01-1.414 0l-4-4a1 1 0 010-1.414z"
-              clipRule="evenodd"
-            />
-          </svg>
-        </summary>
-        <div className="px-6 pb-6">
-          <MarkdownContent content={content} />
-          <div className="flex items-center justify-between mt-2">
-            <p className="text-xs text-muted-foreground">
-              Last AI response · <LocalDateTime iso={contentTimestamp} />
-            </p>
-            <CopyButton text={content} label="Copy result to clipboard" />
-          </div>
         </div>
-      </details>
+        <MarkdownContent content={content} />
+        <div className="flex items-center justify-between gap-2 mt-2">
+          <p className="text-xs text-muted-foreground">
+            Last AI response · <LocalDateTime iso={contentTimestamp} />
+          </p>
+          <CopyButton text={content} label="Copy result to clipboard" />
+        </div>
+      </section>
 
       {/* ── Request Change modal ──────────────────────────────────────────── */}
       <Dialog open={requestOpen} onOpenChange={setRequestOpen}>

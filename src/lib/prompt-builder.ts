@@ -1,10 +1,11 @@
 import { getRepoDest, getWorkspacePath } from "./workspace";
 import fs from "fs";
 import path from "path";
-import { isDesignOutput, isFileBasedOutput, isResultOutput } from "./output-type";
+import { buildOutputNamingSection, isDesignOutput, isFileBasedOutput, isResultOutput } from "./output-type";
 import { workloadPluginOrDefault } from "../plugins/registry";
 import { parseStoredWorkloadOptions } from "./workloads";
 import { formatBytes } from "./storage";
+import { buildReferencedFilesSection, type StagedFile } from "./file-refs";
 import type { PromptAttachment, PromptContent } from "./providers/index";
 import { getRepoDefaultContext } from "./repos";
 import { buildVerificationSection } from "./verification-state";
@@ -268,7 +269,25 @@ export function buildStagedInputsSection(files: { path: string; size: number }[]
   return lines.length > 0 ? `${lines.join("\n\n")}\n\n` : "";
 }
 
-export async function buildPrompt(task: Task, isResume = false, priorLogs?: string, globalInstructions?: string, enableAgentDelegation = false, stagedInputs: { path: string; size: number }[] = []): Promise<PromptContent> {
+/** Files already in a task's output/ (relative paths, "/"-separated, dotfiles skipped), capped. */
+function listExistingOutputFiles(outputDir: string, limit = 500): string[] {
+  const found: string[] = [];
+  const walk = (dir: string, rel: string) => {
+    let entries: fs.Dirent[];
+    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+    for (const e of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+      if (found.length >= limit) return;
+      if (e.name.startsWith(".")) continue;
+      const relPath = rel ? `${rel}/${e.name}` : e.name;
+      if (e.isDirectory()) walk(path.join(dir, e.name), relPath);
+      else if (e.isFile()) found.push(relPath);
+    }
+  };
+  walk(outputDir, "");
+  return found;
+}
+
+export async function buildPrompt(task: Task, isResume = false, priorLogs?: string, globalInstructions?: string, enableAgentDelegation = false, stagedInputs: { path: string; size: number }[] = [], referencedFiles: StagedFile[] = []): Promise<PromptContent> {
   const hasRepos = task.repos.length > 0;
   const isFileOutput = isFileBasedOutput(task.outputType);
   const isDesign = isDesignOutput(task.outputType);
@@ -295,7 +314,7 @@ export async function buildPrompt(task: Task, isResume = false, priorLogs?: stri
   // staged storage inputs. Empty for coding tasks, so their prompt is unchanged.
   let remoteOutput = false;
   try { remoteOutput = Boolean(task.storageOutput && JSON.parse(task.storageOutput)?.mode !== "local"); } catch { /* local */ }
-  const workloadSection = `${plugin.promptSection?.(promptInput) ?? ""}${buildStagedInputsSection(stagedInputs, remoteOutput)}`;
+  const workloadSection = `${plugin.promptSection?.(promptInput) ?? ""}${buildStagedInputsSection(stagedInputs, remoteOutput)}${buildReferencedFilesSection(referencedFiles)}`;
 
   // Parse attachments from JSON string
   let attachments: PromptAttachment[] | undefined;
@@ -391,6 +410,10 @@ export async function buildPrompt(task: Task, isResume = false, priorLogs?: stri
           .join("\n\n")
       : "";
 
+    // output/ survives between runs (follow-ups and re-runs reuse the workspace), so tell the
+    // agent which files an earlier run left there and not to overwrite them.
+    const namingSection = isResult ? "" : buildOutputNamingSection(listExistingOutputFiles(outputDir));
+
     return {
       system,
       user: `## Task: ${title}
@@ -410,7 +433,8 @@ ${task.outputType === "video"
   : isDesign
   ? "Write self-contained `.html` mockups (one per screen), an `index.html` overview, and a `design-notes.md`. Follow the design guidelines in your system prompt. The directory will be created for you — just write files to it."
   : "Each output should be a separate file with a descriptive filename and an appropriate extension (e.g. `.md`, `.csv`, `.json`). The directory will be created for you — just write files to it."}
-`}
+
+${namingSection}`}
 ${repoContextSection}${claudeMdSections ? `### Pre-loaded repository context\n${claudeMdSections}\n` : ""}${repoDefaultContextSection}${resumeSection}Begin working now.`,
       attachments,
     };

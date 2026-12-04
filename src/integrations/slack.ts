@@ -49,12 +49,15 @@ import { runCodexText } from "../lib/providers/codex-exec";
 import { normalizeMaxRuns } from "../lib/max-runs";
 import { resolveDefaultPriorityForRepos, resolveRepoDefaults } from "../lib/repos";
 import { normalizePriority } from "../lib/priority";
-import { claudeCliText, reportAnthropicUsage, reportOpenAIUsage } from "../lib/llm-usage-context";
+import {
+  claudeCliText, reportAnthropicUsage, reportOpenAIUsage, reportAnthropicPrompt, reportOpenAIPrompt, reportTextPrompt,
+} from "../lib/llm-usage-context";
 import { traceLlmCall } from "../lib/gen-ai-otel";
 import { DEFAULT_APP_HOST } from "../lib/app-host";
 import { getEnabledPlugins } from "../lib/workload-settings";
 import { resolveTaskWorkload, workloadColumns } from "../lib/task-actions";
 import type { WorkloadSummary } from "../lib/chat";
+import { claudeEntrypointEnv } from "@/lib/claude-entrypoint";
 
 async function getAppUrl(): Promise<string> {
   const settings = await prisma.setting.findMany();
@@ -538,11 +541,15 @@ async function runSlackWithApi(messages: ChatMessage[], provider: any, threadTs:
   let proposedTask: ProposedTask | undefined;
   let finalReply = "";
 
+  const apiSystem: Anthropic.MessageCreateParams["system"] = [
+    { type: "text", text: systemPrompt, cache_control: { type: "ephemeral" } },
+  ];
   for (let i = 0; i < 10; i++) {
+    reportAnthropicPrompt({ system: apiSystem, messages: apiMessages });
     const response = await client.messages.create({
       model: provider.model ?? DEFAULT_ASSISTANT_MODEL,
       ...assistantRequestOptions(provider.model ?? DEFAULT_ASSISTANT_MODEL, 1024, "medium"),
-      system: [{ type: "text", text: systemPrompt, cache_control: { type: "ephemeral" } }],
+      system: apiSystem,
       tools: slackToolsAnthropic(enabledWorkloads),
       messages: apiMessages,
     });
@@ -602,6 +609,7 @@ async function runSlackWithOpenAI(messages: ChatMessage[], provider: any, thread
   let finalReply = "";
 
   for (let i = 0; i < 10; i++) {
+    reportOpenAIPrompt({ messages: apiMessages });
     const response = await client.chat.completions.create({
       model: provider.model ?? "gpt-4o",
       max_tokens: 1024,
@@ -696,6 +704,7 @@ function spawnCli(prompt: string, provider: { type?: string; configDir?: string;
       stdio: ["ignore", "pipe", "pipe"],
       env: {
         ...process.env,
+        ...claudeEntrypointEnv(),
         ANTHROPIC_API_KEY: undefined,
         PATH: [process.env.PATH ?? "", process.env.CLAUDE_PATH].filter(Boolean).join(":"),
         ...(provider.configDir ? { CLAUDE_CONFIG_DIR: provider.configDir } : {}),
@@ -768,6 +777,7 @@ async function runSlackWithCli(messages: ChatMessage[], provider: any, threadTs:
       .join("\n\n");
     const fullPrompt = `${systemPrompt}\n${cliSlackToolInstructions(enabledWorkloads)}\n\nConversation:\n${conversationText}\n\nAssistant:`;
 
+    reportTextPrompt(null, fullPrompt);
     const response = await spawnCli(fullPrompt, provider);
     console.log(`[slack/cli] response (iter ${i}):`, response.slice(0, 120));
 

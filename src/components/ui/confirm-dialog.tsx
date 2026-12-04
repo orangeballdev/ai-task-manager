@@ -78,12 +78,15 @@ export function confirm(options: ConfirmOptions | string): Promise<boolean> {
   });
 }
 
-/** confirm() with a checkbox; resolves to whether it was confirmed and whether the box was ticked. */
+/**
+ * confirm() with a checkbox; resolves to whether it was confirmed and whether the box was ticked.
+ * With no `option` it's a plain confirm() (`checked` is always false).
+ */
 export function confirmWithOption(
-  options: ConfirmOptions & { option: ConfirmCheckboxOption },
+  options: ConfirmOptions & { option?: ConfirmCheckboxOption },
 ): Promise<{ confirmed: boolean; checked: boolean }> {
   return new Promise((resolve) => {
-    setState({ ...options, open: true, resolve: (confirmed, checked) => resolve({ confirmed, checked: confirmed && checked }) });
+    setState({ ...options, option: options.option, open: true, resolve: (confirmed, checked) => resolve({ confirmed, checked: confirmed && checked }) });
   });
 }
 

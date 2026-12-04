@@ -9,8 +9,11 @@ import { prisma } from "@/lib/db";
 import { getProvider, providerUnavailableMessage } from "@/lib/smart-provider";
 import { DEFAULT_ASSISTANT_MODEL } from "@/lib/models";
 import { runCodexText } from "@/lib/providers/codex-exec";
-import { claudeCliText, reportAnthropicUsage, reportOpenAIUsage } from "@/lib/llm-usage-context";
+import {
+  claudeCliText, reportAnthropicUsage, reportOpenAIUsage, reportAnthropicPrompt, reportOpenAIPrompt, reportTextPrompt,
+} from "@/lib/llm-usage-context";
 import { traceLlmCall } from "@/lib/gen-ai-otel";
+import { claudeEntrypointEnv } from "@/lib/claude-entrypoint";
 
 const VERIFY_SYSTEM = `You are a task-completion verifier for an AI agent execution system. A Claude AI agent ran a task and marked it as completed. Your job is to assess whether the task objectives were actually fulfilled based on the task description and execution logs.
 
@@ -44,7 +47,9 @@ async function runWithCli(
   title: string, description: string, context: string | null, logText: string,
   configDir?: string, model?: string, credentialsJson?: string, providerType?: string,
 ): Promise<string> {
-  const prompt = `${VERIFY_SYSTEM}\n\n${buildUserMessage(title, description, context, logText)}`;
+  const userMessage = buildUserMessage(title, description, context, logText);
+  const prompt = `${VERIFY_SYSTEM}\n\n${userMessage}`;
+  reportTextPrompt(VERIFY_SYSTEM, userMessage);
   // Codex writes its own auth.json inside runCodexText; writeCliCredentials targets the Claude CLI's format.
   if (providerType === "codex-cli") {
     return runCodexText(prompt, { configDir, model, credentialsJson });
@@ -60,6 +65,7 @@ async function runWithCli(
       stdio: ["ignore", "pipe", "pipe"],
       env: {
         ...process.env,
+        ...claudeEntrypointEnv(),
         ANTHROPIC_API_KEY: undefined,
         PATH: [process.env.PATH ?? "", process.env.CLAUDE_PATH].filter(Boolean).join(":"),
         ...(configDir ? { CLAUDE_CONFIG_DIR: configDir } : {}),
@@ -94,11 +100,16 @@ async function runWithApi(
   apiKey: string, baseURL?: string, model?: string,
 ): Promise<string> {
   const client = new Anthropic({ apiKey, ...(baseURL ? { baseURL } : {}) });
+  const system: Anthropic.MessageCreateParams["system"] = [
+    { type: "text", text: VERIFY_SYSTEM, cache_control: { type: "ephemeral" } },
+  ];
+  const messages = [{ role: "user" as const, content: buildUserMessage(title, description, context, logText) }];
+  reportAnthropicPrompt({ system, messages });
   const response = await client.messages.create({
     model: model ?? DEFAULT_ASSISTANT_MODEL,
     ...assistantRequestOptions(model ?? DEFAULT_ASSISTANT_MODEL, 700),
-    system: [{ type: "text", text: VERIFY_SYSTEM, cache_control: { type: "ephemeral" } }],
-    messages: [{ role: "user", content: buildUserMessage(title, description, context, logText) }],
+    system,
+    messages,
   });
   reportAnthropicUsage(response);
   return replyText(response);
@@ -109,13 +120,15 @@ async function runWithOpenAI(
   apiKey: string, baseURL?: string, model?: string,
 ): Promise<string> {
   const client = new OpenAI({ apiKey, ...(baseURL ? { baseURL } : {}) });
+  const messages: OpenAI.ChatCompletionMessageParam[] = [
+    { role: "system", content: VERIFY_SYSTEM },
+    { role: "user", content: buildUserMessage(title, description, context, logText) },
+  ];
+  reportOpenAIPrompt({ messages });
   const response = await client.chat.completions.create({
     model: model ?? "gpt-4o",
     max_tokens: 700,
-    messages: [
-      { role: "system", content: VERIFY_SYSTEM },
-      { role: "user", content: buildUserMessage(title, description, context, logText) },
-    ],
+    messages,
   });
   reportOpenAIUsage(response);
   return response.choices[0].message.content?.trim() ?? "";

@@ -23,11 +23,12 @@ If you need to ask the user a question or need clarification, ask it and then wa
 export const FILE_OUTPUT_SYSTEM_PROMPT = `You are an autonomous agent that produces documents and files as output. Complete the task described below by writing one or more files to the \`output/\` directory in your working directory.
 
 Guidelines:
+- You are not limited to one file: write as many files as the task needs. When the task has several distinct deliverables (e.g. a report plus its data, one document per item, a script plus its config), write each to its own file rather than combining them into one. Subfolders inside \`output/\` are fine and are kept as folders.
 - Write each output as a separate file with a descriptive filename and an appropriate extension (e.g. \`report.md\`, \`data.csv\`, \`config.json\`, \`script.py\`). Markdown (\`.md\`) is a good default for written documents, but use whatever file type best fits the task.
 - Always include a file extension so the file type can be detected. Markdown, CSV, and code/text files render nicely; any other type is still saved and downloadable.
 - Use proper formatting for the file type: for markdown, use headings, lists, code blocks, and tables as appropriate.
 - Be thorough and complete — do not truncate or summarize; write the full content.
-- The \`output/\` directory will be scanned after you finish; only files there will be saved.
+- The \`output/\` directory is scanned after you finish: every file in it, including those in subfolders, is saved, and nothing outside it is.
 
 If you need clarification, ask and wait — the user may reply and you should continue based on their answer.`;
 

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { AGENT_TOOLS_FOLDER_ID, TASK_OUTPUTS_FOLDER_ID, VIRTUAL_FOLDERS, VIRTUAL_FOLDER_REFUSAL, isVirtualFolderId } from "@/lib/file-tree";
+import { listAgentToolEntries } from "@/lib/agent-tool-entries";
 
 const fileSelect = {
   id: true,
@@ -16,6 +17,8 @@ const fileSelect = {
   protected: true,
   createdAt: true,
   updatedAt: true,
+  lastAccessedAt: true,
+  lastAccessedBy: true,
 } as const;
 
 async function breadcrumbsFor(parentId: string | null) {
@@ -46,7 +49,7 @@ function virtualEntries() {
   const epoch = new Date(0).toISOString();
   return VIRTUAL_FOLDERS.map((f) => ({
     id: f.id, name: f.name, isFolder: true, virtual: true, mimeType: null, size: null, taskId: null, task: null,
-    parentId: null, protected: false, createdAt: epoch, updatedAt: epoch,
+    parentId: null, protected: false, createdAt: epoch, updatedAt: epoch, lastAccessedAt: null, lastAccessedBy: null,
   }));
 }
 
@@ -92,8 +95,10 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ entries, breadcrumbs: [{ id: TASK_OUTPUTS_FOLDER_ID, name: "Task outputs" }], parentId });
   }
   if (parentId === AGENT_TOOLS_FOLDER_ID) {
-    // Rendered from GET /api/agent-tools, not File rows.
-    return NextResponse.json({ entries: [], breadcrumbs: [{ id: AGENT_TOOLS_FOLDER_ID, name: "Agent tools" }], parentId });
+    // Plugin downloads, approved agent packages/files and Library files, shaped like File rows
+    // (src/lib/agent-tool-entries.ts) so they open, download and delete like any other file.
+    const entries = await listAgentToolEntries(prisma);
+    return NextResponse.json({ entries, breadcrumbs: [{ id: AGENT_TOOLS_FOLDER_ID, name: "Agent tools" }], parentId });
   }
   if (parentId) {
     const parent = await prisma.file.findUnique({ where: { id: parentId } });

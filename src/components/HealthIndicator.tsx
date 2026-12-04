@@ -252,20 +252,20 @@ export function HealthIndicator() {
 
   let indicator: React.ReactNode;
   if (!hasResults) {
-    indicator = <Stethoscope size={13} className="text-muted-foreground" />;
+    indicator = <Stethoscope size={20} className="text-muted-foreground" />;
   } else if (allHealthy) {
-    indicator = <Stethoscope size={13} className="text-green-400" />;
+    indicator = <Stethoscope size={20} className="text-green-400" />;
   } else if (onlyOutOfTokens) {
-    indicator = <Stethoscope size={13} className="text-yellow-400" />;
+    indicator = <Stethoscope size={20} className="text-yellow-400" />;
   } else {
-    indicator = <Stethoscope size={13} className="text-red-400" />;
+    indicator = <Stethoscope size={20} className="text-red-400" />;
   }
 
   return (
     <>
       <button
         onClick={() => setOpen(true)}
-        className="flex items-center justify-center w-6 h-6 rounded-full border border-muted-foreground/40 hover:border-foreground transition-colors"
+        className="flex items-center justify-center hover:opacity-80 transition-opacity"
         aria-label="Provider health status"
         title={
           !hasResults

@@ -14,6 +14,8 @@ import { ANTHROPIC_MODELS, OPENAI_MODELS, CODEX_MODELS, DEFAULT_ASSISTANT_MODEL 
 import { EFFORT_LEVELS, EFFORT_LABELS, normalizeEffort, type TaskEffort } from "@/lib/effort";
 import type { ProviderHealthStatus } from "@/lib/health-check";
 import { ClaudeLoginPanel } from "@/components/ClaudeLoginPanel";
+import { SMART_MODEL_PICKER_SETTING, parseSmartModelSettings } from "@/lib/smart-model";
+import { AUTOCOMPACT_SETTING_KEY, DEFAULT_AUTOCOMPACT_PERCENT, MAX_AUTOCOMPACT_PERCENT, MIN_AUTOCOMPACT_PERCENT, resolveAutoCompactPercent } from "@/lib/auto-compact";
 
 async function saveSetting(key: string, value: string) {
   await fetch("/api/settings", {
@@ -537,7 +539,6 @@ function ProviderForm({
             value={form.model}
             onChange={(e) => onChange({ model: e.target.value })}
             placeholder="e.g. my-custom-model-id"
-            autoFocus
           />
         )}
         <p className="text-xs text-muted-foreground">Used for all tasks on this provider unless overridden per-task.</p>
@@ -725,6 +726,174 @@ function SmartProviderSettings({ onEnabledChange }: { onEnabledChange?: (enabled
             starts running. You can also select <strong>Smart Provider</strong> explicitly in a task&apos;s Advanced
             Settings.
           </p>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
+function Toggle({ checked, onClick, label }: { checked: boolean; onClick: () => void; label: string }) {
+  return (
+    <div className="flex items-center gap-3">
+      <button
+        type="button"
+        role="switch"
+        aria-checked={checked}
+        aria-label={label}
+        onClick={onClick}
+        className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors focus:outline-none ${checked ? "bg-primary" : "bg-muted-foreground/30"}`}
+      >
+        <span className={`inline-block h-4 w-4 rounded-full bg-white shadow transition-transform ${checked ? "translate-x-4" : "translate-x-0.5"}`} />
+      </button>
+      <Label className="cursor-pointer" onClick={onClick}>{label}</Label>
+    </div>
+  );
+}
+
+function SmartModelSettings() {
+  const [enabled, setEnabled] = useState(false);
+  const [loaded, setLoaded] = useState(false);
+
+  useEffect(() => {
+    fetch("/api/settings")
+      .then((r) => r.json())
+      .then((data: Record<string, string>) => {
+        setEnabled(parseSmartModelSettings(data[SMART_MODEL_PICKER_SETTING]).enabled);
+        setLoaded(true);
+      })
+      .catch(() => setLoaded(true));
+  }, []);
+
+  function save(key: string, value: boolean) {
+    saveSetting(key, value ? "true" : "false")
+      .then(() => toast.success("Saved"))
+      .catch(() => toast.error("Failed to save"));
+  }
+
+  if (!loaded) return <div className="h-24 bg-muted rounded animate-pulse" />;
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle id="smart-model-picker" className="text-base scroll-mt-24">Smart Model &amp; Effort Picker</CardTitle>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-4">
+        <p className="text-sm text-muted-foreground">
+          Run clearly small tasks on a lighter model and lower effort, instead of always using the connection&apos;s
+          biggest model. Any task can ask for it with <strong>Smart model</strong> / <strong>Smart effort</strong> in
+          Advanced Options; this switch makes it the default for tasks that leave Model or Effort unset. When a task
+          starts, it is sized up from its title and description, the number of repos and any attachments. This costs
+          no tokens, because no model is asked.
+        </p>
+        <ul className="text-sm text-muted-foreground list-disc ml-4 flex flex-col gap-1">
+          <li>Trivial changes (typos, version bumps, copy tweaks) run on a light model (e.g. Haiku) at low effort</li>
+          <li>Simple, contained changes run on a balanced model (e.g. Sonnet) at low effort</li>
+          <li>Everything bigger runs on the strongest model (e.g. Opus), with more effort for complex tasks</li>
+          <li>Team members are sized for their role: planners and reviewers get the stronger model, docs and summary members a lighter one</li>
+          <li>A model or effort chosen on the task itself always wins, and connections pinned to a custom model are left alone</li>
+        </ul>
+        <Toggle
+          checked={enabled}
+          label="Use Smart model and Smart effort for tasks that leave them unset"
+          onClick={() => {
+            const next = !enabled;
+            setEnabled(next);
+            save(SMART_MODEL_PICKER_SETTING, next);
+          }}
+        />
+        {enabled && (
+          <p className="text-xs text-muted-foreground bg-muted/50 rounded px-3 py-2">
+            Tasks with Model or Effort on &ldquo;Provider default&rdquo; are picked smartly while this is on. New tasks are
+            no longer pre-filled with the default effort.
+            Each run&apos;s log says what was picked and why.
+          </p>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
+function ContextCompactionSettings() {
+  const [value, setValue] = useState("");
+  const [loaded, setLoaded] = useState(false);
+  const savedRef = useRef("");
+
+  useEffect(() => {
+    fetch("/api/settings")
+      .then((r) => r.json())
+      .then((data: Record<string, string>) => {
+        const raw = data[AUTOCOMPACT_SETTING_KEY] ?? "";
+        const pct = resolveAutoCompactPercent(raw);
+        const shown = pct === null ? "off" : String(pct);
+        setValue(shown);
+        savedRef.current = raw === "" ? String(DEFAULT_AUTOCOMPACT_PERCENT) : shown;
+        setLoaded(true);
+      })
+      .catch(() => setLoaded(true));
+  }, []);
+
+  async function commit(next: string) {
+    if (savedRef.current === next) return;
+    try {
+      await saveSetting(AUTOCOMPACT_SETTING_KEY, next);
+      savedRef.current = next;
+      toast.success("Saved");
+    } catch {
+      toast.error("Failed to save");
+    }
+  }
+
+  const off = value === "off";
+  if (!loaded) return <div className="h-24 bg-muted rounded animate-pulse" />;
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle id="context-compaction" className="text-base scroll-mt-24">Context compaction</CardTitle>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-4">
+        <p className="text-sm text-muted-foreground">
+          Every turn of an agent run re-sends the whole conversation so far. Claude Code summarises (&quot;compacts&quot;) it once it
+          reaches this share of the context window, so long runs and follow-up back-and-forths stop paying for stale tool
+          output. Lower = cheaper turns, but the agent keeps less verbatim detail. Claude Code&apos;s own default is ~95%.
+        </p>
+        <div className="flex items-center gap-3">
+          <button
+            type="button"
+            role="switch"
+            aria-checked={!off}
+            onClick={() => {
+              const next = off ? String(DEFAULT_AUTOCOMPACT_PERCENT) : "off";
+              setValue(next);
+              void commit(next);
+            }}
+            className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors focus:outline-none ${!off ? "bg-primary" : "bg-muted-foreground/30"}`}
+          >
+            <span className={`inline-block h-4 w-4 rounded-full bg-white shadow transition-transform ${!off ? "translate-x-4" : "translate-x-0.5"}`} />
+          </button>
+          <Label>Compact earlier than Claude Code&apos;s default</Label>
+        </div>
+        {!off && (
+          <div className="flex flex-col gap-2 max-w-xs">
+            <Label htmlFor="autocompact-pct">Compact at (% of context window)</Label>
+            <Input
+              id="autocompact-pct"
+              type="number"
+              min={MIN_AUTOCOMPACT_PERCENT}
+              max={MAX_AUTOCOMPACT_PERCENT}
+              value={value}
+              onChange={(e) => setValue(e.target.value)}
+              onBlur={() => {
+                const pct = resolveAutoCompactPercent(value);
+                const next = pct === null ? "off" : String(pct);
+                setValue(next);
+                void commit(next);
+              }}
+            />
+            <p className="text-xs text-muted-foreground">
+              {MIN_AUTOCOMPACT_PERCENT}–{MAX_AUTOCOMPACT_PERCENT}. Default {DEFAULT_AUTOCOMPACT_PERCENT}. Applies to Claude CLI providers from the next run.
+            </p>
+          </div>
         )}
       </CardContent>
     </Card>
@@ -1211,7 +1380,6 @@ function AssistantModelSettings() {
               onChange={(e) => setModel(e.target.value)}
               onBlur={() => commitModel(model)}
               placeholder="e.g. my-custom-model-id"
-              autoFocus
             />
           )}
         </div>
@@ -1655,6 +1823,9 @@ export default function AISettingsPage() {
 
       <AutoSwitchSettings />
       <SmartProviderSettings onEnabledChange={setSmartPickerEnabled} />
+      <SmartModelSettings />
+      <ContextCompactionSettings />
+
       <HealthCheckSettings />
       <WorkersSection />
       <MaxOutputTokensSettings />

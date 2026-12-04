@@ -3,6 +3,7 @@ import { prisma } from "@/lib/db";
 import { getProvider } from "@/lib/smart-provider";
 import { TasksPageView } from "@/components/TasksPageView";
 import { WorkerStatus } from "@/components/WorkerStatus";
+import { RememberTasksView } from "@/components/RememberTasksView";
 import { buttonVariants } from "@/components/ui/button";
 import type { Task } from "@/lib/types";
 
@@ -87,7 +88,8 @@ export default async function TasksPage() {
   }
 
   return (
-    <div className="max-w-7xl mx-auto">
+    <div className="w-full">
+      <RememberTasksView view="list" />
       <div className="flex items-center justify-between mb-6">
         <h1 className="text-2xl font-bold">Tasks</h1>
         <Link href="/tasks/new" className={buttonVariants()}>+ New Task</Link>

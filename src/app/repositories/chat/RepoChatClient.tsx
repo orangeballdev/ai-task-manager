@@ -303,7 +303,7 @@ export default function RepoChatClient() {
 
   if (!repoUrl) {
     return (
-      <div className="mx-auto flex w-full max-w-7xl flex-col items-center gap-3 py-16 text-center">
+      <div className="flex w-full flex-col items-center gap-3 py-16 text-center">
         <TriangleAlert className="size-6 text-muted-foreground" />
         <p className="text-sm font-medium">No repository selected</p>
         <p className="max-w-sm text-sm text-muted-foreground">
@@ -320,7 +320,7 @@ export default function RepoChatClient() {
   }
 
   return (
-    <div className="mx-auto flex w-full max-w-7xl flex-col gap-3">
+    <div className="flex w-full flex-col gap-3">
       {/* Header — kept to two compact lines so it doesn't eat a phone screen */}
       <div className="flex items-center gap-2">
         <Link

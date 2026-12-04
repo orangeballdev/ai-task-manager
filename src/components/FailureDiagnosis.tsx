@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Stethoscope, ChevronDown } from "lucide-react";
+import { Stethoscope } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { getAnalytics } from "@/components/WebAnalytics";
 
@@ -18,7 +18,6 @@ export function FailureDiagnosis({ taskId }: FailureDiagnosisProps) {
   const [loading, setLoading] = useState(false);
   const [diagnosis, setDiagnosis] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [open, setOpen] = useState(true);
 
   async function analyze() {
     setLoading(true);
@@ -32,7 +31,6 @@ export function FailureDiagnosis({ taskId }: FailureDiagnosisProps) {
       }
       getAnalytics()?.capture("task_action", { action: "diagnose" });
       setDiagnosis(data.diagnosis ?? "No diagnosis returned.");
-      setOpen(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Diagnosis failed");
     } finally {
@@ -75,20 +73,13 @@ export function FailureDiagnosis({ taskId }: FailureDiagnosisProps) {
   }
 
   return (
-    <details
-      className="group rounded-lg border border-border bg-card text-card-foreground shadow-sm"
-      open={open}
-      onToggle={(e) => setOpen((e.currentTarget as HTMLDetailsElement).open)}
-    >
-      <summary className="flex cursor-pointer items-center justify-between px-6 py-4 text-base font-semibold select-none list-none">
-        <span className="flex items-center gap-2">
-          <Stethoscope className="size-4 text-amber-400" />
-          Failure Analysis
-        </span>
-        <ChevronDown className="h-4 w-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-180" />
-      </summary>
+    <section className="min-w-0">
+      <h3 className="flex items-center gap-2 text-sm font-semibold mb-2">
+        <Stethoscope className="size-4 text-amber-400" />
+        Failure Analysis
+      </h3>
 
-      <div className="px-6 pb-5">
+      <div>
         {error ? (
           <div className="rounded-md bg-destructive/10 border border-destructive/30 px-4 py-3 text-sm text-destructive">
             {error}
@@ -110,6 +101,6 @@ export function FailureDiagnosis({ taskId }: FailureDiagnosisProps) {
           {loading ? "Re-analyzing…" : "Re-analyze"}
         </button>
       </div>
-    </details>
+    </section>
   );
 }

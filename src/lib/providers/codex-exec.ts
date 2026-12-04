@@ -381,10 +381,15 @@ export function killCodexProcessTree(
 }
 
 export interface CodexUsage {
-  /** Includes cached input tokens. */
+  /**
+   * Uncached input tokens, the app's convention (src/lib/token-cost.ts). Codex's own
+   * `input_tokens` includes the cached part (its `total_tokens` = input + output), so the
+   * cached part is subtracted here and reported separately.
+   */
   inputTokens: number;
+  /** Includes reasoning tokens, as Codex reports them. */
   outputTokens: number;
-  /** The cached part of `inputTokens` (telemetry). */
+  /** Cached input tokens (prompt-cache reads). */
   cachedInputTokens?: number;
 }
 
@@ -473,7 +478,7 @@ export function parseCodexEvent(line: string): CodexEvent | null {
       turnCompleted: true,
       usage: usage
         ? {
-            inputTokens: (usage.input_tokens ?? 0) + (usage.cached_input_tokens ?? 0),
+            inputTokens: Math.max(0, (usage.input_tokens ?? 0) - (usage.cached_input_tokens ?? 0)),
             outputTokens: usage.output_tokens ?? 0,
             cachedInputTokens: usage.cached_input_tokens ?? undefined,
           }

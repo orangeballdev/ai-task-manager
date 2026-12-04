@@ -65,6 +65,11 @@ model File {
   // True on a task's top-level output folder. Kept when the task is deleted (taskId is then
   // nulled), so the folder stays under Files → Task outputs instead of dropping to the root.
   taskOutput Boolean @default(false)
+  // When a user (opened/downloaded it) or an agent (staged into a workspace, read over MCP)
+  // last accessed it — see src/lib/file-access.ts. Recording it never bumps updatedAt.
+  lastAccessedAt DateTime?
+  // "user" | "agent"
+  lastAccessedBy String?
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -124,6 +129,10 @@ model Task {
   // the Anthropic API (see src/lib/providers/cli.ts and api.ts).
   effort        String?
   retryCount    Int       @default(0)
+  // Agent runs that ended in failure or a timeout since the task last succeeded. Unlike
+  // retryCount, rate-limit pauses, auth hand-offs and approvals don't count. The Smart Model
+  // & Effort Picker sizes a task up by this (src/lib/smart-model.ts).
+  failedAttempts Int      @default(0)
   // Counts "Review PR" self-review re-runs (see review-pr route + src/lib/review-pr.ts),
   // tracked separately from retryCount. A review re-run — whether the agent finds nothing
   // to change or makes revisions — is an expected iteration step, not a failure/retry, so
@@ -134,8 +143,12 @@ model Task {
   nextRetryAt   DateTime?
   scheduledFor  DateTime?
   workspacePath         String?
+  /// Uncached input tokens, summed over every run of the task. Cache reads/writes are separate.
   inputTokens           Int?
   outputTokens          Int?
+  cacheReadTokens       Int?
+  cacheCreationTokens   Int?
+  /// Billed cost (metered providers) or API-price estimate (subscription CLIs), summed over every run.
   estimatedCost         Float?
   branchName            String?
   commitSha             String?
@@ -442,7 +455,13 @@ model McpServer {
   env         String   @default("{}")
   url         String?
   headers     String   @default("{}")
+  /// Free-text rules the agent must follow when using this server's tools (e.g. "never publish content").
+  guardrails  String?
   enabled     Boolean  @default(true)
+  /// Result of the last "Test connection" against the saved config: connected | auth_required | error.
+  lastTestStatus  String?
+  lastTestMessage String?
+  lastTestedAt    DateTime?
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 }
@@ -680,6 +699,57 @@ model LibraryFile {
   workloads   String?
   // Bytes (Float: files can be larger than a 32-bit Int).
   size        Float
+  // Task whose agent saved it (.library-save.json), or null for a file the user uploaded.
+  // Agents may replace files agents saved, never the user's own uploads.
+  sourceTaskId String?
+  // Last access by a user (download/open) or an agent (a run that used its path) — src/lib/file-access.ts.
+  lastAccessedAt DateTime?
+  lastAccessedBy String?
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
+}
+
+// Skills Library: reusable agent skills (instructions), written by hand in the UI/API/MCP
+// (`source: "manual"`) or synced from a watched Git repository (`source: "git"`, read-only —
+// the repo is the source of truth). See src/lib/skills.ts.
+model Skill {
+  id          String     @id @default(cuid())
+  name        String     @unique
+  description String     @default("")
+  content     String     @default("")
+  // "manual" | "git"
+  source      String     @default("manual")
+  // Git-sourced only: the watched repo it came from, its URL, the skill file's path in the
+  // repo and the commit it was last synced at.
+  repoId      String?
+  repo        SkillRepo? @relation(fields: [repoId], references: [id], onDelete: Cascade)
+  repoUrl     String?
+  repoPath    String?
+  commitSha   String?
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+
+  @@index([repoId])
+}
+
+// A Git repository watched for skills (pull-only). Credentials are never stored here: the
+// sync uses Settings → Git (git_access_token / git_ssh_key), like task clones.
+model SkillRepo {
+  id              String    @id @default(cuid())
+  url             String
+  branch          String    @default("main")
+  // Directory in the repo that holds the skills ("" = repo root).
+  subdirectory    String    @default("skills")
+  intervalMinutes Int       @default(5)
+  enabled         Boolean   @default(true)
+  lastSyncedAt    DateTime?
+  // "never" | "syncing" | "success" | "error"
+  lastSyncStatus  String    @default("never")
+  lastSyncError   String?
+  lastCommitSha   String?
+  skills          Skill[]
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  @@unique([url, branch, subdirectory])
 }

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
-import { toPublicMcpServer, validateMcpServerInput } from "@/lib/mcp-servers";
+import { connectionChanged, toPublicMcpServer, validateMcpServerInput } from "@/lib/mcp-servers";
 
 /** Update a server (fields left out keep their value). Takes effect from the next task run. */
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
@@ -14,7 +14,11 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     const clash = await prisma.mcpServer.findUnique({ where: { name: parsed.data.name } });
     if (clash) return NextResponse.json({ error: `An MCP server named "${parsed.data.name}" already exists` }, { status: 409 });
   }
-  const row = await prisma.mcpServer.update({ where: { id }, data: parsed.data });
+  // A changed connection makes the last "Test connection" result meaningless.
+  const resetTest = connectionChanged(existing, parsed.data)
+    ? { lastTestStatus: null, lastTestMessage: null, lastTestedAt: null }
+    : {};
+  const row = await prisma.mcpServer.update({ where: { id }, data: { ...parsed.data, ...resetTest } });
   return NextResponse.json(toPublicMcpServer(row));
 }
 

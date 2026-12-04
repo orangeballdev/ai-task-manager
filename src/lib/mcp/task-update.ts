@@ -9,7 +9,7 @@
 // completes" mode or a repo's base branch.
 import { McpToolError, argBoolean, argEnum, argNumber, argString, argStringList } from "./protocol";
 import { PRIORITY_LEVELS, normalizePriority } from "@/lib/priority";
-import { normalizeEffort } from "@/lib/effort";
+import { normalizeEffortChoice } from "@/lib/effort";
 import { REPO_GIT_MODES, deriveAlias, gitFieldsForMode, type RepoGitMode } from "@/lib/repos";
 import { AGENT_TOOLS, getAgentTool, normalizeToolAccess } from "@/lib/agent-tools";
 import { MAX_RUNS_LIMIT, normalizeMaxRuns } from "@/lib/max-runs";
@@ -297,7 +297,7 @@ export function planTaskEdit(task: EditableTask, args: Record<string, unknown>):
   }
   if (has("context")) data.context = typeof args.context === "string" && args.context.trim() ? args.context.trim() : null;
   if (has("priority")) data.priority = normalizePriority(argEnum(args, "priority", PRIORITY_LEVELS));
-  if (has("effort")) data.effort = normalizeEffort(args.effort);
+  if (has("effort")) data.effort = normalizeEffortChoice(args.effort);
   if (has("model")) data.model = argString(args, "model") ?? null;
 
   const replace = argStringList(args, "labels");

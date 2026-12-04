@@ -24,7 +24,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { ChevronRight, ClipboardCheck, ListTree, Sparkles, X } from "lucide-react";
 import type { AIProvider } from "@/lib/types";
 import { PRIORITY_LEVELS, PRIORITY_LABELS, DEFAULT_PRIORITY, normalizePriority } from "@/lib/priority";
-import { EFFORT_LEVELS, EFFORT_LABELS, normalizeEffort, type TaskEffort } from "@/lib/effort";
+import { EFFORT_LEVELS, EFFORT_LABELS, normalizeEffort, normalizeEffortChoice, SMART_CHOICE, type TaskEffort } from "@/lib/effort";
 import { ANTHROPIC_MODELS, getModelsForProviderType, modelSupportsEffort } from "@/lib/models";
 
 /** Every value the accordion can edit. All optional — unset means "no override". */
@@ -181,6 +181,8 @@ export function AdvancedOptions({
   // will run on, it just has to wait for that time first.
   const [smartProviderThrottledUntil, setSmartProviderThrottledUntil] = useState<string | null>(null);
   const [modelSelectValue, setModelSelectValue] = useState<string>(model ?? "");
+  // Smart Model & Effort Picker (Settings → AI): an unset model/effort means "picked per task".
+  const [smartModelPicker, setSmartModelPicker] = useState(false);
   // Once expanded we keep fetching provider/model data on change, even if the
   // panel is collapsed again — re-fetching on every toggle would be wasteful.
   const [everOpened, setEverOpened] = useState(eager || controlledOpen === true);
@@ -198,6 +200,10 @@ export function AdvancedOptions({
     fetch("/api/providers")
       .then((r) => r.json())
       .then((data: AIProvider[]) => setProviders(data))
+      .catch(() => {});
+    fetch("/api/settings")
+      .then((r) => r.json())
+      .then((data: Record<string, string>) => setSmartModelPicker(data.smart_model_picker === "true"))
       .catch(() => {});
 
     // Ask the server which provider would actually run this task rather than picking the
@@ -249,7 +255,7 @@ export function AdvancedOptions({
           setSmartProviderName(data.resolvedProviderName ?? null);
           setSmartProviderThrottledUntil(data.throttledUntil ?? null);
           // If the current model is not in the new model list, reset
-          if (model && data.models.length > 0 && !data.models.some((m) => m.id === model)) {
+          if (model && model !== SMART_CHOICE && data.models.length > 0 && !data.models.some((m) => m.id === model)) {
             onChange({ model: null });
             setModelSelectValue("");
           }
@@ -277,7 +283,7 @@ export function AdvancedOptions({
         setProviderDefaultModel(data.defaultModel ?? null);
         setSmartProviderName(null);
         // If the current model is not in the new model list, reset
-        if (model && data.models.length > 0 && !data.models.some((m) => m.id === model)) {
+        if (model && model !== SMART_CHOICE && data.models.length > 0 && !data.models.some((m) => m.id === model)) {
           onChange({ model: null });
           setModelSelectValue("");
         }
@@ -301,9 +307,10 @@ export function AdvancedOptions({
     shows("context") && context.trim() && "instructions",
     ((shows("costBudget") && costBudget) || (shows("tokenBudget") && tokenBudget)) && "budget",
     shows("aiProviderId") && (useSmartProvider ? "smart provider" : aiProviderId) && "provider",
-    shows("model") && model && "model",
+    shows("model") && model && (model === SMART_CHOICE ? "smart model" : "model"),
     shows("priority") && normalizePriority(priority) !== DEFAULT_PRIORITY &&
       `priority: ${PRIORITY_LABELS[normalizePriority(priority)].toLowerCase()}`,
+    shows("effort") && effort === SMART_CHOICE && "smart effort",
     shows("effort") && normalizeEffort(effort) &&
       `effort: ${EFFORT_LABELS[normalizeEffort(effort) as TaskEffort].toLowerCase()}`,
     shows("createValidationTask") && createValidationTask && "validation task",
@@ -369,15 +376,18 @@ export function AdvancedOptions({
             <div>
               <Label htmlFor={id("effort")}>Effort <span className="text-muted-foreground font-normal">(optional)</span></Label>
               <Select
-                value={normalizeEffort(effort) ?? "__default__"}
+                value={normalizeEffortChoice(effort) ?? "__default__"}
                 onValueChange={(v) => update({ effort: v === "__default__" ? null : v }, "effort")}
               >
                 <SelectTrigger id={id("effort")} className="mt-1">
-                  <SelectValue>{normalizeEffort(effort) ? EFFORT_LABELS[normalizeEffort(effort) as TaskEffort] : "Provider default"}</SelectValue>
+                  <SelectValue>{effort === SMART_CHOICE ? "Smart effort" : normalizeEffort(effort) ? EFFORT_LABELS[normalizeEffort(effort) as TaskEffort] : smartModelPicker ? "Provider default (smart, from Settings)" : "Provider default"}</SelectValue>
                 </SelectTrigger>
                 <SelectContent>
+                  <SelectItem value={SMART_CHOICE}>
+                    Smart effort
+                  </SelectItem>
                   <SelectItem value="__default__">
-                    Provider default
+                    {smartModelPicker ? "Provider default (smart, from Settings)" : "Provider default"}
                   </SelectItem>
                   {EFFORT_LEVELS.map((level) => (
                     <SelectItem key={level} value={level}>
@@ -387,9 +397,11 @@ export function AdvancedOptions({
                 </SelectContent>
               </Select>
               <p className="text-xs text-muted-foreground mt-1">
-                {hints.effort ?? <>How much the model thinks before and while acting: higher effort trades latency and cost for more thorough reasoning. Passed as <code>--effort</code> on the Claude CLI or <code>output_config.effort</code> on the Anthropic API; ignored by providers that don&apos;t support it.</>}
+                {effort === SMART_CHOICE
+                  ? <>The effort is picked when the task starts, from how big the task looks: low for small changes, more for bigger work.</>
+                  : hints.effort ?? <>How much the model thinks before and while acting: higher effort trades latency and cost for more thorough reasoning. Passed as <code>--effort</code> on the Claude CLI or <code>output_config.effort</code> on the Anthropic API; ignored by providers that don&apos;t support it.</>}
               </p>
-              {normalizeEffort(effort) && model && !modelSupportsEffort(model) && (
+              {normalizeEffort(effort) && model && model !== SMART_CHOICE && !modelSupportsEffort(model) && (
                 <p className="text-xs text-amber-600 dark:text-amber-400 mt-1">
                   {model} doesn&apos;t support an effort setting, so this is ignored and the model runs at its default.
                 </p>
@@ -544,11 +556,14 @@ export function AdvancedOptions({
                 }}
               >
                 <SelectTrigger id={id("model")} className="mt-1">
-                  <SelectValue placeholder={providerDefaultModel ? `Provider default (${providerDefaultModel})` : "Provider default"} />
+                  <SelectValue placeholder={smartModelPicker ? "Provider default (smart, from Settings)" : providerDefaultModel ? `Provider default (${providerDefaultModel})` : "Provider default"} />
                 </SelectTrigger>
                 <SelectContent>
+                  <SelectItem value={SMART_CHOICE}>
+                    Smart model
+                  </SelectItem>
                   <SelectItem value="provider-default">
-                    {providerDefaultModel ? `Provider default (${providerDefaultModel})` : "Provider default"}
+                    {smartModelPicker ? "Provider default (smart, from Settings)" : providerDefaultModel ? `Provider default (${providerDefaultModel})` : "Provider default"}
                   </SelectItem>
                   {availableModels.map((m) => (
                     <SelectItem key={m.id} value={m.id}>
@@ -570,6 +585,11 @@ export function AdvancedOptions({
               {!useSmartProvider && (
                 <p className="text-xs text-muted-foreground mt-1">
                   {hints.model ?? "Use a different model for this task only."}
+                </p>
+              )}
+              {(model === SMART_CHOICE || (smartModelPicker && !model)) && (
+                <p className="text-xs text-muted-foreground mt-1">
+                  The model is picked when the task starts, from how big the task looks. Only clearly small tasks get a lighter model; everything else runs on the strongest one.
                 </p>
               )}
             </div>

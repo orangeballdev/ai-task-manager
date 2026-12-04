@@ -7,10 +7,15 @@ export const dynamic = "force-dynamic";
 
 export default async function TaskFilesPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ id: string }>;
+  searchParams: Promise<{ path?: string | string[] }>;
 }) {
   const { id } = await params;
+  const rawPath = (await searchParams).path;
+  // Directory to open first (e.g. "output" from a team approval card); the API refuses anything outside the workspace.
+  const initialPath = typeof rawPath === "string" ? rawPath.replace(/^\/+|\/+$/g, "") : "";
 
   const task = await prisma.task.findUnique({
     where: { id },
@@ -20,11 +25,11 @@ export default async function TaskFilesPage({
   if (!task || task.isRecurringTemplate) notFound();
 
   return (
-    <div className="max-w-7xl mx-auto">
+    <div className="w-full">
       <div className="mb-6">
         <BackLink href={`/tasks/${id}`} label={`← ${task.title}`} />
       </div>
-      <FileBrowser taskId={id} taskTitle={task.title} />
+      <FileBrowser taskId={id} taskTitle={task.title} initialPath={initialPath} />
     </div>
   );
 }

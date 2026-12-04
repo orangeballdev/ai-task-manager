@@ -970,6 +970,11 @@ export function TaskFormContent({
     onStorageInputsChange?.([...remote, ...(localInputFiles.length > 0 ? [{ local: localInputFiles }] : [])]);
   // Only enabled connections can be read from; with none, the form shows no storage UI.
   const inputConnections = storageConnections.filter((c) => c.isEnabled !== false);
+  // Output Destination only makes sense with somewhere remote to write to. Without an
+  // enabled, writable connection the card is hidden (outputs stay local) — unless the
+  // task is already set to a remote mode, so an edit can still switch it back.
+  const outputConnections = inputConnections.filter((c) => c.writable);
+  const showOutputDestination = outputConnections.length > 0 || storageOutput.mode !== "local";
   useEffect(() => {
     if (!needsStorageConnections) return;
     fetch("/api/storage-connections")
@@ -2033,11 +2038,11 @@ export function TaskFormContent({
       </Card>
       )}
 
-      {showsSection("storageOutput") && storageAllowed?.output && onStorageOutputChange && (
+      {showsSection("storageOutput") && storageAllowed?.output && onStorageOutputChange && showOutputDestination && (
         <Card>
           <CardHeader><CardTitle className="text-base">Output Destination</CardTitle></CardHeader>
           <CardContent>
-            <StorageOutputPicker connections={storageConnections} value={storageOutput} onChange={onStorageOutputChange} />
+            <StorageOutputPicker connections={outputConnections} value={storageOutput} onChange={onStorageOutputChange} />
           </CardContent>
         </Card>
       )}

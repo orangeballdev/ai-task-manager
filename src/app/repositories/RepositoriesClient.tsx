@@ -1082,7 +1082,8 @@ export default function RepositoriesClient() {
         }),
       });
       if (!res.ok) {
-        toast.error("Failed to add repository");
+        const body = await res.json().catch(() => null) as { error?: string } | null;
+        toast.error(body?.error || "Failed to add repository");
         return;
       }
       toast.success("Repository added");
@@ -1147,7 +1148,7 @@ export default function RepositoriesClient() {
   }
 
   return (
-    <div className="mx-auto flex w-full max-w-7xl flex-col gap-4 sm:gap-5">
+    <div className="flex w-full flex-col gap-4 sm:gap-5">
       <header className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
         <div className="min-w-0">
           <h1 className="flex items-center gap-2 text-xl font-bold sm:text-2xl">

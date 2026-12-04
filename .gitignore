@@ -59,3 +59,6 @@ next-env.d.ts
 /data/demo.json
 /data/sandbox-logins/
 __pycache__/
+
+# Machine-specific compose overrides (e.g. extra networks), merged automatically by docker compose
+docker-compose.override.yml

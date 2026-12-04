@@ -12,7 +12,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 
-import { columnFor, isHiddenOnBoard, visibleOnBoard } from "../kanban-column";
+import { columnFor, isAwaitingApproval, isHiddenOnBoard, visibleOnBoard } from "../kanban-column";
 import type { Task } from "../types";
 
 function makeTask(overrides: Partial<Task> = {}): Task {
@@ -122,9 +122,18 @@ describe("columnFor", () => {
   it("leaves running/paused tasks in In Progress and other statuses in To Do — unaffected by the PR-review fix", () => {
     assert.equal(columnFor(makeTask({ status: "running" })), "in_progress");
     assert.equal(columnFor(makeTask({ status: "paused" })), "in_progress");
-    assert.equal(columnFor(makeTask({ status: "awaiting_approval" })), "in_progress");
+    assert.equal(columnFor(makeTask({ status: "awaiting_approval" })), "todo");
     assert.equal(columnFor(makeTask({ status: "pending" })), "todo");
     assert.equal(columnFor(makeTask({ status: "failed" })), "todo");
+  });
+
+  it("moves a re-queued task out of In Review / Done (e.g. a follow-up message on a reviewed task)", () => {
+    for (const reviewStatus of ["in_review", "done"]) {
+      assert.equal(columnFor(makeTask({ status: "pending", reviewStatus })), "todo");
+      assert.equal(columnFor(makeTask({ status: "throttled", reviewStatus })), "todo");
+      assert.equal(columnFor(makeTask({ status: "running", reviewStatus })), "in_progress");
+      assert.equal(columnFor(makeTask({ status: "paused", reviewStatus })), "in_progress");
+    }
   });
 
   it("still honors manual reviewStatus=done regardless of status or open PRs (manual drag-and-drop path)", () => {
@@ -154,6 +163,13 @@ describe("hidden To Do cards", () => {
   it("does not hide unflagged tasks", () => {
     assert.equal(isHiddenOnBoard(makeTask({ status: "pending" })), false);
     assert.equal(isHiddenOnBoard(makeTask({ status: "pending", hiddenOnBoard: false })), false);
+  });
+
+  it("never hides a task waiting for the user's approval", () => {
+    const task = makeTask({ status: "awaiting_approval", hiddenOnBoard: true });
+    assert.equal(columnFor(task), "todo");
+    assert.equal(isAwaitingApproval(task), true);
+    assert.equal(isHiddenOnBoard(task), false);
   });
 
   it("shows a hidden task again once it leaves To Do", () => {

@@ -144,8 +144,8 @@ export function TaskExec({ taskId, repos }: TaskExecProps) {
       </div>
 
       {/* Command input */}
-      <div className="flex gap-2">
-        <div className="flex items-center gap-1.5 flex-1 bg-muted rounded-md px-3 py-1.5 font-mono text-sm border border-border focus-within:border-primary/50 transition-colors">
+      <div className="flex flex-wrap gap-2">
+        <div className="flex items-center gap-1.5 flex-1 min-w-[12rem] bg-muted rounded-md px-3 py-1.5 font-mono text-sm border border-border focus-within:border-primary/50 transition-colors">
           <Terminal size={14} className="text-muted-foreground shrink-0" />
           <input
             ref={inputRef}
@@ -153,7 +153,7 @@ export function TaskExec({ taskId, repos }: TaskExecProps) {
             onChange={(e) => setCommand(e.target.value)}
             onKeyDown={handleKeyDown}
             placeholder="bash command…"
-            className="flex-1 bg-transparent outline-none text-foreground placeholder:text-muted-foreground/50 text-sm"
+            className="flex-1 min-w-0 bg-transparent outline-none text-foreground placeholder:text-muted-foreground/50 text-sm"
             disabled={loading}
             autoComplete="off"
             spellCheck={false}
@@ -164,7 +164,7 @@ export function TaskExec({ taskId, repos }: TaskExecProps) {
             value={cwd}
             onChange={(e) => setCwd(e.target.value)}
             placeholder="cwd (e.g. myrepo)"
-            className="w-36 bg-muted rounded-md px-3 py-1.5 text-xs border border-border outline-none font-mono focus:border-primary/50 transition-colors"
+            className="w-full sm:w-36 bg-muted rounded-md px-3 py-1.5 text-xs border border-border outline-none font-mono focus:border-primary/50 transition-colors"
             title="Working directory relative to workspace (leave blank for workspace root)"
           />
         )}

@@ -147,6 +147,22 @@ export const SETTINGS_INDEX: SettingsIndexEntry[] = [
     keywords: ["smart", "provider", "picker", "auto"],
   },
   {
+    title: "Smart Model & Effort Picker",
+    href: "/settings/ai",
+    section: "AI Providers",
+    anchor: "smart-model-picker",
+    description: "Run clearly small tasks on a lighter model and lower effort to save tokens.",
+    keywords: ["smart", "model", "effort", "picker", "auto", "tokens", "cost", "haiku", "sonnet", "opus"],
+  },
+  {
+    title: "Context compaction",
+    href: "/settings/ai",
+    section: "AI Providers",
+    anchor: "context-compaction",
+    description: "Compact agent conversations earlier to cut token use on long runs and follow-ups.",
+    keywords: ["compact", "compaction", "tokens", "cost", "context", "autocompact"],
+  },
+  {
     title: "Health Checks",
     href: "/settings/ai",
     section: "AI Providers",
@@ -262,6 +278,14 @@ export const SETTINGS_INDEX: SettingsIndexEntry[] = [
     description: "Let agents use the gh CLI (create issues, comment on PRs), set its token and whether tasks get it by default.",
     keywords: ["gh", "github", "cli", "issue", "token", "tool access", "permissions", "agent tools", "default access"],
   },
+  {
+    title: "Approve agent tool requests automatically",
+    href: "/settings/tools",
+    section: "Agent Tools",
+    anchor: "auto-approve-tools",
+    description: "Let agents download the tools, packages and models they ask for without waiting for your approval.",
+    keywords: ["auto approve", "tool request", "download", "package", "pip", "npm", "agent tools", "approval"],
+  },
 
   // ---- Notifications ----
   {
@@ -367,29 +391,12 @@ export const SETTINGS_INDEX: SettingsIndexEntry[] = [
     keywords: ["plugin", "workload", "design", "video", "editing", "enable", "disable", "install", "available", "download", "ffmpeg", "whisper", "speech to text", "transcription", "motion graphics", "hyperframes", "model"],
   },
   {
-    title: "Approve agent tool requests automatically",
-    href: "/settings/plugins",
-    section: "Plugins",
-    anchor: "auto-approve-tools",
-    description: "Let agents download the tools, packages and models they ask for without waiting for your approval.",
-    keywords: ["auto approve", "tool request", "download", "package", "pip", "npm", "agent tools", "approval"],
-  },
-  {
     title: "Workers",
     href: "/settings/plugins",
     section: "Plugins",
     anchor: "plugin-workers",
     description: "Live workers and the tools (ffmpeg, Whisper, …) each one reports, so you can see which plugins it can run.",
     keywords: ["worker", "heartbeat", "capabilities", "ffmpeg", "whisper", "hostname"],
-  },
-  // ---- Library ----
-  {
-    title: "Library",
-    href: "/settings/library",
-    section: "Library",
-    anchor: "library-files",
-    description: "Files agents can use on any task — models, LUTs, fonts, brand assets, reference documents — uploaded once and offered to every workload or only some.",
-    keywords: ["library", "files", "upload", "model", "models", "whisper", "ggml", "lut", "font", "brand", "assets", "logo", "reference", "documents", "agent files"],
   },
   // ---- MCP Servers ----
   {

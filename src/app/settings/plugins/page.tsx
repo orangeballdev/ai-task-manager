@@ -6,7 +6,6 @@ import { Switch } from "@/components/ui/switch";
 import { toast } from "sonner";
 import { CopyButton } from "@/components/CopyButton";
 import type { SetupStep } from "@/lib/capabilities";
-import { parseAutoApprove, TOOL_REQUEST_AUTO_APPROVE_SETTING } from "@/lib/tool-request-approval";
 import { PluginComponents, isComponentBusy, isComponentPresent, type ComponentView } from "./PluginComponents";
 import {
   Boxes,
@@ -342,60 +341,6 @@ function PluginSection({ id, title, icon: Icon, count, empty, children }: {
   );
 }
 
-/**
- * "Approve agent tool requests automatically" — when an agent asks for a download (plugin
- * tool, pip/npm package, model file), the worker approves it itself instead of parking the
- * task for a click. See src/lib/tool-request-approval.ts.
- */
-function AutoApproveToolsCard() {
-  const [value, setValue] = useState<boolean | null>(null);
-
-  useEffect(() => {
-    fetch("/api/settings")
-      .then((r) => r.json())
-      .then((data: Record<string, string>) => setValue(parseAutoApprove(data[TOOL_REQUEST_AUTO_APPROVE_SETTING])))
-      .catch(() => setValue(false));
-  }, []);
-
-  async function save(next: boolean) {
-    const prev = value;
-    setValue(next);
-    try {
-      const res = await fetch("/api/settings", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ key: TOOL_REQUEST_AUTO_APPROVE_SETTING, value: next ? "true" : "false" }),
-      });
-      if (!res.ok) throw new Error();
-      toast.success(next ? "Agent tool requests are now approved automatically" : "Agents will ask before downloading tools");
-    } catch {
-      setValue(prev);
-      toast.error("Failed to save setting");
-    }
-  }
-
-  return (
-    <Card>
-      <CardContent className="pt-6 flex items-start justify-between gap-4">
-        <div className="flex flex-col gap-1">
-          <span id="auto-approve-tools" className="text-sm font-medium scroll-mt-24">Approve agent tool requests automatically</span>
-          <p className="text-xs text-muted-foreground">
-            When an agent needs a tool it doesn&apos;t have (a plugin download, a Python or npm package, a model file), download
-            it straight away instead of pausing the task for your approval. The task carries on once it&apos;s installed.
-            System packages are never installed either way.
-          </p>
-        </div>
-        <Switch
-          checked={value ?? false}
-          disabled={value === null}
-          onCheckedChange={(v) => void save(v)}
-          aria-label="Approve agent tool requests automatically"
-        />
-      </CardContent>
-    </Card>
-  );
-}
-
 export default function PluginsSettingsPage() {
   const [data, setData] = useState<WorkloadsResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -508,7 +453,6 @@ export default function PluginsSettingsPage() {
           >
             {sortedPlugins.map(card)}
           </PluginSection>
-          <AutoApproveToolsCard />
           <WorkersCard workers={data.workers} />
         </>
       )}

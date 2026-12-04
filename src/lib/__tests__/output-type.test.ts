@@ -54,3 +54,31 @@ describe("versioned task output folders", () => {
     assert.equal(getTaskFilesHref([]), "/files");
   });
 });
+
+describe("output file naming", () => {
+  it("leaves a free name alone and versions a taken one", async () => {
+    const { nextVersionedFileName } = await import("../output-type");
+    assert.equal(nextVersionedFileName("promo.mp4", []), "promo.mp4");
+    assert.equal(nextVersionedFileName("promo.mp4", ["promo.mp4"]), "promo_v2.mp4");
+    assert.equal(nextVersionedFileName("promo.mp4", ["promo.mp4", "promo_v2.mp4"]), "promo_v3.mp4");
+    assert.equal(nextVersionedFileName("promo_v2.mp4", ["promo.mp4", "promo_v2.mp4"]), "promo_v3.mp4");
+    assert.equal(nextVersionedFileName("cuts/a.b.mov", ["cuts/a.b.mov"]), "cuts/a.b_v2.mov");
+    assert.equal(nextVersionedFileName("README", ["README"]), "README_v2");
+  });
+
+  it("asks for descriptive names and lists earlier files on a follow-up", async () => {
+    const { buildOutputNamingSection } = await import("../output-type");
+    const fresh = buildOutputNamingSection([]);
+    assert.match(fresh, /descriptive|after what it actually is/);
+    assert.match(fresh, /final\.mp4/);
+    assert.doesNotMatch(fresh, /earlier runs/);
+    assert.equal(buildOutputNamingSection(["manifest.json"]), fresh);
+
+    const followUp = buildOutputNamingSection(["manifest.json", "launch-teaser.mp4"]);
+    assert.match(followUp, /earlier runs/);
+    assert.match(followUp, /`launch-teaser\.mp4`/);
+    assert.match(followUp, /launch-teaser_v2\.mp4/);
+    assert.match(followUp, /Never overwrite/);
+    assert.doesNotMatch(followUp, /- `manifest\.json`/);
+  });
+});

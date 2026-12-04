@@ -28,6 +28,8 @@ export const OTEL_SETTING_KEYS = {
   dbSpans: "otel_db_spans",
   /** Record what each agent tool call was asked to do (redacted) on its execute_tool span. */
   toolArguments: "otel_tool_arguments",
+  /** Record the prompts sent to models (gen_ai.system_instructions / gen_ai.input.messages). */
+  recordPrompts: "otel_prompts",
   captureConsole: "otel_capture_console",
   forwardToAgent: "otel_forward_to_agent",
   /** Destination id the Claude CLI forwards to — it can only export to one endpoint. */
@@ -100,6 +102,13 @@ export interface OtelConfig {
    * `gen_ai.tool.call.arguments` (see src/lib/tool-arguments.ts). Off by default — it is content.
    */
   toolArguments: boolean;
+  /**
+   * Put the prompt of each model call (agent runs, team stages, assistant helpers, API proxy
+   * requests) on its span as `gen_ai.system_instructions` / `gen_ai.input.messages`, and emit it
+   * as a `gen_ai.client.inference.operation.details` log event (see src/lib/prompt-telemetry.ts).
+   * On by default — turning telemetry on is the opt-in.
+   */
+  recordPrompts: boolean;
   /** Also export each process's console output as log records. */
   captureConsole: boolean;
   /** Pass the collector settings to the spawned Claude Code CLI (its own telemetry). */
@@ -284,6 +293,7 @@ export function parseOtelSettings(settings: Record<string, string | undefined>):
     logs: flag(settings[k.logsEnabled], true),
     dbSpans: flag(settings[k.dbSpans], false),
     toolArguments: flag(settings[k.toolArguments], false),
+    recordPrompts: flag(settings[k.recordPrompts], true),
     captureConsole: flag(settings[k.captureConsole], true),
     forwardToAgent: flag(settings[k.forwardToAgent], false),
     agentDestinationId: (settings[k.agentDestination] ?? "").trim(),
@@ -349,12 +359,13 @@ export function otelConfigFingerprint(config: OtelConfig): string {
       .map((d) => ({ ...d, headers: sorted(d.headers) })),
     resourceAttributes: sorted(config.resourceAttributes),
     // None of these needs an exporter restart: the agent settings are read per
-    // spawn, dbSpans toggles Prisma's instrumentation in place and toolArguments is
-    // read per tool call.
+    // spawn, dbSpans toggles Prisma's instrumentation in place, toolArguments is
+    // read per tool call and recordPrompts per model call.
     forwardToAgent: undefined,
     agentDestinationId: undefined,
     dbSpans: undefined,
     toolArguments: undefined,
+    recordPrompts: undefined,
   });
 }
 

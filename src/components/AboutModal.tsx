@@ -1,6 +1,6 @@
 "use client";
 import { useState } from "react";
-import { BookOpen, Bot, Bug, ExternalLink, Globe, X } from "lucide-react";
+import { BookOpen, Bot, Bug, CircleQuestionMark, ExternalLink, Globe, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { BuildInfo } from "@/lib/build-info";
 import { GITHUB_URL, PUBLIC_DOCS_URL, PUBLIC_SITE_URL } from "@/lib/public-site";
@@ -26,10 +26,11 @@ export function AboutButton({ buildInfo }: { buildInfo: BuildInfo }) {
     <>
       <button
         onClick={() => setOpen(true)}
-        className="w-6 h-6 rounded-full border border-muted-foreground/40 text-muted-foreground hover:text-foreground hover:border-foreground transition-colors text-xs flex items-center justify-center"
+        className="text-muted-foreground hover:text-foreground transition-colors flex items-center justify-center"
         aria-label="Help and version"
+        title="Help and version"
       >
-        ?
+        <CircleQuestionMark size={20} />
       </button>
 
       {open && (

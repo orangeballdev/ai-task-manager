@@ -2,6 +2,8 @@ import { applyEnvOverlay, type AgentEnvOverlay } from "../agent-tools";
 import type { AgentMcpConfig } from "../mcp-servers";
 import { spawn } from "child_process";
 import type { CancelChecker, ExecutionResult, MessageFetcher, PromptContent, Provider, TokenUpdateCallback } from "./index";
+import { addUsage, usageCost, ZERO_USAGE, type TokenUsage } from "../token-cost";
+import { DEFAULT_CODEX_MODEL } from "../models";
 import {
   CODEX_MAX_ATTEMPTS,
   CODEX_NOT_FOUND_MESSAGE,
@@ -91,9 +93,13 @@ export class CodexCliProvider implements Provider {
       return { success: false, shouldRetry: false, error: message };
     }
 
-    let inputTokens = 0;
-    let outputTokens = 0;
-    let cacheReadTokens: number | undefined;
+    // Each attempt is a fresh `codex exec` that reports its own usage, so attempts add up.
+    // Codex reports one total per turn, not per model request, so cost is the sum priced at
+    // the base tier (GPT-5.x's >272K-prompt tier can't be seen from here).
+    const pricedModel = this.model || DEFAULT_CODEX_MODEL;
+    let earlier: TokenUsage = { ...ZERO_USAGE };
+    let attemptUsage: TokenUsage = { ...ZERO_USAGE };
+    const runTotal = () => addUsage(earlier, attemptUsage);
     let last: AttemptResult = { success: false, shouldRetry: false, error: "Codex CLI did not run" };
 
     for (let attempt = 1; attempt <= CODEX_MAX_ATTEMPTS; attempt++) {
@@ -115,15 +121,16 @@ export class CodexCliProvider implements Provider {
         cwd,
         isCancelled,
         // Tokens accumulate across attempts so a retried task doesn't under-report usage.
-        onTokenUpdate: (input, output) => {
-          inputTokens = input;
-          outputTokens = output;
-          return onTokenUpdate?.(input, output);
+        onTokenUpdate: (u) => {
+          attemptUsage = u;
+          const total = runTotal();
+          return onTokenUpdate?.({ ...total, costUsd: usageCost(pricedModel, total) });
         },
         timeoutMs: deadline ? remaining : 0,
       });
 
-      if (last.cacheReadTokens != null) cacheReadTokens = (cacheReadTokens ?? 0) + last.cacheReadTokens;
+      earlier = runTotal();
+      attemptUsage = { ...ZERO_USAGE };
       if (last.success || last.terminal || !last.transient) break;
 
       if (attempt === CODEX_MAX_ATTEMPTS) {
@@ -162,9 +169,8 @@ export class CodexCliProvider implements Provider {
       authFailed: last.authFailed,
       error: last.error,
       retryAfter: last.retryAfter,
-      inputTokens,
-      outputTokens,
-      cacheReadTokens,
+      ...earlier,
+      costUsd: usageCost(pricedModel, earlier),
     };
   }
 
@@ -182,9 +188,8 @@ export class CodexCliProvider implements Provider {
 
     return new Promise((resolve) => {
       let done = false;
-      let inputTokens = 0;
-      let outputTokens = 0;
-      let cacheReadTokens: number | undefined;
+      // This attempt's usage (turn.completed reports the process's running total).
+      let usage: TokenUsage = { ...ZERO_USAGE };
       // Every failure/usage signal of this attempt: what failed, what Codex recovered from,
       // and whether a turn completed after the last wobble. Bounded and unit-tested.
       const tracker = new CodexSignalTracker();
@@ -230,17 +235,19 @@ export class CodexCliProvider implements Provider {
         if (timer) clearTimeout(timer);
         if (poller) clearInterval(poller);
         if (messagePoller) clearInterval(messagePoller);
-        resolve({ ...result, inputTokens, outputTokens, cacheReadTokens });
+        resolve({ ...result, ...usage });
       };
 
       const emit = (line: string) => {
         const event = parseCodexEvent(line);
         if (!event) return;
         if (event.usage) {
-          inputTokens = event.usage.inputTokens;
-          outputTokens = event.usage.outputTokens;
-          cacheReadTokens = event.usage.cachedInputTokens ?? cacheReadTokens;
-          void onTokenUpdate(inputTokens, outputTokens);
+          usage = {
+            inputTokens: event.usage.inputTokens,
+            outputTokens: event.usage.outputTokens,
+            cacheReadTokens: event.usage.cachedInputTokens ?? 0,
+          };
+          void onTokenUpdate(usage);
         }
         tracker.event(event);
         if (!event.text) return;

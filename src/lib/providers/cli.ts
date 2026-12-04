@@ -7,15 +7,17 @@ import type { CancelChecker, ExecutionResult, Provider, TokenUpdateCallback } fr
 import { applyEnvOverlay, type AgentEnvOverlay } from "../agent-tools";
 import type { AgentMcpConfig } from "../mcp-servers";
 import { ToolSpanTracker } from "./tool-spans";
+import { CliUsageTracker, type CliApiUsage, type CliModelUsage } from "./cli-usage";
+import {
+  describeModelFallback,
+  describeUnrecognizedModelWarning,
+  detectCliModelRejection,
+  parseUnrecognizedModelWarning,
+  type CliModelRejection,
+} from "./cli-model-errors";
+import { claudeEntrypointEnv } from "@/lib/claude-entrypoint";
 
 const TASK_COMPLETE_MARKER = "---TASK_COMPLETE---";
-
-interface TokenUsage {
-  input_tokens?: number;
-  output_tokens?: number;
-  cache_read_input_tokens?: number;
-  cache_creation_input_tokens?: number;
-}
 
 interface StreamEvent {
   type: string;
@@ -26,12 +28,16 @@ interface StreamEvent {
       | { type: "tool_use"; id: string; name: string; input: unknown }
       | { type: "tool_result"; tool_use_id: string; content?: unknown; is_error?: boolean }
     >;
-    usage?: TokenUsage;
+    id?: string;
+    usage?: CliApiUsage;
     model?: string;
   };
   result?: string;
   is_error?: boolean;
-  usage?: TokenUsage;
+  /** On the `result` event: the main conversation's cumulative usage. */
+  usage?: CliApiUsage;
+  /** On the `result` event: every model call of the run, per model (see cli-usage.ts). */
+  modelUsage?: Record<string, CliModelUsage>;
   /** On the final `result` event: why the last model turn stopped (`end_turn`, `max_tokens`, …). */
   stop_reason?: string | null;
 }
@@ -61,8 +67,6 @@ function toolResultLooksFailed(block: { content?: unknown; is_error?: boolean })
 
 interface ProcessResult {
   completed: boolean;
-  inputTokens: number;
-  outputTokens: number;
 }
 
 function processStreamEvent(
@@ -71,13 +75,9 @@ function processStreamEvent(
   bashTracker?: BashTracker,
 ): ProcessResult {
   let completed = false;
-  let inputTokens = 0;
-  let outputTokens = 0;
 
+  // Token usage is tracked separately, by CliUsageTracker (see handleEvent).
   if (event.type === "assistant" && event.message?.content) {
-    // Extract token usage from the message-level usage field
-    inputTokens += event.message.usage?.input_tokens ?? 0;
-    outputTokens += event.message.usage?.output_tokens ?? 0;
     for (const block of event.message.content) {
       if (block.type === "text") {
         if (block.text.includes(TASK_COMPLETE_MARKER)) {
@@ -110,10 +110,7 @@ function processStreamEvent(
       }
     }
   } else if (event.type === "result") {
-    // The result event contains cumulative usage for the whole session.
     // Do NOT re-output the result text — it was already streamed via assistant events.
-    inputTokens += event.usage?.input_tokens ?? 0;
-    outputTokens += event.usage?.output_tokens ?? 0;
     if (event.subtype === "success") {
       // Only check for the completion marker; the text itself was already streamed
       if ((event.result ?? "").includes(TASK_COMPLETE_MARKER)) {
@@ -124,7 +121,7 @@ function processStreamEvent(
     }
   }
 
-  return { completed, inputTokens, outputTokens };
+  return { completed };
 }
 
 export class CliProvider implements Provider {
@@ -148,7 +145,32 @@ export class CliProvider implements Provider {
     this.effort = effort;
   }
 
+  // Set by runOnce() when the CLI refused to run `--model` (see cli-model-errors.ts). Its
+  // `[claude-code:unrecognized_model]` stderr warning is *not* a refusal: the run continues.
+  private modelRejection: CliModelRejection | null = null;
+
   async execute(
+    taskId: string,
+    prompt: import("./index").PromptContent,
+    onOutput: (chunk: string, level?: "info" | "error" | "system") => void,
+    getNextMessage?: import("./index").MessageFetcher,
+    cwd?: string,
+    isCancelled?: CancelChecker,
+    onTokenUpdate?: TokenUpdateCallback,
+  ): Promise<ExecutionResult> {
+    this.modelRejection = null;
+    const result = await this.runOnce(taskId, prompt, onOutput, getNextMessage, cwd, isCancelled, onTokenUpdate);
+    // A model the CLI refuses outright (doesn't exist, or needs a newer CLI) must not fail the
+    // task: retry once without `--model`, so the CLI uses its own default model.
+    if (!result.success && this.model && this.modelRejection) {
+      onOutput(describeModelFallback(this.model, this.modelRejection), "system");
+      this.model = undefined;
+      return this.runOnce(taskId, prompt, onOutput, getNextMessage, cwd, isCancelled, onTokenUpdate);
+    }
+    return result;
+  }
+
+  private async runOnce(
     taskId: string,
     prompt: import("./index").PromptContent,
     onOutput: (chunk: string, level?: "info" | "error" | "system") => void,
@@ -168,14 +190,9 @@ export class CliProvider implements Provider {
       let budgetExceeded = false;
       let lineBuffer = "";
       let killProcess: (() => void) | null = null;
-      // Token tracking: prefer the result event's cumulative total; fall back to per-assistant accumulation
-      let accInputTokens = 0;
-      let accOutputTokens = 0;
-      let resultInputTokens: number | null = null;
-      let resultOutputTokens: number | null = null;
-      // Telemetry only: prompt-cache usage (from the cumulative result event) and the model that answered.
-      let cacheReadTokens: number | undefined;
-      let cacheCreationTokens: number | undefined;
+      // Token usage and cost: deduplicated per response while streaming, then the result
+      // event's per-model totals (which include background and subagent calls).
+      const usageTracker = new CliUsageTracker(this.model);
       let responseModel: string | undefined;
       let finalStopReason: string | undefined;
 
@@ -194,27 +211,22 @@ export class CliProvider implements Provider {
         }
         const r = processStreamEvent(event, trackingOnOutput, bashTracker);
         if (r.completed) completed = true;
-        if (event.type === "result" && event.usage) {
-          // result event has the session-level cumulative total — prefer this
-          resultInputTokens = event.usage.input_tokens ?? null;
-          resultOutputTokens = event.usage.output_tokens ?? null;
-          cacheReadTokens = event.usage.cache_read_input_tokens ?? cacheReadTokens;
-          cacheCreationTokens = event.usage.cache_creation_input_tokens ?? cacheCreationTokens;
+        // The CLI reports a refused model as an error result (subtype "success", is_error true).
+        if (event.type === "result" && event.is_error && event.result && this.model) {
+          this.modelRejection ??= detectCliModelRejection(event.result);
+        }
+        if (event.type === "result" && (event.usage || event.modelUsage)) {
           if (event.stop_reason) finalStopReason = event.stop_reason;
-          if (onTokenUpdate) {
-            const inp = resultInputTokens ?? accInputTokens;
-            const out = resultOutputTokens ?? accOutputTokens;
-            void onTokenUpdate(inp, out);
-          }
+          usageTracker.result(event.usage, event.modelUsage, responseModel);
+          if (onTokenUpdate) void onTokenUpdate(liveUsage());
         } else if (event.type === "assistant") {
           if (event.message?.model) responseModel = event.message.model;
-          accInputTokens += r.inputTokens;
-          accOutputTokens += r.outputTokens;
-          if (onTokenUpdate) {
-            void onTokenUpdate(accInputTokens, accOutputTokens);
-          }
-          // Check token budget after accumulating from each assistant message
-          if (this.maxTokens && !budgetExceeded && (accInputTokens + accOutputTokens) >= this.maxTokens) {
+          // The CLI sends one event per content block, each repeating the response's usage.
+          if (!usageTracker.assistant(event.message?.id, event.message?.model, event.message?.usage)) return;
+          if (onTokenUpdate) void onTokenUpdate(liveUsage());
+          const { usage } = usageTracker.current();
+          // Check token budget (uncached input + output) after each new response
+          if (this.maxTokens && !budgetExceeded && (usage.inputTokens + usage.outputTokens) >= this.maxTokens) {
             budgetExceeded = true;
             onOutput(`Token budget of ${this.maxTokens.toLocaleString()} tokens reached. Stopping execution gracefully.`, "system");
             if (killProcess) killProcess();
@@ -222,14 +234,22 @@ export class CliProvider implements Provider {
         }
       };
 
-      const getTokens = () => ({
-        inputTokens: resultInputTokens ?? (accInputTokens > 0 ? accInputTokens : undefined),
-        outputTokens: resultOutputTokens ?? (accOutputTokens > 0 ? accOutputTokens : undefined),
-        cacheReadTokens,
-        cacheCreationTokens,
-        model: responseModel,
-        finishReasons: finalStopReason ? [finalStopReason] : undefined,
-      });
+      const liveUsage = () => {
+        const { usage, costUsd } = usageTracker.current();
+        return { ...usage, costUsd };
+      };
+      const getTokens = () => {
+        if (!usageTracker.hasUsage) {
+          return { model: responseModel, finishReasons: finalStopReason ? [finalStopReason] : undefined };
+        }
+        const { usage, costUsd } = usageTracker.current();
+        return {
+          ...usage,
+          costUsd,
+          model: responseModel,
+          finishReasons: finalStopReason ? [finalStopReason] : undefined,
+        };
+      };
 
       onOutput(`Spawning Claude CLI${cwd ? ` in: ${cwd}` : ""}`, "system");
 
@@ -248,6 +268,7 @@ export class CliProvider implements Provider {
         cwd,
         env: applyEnvOverlay({
           ...process.env,
+          ...claudeEntrypointEnv(),
           PATH: [process.env.PATH ?? "", process.env.CLAUDE_PATH].filter(Boolean).join(":"),
           ...(this.configDir ? { CLAUDE_CONFIG_DIR: this.configDir } : {}),
           ...(this.maxOutputTokens ? { CLAUDE_CODE_MAX_OUTPUT_TOKENS: String(this.maxOutputTokens) } : {}),
@@ -320,6 +341,11 @@ export class CliProvider implements Provider {
         // limits in Claude's own discussion should not trigger a retry).
         if (!completed) {
           const errText = stderrOutput.join("") + "\n" + errorOutput.join("\n");
+          if (this.model && code !== 0) this.modelRejection ??= detectCliModelRejection(errText);
+          if (this.modelRejection) {
+            resolve({ success: false, shouldRetry: false, error: `Model ${this.model} refused by the Claude CLI`, ...getTokens() });
+            return;
+          }
           const errParsed = parseOutput(errText, { includeAmbiguous: true });
           if (errParsed.shouldRetry) {
             resolve({ success: false, shouldRetry: true, retryAfter: errParsed.retryAfter, ...getTokens() });
@@ -372,7 +398,15 @@ export class CliProvider implements Provider {
       child.stderr.on("data", (data: Buffer) => {
         const chunk = data.toString();
         stderrOutput.push(chunk);
-        onOutput(chunk.trimEnd(), "error");
+        // A model newer than the installed CLI only gets a warning; the run carries on with it.
+        const lines = chunk.trimEnd().split("\n");
+        const rest = lines.filter((line) => {
+          const model = parseUnrecognizedModelWarning(line);
+          if (model === null) return true;
+          onOutput(describeUnrecognizedModelWarning(model), "system");
+          return false;
+        });
+        if (rest.join("").trim()) onOutput(rest.join("\n"), "error");
       });
 
       child.on("close", finish);

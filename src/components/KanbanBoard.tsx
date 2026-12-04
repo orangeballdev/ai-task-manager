@@ -48,7 +48,7 @@ import { useIsMobile } from "@/hooks/useIsMobile";
 import { toggleKanbanColumnCollapsed, useCollapsedKanbanColumns } from "@/lib/use-layout-preferences";
 import type { Task } from "@/lib/types";
 import { comparePriorityThenPosition } from "@/lib/priority";
-import { columnFor, hasNothingToReview, isHiddenOnBoard, visibleOnBoard, type ColumnKey } from "@/lib/kanban-column";
+import { columnFor, hasNothingToReview, isAwaitingApproval, isHiddenOnBoard, visibleOnBoard, type ColumnKey } from "@/lib/kanban-column";
 import { githubCommitUrl, readReviewMetadata, shortSha } from "@/lib/review-only";
 import { beginDelete, endDelete } from "@/lib/delete-lock";
 import { getAnalytics } from "@/components/WebAnalytics";
@@ -631,8 +631,10 @@ function KanbanCard({ task, column: col, onRequestChange, onUpdateStatus, onReba
     </div>
   );
 
+  // The card dialog: secondary actions (links out, copy, retry, duplicate) sit in the body;
+  // the primary ones ("Request change", "Open task") in the footer, with the column picker.
   const quickActions = (
-    <div className="flex flex-wrap gap-1.5 mt-2" onClick={(e) => e.stopPropagation()}>
+    <div className="flex flex-wrap gap-1.5" onClick={(e) => e.stopPropagation()}>
       {prUrlEntries.length > 0 ? (
         prUrlEntries.map(([alias, pr]) => (
           <Button key={alias} size="sm" variant="outline" render={<a href={pr.url} target="_blank" rel="noopener noreferrer" />}>
@@ -684,12 +686,6 @@ function KanbanCard({ task, column: col, onRequestChange, onUpdateStatus, onReba
           View files
         </Button>
       )}
-      {canRequestChange && !requestingChange && (
-        <Button size="sm" variant="secondary" onClick={() => setRequestingChange(true)}>
-          <MessageSquarePlus className="size-3.5" />
-          Request Change
-        </Button>
-      )}
       {canRebase && (
         <Button size="sm" variant="outline" onClick={handleRebase} disabled={rebasing}>
           {rebasing ? <Loader2 className="size-3.5 animate-spin" /> : <GitMerge className="size-3.5" />}
@@ -715,28 +711,68 @@ function KanbanCard({ task, column: col, onRequestChange, onUpdateStatus, onReba
         <Copy className="size-3.5" />
         Duplicate
       </Button>
+    </div>
+  );
+
+  const statusControl = editableStatus ? (
+    <div className="flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
+      <span className="text-xs text-muted-foreground">Column</span>
+      <Select value={col} onValueChange={(value) => onUpdateStatus(task.id, value === "done" ? "done" : "in_review")}>
+        <SelectTrigger size="sm" className="w-28">
+          <SelectValue>{(value: ColumnKey) => STATUS_LABELS[value]}</SelectValue>
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value="in_review">{STATUS_LABELS.in_review}</SelectItem>
+          <SelectItem value="done">{STATUS_LABELS.done}</SelectItem>
+        </SelectContent>
+      </Select>
+    </div>
+  ) : null;
+
+  const primaryActions = (
+    <div className="flex flex-wrap items-center gap-2" onClick={(e) => e.stopPropagation()}>
+      {canRequestChange && !requestingChange && (
+        <Button size="sm" variant="secondary" onClick={() => setRequestingChange(true)}>
+          <MessageSquarePlus className="size-3.5" />
+          Request change
+        </Button>
+      )}
       <Button size="sm" render={<Link href={`/tasks/${task.id}?from=kanban`} />}>
-        Go to task
+        Open task
         <ArrowRight className="size-3.5" />
       </Button>
     </div>
   );
 
-  const cardDetails = (
-    <div className="flex flex-col gap-4 p-1">
-      {editableStatus && (
-        <div>
-          <Select value={col} onValueChange={(value) => onUpdateStatus(task.id, value === "done" ? "done" : "in_review")}>
-            <SelectTrigger size="sm" className="w-28">
-              <SelectValue>{(value: ColumnKey) => STATUS_LABELS[value]}</SelectValue>
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="in_review">{STATUS_LABELS.in_review}</SelectItem>
-              <SelectItem value="done">{STATUS_LABELS.done}</SelectItem>
-            </SelectContent>
-          </Select>
-        </div>
+  // What the task was asked to do, and where — so the dialog says more than its title.
+  const descriptionExcerpt = (task.description ?? "").trim();
+  const taskSummary = (
+    <div className="flex flex-col gap-2">
+      {descriptionExcerpt && (
+        <p className="text-sm text-muted-foreground whitespace-pre-wrap line-clamp-6 rounded-lg bg-muted/40 border border-border/60 px-3 py-2">
+          {descriptionExcerpt}
+        </p>
       )}
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+        {task.repos.map((r) => (
+          <span key={r.id} className="inline-flex items-center gap-1 min-w-0">
+            <GitFork className="size-3 shrink-0" />
+            <span className="truncate max-w-[14rem]" title={r.url}>{r.alias || r.url}</span>
+          </span>
+        ))}
+        {labels.map((l) => (
+          <span key={l} className="inline-flex items-center gap-1 bg-primary/10 text-primary/80 px-1.5 py-0.5 rounded-full border border-primary/20">
+            <Tag className="size-2.5 shrink-0" />
+            {l}
+          </span>
+        ))}
+        <span title={new Date(task.updatedAt).toLocaleString()}>Updated {new Date(task.updatedAt).toLocaleDateString(undefined, { day: "numeric", month: "short" })}</span>
+      </div>
+    </div>
+  );
+
+  const cardDetails = (
+    <div className="flex flex-col gap-4">
 
       {task.status === "no_changes" && (
         <p className="text-xs text-muted-foreground">
@@ -761,20 +797,6 @@ function KanbanCard({ task, column: col, onRequestChange, onUpdateStatus, onReba
               <CopyButton text={getCheckoutCommand(task.branchName)} label="Copy checkout command" />
             </span>
           </div>
-        </div>
-      )}
-
-      {isFileBasedOutput(task.outputType) && task.status === "completed" && (
-        <div>
-          <p className="text-xs text-muted-foreground/70 uppercase tracking-wide mb-1.5">Files</p>
-          <Link
-            href={getFilesHref(task)}
-            onClick={(e) => e.stopPropagation()}
-            className="inline-flex items-center gap-1 text-sm text-blue-400 hover:underline"
-          >
-            <FolderOpen className="size-3.5" />
-            View files
-          </Link>
         </div>
       )}
 
@@ -809,7 +831,6 @@ function KanbanCard({ task, column: col, onRequestChange, onUpdateStatus, onReba
           <Button
             size="sm"
             variant="secondary"
-            className="flex-1"
             disabled={queuingTask}
             onClick={async () => {
               setQueuingTask(true);
@@ -821,10 +842,6 @@ function KanbanCard({ task, column: col, onRequestChange, onUpdateStatus, onReba
             <PlayCircle className="size-3.5" />
             {queuingTask ? "Queuing…" : "Queue Task"}
           </Button>
-          <Button size="sm" className="flex-1" render={<Link href={`/tasks/${task.id}?from=kanban`} />}>
-            Go to task
-            <ArrowRight className="size-3.5" />
-          </Button>
         </div>
       )}
       {task.status === "throttled" && onDisableTask && (
@@ -832,7 +849,6 @@ function KanbanCard({ task, column: col, onRequestChange, onUpdateStatus, onReba
           <Button
             size="sm"
             variant="secondary"
-            className="flex-1"
             disabled={disablingTask}
             onClick={async () => {
               setDisablingTask(true);
@@ -843,10 +859,6 @@ function KanbanCard({ task, column: col, onRequestChange, onUpdateStatus, onReba
           >
             <Pause className="size-3.5" />
             {disablingTask ? "Moving…" : "Move to Backlog"}
-          </Button>
-          <Button size="sm" className="flex-1" render={<Link href={`/tasks/${task.id}`} />}>
-            Go to task
-            <ArrowRight className="size-3.5" />
           </Button>
         </div>
       )}
@@ -1160,16 +1172,23 @@ function KanbanCard({ task, column: col, onRequestChange, onUpdateStatus, onReba
                   {task.noChanges && <NoChangesBadge />}
                 </div>
                 <DrawerTitle>{task.title}</DrawerTitle>
-                {quickActions}
               </DrawerHeader>
-              {cardDetails}
+              <div className="flex flex-col gap-4 px-4 pb-4 overflow-y-auto">
+                {taskSummary}
+                {quickActions}
+                {cardDetails}
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-border/60">
+                  {statusControl ?? <span />}
+                  {primaryActions}
+                </div>
+              </div>
             </DrawerContent>
           </Drawer>
         ) : (
           <Dialog open={detailsOpen} onOpenChange={setDetailsOpen}>
-            <DialogContent className="max-h-[85vh] overflow-y-auto">
-              <DialogHeader>
-                <div className="flex items-center gap-1.5 mb-0.5">
+            <DialogContent className="sm:max-w-2xl max-h-[85vh] p-0 flex flex-col overflow-hidden">
+              <DialogHeader className="mb-0 gap-2 px-6 pt-5 pb-4 pr-12 border-b border-border/60">
+                <div className="flex flex-wrap items-center gap-1.5">
                   {!task.isEnabled && (
                     <span className="text-xs bg-zinc-800 text-zinc-400 border border-zinc-600 px-1.5 py-0.5 rounded-full">
                       Disabled
@@ -1181,9 +1200,16 @@ function KanbanCard({ task, column: col, onRequestChange, onUpdateStatus, onReba
                   {task.noChanges && <NoChangesBadge />}
                 </div>
                 <DialogTitle className="text-lg leading-snug">{task.title}</DialogTitle>
-                {quickActions}
               </DialogHeader>
-              {cardDetails}
+              <div className="flex flex-col gap-4 px-6 py-4 overflow-y-auto flex-1 min-h-0">
+                {taskSummary}
+                {quickActions}
+                {cardDetails}
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-2 px-6 py-3 border-t border-border/60 bg-muted/20 rounded-b-xl">
+                {statusControl ?? <span />}
+                {primaryActions}
+              </div>
             </DialogContent>
           </Dialog>
         )}
@@ -1350,7 +1376,7 @@ function KanbanColumn({ col, tasks, collapsed, onToggleCollapsed, ...cardProps }
   const allSelected = columnTaskIds.length > 0 && columnTaskIds.every((id) => cardProps.selectedIds?.has(id));
 
   return (
-    <div className={isCollapsed ? "md:min-w-[40px]" : "md:flex-1 md:min-w-[280px] md:max-w-[340px] flex flex-col"}>
+    <div className={isCollapsed ? "md:min-w-[40px]" : "md:flex-1 md:basis-0 md:min-w-[280px] flex flex-col"}>
       <div className="flex items-center justify-between mb-2 px-1">
         <button
           type="button"
@@ -2015,7 +2041,11 @@ export function KanbanBoard({ tasks: initialTasks }: { tasks: Task[] }) {
   // Sort To Do column to mirror the worker's pick-up order: higher priority first,
   // then lowest position first within the same priority level (see comparePriorityThenPosition
   // and the worker's task-selection query in src/worker/index.ts).
-  grouped.todo.sort(comparePriorityThenPosition);
+  // Tasks parked waiting for the user's approval sit at the top so they're seen first —
+  // they don't hold a worker or repo slot, so the rest of the queue keeps running.
+  grouped.todo.sort((a, b) =>
+    Number(isAwaitingApproval(b)) - Number(isAwaitingApproval(a)) || comparePriorityThenPosition(a, b),
+  );
   // Sort In Progress by createdAt (stable) rather than the API's default updatedAt order,
   // which reshuffles every time a running task's logs/status are touched.
   grouped.in_progress.sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
@@ -2069,6 +2099,12 @@ export function KanbanBoard({ tasks: initialTasks }: { tasks: Task[] }) {
       const ids = idsToMoveWith(activeId, "todo");
       for (const id of ids) {
         const task = tasks.find((t) => t.id === id);
+        // Re-queueing by hand would skip the decision (and wipe the team's progress):
+        // approving on the task page is what sends it back to the worker.
+        if (task && isAwaitingApproval(task)) {
+          toast.info(`"${task.title}" is waiting for your approval — approve it on the task page to continue.`);
+          continue;
+        }
         if (task?.status === "throttled") await resumeThrottled(id);
         else await runNow(id);
       }
@@ -2117,7 +2153,7 @@ export function KanbanBoard({ tasks: initialTasks }: { tasks: Task[] }) {
       description: `Delete ${doneIds.length} done task${doneIds.length === 1 ? "" : "s"}? This cannot be undone.`,
       confirmLabel: "Delete",
       variant: "destructive",
-      option: deleteOutputsOption({ ids: doneIds }, doneIds.length),
+      option: await deleteOutputsOption({ ids: doneIds }, doneIds.length),
     });
     if (!confirmed) return;
     setClearingDone(true);

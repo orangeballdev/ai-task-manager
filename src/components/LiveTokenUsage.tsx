@@ -1,13 +1,16 @@
 "use client";
 
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Card, CardContent } from "@/components/ui/card";
 import { LocalDateTime } from "@/components/LocalDateTime";
-import { estimateCostForCli, findPricing, formatCost, formatTokens } from "@/lib/token-cost";
+import { findPricing, formatCost, formatTokens, isSubscriptionProvider, usageCost } from "@/lib/token-cost";
 
 interface TokenData {
+  /** Uncached input tokens; cache reads/writes are separate. */
   inputTokens: number | null;
   outputTokens: number | null;
+  cacheReadTokens: number | null;
+  cacheCreationTokens: number | null;
   estimatedCost: number | null;
   status: string;
   provider: string;
@@ -61,6 +64,8 @@ export function LiveTokenUsage({
   taskId,
   inputTokens: initialInput,
   outputTokens: initialOutput,
+  cacheReadTokens: initialCacheRead,
+  cacheCreationTokens: initialCacheWrite,
   estimatedCost: initialCost,
   status: initialStatus,
   provider,
@@ -74,6 +79,8 @@ export function LiveTokenUsage({
 }: LiveTokenUsageProps) {
   const [inputTokens, setInputTokens] = useState(initialInput);
   const [outputTokens, setOutputTokens] = useState(initialOutput);
+  const [cacheReadTokens, setCacheReadTokens] = useState(initialCacheRead);
+  const [cacheCreationTokens, setCacheCreationTokens] = useState(initialCacheWrite);
   const [estimatedCost, setEstimatedCost] = useState(initialCost);
   const [isRunning, setIsRunning] = useState(initialStatus === "running");
   const elapsedSecs = useElapsedSeconds(startedAt, isRunning);
@@ -113,6 +120,8 @@ export function LiveTokenUsage({
         const data = await res.json() as TokenData & { id: string };
         if (data.inputTokens != null) setInputTokens(data.inputTokens);
         if (data.outputTokens != null) setOutputTokens(data.outputTokens);
+        if (data.cacheReadTokens != null) setCacheReadTokens(data.cacheReadTokens);
+        if (data.cacheCreationTokens != null) setCacheCreationTokens(data.cacheCreationTokens);
         if (data.estimatedCost != null) setEstimatedCost(data.estimatedCost);
         if (data.status !== "running") setIsRunning(false);
       } catch {
@@ -128,15 +137,23 @@ export function LiveTokenUsage({
 
   if (inputTokens == null && outputTokens == null && !elapsedTime && !hasRetryInfo) return null;
 
-  const cliCost = provider === "cli"
-    ? estimateCostForCli(model, inputTokens ?? 0, outputTokens ?? 0)
+  // Subscription CLIs (Claude, Codex) aren't billed per token: their cost is the same usage
+  // at API prices. The worker stores it; older tasks without one are priced here.
+  const subscription = isSubscriptionProvider(provider);
+  const cliCost = subscription && estimatedCost == null
+    ? usageCost(model, {
+        inputTokens: inputTokens ?? 0,
+        outputTokens: outputTokens ?? 0,
+        cacheReadTokens: cacheReadTokens ?? 0,
+        cacheCreationTokens: cacheCreationTokens ?? 0,
+      })
     : null;
-  const cliModelKnown = provider === "cli" && model != null && findPricing(model) != null;
+  const cliModelKnown = subscription && model != null && findPricing(model) != null;
 
   return (
     <Card>
       <CardContent className="pt-4">
-        <p className="text-base font-semibold mb-2 flex items-center gap-2 flex-wrap">
+        <p className="text-base font-semibold mb-3 flex items-center gap-x-2 gap-y-0.5 flex-wrap">
           Metadata
           {isRunning && (
             <span className="inline-flex items-center gap-1 text-sky-400">
@@ -163,54 +180,41 @@ export function LiveTokenUsage({
             </span>
           )}
         </p>
-        <div className="flex flex-wrap gap-4 text-sm">
-          {inputTokens != null && (
-            <div>
-              <span className="text-muted-foreground">Input: </span>
-              <span className="font-mono font-medium">{formatTokens(inputTokens)}</span>
-            </div>
-          )}
-          {outputTokens != null && (
-            <div>
-              <span className="text-muted-foreground">Output: </span>
-              <span className="font-mono font-medium">{formatTokens(outputTokens)}</span>
-            </div>
-          )}
+        {/* Stat boxes: an auto-fit grid, so they reflow from one row to two (or more)
+            as the card narrows and widen evenly as it grows, instead of wrapping into a
+            ragged line with the cost pushed off to one side. */}
+        <div className="grid grid-cols-[repeat(auto-fit,minmax(5.5rem,1fr))] gap-2 text-sm">
+          {inputTokens != null && <StatBox label="Input" value={formatTokens(inputTokens)} hint={cacheReadTokens || cacheCreationTokens ? "Uncached" : undefined} />}
+          {outputTokens != null && <StatBox label="Output" value={formatTokens(outputTokens)} />}
+          {!!cacheReadTokens && <StatBox label="Cache read" value={formatTokens(cacheReadTokens)} />}
+          {!!cacheCreationTokens && <StatBox label="Cache write" value={formatTokens(cacheCreationTokens)} />}
           {inputTokens != null && outputTokens != null && (
-            <div>
-              <span className="text-muted-foreground">Total: </span>
-              <span className="font-mono font-medium">{formatTokens(inputTokens + outputTokens)}</span>
-            </div>
+            <StatBox label="Total" value={formatTokens(inputTokens + outputTokens)} />
           )}
           {estimatedCost != null ? (
-            <div className="ml-auto flex flex-col items-end gap-0.5">
-              <div>
-                <span className="text-muted-foreground">Est. cost: </span>
-                <span className="font-mono font-medium text-green-400">{formatCost(estimatedCost)}</span>
-                {costBudget != null && (
-                  <span className="text-muted-foreground font-mono"> / ${costBudget.toFixed(2)}</span>
-                )}
-              </div>
-              {costBudget != null && estimatedCost != null && (
-                <div className="w-full h-1.5 bg-muted rounded-full overflow-hidden" style={{ minWidth: "80px" }}>
+            <StatBox
+              label="Est. cost"
+              value={<span className="text-green-400">{subscription ? "~" : ""}{formatCost(estimatedCost)}</span>}
+              suffix={costBudget != null ? <span className="text-muted-foreground"> / ${costBudget.toFixed(2)}</span> : null}
+              hint={subscription ? "Based on API pricing" : undefined}
+            >
+              {costBudget != null && (
+                <div className="mt-1.5 w-full h-1.5 bg-muted rounded-full overflow-hidden">
                   <div
                     className={`h-full rounded-full transition-all ${estimatedCost / costBudget > 0.8 ? "bg-orange-400" : "bg-green-400"}`}
                     style={{ width: `${Math.min(100, (estimatedCost / costBudget) * 100).toFixed(1)}%` }}
                   />
                 </div>
               )}
-            </div>
-          ) : provider === "cli" ? (
-            <div className="ml-auto flex items-baseline gap-1.5">
-              {cliCost != null ? (
-                <>
-                  <span className="font-mono font-medium text-green-400">~{formatCost(cliCost)}</span>
-                  <span className="text-xs text-muted-foreground italic">est. based on API pricing</span>
-                </>
-              ) : cliModelKnown === false && model != null ? (
-                <span className="text-xs text-muted-foreground italic">Pricing not available</span>
-              ) : null}
-            </div>
+            </StatBox>
+          ) : subscription && cliCost != null ? (
+            <StatBox
+              label="Est. cost"
+              value={<span className="text-green-400">~{formatCost(cliCost)}</span>}
+              hint="Based on API pricing"
+            />
+          ) : subscription && cliModelKnown === false && model != null ? (
+            <StatBox label="Est. cost" value={<span className="text-muted-foreground">—</span>} hint="Pricing not available" />
           ) : null}
         </div>
         {hasRetryInfo && (
@@ -230,5 +234,32 @@ export function LiveTokenUsage({
         )}
       </CardContent>
     </Card>
+  );
+}
+
+/** One metric tile in the Metadata card — shrinks to fit, never overflows its grid cell. */
+function StatBox({
+  label,
+  value,
+  suffix,
+  hint,
+  children,
+}: {
+  label: string;
+  value: ReactNode;
+  suffix?: ReactNode;
+  hint?: string;
+  children?: ReactNode;
+}) {
+  return (
+    <div className="min-w-0 rounded-lg border border-border bg-muted/30 px-2.5 py-2">
+      <p className="text-[11px] uppercase tracking-wide text-muted-foreground truncate">{label}</p>
+      <p className="font-mono font-medium tabular-nums break-words">
+        {value}
+        {suffix}
+      </p>
+      {hint && <p className="text-[11px] text-muted-foreground italic leading-tight mt-0.5">{hint}</p>}
+      {children}
+    </div>
   );
 }

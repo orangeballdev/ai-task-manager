@@ -23,7 +23,20 @@ export function hasNothingToReview(task: Pick<Task, "status" | "prUrl" | "prUrls
   return task.status === "no_changes" && !hasOpenPR(task);
 }
 
+/**
+ * Statuses that mean the task has been sent back to the worker (a follow-up message,
+ * a re-run, a change request, …). `reviewStatus` describes the *previous* run's
+ * review, so it must not keep such a card in In Review or Done.
+ */
+const ACTIVE_STATUSES: ReadonlySet<string> = new Set(["pending", "running", "paused", "throttled"]);
+
 export function columnFor(task: Task): ColumnKey | null {
+  // A task that is queued or running again belongs in To Do / In Progress even if its
+  // earlier run had been put In Review or Done — e.g. a follow-up message sent to a
+  // task in review that's now waiting on a throttled provider.
+  if (ACTIVE_STATUSES.has(task.status)) {
+    return task.status === "running" || task.status === "paused" ? "in_progress" : "todo";
+  }
   if (task.reviewStatus === "done") return "done";
   // No-change runs with no open PR go straight to Done and stay there — this has to be
   // checked before the manual reviewStatus override below, otherwise a retried task
@@ -39,11 +52,21 @@ export function columnFor(task: Task): ColumnKey | null {
   if (task.status === "no_changes") return "in_review";
   if (task.status === "completed") return "in_review";
   if (task.status === "running" || task.status === "paused") return "in_progress";
-  // A team pipeline waiting for a human to approve a stage is mid-flight, not done.
-  if (task.status === "awaiting_approval") return "in_progress";
+  // A task waiting for a human (a team stage to approve, or a tool request) isn't
+  // running: it holds no worker slot and no per-repo slot, so it goes back to To Do
+  // while other queued work runs. Approving re-queues it (see isAwaitingApproval()).
   // Throttled tasks sit in To Do so they can be dragged to In Progress to resume.
   // Failed/killed/timedout also stay visible in To Do for re-running.
   return "todo";
+}
+
+/**
+ * True when the task is parked waiting for a human decision (team stage approval or a
+ * tool request). It sits in To Do but can't simply be run: re-queueing it by hand
+ * would skip the decision, so the board sends the user to the task page instead.
+ */
+export function isAwaitingApproval(task: Pick<Task, "status">): boolean {
+  return task.status === "awaiting_approval";
 }
 
 /**
@@ -54,7 +77,8 @@ export function columnFor(task: Task): ColumnKey | null {
  * ignores `hiddenOnBoard`.
  */
 export function isHiddenOnBoard(task: Task): boolean {
-  return Boolean(task.hiddenOnBoard) && columnFor(task) === "todo";
+  // A card waiting for the user's approval is never hidden — it needs their attention.
+  return Boolean(task.hiddenOnBoard) && columnFor(task) === "todo" && !isAwaitingApproval(task);
 }
 
 /** Drops hidden To Do cards unless the board is set to show them. */

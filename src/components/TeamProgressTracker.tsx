@@ -2,11 +2,14 @@
 import { useEffect, useState } from "react";
 import type React from "react";
 import { useRouter } from "next/navigation";
-import { AlertTriangle, CheckCircle2, Circle, Hand, Loader2, MinusCircle, OctagonX, PauseCircle, ShieldCheck, XCircle } from "lucide-react";
+import Link from "next/link";
+import { AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, Circle, FileText, FolderOpen, Hand, Loader2, MinusCircle, OctagonX, PauseCircle, ShieldCheck, XCircle } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { MarkdownContent } from "@/components/MarkdownContent";
+import { FileViewer } from "@/components/FileBrowser";
+import type { StageFile } from "@/lib/stage-files";
 import { estimateRunCost, formatCost, formatTokens } from "@/lib/token-cost";
 import {
   buildTeamProgressView,
@@ -170,9 +173,14 @@ export function TeamProgressTracker({
           const hasTokens = stage.inputTokens !== null || stage.outputTokens !== null;
           const inTokens = stage.inputTokens ?? 0;
           const outTokens = stage.outputTokens ?? 0;
-          const stageCost = hasTokens ? estimateRunCost(model, providerType, inTokens, outTokens) : null;
+          const cacheRead = stage.cacheReadTokens ?? 0;
+          const cacheWrite = stage.cacheCreationTokens ?? 0;
+          const stageCost = hasTokens
+            ? estimateRunCost(model, providerType, { inputTokens: inTokens, outputTokens: outTokens, cacheReadTokens: cacheRead, cacheCreationTokens: cacheWrite }, stage.costUsd)
+            : null;
           const tokenTitle = [
             `${inTokens.toLocaleString()} input · ${outTokens.toLocaleString()} output tokens`,
+            cacheRead || cacheWrite ? `${cacheRead.toLocaleString()} cache read · ${cacheWrite.toLocaleString()} cache write` : null,
             stageCost && `${stageCost.atApiPricing ? "~" : ""}${formatCost(stageCost.cost)}${stageCost.atApiPricing ? " (estimated at API pricing)" : ""}`,
           ].filter(Boolean).join("\n");
           const isLast = i === view.stages.length - 1;
@@ -224,6 +232,8 @@ export function TeamProgressTracker({
           stageName={view.stages[view.awaitingIndex].name}
           nextStageName={view.stages[view.awaitingIndex + 1]?.name ?? null}
           output={view.stages[view.awaitingIndex].output}
+          files={view.stages[view.awaitingIndex].files}
+          filesOmitted={view.stages[view.awaitingIndex].filesOmitted}
           onDecided={(next) => {
             setStatus(next);
             router.refresh();
@@ -243,12 +253,16 @@ function ApprovalPanel({
   stageName,
   nextStageName,
   output,
+  files,
+  filesOmitted,
   onDecided,
 }: {
   taskId: string;
   stageName: string;
   nextStageName: string | null;
   output: string | null;
+  files: StageFile[] | null;
+  filesOmitted: number;
   onDecided: (status: string) => void;
 }) {
   const [feedback, setFeedback] = useState("");
@@ -300,6 +314,7 @@ function ApprovalPanel({
           ? <MarkdownContent content={output} />
           : <p className="text-xs text-muted-foreground">No output was captured for this stage — check the activity log below.</p>}
       </div>
+      <StageFilesList taskId={taskId} stageName={stageName} files={files} omitted={filesOmitted} />
       <Textarea
         rows={3}
         value={feedback}
@@ -315,6 +330,82 @@ function ApprovalPanel({
           {busy === "approve" ? "Approving..." : "Approve & continue"}
         </Button>
       </div>
+    </div>
+  );
+}
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+/**
+ * The files the waiting stage wrote, each expandable into a preview read live from the
+ * workspace — so drafts can be checked before the next member is let loose on them.
+ */
+function StageFilesList({
+  taskId,
+  stageName,
+  files,
+  omitted,
+}: {
+  taskId: string;
+  stageName: string;
+  files: StageFile[] | null;
+  omitted: number;
+}) {
+  const [open, setOpen] = useState<string | null>(null);
+  const browseDir = files?.some((f) => f.path.startsWith("output/")) ? "output" : "";
+  const browseHref = `/tasks/${taskId}/files${browseDir ? `?path=${encodeURIComponent(browseDir)}` : ""}`;
+
+  return (
+    <div className="flex flex-col gap-1.5">
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-xs font-medium text-muted-foreground">
+          {files === null
+            ? "Files"
+            : files.length === 0
+              ? `${stageName} didn't write any files`
+              : `Files ${stageName} wrote (${files.length + omitted})`}
+        </p>
+        <Link href={browseHref} target="_blank" className="text-xs text-muted-foreground hover:text-foreground inline-flex items-center gap-1">
+          <FolderOpen className="size-3.5" /> Browse workspace
+        </Link>
+      </div>
+      {files === null && (
+        <p className="text-xs text-muted-foreground">Use &ldquo;Browse workspace&rdquo; to open the files written so far.</p>
+      )}
+      {files && files.length > 0 && (
+        <ul className="rounded border border-border bg-background divide-y divide-border">
+          {files.map((f) => {
+            const isOpen = open === f.path;
+            return (
+              <li key={f.path}>
+                <button
+                  type="button"
+                  onClick={() => setOpen(isOpen ? null : f.path)}
+                  className="w-full flex items-center gap-2 px-2.5 py-1.5 text-left text-sm hover:bg-muted/60"
+                  aria-expanded={isOpen}
+                >
+                  {isOpen ? <ChevronDown className="size-3.5 shrink-0" /> : <ChevronRight className="size-3.5 shrink-0" />}
+                  <FileText className="size-3.5 shrink-0 text-muted-foreground" />
+                  <span className="truncate font-mono text-xs">{f.path}</span>
+                  <span className="ml-auto text-xs text-muted-foreground tabular-nums shrink-0">{formatBytes(f.size)}</span>
+                </button>
+                {isOpen && (
+                  <div className="max-h-[32rem] overflow-auto border-t border-border">
+                    <FileViewer key={f.path} taskId={taskId} filePath={f.path} />
+                  </div>
+                )}
+              </li>
+            );
+          })}
+          {omitted > 0 && (
+            <li className="px-2.5 py-1.5 text-xs text-muted-foreground">…and {omitted} more — browse the workspace to see them all.</li>
+          )}
+        </ul>
+      )}
     </div>
   );
 }

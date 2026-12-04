@@ -8,7 +8,8 @@
  */
 import { SpanKind, SpanStatusCode, context, trace, type Span } from "@opentelemetry/api";
 import { getTracer } from "@/lib/otel";
-import { recordGenAiOperation } from "@/lib/gen-ai-otel";
+import { recordGenAiOperation, recordPrompt } from "@/lib/gen-ai-otel";
+import { anthropicPrompt, openaiPrompt } from "@/lib/prompt-telemetry";
 import { errorTypeOf, genAiProviderName, usageAttributes, type GenAiUsage } from "@/lib/gen-ai-telemetry";
 import type { AuthedApiKey } from "@/lib/api-auth";
 import type { GatewayProvider } from "./backends";
@@ -22,6 +23,10 @@ interface RequestLike {
   max_completion_tokens?: number | null;
   temperature?: number | null;
   stream?: boolean | null;
+  /** Anthropic: the system prompt (string or text blocks). */
+  system?: unknown;
+  /** Anthropic or OpenAI messages, as sent. */
+  messages?: unknown[] | null;
 }
 
 interface UsageAccumulator<T> {
@@ -63,6 +68,14 @@ export class GatewayCall {
         "ctm.api_key.id": apiKey.id,
         "ctm.api_key.name": apiKey.name,
       },
+    });
+    // The request's prompt, when Settings → Observability → "Record prompts" is on.
+    recordPrompt(() => (format === "anthropic" ? anthropicPrompt(body) : openaiPrompt(body)), this.span, {
+      "gen_ai.operation.name": "chat",
+      "gen_ai.provider.name": this.providerName,
+      ...(this.requestModel ? { "gen_ai.request.model": this.requestModel } : {}),
+      "ctm.llm_gateway.format": format,
+      "ctm.api_key.name": apiKey.name,
     });
   }
 

@@ -113,6 +113,22 @@ export const MCP_USE_CASES: { id: string; title: string; intro: string; prompts:
     ],
   },
   {
+    id: "repositories",
+    title: "Manage saved repositories",
+    intro:
+      "list_repositories returns every saved repo with all of its task defaults (null when unset). add_repository " +
+      "saves a new one (the alias defaults to the repo name) and refuses a repo that's already saved, even in its " +
+      "other SSH/HTTPS form; update_repository changes only the fields you name, and null clears one; " +
+      "remove_repository drops the saved entry but never touches tasks or their history.",
+    prompts: [
+      "Save git@github.com:acme/api.git as a repository; tasks on it should open a PR against develop.",
+      "Cap acme/web at one task running at a time and give its tasks the label \"frontend\".",
+      "Clear the default model on the billing repo so it uses the provider's default again.",
+      "The repo moved to https://github.com/acme-inc/web.git — update the saved one.",
+      "Remove acme/legacy from my saved repositories.",
+    ],
+  },
+  {
     id: "docs",
     title: "Ask about the Task Manager itself",
     intro:
@@ -172,7 +188,7 @@ export const MCP_DOC = {
     "laptop\") and choose its access:",
   tokenAccess: [
     ["Read only", "Only the read tools are visible: search and inspect tasks, logs, output files, repos, teams, stats and these docs. Perfect for asking questions — it can't change anything."],
-    ["Read & write", "Adds the tools that create, edit, start, cancel, message and review tasks."],
+    ["Read & write", "Adds the tools that create, edit, start, cancel, message and review tasks, and that save, update and remove repositories."],
   ],
   tokenNote:
     "The token is shown once — copy it straight away. You can change a token's access or revoke it at any time; the " +

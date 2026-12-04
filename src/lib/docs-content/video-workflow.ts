@@ -18,7 +18,7 @@ export const VIDEO_WORKFLOW_DOC = {
     "existing voiceover; **Motion graphics** (the HyperFrames CLI and a headless Chromium) is for animated titles, " +
     "lower thirds and videos made from scratch. Each agent is told which are installed, and if a task needs one that isn't, it says " +
     "which to download instead of failing silently. See [Workload plugins](/docs/workloads) for where downloads are " +
-    "kept. Have your own model files (for example a whisper.cpp `ggml-*.bin`)? Add them in **Settings → Library** " +
+    "kept. Have your own model files (for example a whisper.cpp `ggml-*.bin`)? Add them in **Files → Agent tools → Library** " +
     "and offer them to the Video workload.",
 
   creatingIntro:
@@ -35,9 +35,10 @@ export const VIDEO_WORKFLOW_DOC = {
     "blocking) coding tasks. Workers sharing the data volume share one copy of the downloaded tools.",
 
   manifestIntro:
+    "Deliverables get descriptive names taken from the task (e.g. `podcast-intro-teaser.mp4`, not `final.mp4`). A follow-up or re-run never overwrites an earlier file: a revised render is saved alongside it as `podcast-intro-teaser_v2.mp4`, `_v3`, and so on. " +
     "The agent finishes by writing `output/manifest.json`, listing every deliverable it produced:",
   manifestExample:
-    `{ "deliverables": [\n  { "file": "final.mp4", "type": "edit", "title": "Final cut", "sources": ["input/a.mp4"], "durationSeconds": 312.4 },\n  { "file": "timeline.xml", "type": "timeline" },\n  { "file": "subtitles.srt", "type": "subtitles" }\n] }`,
+    `{ "deliverables": [\n  { "file": "podcast-intro-teaser.mp4", "type": "edit", "title": "Podcast intro teaser", "sources": ["input/a.mp4"], "durationSeconds": 312.4 },\n  { "file": "podcast-intro-teaser-timeline.xml", "type": "timeline" },\n  { "file": "podcast-intro-teaser.srt", "type": "subtitles" }\n] }`,
   manifestFieldsHead: ["Field", "Meaning"],
   manifestFields: [
     ["`file`", "Path relative to `output/`. Anything in `output/` not listed here doesn't show up as a reviewable deliverable."],

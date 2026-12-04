@@ -3,10 +3,10 @@ import { FolderOpen } from "lucide-react";
 
 export const dynamic = "force-dynamic";
 
-export default async function FilesPage({ searchParams }: { searchParams: Promise<{ folder?: string }> }) {
-  const { folder } = await searchParams;
+export default async function FilesPage({ searchParams }: { searchParams: Promise<{ folder?: string; library?: string }> }) {
+  const { folder, library } = await searchParams;
   return (
-    <div className="max-w-7xl mx-auto">
+    <div className="w-full">
       <div className="mb-6 flex items-center gap-3">
         <FolderOpen className="size-6 text-amber-400 shrink-0" />
         <div>
@@ -16,7 +16,7 @@ export default async function FilesPage({ searchParams }: { searchParams: Promis
           </p>
         </div>
       </div>
-      <FolderBrowser initialFolderId={folder ?? null} />
+      <FolderBrowser initialFolderId={folder ?? null} initialShowLibrary={library === "1"} />
     </div>
   );
 }

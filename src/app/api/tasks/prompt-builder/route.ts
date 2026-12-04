@@ -7,7 +7,9 @@ import { writeFileSync, mkdirSync, existsSync } from "fs";
 import { getProvider, providerUnavailableMessage } from "@/lib/smart-provider";
 import { DEFAULT_ASSISTANT_MODEL } from "@/lib/models";
 import { runCodexText } from "@/lib/providers/codex-exec";
+import { reportAnthropicPrompt, reportOpenAIPrompt, reportTextPrompt } from "@/lib/llm-usage-context";
 import { traceLlmCall } from "@/lib/gen-ai-otel";
+import { claudeEntrypointEnv } from "@/lib/claude-entrypoint";
 
 const BASE_SYSTEM_PROMPT = `You are a Prompt Builder assistant. Your job is to help users write clear, detailed, actionable task descriptions for an AI coding agent.
 
@@ -78,7 +80,9 @@ async function runWithCli(messages: ChatMessage[], configDir?: string, model?: s
     .join("\n\n");
 
   const systemPrompt = buildSystemPrompt(gitContext);
-  const prompt = `${systemPrompt}\n${CLI_TOOL_INSTRUCTIONS}\n\nConversation so far:\n${conversation}\n\nAssistant:`;
+  const userPrompt = `Conversation so far:\n${conversation}\n\nAssistant:`;
+  const prompt = `${systemPrompt}\n${CLI_TOOL_INSTRUCTIONS}\n\n${userPrompt}`;
+  reportTextPrompt(`${systemPrompt}\n${CLI_TOOL_INSTRUCTIONS}`, userPrompt);
 
   // Codex writes its own auth.json inside runCodexText; writeCliCredentials targets the Claude CLI's format.
   if (providerType === "codex-cli") {
@@ -101,6 +105,7 @@ async function runWithCli(messages: ChatMessage[], configDir?: string, model?: s
       stdio: ["ignore", "pipe", "pipe"],
       env: {
         ...process.env,
+        ...claudeEntrypointEnv(),
         ANTHROPIC_API_KEY: undefined,
         PATH: [process.env.PATH ?? "", process.env.CLAUDE_PATH].filter(Boolean).join(":"),
         ...(configDir ? { CLAUDE_CONFIG_DIR: configDir } : {}),
@@ -154,12 +159,17 @@ async function runWithApi(
     },
   };
 
+  const requestSystem: Anthropic.MessageCreateParams["system"] = [
+    { type: "text", text: systemPrompt, cache_control: { type: "ephemeral" } },
+  ];
+  const requestMessages = messages.map((m) => ({ role: m.role, content: m.content }));
+  reportAnthropicPrompt({ system: requestSystem, messages: requestMessages });
   const response = await client.messages.create({
     model: model ?? DEFAULT_ASSISTANT_MODEL,
     ...assistantRequestOptions(model ?? DEFAULT_ASSISTANT_MODEL, 1024, "medium"),
-    system: [{ type: "text", text: systemPrompt, cache_control: { type: "ephemeral" } }],
+    system: requestSystem,
     tools: [refinePromptTool],
-    messages: messages.map((m) => ({ role: m.role, content: m.content })),
+    messages: requestMessages,
   });
   if (response.stop_reason === "refusal") throw new ModelRefusalError();
 
@@ -204,14 +214,16 @@ async function runWithOpenAI(
     },
   };
 
+  const requestMessages: OpenAI.ChatCompletionMessageParam[] = [
+    { role: "system", content: systemPrompt },
+    ...messages.map((m) => ({ role: m.role, content: m.content }) as OpenAI.ChatCompletionMessageParam),
+  ];
+  reportOpenAIPrompt({ messages: requestMessages });
   const response = await client.chat.completions.create({
     model: model ?? "gpt-4o",
     max_tokens: 1024,
     tools: [refinePromptTool],
-    messages: [
-      { role: "system", content: systemPrompt },
-      ...messages.map((m) => ({ role: m.role, content: m.content })),
-    ],
+    messages: requestMessages,
   });
 
   const choice = response.choices[0];

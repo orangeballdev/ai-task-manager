@@ -117,7 +117,7 @@ export default async function GatewayAnalyticsPage({ searchParams }: { searchPar
   const pageHref = (p: number) => `/analytics/gateway?range=${range}&page=${p}`;
 
   return (
-    <div className="max-w-7xl mx-auto flex flex-col gap-6">
+    <div className="w-full flex flex-col gap-6">
       <div className="flex items-start justify-between gap-4 flex-wrap">
         <div>
           <Link href="/tasks" className="text-sm text-muted-foreground hover:text-foreground block mb-2">← Tasks</Link>

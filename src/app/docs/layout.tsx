@@ -20,7 +20,7 @@ export default async function DocsLayout({ children }: { children: React.ReactNo
   const searchIndex = docsSearchIndex(SEARCH_ORIGIN, { tools: MCP_TOOLS, prompts: MCP_PROMPTS }, enabled);
 
   return (
-    <div className="max-w-7xl mx-auto flex flex-col md:flex-row gap-8">
+    <div className="w-full flex flex-col md:flex-row gap-8">
       <aside className="md:w-56 shrink-0 md:sticky md:top-6 md:self-start flex flex-col gap-4">
         <DocsSearch index={searchIndex} />
         <DocsSidebar nav={docsNavFor(enabled)} />

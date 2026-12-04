@@ -101,7 +101,7 @@ export async function collectToolRequest(prisma: PrismaLike, taskId: string, wor
     data: { status: AWAITING_APPROVAL_STATUS, nextRetryAt: null, toolRequest: JSON.stringify(state) },
   });
   const list = items.map((i) => `- ${describeItem(i)}${i.reason ? ` — ${i.reason}` : ""}`).join("\n");
-  // Settings → Plugins → "Approve agent tool requests automatically": approve straight away,
+  // Settings → Agent Tools → "Approve agent tool requests automatically": approve straight away,
   // exactly as the Approve button would. The task still waits (awaiting_approval) for the
   // download, and advanceToolRequests() re-queues it once everything is installed.
   const autoApprove = parseAutoApprove((await prisma.setting.findUnique({ where: { key: TOOL_REQUEST_AUTO_APPROVE_SETTING } }))?.value);

@@ -12,6 +12,7 @@ import {
   readCodexAuth,
   resolveCodexHome,
 } from "@/lib/providers/codex-exec";
+import { claudeEntrypointEnv } from "@/lib/claude-entrypoint";
 
 export interface OAuthUsageWindow {
   utilization: number;
@@ -356,6 +357,7 @@ function spawnCliCheck(configDir: string): Promise<{ success: boolean; error?: s
         stdio: ["ignore", "pipe", "pipe"],
         env: {
           ...process.env,
+          ...claudeEntrypointEnv(),
           CLAUDE_CONFIG_DIR: configDir,
           PATH: [process.env.PATH ?? "", process.env.CLAUDE_PATH].filter(Boolean).join(":"),
         },

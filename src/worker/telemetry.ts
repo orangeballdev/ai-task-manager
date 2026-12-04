@@ -10,7 +10,8 @@
  */
 import { SpanKind, SpanStatusCode, context, trace, type Attributes, type Span } from "@opentelemetry/api";
 import { emitLog, getMeter, getTracer, onMeterReady, type LogLevel } from "../lib/otel";
-import { recordEvaluation, recordGenAiOperation } from "../lib/gen-ai-otel";
+import { recordEvaluation, recordGenAiOperation, recordPrompt } from "../lib/gen-ai-otel";
+import { textPrompt } from "../lib/prompt-telemetry";
 import { agentRunErrorType, agentRunUsage, genAiProviderName, taskOutcomeEvaluation, usageAttributes, type AgentRunOutcome } from "../lib/gen-ai-telemetry";
 
 export { genAiProviderName };
@@ -175,6 +176,8 @@ export interface AgentSpanInfo {
   /** The model the run was asked to use, if known; the provider may report the one that answered. */
   requestModel?: string;
   attributes?: Attributes;
+  /** The prompt the agent is started with; recorded only when "Record prompts" is on. */
+  prompt?: { system: string; user: string };
 }
 
 /**
@@ -196,6 +199,17 @@ export async function withAgentSpan<T extends AgentRunOutcome>(taskId: string, i
     ...info.attributes,
   }, async () => {
     const startedAt = Date.now();
+    if (info.prompt) {
+      const { system, user } = info.prompt;
+      recordPrompt(() => textPrompt(system, user), trace.getActiveSpan(), {
+        "gen_ai.operation.name": "invoke_agent",
+        "gen_ai.agent.name": info.agentName,
+        "gen_ai.provider.name": providerName,
+        "gen_ai.conversation.id": taskId,
+        "ctm.task.id": taskId,
+        ...(info.requestModel ? { "gen_ai.request.model": info.requestModel } : {}),
+      });
+    }
     const result = await fn();
     const usage = agentRunUsage(result);
     const errorType = agentRunErrorType(result);
@@ -219,6 +233,21 @@ export async function withAgentSpan<T extends AgentRunOutcome>(taskId: string, i
     });
     return result;
   });
+}
+
+/**
+ * A message the user sent into a running task (injected into the live agent session) is a
+ * prompt too: recorded as a `gen_ai.client.inference.operation.details` log event on the
+ * task's span when "Record prompts" is on. Not a span attribute — the agent span already
+ * holds the run's opening prompt.
+ */
+export function recordTaskMessagePrompt(taskId: string, content: string): void {
+  recordPrompt(() => textPrompt(null, content), trace.getActiveSpan() ?? taskSpans.get(taskId), {
+    "gen_ai.operation.name": "invoke_agent",
+    "gen_ai.conversation.id": taskId,
+    "ctm.task.id": taskId,
+    "ctm.prompt.source": "task_message",
+  }, { spanAttributes: false });
 }
 
 /** Marks the current child span as failed without throwing (for results that report failure). */
