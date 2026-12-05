@@ -10,12 +10,14 @@ export default async function TaskFilesPage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ path?: string | string[] }>;
+  searchParams: Promise<{ path?: string | string[]; file?: string | string[] }>;
 }) {
   const { id } = await params;
-  const rawPath = (await searchParams).path;
+  const { path: rawPath, file: rawFile } = await searchParams;
   // Directory to open first (e.g. "output" from a team approval card); the API refuses anything outside the workspace.
   const initialPath = typeof rawPath === "string" ? rawPath.replace(/^\/+|\/+$/g, "") : "";
+  // A file to open directly (`?file=output/video.mp4`), e.g. from an approval card's file list.
+  const initialFile = typeof rawFile === "string" && rawFile.replace(/^\/+/, "") ? rawFile.replace(/^\/+/, "") : undefined;
 
   const task = await prisma.task.findUnique({
     where: { id },
@@ -29,7 +31,7 @@ export default async function TaskFilesPage({
       <div className="mb-6">
         <BackLink href={`/tasks/${id}`} label={`← ${task.title}`} />
       </div>
-      <FileBrowser taskId={id} taskTitle={task.title} initialPath={initialPath} />
+      <FileBrowser taskId={id} taskTitle={task.title} initialPath={initialPath} initialFile={initialFile} />
     </div>
   );
 }

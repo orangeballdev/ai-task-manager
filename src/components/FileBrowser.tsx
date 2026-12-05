@@ -11,6 +11,7 @@ import {
   ArrowLeft,
   RefreshCw,
   AlertCircle,
+  Download,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { FileContentView } from "@/components/FileContentView";
@@ -20,6 +21,8 @@ import {
 } from "@/lib/use-layout-preferences";
 import { getFileIcon } from "@/lib/file-icons";
 import { MiddleTruncate } from "@/components/MiddleTruncate";
+import { VideoPlayer } from "@/components/VideoPlayer";
+import { contentTypeFor } from "@/lib/storage";
 
 interface FileEntry {
   name: string;
@@ -34,6 +37,8 @@ interface FileBrowserProps {
   taskId: string;
   taskTitle: string;
   initialPath?: string;
+  /** A file to open straight away (e.g. linked from a team approval card). */
+  initialFile?: string;
 }
 
 function formatSize(bytes?: number): string {
@@ -57,7 +62,43 @@ type ViewState =
   | { mode: "file"; path: string };
 
 /** Shows one file from a task's workspace (text/markdown/code; binaries get an error). Key it by path. */
+/** URL that streams a workspace file as-is (any size or type, seekable): GET /api/tasks/[id]/files/raw. */
+export function workspaceFileUrl(taskId: string, filePath: string, inline = false): string {
+  return `/api/tasks/${taskId}/files/raw?path=${encodeURIComponent(filePath)}${inline ? "&inline=1" : ""}`;
+}
+
+function DownloadLink({ taskId, filePath }: { taskId: string; filePath: string }) {
+  return (
+    <Button variant="outline" size="sm" render={<a href={workspaceFileUrl(taskId, filePath)} />}>
+      <Download className="size-3.5" /> Download
+    </Button>
+  );
+}
+
+/**
+ * One workspace file: video, audio and images play from the raw route; anything else is
+ * fetched as text and rendered, falling back to a download for binaries and large files.
+ */
 export function FileViewer({ taskId, filePath }: { taskId: string; filePath: string }) {
+  const kind = contentTypeFor(filePath).split("/")[0];
+  if (kind === "video" || kind === "audio" || kind === "image") {
+    const src = workspaceFileUrl(taskId, filePath, true);
+    return (
+      <div className="flex flex-col items-start gap-3 p-4">
+        {kind === "video" && <VideoPlayer src={src} className="max-h-[28rem] w-full rounded-md bg-black" />}
+        {kind === "audio" && <audio controls preload="metadata" src={src} className="w-full" />}
+        {kind === "image" && (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={src} alt={filePath} className="max-w-full max-h-[28rem] rounded-md object-contain" />
+        )}
+        <DownloadLink taskId={taskId} filePath={filePath} />
+      </div>
+    );
+  }
+  return <TextFileViewer taskId={taskId} filePath={filePath} />;
+}
+
+function TextFileViewer({ taskId, filePath }: { taskId: string; filePath: string }) {
   const [content, setContent] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -94,9 +135,12 @@ export function FileViewer({ taskId, filePath }: { taskId: string; filePath: str
 
   if (error) {
     return (
-      <div className="flex items-center gap-2 py-8 px-6 text-sm text-destructive">
-        <AlertCircle className="size-4 shrink-0" />
-        {error}
+      <div className="flex flex-wrap items-center gap-3 py-8 px-6 text-sm">
+        <span className="flex items-center gap-2 text-destructive">
+          <AlertCircle className="size-4 shrink-0" />
+          {error}
+        </span>
+        <DownloadLink taskId={taskId} filePath={filePath} />
       </div>
     );
   }
@@ -108,12 +152,11 @@ export function FileViewer({ taskId, filePath }: { taskId: string; filePath: str
   return <FileContentView content={content} fileName={fileName} ext={ext} showLabel={false} />;
 }
 
-export function FileBrowser({ taskId, taskTitle, initialPath = "" }: FileBrowserProps) {
+export function FileBrowser({ taskId, taskTitle, initialPath = "", initialFile }: FileBrowserProps) {
   const viewMode = useFilesViewMode();
-  const [viewState, setViewState] = useState<ViewState>({
-    mode: "directory",
-    path: initialPath,
-  });
+  const [viewState, setViewState] = useState<ViewState>(
+    initialFile ? { mode: "file", path: initialFile } : { mode: "directory", path: initialPath },
+  );
   // The last directory listing, tagged with the task + path it belongs to.
   // While a different directory is being fetched the old entries stay put
   // (behind the loading state) and any old error is hidden.
