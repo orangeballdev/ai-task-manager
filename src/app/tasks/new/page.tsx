@@ -10,7 +10,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select";
 import { toast } from "sonner";
 import { PromptBuilderModal } from "@/components/PromptBuilderModal";
-import { TaskFormContent, RepoUrlInput, deriveAlias, type Repo, type RepoTestState, type RepoHistory } from "@/components/TaskFormContent";
+import { TaskFormContent, RepoUrlInput, deriveAlias, type Repo, type RepoTestState, type RepoHistory, type LinkedContextItem } from "@/components/TaskFormContent";
 import type { AdvancedOptionField } from "@/components/AdvancedOptions";
 import type { OutputType } from "@/components/OutputTypeSelector";
 import { WorkloadPicker } from "@/components/WorkloadPicker";
@@ -744,9 +744,11 @@ function NewTaskPageContent() {
     if (!next.storage?.output) setStorageOutput({ mode: "local" });
   }
   const [draftRestored, setDraftRestored] = useState(false);
-  const [fromFileName, setFromFileName] = useState<string | null>(null);
-  const [fromFolderName, setFromFolderName] = useState<string | null>(null);
-  const [attachedFile, setAttachedFile] = useState<{ name: string; path: string; isFolder: boolean } | null>(null);
+  // Files items this task was seeded from (?fromFile / ?fromFolder / ?attachFile). Each remembers
+  // what it put into the form so "Remove" on the form's "Linked from Files" card can take it out again.
+  const [fromFile, setFromFile] = useState<{ name: string; content: string } | null>(null);
+  const [fromFolder, setFromFolder] = useState<{ name: string; context: string; attachmentIds: string[] } | null>(null);
+  const [attachedFile, setAttachedFile] = useState<{ name: string; path: string; isFolder: boolean; line: string } | null>(null);
   const [homePage, setHomePage] = useState("/tasks");
   const [autoEnhanceDescription, setAutoEnhanceDescription] = useState(false);
   const [autoApplyPreviousRunSettings, setAutoApplyPreviousRunSettings] = useState(false);
@@ -1016,7 +1018,7 @@ function NewTaskPageContent() {
           title: baseName,
           context: file.content ?? "",
         }));
-        setFromFileName(file.name);
+        setFromFile({ name: file.name, content: file.content });
         setTab("manual");
       })
       .catch(() => {});
@@ -1050,7 +1052,7 @@ function NewTaskPageContent() {
           setAttachments(seed.attachments);
           if (seed.attachmentsFolder) setAttachmentsFolder(seed.attachmentsFolder);
         }
-        setFromFolderName(seed.folderName);
+        setFromFolder({ name: seed.folderName, context: seed.context ?? "", attachmentIds: (seed.attachments ?? []).map((a) => a.id) });
         setTab("manual");
       })
       .catch((err) => {
@@ -1085,7 +1087,7 @@ function NewTaskPageContent() {
           ...f,
           context: f.context.includes(refPath) ? f.context : (f.context ? `${f.context}\n\n${line}` : line),
         }));
-        setAttachedFile({ name: file.name, path: refPath, isFolder });
+        setAttachedFile({ name: file.name, path: refPath, isFolder, line });
         setTab("manual");
       })
       .catch((err) => {
@@ -1094,6 +1096,43 @@ function NewTaskPageContent() {
   }, [attachFileId]);
 
   const set = (k: string, v: string) => setForm((f) => ({ ...f, [k]: v }));
+
+  // Take text a Files item put into the context back out, leaving whatever else the user wrote.
+  const stripFromContext = (text: string) =>
+    setForm((f) => ({ ...f, context: text && f.context.includes(text) ? f.context.replace(text, "").replace(/\n{3,}/g, "\n\n").trim() : f.context }));
+
+  // Shown on the form as a "Linked from Files" card, so it's clear the task carries these
+  // without opening Advanced Options (where the context text itself is edited). An item drops off
+  // once its text is no longer in the context: that's what actually reaches the agent.
+  const linkedContext: LinkedContextItem[] = [
+    ...(fromFile && form.context.trim() ? [{
+      key: "file",
+      name: fromFile.name,
+      isFolder: false,
+      detail: "File contents added to Additional Instructions",
+      onRemove: () => { stripFromContext(fromFile.content); setFromFile(null); },
+    }] : []),
+    ...(fromFolder && (form.context.trim() || attachments.some((a) => fromFolder.attachmentIds.includes(a.id))) ? [{
+      key: "folder",
+      name: fromFolder.name,
+      isFolder: true,
+      detail: fromFolder.attachmentIds.length > 0
+        ? `Text files added to Additional Instructions; ${fromFolder.attachmentIds.length} image${fromFolder.attachmentIds.length === 1 ? "" : "s"} attached`
+        : "Text files added to Additional Instructions",
+      onRemove: () => {
+        stripFromContext(fromFolder.context);
+        setAttachments((prev) => prev.filter((a) => !fromFolder.attachmentIds.includes(a.id)));
+        setFromFolder(null);
+      },
+    }] : []),
+    ...(attachedFile && form.context.includes(attachedFile.path) ? [{
+      key: "attached",
+      name: attachedFile.name,
+      isFolder: attachedFile.isFolder,
+      detail: `Copied into the workspace at ${attachedFile.path}`,
+      onRemove: () => { stripFromContext(attachedFile.line); setAttachedFile(null); },
+    }] : []),
+  ];
 
   const addRepo = () => setRepos((r) => [...r, { url: "" }]);
   const removeRepo = (i: number) => {
@@ -1492,48 +1531,6 @@ function NewTaskPageContent() {
         </div>
       )}
 
-      {fromFileName && (
-        <div className="mb-4 flex items-center justify-between rounded-lg border border-sky-500/40 bg-sky-500/10 px-4 py-2.5 text-sm text-sky-400">
-          <span>✦ Using &quot;{fromFileName}&quot; as context.</span>
-          <button
-            type="button"
-            className="ml-4 text-sky-400/60 hover:text-sky-400 text-xs"
-            onClick={() => setFromFileName(null)}
-          >
-            Dismiss
-          </button>
-        </div>
-      )}
-
-      {attachedFile && (
-        <div className="mb-4 flex items-center justify-between gap-4 rounded-lg border border-sky-500/40 bg-sky-500/10 px-4 py-2.5 text-sm text-sky-400">
-          <span className="min-w-0">
-            ✦ Attached {attachedFile.isFolder ? "the folder " : ""}&quot;{attachedFile.name}&quot; as context — the agent gets it at{" "}
-            <code className="font-mono text-xs break-all">{attachedFile.path}</code>. Keep that path in the context to keep it attached.
-          </span>
-          <button
-            type="button"
-            className="shrink-0 text-sky-400/60 hover:text-sky-400 text-xs"
-            onClick={() => setAttachedFile(null)}
-          >
-            Dismiss
-          </button>
-        </div>
-      )}
-
-      {fromFolderName && (
-        <div className="mb-4 flex items-center justify-between rounded-lg border border-sky-500/40 bg-sky-500/10 px-4 py-2.5 text-sm text-sky-400">
-          <span>✦ Using files from the &quot;{fromFolderName}&quot; folder as context.</span>
-          <button
-            type="button"
-            className="ml-4 text-sky-400/60 hover:text-sky-400 text-xs"
-            onClick={() => setFromFolderName(null)}
-          >
-            Dismiss
-          </button>
-        </div>
-      )}
-
       {draftRestored && (
         <div className="mb-4 flex items-center justify-between rounded-lg border border-sky-500/40 bg-sky-500/10 px-4 py-2.5 text-sm text-sky-400">
           <span>✦ Draft restored from your last session.</span>
@@ -1683,6 +1680,7 @@ function NewTaskPageContent() {
             onAttachmentsChange={setAttachments}
             onAttachmentsFolderChange={setAttachmentsFolder}
             onContextFilesChange={setContextFiles}
+            linkedContext={linkedContext}
             labels={labels}
             onLabelsChange={setLabels}
             showRecurringToggle={true}
