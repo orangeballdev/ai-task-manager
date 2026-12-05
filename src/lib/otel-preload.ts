@@ -46,7 +46,11 @@ export function enableOutboundInstrumentation(): void {
 
   new HttpInstrumentation({
     // Incoming requests are Next.js's job (it already emits SERVER spans); this is outbound only.
-    ignoreIncomingRequestHook: () => true,
+    // Don't patch the server at all: `ignoreIncomingRequestHook: () => true` looks equivalent
+    // but runs every ignored request under `suppressTracing()`, which silently turned each span
+    // started while handling it — Next's own request span, the LLM gateway's `chat <model>`
+    // spans, helper model calls — into a no-op. Only the metrics made it out.
+    disableIncomingRequestInstrumentation: true,
     ignoreOutgoingRequestHook: (options) => {
       const host = options.host ?? options.hostname;
       const port = options.port ? `:${options.port}` : "";

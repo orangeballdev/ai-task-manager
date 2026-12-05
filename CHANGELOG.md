@@ -9,6 +9,10 @@ user-noticeable fixes. Each entry is a `## YYYY-MM-DD · Title` heading, a one-p
 summary (shown on the homepage and in the feed), then optional detail. Link docs pages
 as root paths, e.g. `/docs/teams`.
 
+## 2026-12-05 · LLM gateway requests now show up in your traces
+
+Requests sent through the Anthropic- and OpenAI-compatible gateway now appear in your OpenTelemetry backend as `chat <model>` spans with token usage and the API key that made them. Before this fix only their metrics were exported. The app's own request spans are exported again too.
+
 ## 2026-12-05 · Sign in to MCP servers with OAuth
 
 Agents can now use MCP servers that you sign in to in a browser, such as Notion. Set the server's authentication to OAuth sign-in and sign in once. Every task run then gets a valid token, renewed automatically.
