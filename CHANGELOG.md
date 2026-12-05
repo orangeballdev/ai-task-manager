@@ -9,6 +9,13 @@ user-noticeable fixes. Each entry is a `## YYYY-MM-DD · Title` heading, a one-p
 summary (shown on the homepage and in the feed), then optional detail. Link docs pages
 as root paths, e.g. `/docs/teams`.
 
+## 2026-12-05 · Sign in to MCP servers with OAuth
+
+Agents can now use MCP servers that you sign in to in a browser, such as Notion. Set the server's authentication to OAuth sign-in and sign in once. Every task run then gets a valid token, renewed automatically.
+
+- Works with any remote server that follows the MCP authorization spec. The app registers itself with the provider automatically. If the provider doesn't support that, you can enter your own client ID and secret.
+- If a server's sign-in expires or is revoked, tasks run without that server and the task log says so. Use **Reconnect** in Settings → MCP Servers to sign in again.
+
 ## 2026-12-04 · Paused tasks pick up where they stopped, and long runs cost less
 
 A task paused by your Claude usage limit now continues the agent's own conversation when it resumes, instead of starting over and re-reading the code. Long runs also summarise their conversation sooner, so each step re-sends far less, which uses fewer tokens.

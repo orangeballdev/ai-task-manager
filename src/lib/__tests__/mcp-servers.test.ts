@@ -258,8 +258,9 @@ describe("connection test helpers", () => {
       "Connected and authenticated — social 1.2 offers 1 tool.");
     assert.equal(isMcpTestStatus("connected"), true);
     assert.equal(isMcpTestStatus("nope"), false);
-    const conn = { transport: "http", command: null, args: "[]", env: "{}", url: "https://a", headers: "{}" };
+    const conn = { transport: "http", command: null, args: "[]", env: "{}", url: "https://a", headers: "{}", authType: "none" as const, oauthClientId: null };
     assert.equal(connectionChanged(conn, { ...conn, transport: "http" }), false);
     assert.equal(connectionChanged(conn, { ...conn, transport: "http", headers: '{"A":"b"}' }), true);
+    assert.equal(connectionChanged(conn, { ...conn, transport: "http", authType: "oauth" }), true);
   });
 });

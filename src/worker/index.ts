@@ -1321,7 +1321,7 @@ async function runTask(taskId: string) {
   // External MCP servers (Settings → MCP Servers): every enabled server is handed to
   // the agent CLI. A broken config is logged and skipped rather than failing the task —
   // unlike tool access, leaving MCP servers out never widens what the agent can do.
-  let mcpServers: PreparedMcpServers = { mcp: undefined, promptSection: "", summary: "", cleanup: async () => {} };
+  let mcpServers: PreparedMcpServers = { mcp: undefined, promptSection: "", serverNames: [], summary: "", cleanup: async () => {} };
   try {
     mcpServers = await prepareMcpServers(taskId, providerMode);
   } catch (err) {

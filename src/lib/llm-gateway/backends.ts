@@ -46,8 +46,7 @@ import {
   textToAnthropicMessage,
 } from "./convert";
 import { applyCliToolCalls, buildCliPrompt, resolveGatewayModel, type CliPrompt } from "./routing";
-import { loadEnabledMcpServers, prepareMcpServers } from "@/lib/mcp-servers-runtime";
-import { buildCodexMcpArgs } from "@/lib/mcp-servers";
+import { prepareMcpServers } from "@/lib/mcp-servers-runtime";
 import { claudeEntrypointEnv } from "@/lib/claude-entrypoint";
 
 type AEvent = Anthropic.RawMessageStreamEvent;
@@ -233,12 +232,10 @@ async function prepareGatewayMcp(providerType: "cli" | "codex-cli"): Promise<Pre
       await prepared.cleanup();
       return none;
     }
-    const servers = await loadEnabledMcpServers();
-    const skipped = providerType === "codex-cli" ? buildCodexMcpArgs(servers).skipped : [];
     return {
       claudeConfigPath: prepared.mcp.claudeConfigPath,
       codexArgs: prepared.mcp.codexArgs,
-      serverNames: servers.map((s) => s.name).filter((n) => !skipped.includes(n)),
+      serverNames: prepared.serverNames,
       promptSection: prepared.promptSection,
       cleanup: prepared.cleanup,
     };

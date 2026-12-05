@@ -472,6 +472,22 @@ model McpServer {
   lastTestStatus  String?
   lastTestMessage String?
   lastTestedAt    DateTime?
+  /// How the app authenticates to a remote server: "none" (headers only) or "oauth" (signed in via OAuth, token sent as a Bearer header).
+  authType          String    @default("none")
+  /// OAuth client: registered dynamically (RFC 7591) unless entered by hand (oauthClientManual).
+  oauthClientId     String?
+  oauthClientSecret String?
+  oauthClientManual Boolean   @default(false)
+  /// JSON: discovered endpoints, resource, scope, token endpoint auth method and the redirect URI the client was registered with.
+  oauthMetadata     String?
+  oauthAccessToken  String?
+  oauthRefreshToken String?
+  oauthExpiresAt    DateTime?
+  oauthConnectedAt  DateTime?
+  /// Pending sign-in: random state, PKCE verifier, and when it stops being valid.
+  oauthState        String?   @unique
+  oauthCodeVerifier String?
+  oauthStateExpiresAt DateTime?
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 }
