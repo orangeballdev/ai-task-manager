@@ -28,6 +28,7 @@ import {
   Loader2,
   Settings2,
   Library,
+  FolderDown,
 } from "lucide-react";
 import { LibraryManager } from "@/components/LibraryManager";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -889,6 +890,9 @@ export function FolderBrowser({ initialFolderId = null, initialShowLibrary = fal
   // `files/…` path, which the worker copies into the agent's workspace. Virtual folders and
   // Agent tools have no such path (agents already get Agent tools at their absolute path).
   const canAttachToTask = (entry: FileEntry) => !entry.virtual && !entry.agentTool;
+  // A real folder (not Task outputs / Agent tools) can be downloaded whole as a ZIP.
+  const canDownloadZip = (entry: FileEntry) => entry.isFolder && !entry.virtual && !entry.agentTool;
+  const zipHref = (entry: FileEntry) => `/api/files/${encodeURIComponent(entry.id)}/zip`;
   const createTaskWith = (entry: FileEntry) => router.push(`/tasks/new?attachFile=${encodeURIComponent(entry.id)}`);
   const selectedSingleAttachable = selectedEntries.length === 1 && canAttachToTask(selectedEntries[0]!) ? selectedEntries[0]! : null;
   const openMoveDialog = () => {
@@ -1069,6 +1073,12 @@ export function FolderBrowser({ initialFolderId = null, initialShowLibrary = fal
                     <DropdownMenuItem render={<a href={`/api/files/${encodeURIComponent(selectedEntries[0]!.id)}/download`} download={selectedEntries[0]!.name} />}>
                       <Download />
                       Download
+                    </DropdownMenuItem>
+                  )}
+                  {selectedEntries.length === 1 && canDownloadZip(selectedEntries[0]!) && (
+                    <DropdownMenuItem render={<a href={zipHref(selectedEntries[0]!)} download={`${selectedEntries[0]!.name}.zip`} />}>
+                      <FolderDown />
+                      Download as ZIP
                     </DropdownMenuItem>
                   )}
                   {selectedSingleAttachable && (
@@ -1741,6 +1751,17 @@ export function FolderBrowser({ initialFolderId = null, initialShowLibrary = fal
             >
               <Download className="size-3.5" />
               Download
+            </a>
+          )}
+          {canDownloadZip(contextMenu.entry) && (
+            <a
+              href={zipHref(contextMenu.entry)}
+              download={`${contextMenu.entry.name}.zip`}
+              className="flex items-center gap-2 px-3 py-2 hover:bg-muted transition-colors cursor-pointer"
+              onClick={() => setContextMenu(null)}
+            >
+              <FolderDown className="size-3.5" />
+              Download as ZIP
             </a>
           )}
           {!contextMenu.entry.virtual && (!contextMenu.entry.agentTool || contextMenu.entry.agentTool.path) && (
