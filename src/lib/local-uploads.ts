@@ -141,6 +141,27 @@ export async function appendUploadChunk(id: string, offset: number, chunk: Uint8
   return { ok: true, value: { id, name: meta.name, size: meta.size, received, complete: received === meta.size } };
 }
 
+/**
+ * Moves a finished upload's bytes to `dest` (creating its folder) and removes the upload,
+ * for stores that keep files elsewhere: task attachments and the Files section. A rename
+ * when both are on one volume, else a streamed copy, so a multi-GB file never sits in memory.
+ */
+export async function claimUpload(id: string, dest: string): Promise<UploadResult<LocalInputFile>> {
+  const status = await getUploadStatus(id);
+  const file = uploadPath(id);
+  if (!status || !file) return { ok: false, status: 404, error: "Upload not found." };
+  if (!status.complete) return { ok: false, status: 409, error: `${status.name} hasn't finished uploading (${status.received} of ${status.size} bytes).` };
+  await fsp.mkdir(path.dirname(dest), { recursive: true });
+  try {
+    await fsp.rename(file, dest);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "EXDEV") throw err;
+    await fsp.copyFile(file, dest);
+  }
+  await deleteUpload(id);
+  return { ok: true, value: { id, name: status.name, size: status.size } };
+}
+
 export async function deleteUpload(id: string): Promise<boolean> {
   if (!isUploadId(id)) return false;
   await fsp.rm(path.join(getUploadsDir(), id), { recursive: true, force: true });

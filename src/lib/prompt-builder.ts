@@ -377,7 +377,7 @@ export async function buildPrompt(task: Task, isResume = false, priorLogs?: stri
   // the agent at the folder location inside its workspace rather than the
   // original (data/attachments/...) host path, which the agent can't access.
   const attachmentSection = attachments && attachments.length > 0
-    ? `### Attached Images\nThe following image files are attached for reference:\n${attachments.map((a) => {
+    ? `### Attached Files\nThe following files are attached for reference:\n${attachments.map((a) => {
         const inRepoPath = attachmentsFolder ? `${attachmentsFolder}/${a.name}` : a.name;
         return `- ${a.name}: ${inRepoPath}`;
       }).join("\n")}\nThese files have been copied into ${attachmentsFolder ? `\`${attachmentsFolder}/\`` : "the workspace root"} inside your working directory.\n\n`

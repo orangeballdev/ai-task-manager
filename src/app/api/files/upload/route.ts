@@ -1,10 +1,35 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
+import { randomUUID } from "crypto";
+import path from "path";
 import { VIRTUAL_FOLDER_REFUSAL, isVirtualFolderId } from "@/lib/file-tree";
+import { claimUpload, getUploadStatus } from "@/lib/local-uploads";
+import { contentTypeFor } from "@/lib/storage";
+import { getTaskFilesDir } from "@/lib/task-files";
 
+// Multipart uploads are kept in the DB (File.blob): small files only — the proxy buffers just
+// 10 MB of a request body anyway.
 const MAX_FILE_SIZE = 50 * 1024 * 1024; // 50 MB
 
-// POST /api/files/upload?parentId=<id> — upload one or more files into a folder (root if omitted)
+/** `name`, or "name (2).ext", … — the first one not taken in the folder. */
+async function freeName(parentId: string | null, name: string): Promise<string> {
+  let destName = name;
+  let counter = 1;
+  while (await prisma.file.findFirst({ where: { parentId, name: destName } })) {
+    const dot = name.lastIndexOf(".");
+    destName = dot === -1
+      ? `${name} (${counter})`
+      : `${name.slice(0, dot)} (${counter})${name.slice(dot)}`;
+    counter++;
+  }
+  return destName;
+}
+
+// POST /api/files/upload?parentId=<id> — upload one or more files into a folder (root if omitted).
+// Either multipart `file` fields (small files, stored in the DB), or JSON `{ uploadIds }`: files
+// the browser already sent in chunks to /api/uploads (src/lib/chunked-upload-client.ts), any
+// size or type. Those are moved onto disk under the task-files dir and served from
+// File.diskPath, streamed with range support — never loaded into memory or the DB.
 export async function POST(req: NextRequest) {
   const url = new URL(req.url);
   const parentId = url.searchParams.get("parentId") || null;
@@ -17,6 +42,32 @@ export async function POST(req: NextRequest) {
     if (!parent || !parent.isFolder) {
       return NextResponse.json({ error: "Destination folder not found" }, { status: 404 });
     }
+  }
+
+  if (req.headers.get("content-type")?.includes("application/json")) {
+    const body = (await req.json().catch(() => null)) as { uploadIds?: unknown } | null;
+    const ids = Array.isArray(body?.uploadIds) ? body.uploadIds.filter((x): x is string => typeof x === "string") : [];
+    if (!ids.length) return NextResponse.json({ error: "No uploadIds provided" }, { status: 400 });
+    const created = [];
+    for (const uploadId of ids) {
+      const status = await getUploadStatus(uploadId);
+      if (!status) return NextResponse.json({ error: "Upload not found." }, { status: 404 });
+      const diskPath = path.posix.join("uploads", randomUUID(), status.name);
+      const r = await claimUpload(uploadId, path.join(getTaskFilesDir(), diskPath));
+      if (!r.ok) return NextResponse.json({ error: r.error }, { status: r.status });
+      const record = await prisma.file.create({
+        data: {
+          name: await freeName(parentId, r.value.name),
+          parentId,
+          diskPath,
+          mimeType: contentTypeFor(r.value.name),
+          size: r.value.size,
+        },
+        select: { id: true, name: true, size: true, mimeType: true },
+      });
+      created.push(record);
+    }
+    return NextResponse.json({ files: created });
   }
 
   const formData = await req.formData();
@@ -34,15 +85,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    let destName = file.name;
-    let counter = 1;
-    while (await prisma.file.findFirst({ where: { parentId, name: destName } })) {
-      const dot = file.name.lastIndexOf(".");
-      destName = dot === -1
-        ? `${file.name} (${counter})`
-        : `${file.name.slice(0, dot)} (${counter})${file.name.slice(dot)}`;
-      counter++;
-    }
+    const destName = await freeName(parentId, file.name);
 
     const buffer = Buffer.from(await file.arrayBuffer());
     const record = await prisma.file.create({

@@ -58,6 +58,7 @@ import { AGENT_TOOL_STATUS_LABELS, agentToolIcon } from "@/components/agent-tool
 import { AGENT_TOOLS_FOLDER_ID, AGENT_TOOL_BUSY_STATUSES, TASK_OUTPUTS_FOLDER_ID, VIRTUAL_FOLDER_REFUSAL, isVirtualFolderId, type AgentToolInfo } from "@/lib/file-tree";
 import { confirm } from "@/components/ui/confirm-dialog";
 import { formatBytes } from "@/lib/storage";
+import { uploadErrorOf, uploadInChunks } from "@/lib/chunked-upload-client";
 
 interface FileEntry {
   id: string;
@@ -334,6 +335,8 @@ export function FolderBrowser({ initialFolderId = null, initialShowLibrary = fal
 
   // Upload
   const [uploading, setUploading] = useState(false);
+  /** Upload progress across the files being sent, 0–100; null when nothing's uploading. */
+  const [uploadPct, setUploadPct] = useState<number | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   // Context menu
@@ -548,15 +551,23 @@ export function FolderBrowser({ initialFolderId = null, initialShowLibrary = fal
     const filesToUpload = Array.from(fileList);
     if (!filesToUpload.length) return;
     setUploading(true);
+    setUploadPct(0);
     try {
-      const formData = new FormData();
-      filesToUpload.forEach((f) => formData.append("file", f));
+      // Each file goes up in chunks (any type or size: the proxy only buffers 10 MB of a
+      // request), then the finished uploads are filed into the folder.
+      const total = filesToUpload.reduce((n, f) => n + f.size, 0);
+      let done = 0;
+      const uploadIds: string[] = [];
+      for (const f of filesToUpload) {
+        const up = await uploadInChunks(f, f.name, (sent) => setUploadPct(total > 0 ? Math.round(((done + sent) / total) * 100) : 100));
+        uploadIds.push(up.id);
+        done += f.size;
+      }
       const url = targetFolderId
         ? `/api/files/upload?parentId=${encodeURIComponent(targetFolderId)}`
         : "/api/files/upload";
-      const res = await fetch(url, { method: "POST", body: formData });
-      const data = await res.json() as { error?: string; files?: unknown[] };
-      if (!res.ok) throw new Error(data.error ?? "Upload failed");
+      const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ uploadIds }) });
+      if (!res.ok) throw new Error(await uploadErrorOf(res));
       toast.success(
         `${filesToUpload.length} file${filesToUpload.length > 1 ? "s" : ""} uploaded`,
       );
@@ -565,6 +576,7 @@ export function FolderBrowser({ initialFolderId = null, initialShowLibrary = fal
       toast.error(err instanceof Error ? err.message : "Upload failed");
     } finally {
       setUploading(false);
+      setUploadPct(null);
       if (fileInputRef.current) fileInputRef.current.value = "";
     }
   };
@@ -1182,7 +1194,7 @@ export function FolderBrowser({ initialFolderId = null, initialShowLibrary = fal
                     title="Upload"
                   >
                     <Upload className="size-4 sm:mr-1.5" />
-                    <span className="hidden sm:inline">{uploading ? "Uploading…" : "Upload"}</span>
+                    <span className="hidden sm:inline">{uploading ? `Uploading… ${uploadPct ?? 0}%` : "Upload"}</span>
                   </Button>
                 </>
               )}

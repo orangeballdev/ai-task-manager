@@ -900,15 +900,17 @@ export function TaskFormContent({
   useEffect(() => { attachmentsRef.current = attachments; }, [attachments]);
   const [descriptionDragOver, setDescriptionDragOver] = useState(false);
 
-  // Uploads images to the attachments store and appends them to the task.
-  // Shared by the "Attach Images" button and paste/drop on the description.
-  async function uploadAttachmentFiles(files: File[]) {
-    if (!onAttachmentsChange || files.length === 0) return;
+  // Turns files already sent in chunks to /api/uploads (by TaskFilesField) into task
+  // attachments and appends them to the task. Any file type or size.
+  async function attachUploads(uploads: LocalInputFile[]) {
+    if (!onAttachmentsChange || uploads.length === 0) return;
     setUploadingAttachments(true);
     try {
-      const formData = new FormData();
-      files.forEach((f) => formData.append("file", f));
-      const res = await fetch("/api/tasks/attachments", { method: "POST", body: formData });
+      const res = await fetch("/api/tasks/attachments", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ uploadIds: uploads.map((u) => u.id) }),
+      });
       if (!res.ok) {
         const err = await res.json().catch(() => ({})) as { error?: string };
         throw new Error(err.error || "Upload failed");
@@ -1412,8 +1414,8 @@ export function TaskFormContent({
                 handleRef={filesRef}
                 attachments={attachments}
                 onRemoveAttachment={(att) => removeAttachment(att as TaskAttachment)}
-                onAttachImages={uploadAttachmentFiles}
-                attachingImages={uploadingAttachments}
+                onAttachUploads={attachUploads}
+                attachingFiles={uploadingAttachments}
                 uploads={canTakeInputUploads ? localInputFiles : undefined}
                 onUploadsChange={canTakeInputUploads ? setLocalInputFiles : undefined}
                 remote={canTakeInputUploads ? { connections: inputConnections, value: remoteInputs, onChange: setRemoteInputs } : undefined}
@@ -1741,9 +1743,9 @@ export function TaskFormContent({
                       put uploads in input/ instead, so there's nothing to choose there. */}
                   {onAttachmentsChange && onAttachmentsFolderChange && showsSection("attachments") && !canTakeInputUploads && (
                     <div>
-                      <Label>Attached images location <span className="text-muted-foreground font-normal">(optional)</span></Label>
+                      <Label>Attached files location <span className="text-muted-foreground font-normal">(optional)</span></Label>
                       <p className="text-xs text-muted-foreground mt-0.5 mb-1.5">
-                        Where in the workspace images attached under the description are placed. Defaults to the repository root.
+                        Where in the workspace files attached under the description are placed. Defaults to the workspace root.
                       </p>
                       <FolderSelector
                         value={attachmentsFolder}
