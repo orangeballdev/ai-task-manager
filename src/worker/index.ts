@@ -277,7 +277,8 @@ async function runTeamPipeline(
   priorLogs: string | undefined,
   globalInstructions: string | undefined,
   enableAgentDelegation: boolean,
-  getNextMessage: MessageFetcher,
+  // Takes the running member's id, so a message addressed to a member reaches only them.
+  getNextMessage: (memberId: string) => ReturnType<MessageFetcher>,
   isCancelled: CancelChecker,
   onTokenUpdate: TokenUpdateCallback,
   toolAccessPrompt = "",
@@ -307,7 +308,9 @@ async function runTeamPipeline(
   let previousOutput = resume?.previousOutput ?? "";
   let progress = resume?.progress ?? startTeamProgress(team, new Date());
   await saveTeamProgress(taskId, progress);
-  if (resume && startIndex > 0) {
+  if (resume?.followUp) {
+    await log(taskId, `Follow-up addressed to ${members[startIndex].name}: the team pipeline picks up at stage ${startIndex + 1}/${members.length}${startIndex > 0 ? " — earlier stages are kept, not re-run" : ""}.`, "system");
+  } else if (resume && startIndex > 0) {
     await log(taskId, `Continuing the team pipeline at stage ${startIndex + 1}/${members.length} (${members[startIndex].name}) — earlier stages were already approved.`, "system");
   }
 
@@ -316,6 +319,7 @@ async function runTeamPipeline(
     const isResumeStart = resume !== null && i === startIndex;
     const approvalNote = isResumeStart ? resume.approvalNote : null;
     const revision = isResumeStart ? resume.revision : null;
+    const followUp = isResumeStart ? resume.followUp : null;
     const stageLabel = `Stage ${i + 1}/${members.length}: ${member.name}`;
     progress = markStageRunning(progress, i, new Date());
     await saveTeamProgress(taskId, progress);
@@ -333,6 +337,9 @@ async function runTeamPipeline(
         : null,
       revision
         ? `### Revision Requested\nYour previous attempt at this stage was reviewed by a human, who asked for changes before the pipeline continues. Redo this stage, addressing their feedback.\n\n#### Feedback\n${revision.feedback}\n\n#### Your Previous Output\n${revision.previousOutput || "(no output was captured)"}`
+        : null,
+      followUp
+        ? `### Follow-up For You\nThe user sent a follow-up addressed to you, the "${member.name}" stage. The earlier stages' work is kept and was not re-run; after you, the rest of the team continues as usual. The task description above is that follow-up — handle it, building on what you did last time.\n\n#### Your Previous Output\n${followUp.previousOutput || "(no output was captured)"}`
         : null,
       teamStageFilesNote(member.name, stageNeedsApproval(member, i, members.length), members[i + 1]?.name ?? null),
       promptTask.context ? `### Additional Task Context\n${promptTask.context}` : null,
@@ -372,7 +379,7 @@ async function runTeamPipeline(
       requestModel: pricedModel,
       attributes: { ...agentSpan?.attributes, "ctm.team.name": team.name, "ctm.team.stage.index": i },
       prompt,
-    }, () => stageRunner.execute(taskId, prompt, stageOnOutput, getNextMessage, cwd, isCancelled, stageOnTokenUpdate));
+    }, () => stageRunner.execute(taskId, prompt, stageOnOutput, () => getNextMessage(member.id), cwd, isCancelled, stageOnTokenUpdate));
 
     const stageUsage = usageOf(result);
     const stageCost = runCostOf(result, result.model ?? pricedModel);
@@ -1447,9 +1454,11 @@ async function runTask(taskId: string) {
       }
     : null;
 
-  const getNextMessage = async () => {
+  // `memberId` (team stages only): also hand over messages addressed to that member;
+  // without it, only unaddressed ones — a message for a later member waits for its stage.
+  const getNextMessage = async (memberId?: string) => {
     const msg = await prisma.taskMessage.findFirst({
-      where: { taskId, sentAt: null },
+      where: { taskId, sentAt: null, OR: [{ memberId: null }, ...(memberId ? [{ memberId }] : [])] },
       orderBy: { createdAt: "asc" },
     });
     if (!msg) return null;

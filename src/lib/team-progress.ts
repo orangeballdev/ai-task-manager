@@ -47,6 +47,12 @@ export interface TeamStageProgress {
    */
   revisionFeedback?: string | null;
   /**
+   * The user sent a follow-up addressed to this member. The stage is back to `pending`,
+   * the pipeline picks up here (earlier stages are kept), and `output` still holds what
+   * the stage produced last time.
+   */
+  followUp?: string | null;
+  /**
    * Workspace files the stage wrote or changed (paths relative to the workspace root),
    * recorded when it stops for approval so the reviewer can open them first.
    */
@@ -151,6 +157,7 @@ export function markStageAwaitingApproval(p: TeamProgress, index: number, now: D
     approval: null,
     approvalNote: null,
     revisionFeedback: null,
+    followUp: null,
     ...resultPatch(details),
   });
 }
@@ -211,6 +218,7 @@ export function requestStageRevision(
       approval: null,
       approvalNote: null,
       revisionFeedback: truncate(trimmed, MAX_NOTE_CHARS),
+      followUp: null,
       note: `Changes requested — ${trimmed}`.slice(0, 500),
     }),
   };
@@ -229,6 +237,8 @@ export interface TeamResumePlan {
   approvalNote: string | null;
   /** Set when `startIndex` is being redone at a human's request. */
   revision: { feedback: string; previousOutput: string } | null;
+  /** Set when the user addressed a follow-up to the member at `startIndex`. */
+  followUp: { message: string; previousOutput: string } | null;
   /** True when the stage at `startIndex` never started (vs. one interrupted mid-run). */
   freshStage: boolean;
   /** Tokens already spent by the stages before `startIndex`. */
@@ -257,14 +267,92 @@ export function requestStageRestartByName(p: TeamProgress, memberName: string, f
       approval: null,
       approvalNote: null,
       revisionFeedback: truncate(trimmed, MAX_NOTE_CHARS),
+      followUp: null,
       note: `Changes requested on deliverables — ${trimmed}`.slice(0, 500),
     }),
   };
 }
 
+export type FollowUpAddressing =
+  | { ok: true; index: number; progress: TeamProgress | null }
+  | { ok: false; reason: string };
+
+/**
+ * A follow-up on a finished team task, addressed to one member: the next run picks up at
+ * that member (earlier members' work is kept, not re-run) and continues through the rest
+ * of the team. Marks the stage `pending` with `followUp`, which planTeamResume() starts
+ * from. Every earlier stage must have completed in the last run, with the same roster —
+ * otherwise there is no output to pick up from and the reason says so. The first member
+ * needs nothing recorded: `progress: null` there means "run the whole team".
+ */
+export function addressFollowUpToMember(
+  p: TeamProgress | null,
+  members: TeamRosterMember[],
+  memberId: string,
+  message: string,
+): FollowUpAddressing {
+  const index = members.findIndex((m) => m.id === memberId);
+  if (index < 0) return { ok: false, reason: "That member isn't on this task's team." };
+  const trimmed = message.trim();
+  if (!trimmed) return { ok: false, reason: "The follow-up is empty." };
+  const target = members[index];
+  if (!p) {
+    if (index === 0) return { ok: true, index, progress: null };
+    return { ok: false, reason: `The team hasn't finished a run yet, so there is no earlier work for "${target.name}" to pick up from. Send it to the whole team instead.` };
+  }
+  for (let i = 0; i < index; i++) {
+    const stage = p.stages[i];
+    if (stage?.memberId !== members[i].id) {
+      return { ok: false, reason: `The team's members changed since its last run, so the pipeline can't pick up at "${target.name}". Send it to the whole team instead.` };
+    }
+    if (stage.status !== "completed") {
+      return { ok: false, reason: `"${members[i].name}" didn't finish in the last run, so the pipeline can't skip ahead to "${target.name}". Send it to "${members[i].name}" or the whole team instead.` };
+    }
+  }
+  const previous = p.stages[index]?.memberId === target.id ? p.stages[index] : undefined;
+  const stage: TeamStageProgress = {
+    memberId: target.id,
+    name: target.name,
+    status: "pending",
+    startedAt: null,
+    finishedAt: null,
+    note: `Follow-up — ${trimmed}`.slice(0, 500),
+    ...(target.requiresApproval ? { requiresApproval: true } : {}),
+    output: previous?.output ?? null,
+    followUp: truncate(trimmed, MAX_NOTE_CHARS),
+  };
+  const later: TeamStageProgress[] = members.slice(index + 1).map((m) => ({
+    memberId: m.id,
+    name: m.name,
+    status: "pending",
+    startedAt: null,
+    finishedAt: null,
+    note: null,
+    ...(m.requiresApproval ? { requiresApproval: true } : {}),
+  }));
+  return { ok: true, index, progress: { ...p, finishedAt: null, stages: [...p.stages.slice(0, index), stage, ...later] } };
+}
+
+/**
+ * Why a message sent to a running team task, addressed to `memberId`, can't be delivered
+ * in this run — that member's stage already finished — or null when it can (the member is
+ * working now, or still to come). Such a message waits until that member's stage starts.
+ */
+export function liveMessageBlocker(p: TeamProgress | null, members: TeamRosterMember[], memberId: string): string | null {
+  const member = members.find((m) => m.id === memberId);
+  if (!member) return "That member isn't on this task's team.";
+  const stage = p?.stages.find((s) => s.memberId === memberId);
+  if (stage && stage.status !== "pending" && stage.status !== "running") {
+    return `"${member.name}" has already finished in this run. Send it to the member working now, or as a follow-up once the run ends.`;
+  }
+  return null;
+}
+
 /**
  * Where a team pipeline should pick up, given what a previous run recorded. Only an
- * approval decision makes a run skip ahead: a stage waiting on a revision is re-run,
+ * approval decision or a follow-up addressed to a member (addressFollowUpToMember) makes
+ * a run skip ahead: a stage waiting on a revision or a follow-up is re-run (a follow-up
+ * stage left `running` by a rate limit too, rather than restarting the team),
  * otherwise the stage after the latest approved gate runs next. Everything else (no
  * decision, or the roster no longer matches the stages already done) returns null and
  * the pipeline starts from the first member as before.
@@ -273,7 +361,8 @@ export function planTeamResume(progress: TeamProgress | null, members: TeamRoste
   if (!progress || members.length === 0) return null;
   const stages = progress.stages;
 
-  let startIndex = stages.findIndex((s) => s.status === "pending" && s.revisionFeedback);
+  let startIndex = stages.findIndex((s) =>
+    (s.status === "pending" && (s.revisionFeedback || s.followUp)) || (s.status === "running" && s.followUp));
   if (startIndex < 0) {
     let lastApproved = -1;
     stages.forEach((s, i) => { if (s.approval === "approved") lastApproved = i; });
@@ -289,6 +378,9 @@ export function planTeamResume(progress: TeamProgress | null, members: TeamRoste
   const before = startIndex > 0 ? stages[startIndex - 1] : undefined;
   const revision = startStage?.revisionFeedback
     ? { feedback: startStage.revisionFeedback, previousOutput: startStage.output ?? "" }
+    : null;
+  const followUp = startStage?.followUp
+    ? { message: startStage.followUp, previousOutput: startStage.output ?? "" }
     : null;
 
   const kept = stages.slice(0, startIndex);
@@ -309,6 +401,7 @@ export function planTeamResume(progress: TeamProgress | null, members: TeamRoste
     previousApproved: before?.approval === "approved",
     approvalNote: before?.approval === "approved" ? before.approvalNote ?? null : null,
     revision,
+    followUp,
     freshStage: !startStage || startStage.status !== "running",
     inputTokens: kept.reduce((n, s) => n + (s.inputTokens ?? 0), 0),
     outputTokens: kept.reduce((n, s) => n + (s.outputTokens ?? 0), 0),

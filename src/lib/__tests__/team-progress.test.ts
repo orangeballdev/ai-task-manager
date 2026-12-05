@@ -2,6 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   AWAITING_APPROVAL_STATUS,
+  addressFollowUpToMember,
+  liveMessageBlocker,
   MAX_STAGE_OUTPUT_CHARS,
   approveStage,
   awaitingApprovalIndex,
@@ -270,4 +272,104 @@ test("files a stage wrote are stored on approval, survive a round-trip and reach
   assert.equal(view.stages[0].files?.[0].path, "output/draft.md");
   assert.equal(view.stages[0].filesOmitted, 3);
   assert.equal(view.stages[1].files, null);
+});
+
+// ── Follow-ups addressed to one member ──────────────────────────────────────
+
+function finishedRun(): TeamProgress {
+  let p = startTeamProgress(team, t0);
+  ["plan", "code", "review"].forEach((out, i) => {
+    p = markStageRunning(p, i, t0);
+    p = markStageCompleted(p, i, t1, { output: out, inputTokens: 10 * (i + 1), outputTokens: i + 1 });
+  });
+  return p;
+}
+
+test("addressFollowUpToMember picks up at the chosen member, keeping earlier stages", () => {
+  const r = addressFollowUpToMember(finishedRun(), team.members, "b", "  also handle the empty list  ");
+  assert.ok(r.ok);
+  assert.equal(r.index, 1);
+  const stages = r.progress!.stages;
+  assert.deepEqual(stages.map((s) => s.status), ["completed", "pending", "pending"]);
+  assert.equal(stages[1].followUp, "also handle the empty list");
+  assert.equal(stages[1].output, "code");
+  assert.equal(stages[2].output, undefined);
+  assert.equal(r.progress!.finishedAt, null);
+
+  const plan = planTeamResume(r.progress, team.members, t1)!;
+  assert.equal(plan.startIndex, 1);
+  assert.equal(plan.previousOutput, "plan");
+  assert.deepEqual(plan.followUp, { message: "also handle the empty list", previousOutput: "code" });
+  assert.equal(plan.revision, null);
+  assert.equal(plan.freshStage, true);
+  assert.equal(plan.inputTokens, 10);
+});
+
+test("addressFollowUpToMember to the last member runs only that member", () => {
+  const r = addressFollowUpToMember(finishedRun(), team.members, "c", "re-check");
+  assert.ok(r.ok);
+  const plan = planTeamResume(r.progress, team.members, t1)!;
+  assert.equal(plan.startIndex, 2);
+  assert.equal(plan.previousOutput, "code");
+});
+
+test("addressFollowUpToMember to the first member needs no recorded run", () => {
+  const r = addressFollowUpToMember(null, team.members, "a", "start over");
+  assert.deepEqual(r, { ok: true, index: 0, progress: null });
+  const later = addressFollowUpToMember(null, team.members, "b", "x");
+  assert.equal(later.ok, false);
+});
+
+test("addressFollowUpToMember refuses to skip a stage that didn't finish, or a changed roster", () => {
+  let p = startTeamProgress(team, t0);
+  p = markStageRunning(p, 0, t0);
+  p = markStageCompleted(p, 0, t1, { output: "plan" });
+  p = markStageRunning(p, 1, t1);
+  p = markStageEnded(p, 1, "failed", "boom", t1);
+  const skip = addressFollowUpToMember(p, team.members, "c", "x");
+  assert.equal(skip.ok, false);
+  assert.match((skip as { reason: string }).reason, /"Coder" didn't finish/);
+  // The failed member itself can be addressed.
+  assert.equal(addressFollowUpToMember(p, team.members, "b", "x").ok, true);
+
+  const reordered = [team.members[1], team.members[0], team.members[2]];
+  const changed = addressFollowUpToMember(finishedRun(), reordered, "c", "x");
+  assert.equal(changed.ok, false);
+  assert.match((changed as { reason: string }).reason, /members changed/);
+
+  assert.equal(addressFollowUpToMember(finishedRun(), team.members, "zzz", "x").ok, false);
+  assert.equal(addressFollowUpToMember(finishedRun(), team.members, "b", "   ").ok, false);
+});
+
+test("a follow-up stage interrupted by a rate limit resumes at that stage", () => {
+  const r = addressFollowUpToMember(finishedRun(), team.members, "b", "fix it");
+  assert.ok(r.ok);
+  const running = markStageRunning(r.progress!, 1, t1);
+  const plan = planTeamResume(running, team.members, t1)!;
+  assert.equal(plan.startIndex, 1);
+  assert.equal(plan.freshStage, false);
+  assert.equal(plan.followUp?.message, "fix it");
+});
+
+test("a revision request clears a stale follow-up on the stage", () => {
+  const r = addressFollowUpToMember(finishedRun(), team.members, "b", "old ask");
+  assert.ok(r.ok);
+  let p = markStageRunning(r.progress!, 1, t1);
+  p = markStageCompleted(p, 1, t1, { output: "code v2" });
+  const restarted = requestStageRestartByName(p, "Coder", "new ask")!;
+  const plan = planTeamResume(restarted.progress, team.members, t1)!;
+  assert.equal(plan.followUp, null);
+  assert.equal(plan.revision?.feedback, "new ask");
+});
+
+test("liveMessageBlocker allows the running and later members, not finished ones", () => {
+  let p = startTeamProgress(team, t0);
+  p = markStageRunning(p, 0, t0);
+  p = markStageCompleted(p, 0, t1, { output: "plan" });
+  p = markStageRunning(p, 1, t1);
+  assert.match(liveMessageBlocker(p, team.members, "a")!, /already finished/);
+  assert.equal(liveMessageBlocker(p, team.members, "b"), null);
+  assert.equal(liveMessageBlocker(p, team.members, "c"), null);
+  assert.equal(liveMessageBlocker(null, team.members, "c"), null);
+  assert.ok(liveMessageBlocker(p, team.members, "zzz"));
 });

@@ -9,6 +9,14 @@ user-noticeable fixes. Each entry is a `## YYYY-MM-DD · Title` heading, a one-p
 summary (shown on the homepage and in the feed), then optional detail. Link docs pages
 as root paths, e.g. `/docs/teams`.
 
+## 2026-12-05 · Send a follow-up to one team member
+
+On a task run by a team, you can now address a follow-up to a specific member with the new "Send to" picker next to the message box. The team picks up at that member and carries on through the rest of the team, keeping the earlier members' work instead of redoing it.
+
+- "Whole team" (the default) now re-runs the team from its first member, rather than picking up after the last approved stage.
+- While a team task is running, a message addressed to a member is handed over when that member starts working.
+- The MCP `send_task_message` tool takes the same choice as a `member` argument.
+
 ## 2026-12-05 · Table layout for the Tasks page
 
 The Tasks page has a new table layout, like a Jira backlog: one compact row per task with its key, title, repo, status, priority, labels and last update. It makes a long backlog easy to scan.

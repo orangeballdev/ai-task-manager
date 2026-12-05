@@ -4,6 +4,7 @@ import { toast } from "sonner";
 import { ArrowUp, Loader2, MessageSquareText, Mic } from "lucide-react";
 import { useSpeechDictation } from "@/hooks/useSpeechDictation";
 import { Textarea } from "@/components/ui/textarea";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { taskMessageMode, type TaskMessageMode } from "@/lib/task-message-mode";
 import { getAnalytics } from "@/components/WebAnalytics";
 
@@ -40,8 +41,27 @@ const COPY: Record<TaskMessageMode, { title: string; hint: string; placeholder: 
   },
 };
 
-export function TaskComposer({ taskId, status }: { taskId: string; status: string }) {
+const WHOLE_TEAM = "__team";
+
+/** The hint when the message is addressed to one team member instead of the whole team. */
+function memberHint(mode: TaskMessageMode, name: string): string {
+  if (mode === "live") return `Handed to ${name} when their stage runs — right away if they're working now.`;
+  if (mode === "held") return `Added to the task's context for ${name}, used when it resumes.`;
+  return `Re-runs the team from ${name} onward, in the same workspace. Earlier members' work is kept, not re-run.`;
+}
+
+export function TaskComposer({
+  taskId,
+  status,
+  teamMembers = [],
+}: {
+  taskId: string;
+  status: string;
+  /** Team tasks: the roster, in order, so a message can be addressed to one member. */
+  teamMembers?: { id: string; name: string }[];
+}) {
   const [message, setMessage] = useState("");
+  const [recipient, setRecipient] = useState<string>(WHOLE_TEAM);
   const [sending, setSending] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const { isRecording, isSupported: isSpeechSupported, toggleRecording } = useSpeechDictation((transcript) => {
@@ -51,6 +71,12 @@ export function TaskComposer({ taskId, status }: { taskId: string; status: strin
   const mode = taskMessageMode(status);
   if (!mode) return null;
   const copy = COPY[mode];
+  const member = teamMembers.find((m) => m.id === recipient) ?? null;
+  const hint = member
+    ? memberHint(mode, member.name)
+    : teamMembers.length > 0 && mode === "followup"
+      ? "Re-runs the whole team from the first member with your message as the new prompt, in the same workspace."
+      : copy.hint;
 
   const send = async () => {
     const content = message.trim();
@@ -60,7 +86,7 @@ export function TaskComposer({ taskId, status }: { taskId: string; status: strin
       const res = await fetch(`/api/tasks/${taskId}/message`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ content }),
+        body: JSON.stringify({ content, memberId: member?.id ?? null }),
       });
       const data = (await res.json().catch(() => ({}))) as { requeued?: boolean; queued?: boolean; error?: string };
       if (!res.ok) {
@@ -68,7 +94,7 @@ export function TaskComposer({ taskId, status }: { taskId: string; status: strin
         return;
       }
       setMessage("");
-      getAnalytics()?.capture("task_message_sent", { task_status: status, mode, requeued: !!data.requeued });
+      getAnalytics()?.capture("task_message_sent", { task_status: status, mode, requeued: !!data.requeued, to_member: !!member });
       window.dispatchEvent(
         new CustomEvent<TaskMessageSentDetail>(TASK_MESSAGE_SENT_EVENT, {
           detail: { taskId, requeued: !!data.requeued },
@@ -98,8 +124,24 @@ export function TaskComposer({ taskId, status }: { taskId: string; status: strin
               </span>
             )}
           </p>
-          <p className="text-xs text-muted-foreground mt-0.5">{copy.hint}</p>
+          <p className="text-xs text-muted-foreground mt-0.5">{hint}</p>
         </div>
+        {teamMembers.length > 0 && (
+          <div className="ml-auto flex shrink-0 items-center gap-1.5">
+            <span className="text-xs text-muted-foreground">Send to</span>
+            <Select value={recipient} onValueChange={(v) => setRecipient((v as string | null) ?? WHOLE_TEAM)}>
+              <SelectTrigger className="h-7 w-40 text-xs" aria-label="Send to">
+                <SelectValue>{member?.name ?? "Whole team"}</SelectValue>
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={WHOLE_TEAM}>Whole team</SelectItem>
+                {teamMembers.map((m, i) => (
+                  <SelectItem key={m.id} value={m.id}>{i + 1}. {m.name}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+        )}
       </div>
       <div className="p-3 pt-2">
         <div className="flex items-end gap-2 rounded-lg border border-input bg-background/60 focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/30 transition-colors pr-1.5 pb-1.5">

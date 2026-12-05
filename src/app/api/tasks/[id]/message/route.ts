@@ -5,9 +5,10 @@ import { sendTaskMessage } from "@/lib/task-actions";
 // happens in each task state (shared with the MCP `send_task_message` tool).
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const { content } = await req.json() as { content: string };
+  // memberId (team tasks): address the message to one member — see sendTaskMessage().
+  const { content, memberId } = await req.json() as { content: string; memberId?: string | null };
 
-  const result = await sendTaskMessage(id, content);
+  const result = await sendTaskMessage(id, content, { member: memberId });
   if (!result.ok) {
     const error = result.code === "not_found" ? "not found" : result.message;
     return NextResponse.json({ error }, { status: result.status });

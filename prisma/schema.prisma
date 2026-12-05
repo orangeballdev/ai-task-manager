@@ -338,6 +338,9 @@ model TaskMessage {
   id        String    @id @default(cuid())
   taskId    String
   content   String
+  /// Team tasks: the TeamMember this message is addressed to — held until that member's
+  /// stage runs. Null = whoever is working.
+  memberId  String?
   sentAt    DateTime?
   createdAt DateTime  @default(now())
   task      Task      @relation(fields: [taskId], references: [id], onDelete: Cascade)

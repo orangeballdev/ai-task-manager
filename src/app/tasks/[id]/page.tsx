@@ -824,7 +824,7 @@ export default async function TaskDetailPage({ params, searchParams }: { params:
               open, and sticks to the bottom of the viewport while scrolling. */}
           {showComposer && (
             <div className="sticky bottom-4 z-20">
-              <TaskComposer taskId={task.id} status={task.status} />
+              <TaskComposer taskId={task.id} status={task.status} teamMembers={team?.members.map((m: { id: string; name: string }) => ({ id: m.id, name: m.name })) ?? []} />
             </div>
           )}
         </main>
