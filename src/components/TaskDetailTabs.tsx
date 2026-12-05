@@ -51,7 +51,7 @@ export function TaskDetailTabs({
     const handler = () => { setChosen(null); onChange(); };
     window.addEventListener("hashchange", handler);
     return () => window.removeEventListener("hashchange", handler);
-  }, []);
+  }, [setChosen]);
   const hash = useSyncExternalStore(
     subscribeHash,
     () => decodeURIComponent(window.location.hash.slice(1)),
@@ -70,7 +70,7 @@ export function TaskDetailTabs({
     url.hash = id;
     window.history.replaceState(window.history.state, "", url);
     if (opts?.focus) tabRefs.current.get(id)?.focus();
-  }, []);
+  }, [setChosen]);
 
   // Live error count for the Activity tab, reported by its LogViewer as lines stream in;
   // null until it reports, so the server-rendered count shows first.
