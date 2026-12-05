@@ -26,6 +26,13 @@ export interface ExecutionResult {
   costUsd?: number | null;
   /** The model that actually answered, when the provider reports it (telemetry only). */
   model?: string;
+  /** Claude CLI: the session the run used, so an interrupted run can be resumed (cli-session.ts). */
+  sessionId?: string;
+  /**
+   * The provider emitted one `chat <model>` span per model call carrying its usage (Claude CLI,
+   * see tool-spans.ts), so the `invoke_agent` span must not carry the run's usage too.
+   */
+  callSpans?: boolean;
   /**
    * The model's own stop reasons over the run (`end_turn`, `tool_use`, `max_tokens`, `length`, …),
    * distinct, when the provider reports them — telemetry's `gen_ai.response.finish_reasons`.

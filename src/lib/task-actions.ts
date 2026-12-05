@@ -406,6 +406,8 @@ export async function sendTaskMessage(id: string, content: string): Promise<Acti
       data: {
         description: text,
         context: buildFollowUpContext(task.description, task.context),
+        agentSessionId: null,
+        agentSessionDir: null,
         status: "pending",
         // The follow-up is new work: take the card out of In Review / Done so it goes
         // back to To Do (In Progress once running), and is reviewed afresh when done.
@@ -457,6 +459,8 @@ export async function requestTaskChanges(id: string, description: string): Promi
     data: {
       description: text,
       context: contextParts.join("\n\n"),
+      agentSessionId: null,
+      agentSessionDir: null,
       status: "pending",
       reviewStatus: null,
       // Increment (never reset to 0) so the worker treats this as a resume:

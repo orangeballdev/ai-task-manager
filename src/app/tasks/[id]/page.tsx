@@ -385,7 +385,13 @@ export default async function TaskDetailPage({ params, searchParams }: { params:
     : [];
   const isScheduledInFuture = !!task.scheduledFor && task.status === "pending" && new Date(task.scheduledFor) > new Date();
   const providerLabel = displayProvider?.name ?? (isSmartPick ? "Smart pick" : task.provider);
-  const modelLabel = task.model === SMART_CHOICE ? "Smart model" : task.model ?? displayProvider?.model ?? null;
+  // "Smart" (or unset) is a choice, not a model: once a run has started, show what it used.
+  const modelLabel = task.model === SMART_CHOICE
+    ? (task.lastRunModel ? `${task.lastRunModel} (smart pick)` : "Smart model")
+    : task.model ?? task.lastRunModel ?? displayProvider?.model ?? null;
+  const effortLabel = task.effort === SMART_CHOICE
+    ? (task.lastRunEffort ? `${task.lastRunEffort} (smart pick)` : "Smart effort")
+    : task.effort ?? task.lastRunEffort ?? null;
 
   // ── Main column tabs ──────────────────────────────────────────────────────
   // What used to be a stack of collapsible cards is one tabbed panel; the sidebar
@@ -899,6 +905,7 @@ export default async function TaskDetailPage({ params, searchParams }: { params:
               )}
             </DetailRow>}
             {!reviewOnly && modelLabel && <DetailRow label="Model"><span className="font-mono text-xs">{modelLabel}</span></DetailRow>}
+            {!reviewOnly && !team && effortLabel && <DetailRow label="Effort"><span className="font-mono text-xs">{effortLabel}</span></DetailRow>}
             {!reviewOnly && task.outputType && task.outputType !== "repository" && (
               <DetailRow label="Output">
                 {isResultOutput(task.outputType) ? "Result only" : task.outputType === "design" ? "Design" : "File(s)"}

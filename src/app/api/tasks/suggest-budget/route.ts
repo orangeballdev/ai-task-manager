@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { lightHelperModel } from "@/lib/smart-model";
 import Anthropic from "@anthropic-ai/sdk";
 import { assistantRequestOptions, replyText } from "@/lib/anthropic-reply";
 import OpenAI from "openai";
@@ -172,7 +173,8 @@ export async function POST(req: NextRequest) {
 
   try {
     let result: { costBudget: number; reasoning: string };
-    const model = provider.model ?? undefined;
+    // A light model is plenty for this one-shot helper (see lightHelperModel()).
+    const model = lightHelperModel(provider.type, provider.model);
 
     if (provider.type === "api") {
       const apiKey = provider.apiKey || process.env.ANTHROPIC_API_KEY;

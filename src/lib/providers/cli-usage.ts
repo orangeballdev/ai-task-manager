@@ -52,6 +52,13 @@ function fromModelUsage(m: CliModelUsage): TokenUsage {
   };
 }
 
+/** `result.modelUsage` per model, in our field names (telemetry's background-usage remainder). */
+export function cliModelUsageByModel(modelUsage: Record<string, CliModelUsage>): Record<string, TokenUsage> {
+  const out: Record<string, TokenUsage> = {};
+  for (const [model, m] of Object.entries(modelUsage)) if (m) out[model] = fromModelUsage(m);
+  return out;
+}
+
 /**
  * Totals and API-price cost from `result.modelUsage`. Each model is priced from our own
  * table, except where only the CLI can price it right: a model with a long-context tier

@@ -7,7 +7,7 @@ import type { CancelChecker, ExecutionResult, Provider, TokenUpdateCallback } fr
 import { applyEnvOverlay, type AgentEnvOverlay } from "../agent-tools";
 import type { AgentMcpConfig } from "../mcp-servers";
 import { ToolSpanTracker } from "./tool-spans";
-import { CliUsageTracker, type CliApiUsage, type CliModelUsage } from "./cli-usage";
+import { CliUsageTracker, cliModelUsageByModel, fromCliApiUsage, type CliApiUsage, type CliModelUsage } from "./cli-usage";
 import {
   describeModelFallback,
   describeUnrecognizedModelWarning,
@@ -17,6 +17,7 @@ import {
 } from "./cli-model-errors";
 import { claudeEntrypointEnv } from "@/lib/claude-entrypoint";
 import { cliUserMessageLine, formatLiveUserMessage, LIVE_MESSAGE_DELIVERED } from "../live-message";
+import { isMissingSessionError, isValidSessionId } from "./cli-session";
 
 const TASK_COMPLETE_MARKER = "---TASK_COMPLETE---";
 
@@ -32,7 +33,10 @@ interface StreamEvent {
     id?: string;
     usage?: CliApiUsage;
     model?: string;
+    stop_reason?: string | null;
   };
+  /** Set on events of a subagent's conversation: the Agent tool call that started it. */
+  parent_tool_use_id?: string | null;
   result?: string;
   is_error?: boolean;
   /** On the `result` event: the main conversation's cumulative usage. */
@@ -41,6 +45,8 @@ interface StreamEvent {
   modelUsage?: Record<string, CliModelUsage>;
   /** On the final `result` event: why the last model turn stopped (`end_turn`, `max_tokens`, …). */
   stop_reason?: string | null;
+  /** The CLI session this event belongs to (on `system` init and every later event). */
+  session_id?: string;
 }
 
 /**
@@ -128,6 +134,12 @@ function processStreamEvent(
 export class CliProvider implements Provider {
   agentEnv?: AgentEnvOverlay;
   mcp?: AgentMcpConfig;
+  /**
+   * Re-open an interrupted run's own session (`--resume`) and send `message` instead of the
+   * prompt's user text — see src/lib/providers/cli-session.ts. If the CLI can't find the
+   * session, the run starts fresh with the full prompt.
+   */
+  resume?: { sessionId: string; message: string };
   private timeoutMs: number;
   private maxTokens?: number;
   private configDir?: string;
@@ -149,6 +161,8 @@ export class CliProvider implements Provider {
   // Set by runOnce() when the CLI refused to run `--model` (see cli-model-errors.ts). Its
   // `[claude-code:unrecognized_model]` stderr warning is *not* a refusal: the run continues.
   private modelRejection: CliModelRejection | null = null;
+  // Set by runOnce() when `--resume` named a session the CLI doesn't have.
+  private resumeMissing = false;
 
   async execute(
     taskId: string,
@@ -160,7 +174,13 @@ export class CliProvider implements Provider {
     onTokenUpdate?: TokenUpdateCallback,
   ): Promise<ExecutionResult> {
     this.modelRejection = null;
-    const result = await this.runOnce(taskId, prompt, onOutput, getNextMessage, cwd, isCancelled, onTokenUpdate);
+    let result = await this.runOnce(taskId, prompt, onOutput, getNextMessage, cwd, isCancelled, onTokenUpdate);
+    if (this.resumeMissing) {
+      onOutput("The previous Claude session couldn't be found — starting a fresh session with the full prompt.", "system");
+      this.resume = undefined;
+      this.resumeMissing = false;
+      result = await this.runOnce(taskId, prompt, onOutput, getNextMessage, cwd, isCancelled, onTokenUpdate);
+    }
     // A model the CLI refuses outright (doesn't exist, or needs a newer CLI) must not fail the
     // task: retry once without `--model`, so the CLI uses its own default model.
     if (!result.success && this.model && this.modelRejection) {
@@ -181,7 +201,8 @@ export class CliProvider implements Provider {
     onTokenUpdate?: TokenUpdateCallback,
   ): Promise<ExecutionResult> {
     // Tools run inside the CLI; their spans are rebuilt from its event stream (telemetry only).
-    const toolSpans = new ToolSpanTracker();
+    // Tools and model calls run inside the CLI; their spans are rebuilt from its event stream.
+    const toolSpans = new ToolSpanTracker({ conversationId: taskId, providerName: "anthropic" });
     return new Promise<ExecutionResult>((resolve) => {
       const infoOutput: string[] = [];
       const stderrOutput: string[] = [];
@@ -196,6 +217,9 @@ export class CliProvider implements Provider {
       const usageTracker = new CliUsageTracker(this.model);
       let responseModel: string | undefined;
       let finalStopReason: string | undefined;
+      let sessionId: string | undefined;
+      let sawAssistant = false;
+      const resume = this.resume;
 
       const trackingOnOutput = (chunk: string, level?: "info" | "error" | "system") => {
         if (level === "info") infoOutput.push(chunk);
@@ -206,6 +230,16 @@ export class CliProvider implements Provider {
       const bashTracker: BashTracker = { pending: new Map(), workspacePath: cwd };
 
       const handleEvent = (event: StreamEvent) => {
+        if (isValidSessionId(event.session_id)) sessionId = event.session_id;
+        if (event.type === "assistant") sawAssistant = true;
+        // One `chat <model>` span per model call, carrying that call's usage (tool-spans.ts).
+        if (event.type === "assistant" && event.message?.usage) {
+          toolSpans.modelTurn(event.message.id, event.message.model, fromCliApiUsage(event.message.usage), { thread: event.parent_tool_use_id, stopReason: event.message.stop_reason });
+        } else if (event.type === "user") {
+          toolSpans.turnInput(event.parent_tool_use_id);
+        } else if (event.type === "result" && event.modelUsage) {
+          toolSpans.backgroundUsage(cliModelUsageByModel(event.modelUsage));
+        }
         for (const block of event.message?.content ?? []) {
           if (event.type === "assistant" && block.type === "tool_use") toolSpans.start(block.id, block.name, block.input);
           else if (event.type === "user" && block.type === "tool_result") toolSpans.end(block.tool_use_id, block.is_error, block.content);
@@ -243,7 +277,7 @@ export class CliProvider implements Provider {
       };
       const getTokens = () => {
         if (!usageTracker.hasUsage) {
-          return { model: responseModel, finishReasons: finalStopReason ? [finalStopReason] : undefined };
+          return { model: responseModel, finishReasons: finalStopReason ? [finalStopReason] : undefined, sessionId };
         }
         const { usage, costUsd } = usageTracker.current();
         return {
@@ -251,6 +285,9 @@ export class CliProvider implements Provider {
           costUsd,
           model: responseModel,
           finishReasons: finalStopReason ? [finalStopReason] : undefined,
+          sessionId,
+          // The usage is on per-call `chat` spans; the agent span mustn't carry it as well.
+          callSpans: toolSpans.callCount > 0,
         };
       };
 
@@ -270,6 +307,10 @@ export class CliProvider implements Provider {
       if (this.effort) cliArgs.push("--effort", this.effort);
       // Settings → MCP Servers: additive to any .mcp.json the cloned repos bring along.
       if (this.mcp?.claudeConfigPath) cliArgs.push("--mcp-config", this.mcp.claudeConfigPath);
+      if (resume) {
+        cliArgs.push("--resume", resume.sessionId);
+        onOutput(`Resuming the agent's previous Claude session (${resume.sessionId}) instead of starting over.`, "system");
+      }
 
       const child = spawn("claude", cliArgs, {
         stdio: ["pipe", "pipe", "pipe"],
@@ -329,7 +370,7 @@ export class CliProvider implements Provider {
       };
 
       child.stdin?.on("error", () => { /* EPIPE once the CLI has exited — nothing to do */ });
-      writeInput(prompt.user);
+      writeInput(resume ? resume.message : prompt.user);
 
       let messagePoller: ReturnType<typeof setInterval> | null = getNextMessage
         ? setInterval(() => {
@@ -393,6 +434,13 @@ export class CliProvider implements Provider {
         }
 
         onOutput(`Claude CLI exited with code: ${code ?? "null"}`, "system");
+
+        // `--resume` of a session the CLI doesn't have: execute() reruns with the full prompt.
+        if (resume && !sawAssistant && !completed && isMissingSessionError(stderrOutput.join("") + "\n" + errorOutput.join("\n"))) {
+          this.resumeMissing = true;
+          resolve({ success: false, shouldRetry: false, error: "Previous session not found", ...getTokens() });
+          return;
+        }
 
         if (budgetExceeded) {
           resolve({ success: true, shouldRetry: false, budgetExceeded: true, ...getTokens() });
