@@ -1,7 +1,8 @@
 "use client";
 import { useSyncExternalStore } from "react";
 
-export type ViewMode = "list" | "grid";
+/** How /tasks lays its tasks out: stacked cards, a card grid, or a dense table (src/components/TaskTable.tsx). */
+export type ViewMode = "list" | "grid" | "table";
 export type FilesViewMode = "list" | "icons";
 
 const VIEW_MODE_KEY = "tasks-view-mode";
@@ -26,7 +27,8 @@ function subscribe(callback: () => void) {
 
 export function getViewMode(): ViewMode {
   if (typeof window === "undefined") return "list";
-  return localStorage.getItem(VIEW_MODE_KEY) === "grid" ? "grid" : "list";
+  const saved = localStorage.getItem(VIEW_MODE_KEY);
+  return saved === "grid" || saved === "table" ? saved : "list";
 }
 
 export function getCompactView(): boolean {
@@ -62,7 +64,7 @@ export function setFilesViewMode(mode: FilesViewMode): void {
   emitChange();
 }
 
-/** Reactive read of the list/grid card layout preference. */
+/** Reactive read of the list/grid/table layout preference. */
 export function useViewMode(): ViewMode {
   return useSyncExternalStore(subscribe, getViewMode, () => "list");
 }
@@ -150,4 +152,49 @@ export function setFilesSort(sort: { key: string; dir: string } | null): void {
     else localStorage.removeItem(FILES_SORT_KEY);
   } catch { /* ignore */ }
   emitChange();
+}
+
+const TABLE_COLUMNS_KEY = "task-table-columns";
+const TABLE_SORT_KEY = "task-table-sort";
+
+function readKey(key: string): string | null {
+  if (typeof window === "undefined") return null;
+  try { return localStorage.getItem(key); } catch { return null; }
+}
+
+function writeKey(key: string, value: string | null): void {
+  try {
+    if (value === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, value);
+  } catch { /* ignore */ }
+  emitChange();
+}
+
+/** Reactive read of the task table's visible columns, as stored (parse with parseTableColumns()). */
+export function useTableColumnsRaw(): string | null {
+  return useSyncExternalStore(subscribe, () => readKey(TABLE_COLUMNS_KEY), () => null);
+}
+
+export function setTableColumns(columns: string[]): void {
+  writeKey(TABLE_COLUMNS_KEY, JSON.stringify(columns));
+}
+
+/** Reactive read of the task table's header sort, as stored (parse with parseTableSort()). */
+export function useTableSortRaw(): string | null {
+  return useSyncExternalStore(subscribe, () => readKey(TABLE_SORT_KEY), () => null);
+}
+
+export function setTableSort(raw: string | null): void {
+  writeKey(TABLE_SORT_KEY, raw);
+}
+
+const TABLE_GROUP_KEY = "task-table-group";
+
+/** Reactive read of the task table's grouping, as stored (parse with parseTableGroup()). */
+export function useTableGroupRaw(): string | null {
+  return useSyncExternalStore(subscribe, () => readKey(TABLE_GROUP_KEY), () => null);
+}
+
+export function setTableGroup(group: string): void {
+  writeKey(TABLE_GROUP_KEY, group === "none" ? null : group);
 }

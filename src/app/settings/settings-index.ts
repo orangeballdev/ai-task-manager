@@ -109,8 +109,8 @@ export const SETTINGS_INDEX: SettingsIndexEntry[] = [
     href: "/settings/general",
     section: "General",
     anchor: "card-arrangement",
-    description: "Show task cards as a single-column list or a multi-column grid.",
-    keywords: ["layout", "appearance", "arrange", "list", "grid", "cards", "view"],
+    description: "Show tasks as a single-column list, a multi-column grid or a sortable table.",
+    keywords: ["layout", "appearance", "arrange", "list", "grid", "table", "backlog", "columns", "cards", "view"],
   },
   {
     title: "Card density",

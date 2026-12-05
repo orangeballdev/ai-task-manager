@@ -9,6 +9,14 @@ user-noticeable fixes. Each entry is a `## YYYY-MM-DD · Title` heading, a one-p
 summary (shown on the homepage and in the feed), then optional detail. Link docs pages
 as root paths, e.g. `/docs/teams`.
 
+## 2026-12-05 · Table layout for the Tasks page
+
+The Tasks page has a new table layout, like a Jira backlog: one compact row per task with its key, title, repo, status, priority, labels and last update. It makes a long backlog easy to scan.
+
+- Switch between List, Grid and Table with the toggle beside the tabs, or in Settings → General.
+- Click a column header to sort by it. Use **Group by** to split rows by repo, status or priority, and **Columns** to choose what's shown, including type, provider, cost and created date.
+- The existing filters, the Sort menu and pinned tasks still apply.
+
 ## 2026-12-05 · LLM gateway requests now show up in your traces
 
 Requests sent through the Anthropic- and OpenAI-compatible gateway now appear in your OpenTelemetry backend as `chat <model>` spans with token usage and the API key that made them. Before this fix only their metrics were exported. The app's own request spans are exported again too.
