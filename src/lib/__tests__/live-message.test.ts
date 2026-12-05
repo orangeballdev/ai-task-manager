@@ -7,6 +7,7 @@ test("formatLiveUserMessage frames the message and asks for a direct reply", () 
   assert.match(text, /Message from the user/);
   assert.match(text, /\nwhat model are you\?\n/);
   assert.match(text, /answer it/);
+  assert.match(text, /visible text/);
   assert.match(text, /completion marker/);
 });
 

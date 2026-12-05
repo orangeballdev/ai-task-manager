@@ -16,7 +16,8 @@ export function formatLiveUserMessage(content: string): string {
     "[Message from the user, sent while you are working on this task]",
     content.trim(),
     "",
-    "Reply to this message directly in your next response (if it asks a question, answer it), " +
+    "Reply to this message directly in your next response, as visible text rather than only in your thinking " +
+      "(if it asks a question, answer it), " +
       "take it into account for the rest of the task, then carry on. " +
       "If you had already finished, do what it asks and end your reply with the completion marker again.",
   ].join("\n");

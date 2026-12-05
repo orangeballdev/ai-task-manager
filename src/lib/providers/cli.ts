@@ -27,6 +27,7 @@ interface StreamEvent {
   message?: {
     content?: Array<
       | { type: "text"; text: string }
+      | { type: "thinking"; thinking: string }
       | { type: "tool_use"; id: string; name: string; input: unknown }
       | { type: "tool_result"; tool_use_id: string; content?: unknown; is_error?: boolean }
     >;
@@ -94,6 +95,12 @@ function processStreamEvent(
         } else if (block.text) {
           onOutput(block.text, "info");
         }
+      } else if (block.type === "thinking") {
+        // Usually redacted (empty), but the model sometimes says something meant for the
+        // user here — e.g. its answer to a "Guide the agent" message, or the progress
+        // note the CLI nudges it for after a long silence. Dropping it hid those replies.
+        const thought = block.thinking?.trim();
+        if (thought) onOutput(thought, "info");
       } else if (block.type === "tool_use") {
         onOutput(`[${block.name}] ${JSON.stringify(block.input)}`, "system");
         if (bashTracker && /^bash$/i.test(block.name)) {
