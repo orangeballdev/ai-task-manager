@@ -631,7 +631,8 @@ function KanbanCard({ task, column: col, onRequestChange, onUpdateStatus, onReba
     </div>
   );
 
-  // The card dialog: secondary actions (links out, copy, retry, duplicate) sit in the body;
+  // The card dialog: secondary actions (links out, copy, retry, duplicate, queue/enable/hide)
+  // sit in one wrapping row in the body;
   // the primary ones ("Request change", "Open task") in the footer, with the column picker.
   const quickActions = (
     <div className="flex flex-wrap gap-1.5" onClick={(e) => e.stopPropagation()}>
@@ -711,6 +712,89 @@ function KanbanCard({ task, column: col, onRequestChange, onUpdateStatus, onReba
         <Copy className="size-3.5" />
         Duplicate
       </Button>
+      {/* Task state actions share the row with the rest, so the dialog stays compact. */}
+      {isBacklog && onQueueTask && (
+        <Button
+          size="sm"
+          variant="secondary"
+          disabled={queuingTask}
+          onClick={async () => {
+            setQueuingTask(true);
+            await onQueueTask(task.id);
+            setQueuingTask(false);
+            setDetailsOpen(false);
+          }}
+        >
+          <PlayCircle className="size-3.5" />
+          {queuingTask ? "Queuing…" : "Queue Task"}
+        </Button>
+      )}
+      {task.status === "throttled" && onDisableTask && (
+        <Button
+          size="sm"
+          variant="secondary"
+          disabled={disablingTask}
+          onClick={async () => {
+            setDisablingTask(true);
+            await onDisableTask(task.id);
+            setDisablingTask(false);
+            setDetailsOpen(false);
+          }}
+        >
+          <Pause className="size-3.5" />
+          {disablingTask ? "Moving…" : "Move to Backlog"}
+        </Button>
+      )}
+      {onToggleEnabled && task.status !== "completed" && task.status !== "no_changes" && task.status !== "failed" &&
+        // Throttled tasks already get a dedicated "Move to Backlog" action above (onDisableTask),
+        // which fully resets them to pending+disabled. Showing this generic toggle too would put
+        // two identically-labeled "Move to Backlog" buttons on the same card that do different
+        // things (this one would only flip isEnabled and leave status stuck at "throttled").
+        !(task.status === "throttled" && onDisableTask) && (
+        <Button
+          size="sm"
+          variant={task.isEnabled ? "outline" : "secondary"}
+          disabled={togglingEnabled}
+          onClick={async () => {
+            setTogglingEnabled(true);
+            await onToggleEnabled(task.id, !task.isEnabled);
+            setTogglingEnabled(false);
+          }}
+          className={task.isEnabled ? "text-muted-foreground hover:text-foreground" : ""}
+          title={task.isEnabled ? "Disable this task so the worker skips it — pending tasks show up in the Backlog" : "Re-enable this task so the worker can pick it up again"}
+        >
+          {togglingEnabled ? (
+            <Loader2 className="size-3.5 animate-spin" />
+          ) : task.isEnabled ? (
+            <Pause className="size-3.5" />
+          ) : (
+            <PlayCircle className="size-3.5" />
+          )}
+          {togglingEnabled
+            ? task.isEnabled ? "Moving to backlog…" : "Enabling…"
+            : task.isEnabled ? "Move to Backlog" : "Enable Task"}
+        </Button>
+      )}
+      {canHide && (
+        <Button
+          size="sm"
+          variant="outline"
+          className="text-muted-foreground hover:text-foreground"
+          disabled={togglingHidden}
+          onClick={async () => {
+            setTogglingHidden(true);
+            await onSetHidden!([task.id], !hidden);
+            setTogglingHidden(false);
+            // A card hidden while hidden cards aren't shown disappears from the board,
+            // taking this dialog with it — close it explicitly so its state is reset.
+            if (!hidden) setDetailsOpen(false);
+          }}
+          title={hidden ? "Show this card in the To Do column again" : "Hide this card from the To Do column until you need it. It still runs if it's queued."}
+        >
+          {togglingHidden ? <Loader2 className="size-3.5 animate-spin" /> : hidden ? <Eye className="size-3.5" /> : <EyeOff className="size-3.5" />}
+          {togglingHidden ? (hidden ? "Unhiding…" : "Hiding…") : hidden ? "Unhide from board" : "Hide from board"}
+        </Button>
+      )}
     </div>
   );
 
@@ -826,98 +910,6 @@ function KanbanCard({ task, column: col, onRequestChange, onUpdateStatus, onReba
         </div>
       )}
 
-      {isBacklog && onQueueTask && (
-        <div className="flex gap-2">
-          <Button
-            size="sm"
-            variant="secondary"
-            disabled={queuingTask}
-            onClick={async () => {
-              setQueuingTask(true);
-              await onQueueTask(task.id);
-              setQueuingTask(false);
-              setDetailsOpen(false);
-            }}
-          >
-            <PlayCircle className="size-3.5" />
-            {queuingTask ? "Queuing…" : "Queue Task"}
-          </Button>
-        </div>
-      )}
-      {task.status === "throttled" && onDisableTask && (
-        <div className="flex gap-2">
-          <Button
-            size="sm"
-            variant="secondary"
-            disabled={disablingTask}
-            onClick={async () => {
-              setDisablingTask(true);
-              await onDisableTask(task.id);
-              setDisablingTask(false);
-              setDetailsOpen(false);
-            }}
-          >
-            <Pause className="size-3.5" />
-            {disablingTask ? "Moving…" : "Move to Backlog"}
-          </Button>
-        </div>
-      )}
-
-      {onToggleEnabled && task.status !== "completed" && task.status !== "no_changes" && task.status !== "failed" &&
-        // Throttled tasks already get a dedicated "Move to Backlog" action above (onDisableTask),
-        // which fully resets them to pending+disabled. Showing this generic toggle too would put
-        // two identically-labeled "Move to Backlog" buttons on the same card that do different
-        // things (this one would only flip isEnabled and leave status stuck at "throttled").
-        !(task.status === "throttled" && onDisableTask) && (
-        <div className="pt-1 border-t border-border/40">
-          <Button
-            size="sm"
-            variant={task.isEnabled ? "outline" : "secondary"}
-            disabled={togglingEnabled}
-            onClick={async () => {
-              setTogglingEnabled(true);
-              await onToggleEnabled(task.id, !task.isEnabled);
-              setTogglingEnabled(false);
-            }}
-            className={task.isEnabled ? "text-muted-foreground hover:text-foreground" : ""}
-            title={task.isEnabled ? "Disable this task so the worker skips it — pending tasks show up in the Backlog" : "Re-enable this task so the worker can pick it up again"}
-          >
-            {togglingEnabled ? (
-              <Loader2 className="size-3.5 animate-spin" />
-            ) : task.isEnabled ? (
-              <Pause className="size-3.5" />
-            ) : (
-              <PlayCircle className="size-3.5" />
-            )}
-            {togglingEnabled
-              ? task.isEnabled ? "Moving to backlog…" : "Enabling…"
-              : task.isEnabled ? "Move to Backlog" : "Enable Task"}
-          </Button>
-        </div>
-      )}
-
-      {canHide && (
-        <div className="pt-1 border-t border-border/40 flex flex-col gap-1">
-          <Button
-            size="sm"
-            variant="outline"
-            className="self-start text-muted-foreground hover:text-foreground"
-            disabled={togglingHidden}
-            onClick={async () => {
-              setTogglingHidden(true);
-              await onSetHidden!([task.id], !hidden);
-              setTogglingHidden(false);
-              // A card hidden while hidden cards aren't shown disappears from the board,
-              // taking this dialog with it — close it explicitly so its state is reset.
-              if (!hidden) setDetailsOpen(false);
-            }}
-            title={hidden ? "Show this card in the To Do column again" : "Hide this card from the To Do column until you need it. It still runs if it's queued."}
-          >
-            {togglingHidden ? <Loader2 className="size-3.5 animate-spin" /> : hidden ? <Eye className="size-3.5" /> : <EyeOff className="size-3.5" />}
-            {togglingHidden ? (hidden ? "Unhiding…" : "Hiding…") : hidden ? "Unhide from board" : "Hide from board"}
-          </Button>
-        </div>
-      )}
     </div>
   );
 
