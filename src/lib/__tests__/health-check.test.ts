@@ -23,7 +23,9 @@ import {
   readCliExtraUsage,
   creditGateMayBeStale,
   checkProvider,
+  withLastKnownUsage,
   type OAuthUsageMetrics,
+  type ProviderHealthStatus,
   type OAuthExtraUsage,
 } from "../health-check";
 
@@ -302,5 +304,59 @@ describe("checkProvider — CLI provider busy with a running task", () => {
     assert.equal(result.authError, undefined);
     assert.equal(result.healthy, true);
     assert.match(result.livenessSkipReason ?? "", /running/i);
+  });
+});
+
+describe("withLastKnownUsage", () => {
+  function status(over: Partial<ProviderHealthStatus>): ProviderHealthStatus {
+    return {
+      providerId: "p1",
+      providerName: "Claude",
+      providerType: "cli",
+      authStatus: "ok",
+      livenessStatus: "ok",
+      healthy: true,
+      checkedAt: "2026-12-05T10:00:00.000Z",
+      ...over,
+    };
+  }
+
+  it("carries the previous figures over when this check was rate limited", () => {
+    const prev = status({ checkedAt: "2026-12-05T09:00:00.000Z", usageMetrics: metrics(40, 20) });
+    const out = withLastKnownUsage(status({ usageRateLimited: true }), prev);
+    assert.deepEqual(out.usageMetrics, prev.usageMetrics);
+    assert.equal(out.usageRateLimited, true);
+    assert.equal(out.usageMetricsAt, "2026-12-05T09:00:00.000Z");
+  });
+
+  it("keeps the original timestamp across repeated rate-limited checks", () => {
+    const prev = status({ usageMetrics: metrics(40, 20), usageRateLimited: true, usageMetricsAt: "2026-12-05T08:00:00.000Z" });
+    const out = withLastKnownUsage(status({ checkedAt: "2026-12-05T11:00:00.000Z", usageRateLimited: true }), prev);
+    assert.equal(out.usageMetricsAt, "2026-12-05T08:00:00.000Z");
+  });
+
+  it("keeps the timestamp when the check was seeded with the cached figures", () => {
+    const prev = status({ usageMetrics: metrics(40, 20), usageMetricsAt: "2026-12-05T08:00:00.000Z" });
+    const out = withLastKnownUsage(status({ usageMetrics: prev.usageMetrics, usageRateLimited: true }), prev);
+    assert.equal(out.usageMetricsAt, "2026-12-05T08:00:00.000Z");
+  });
+
+  it("stamps fresh figures with this check's time", () => {
+    const prev = status({ usageMetrics: metrics(40, 20), usageMetricsAt: "2026-12-05T08:00:00.000Z" });
+    const fresh = metrics(50, 25);
+    const out = withLastKnownUsage(status({ usageMetrics: fresh }), prev);
+    assert.equal(out.usageMetrics, fresh);
+    assert.equal(out.usageMetricsAt, "2026-12-05T10:00:00.000Z");
+  });
+
+  it("leaves a result alone when there is nothing earlier to fall back on", () => {
+    const out = withLastKnownUsage(status({ usageRateLimited: true }), undefined);
+    assert.equal(out.usageMetrics, undefined);
+  });
+
+  it("doesn't resurrect figures when the fetch failed for another reason", () => {
+    const prev = status({ usageMetrics: metrics(40, 20) });
+    const out = withLastKnownUsage(status({}), prev);
+    assert.equal(out.usageMetrics, undefined);
   });
 });

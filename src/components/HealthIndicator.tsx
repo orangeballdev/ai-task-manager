@@ -195,7 +195,13 @@ function ProviderRow({ status }: { status: ProviderHealthStatus }) {
         <div className="flex flex-col gap-2 pt-1 border-t border-border/50">
           <p className="text-xs font-medium text-muted-foreground">Usage</p>
           {status.usageRateLimited && (
-            <p className="text-xs text-yellow-400/80">Usage data couldn&apos;t be updated, rate limited. Showing last known values.</p>
+            <p className="text-xs text-yellow-400/80">
+              {status.usageMetrics
+                ? `Usage data couldn't be updated, rate limited. Showing last known values${
+                    status.usageMetricsAt ? ` from ${new Date(status.usageMetricsAt).toLocaleString()}` : ""
+                  }.`
+                : "Usage data couldn't be fetched, rate limited. No earlier values to show yet."}
+            </p>
           )}
           {status.usageMetrics && (
             <>

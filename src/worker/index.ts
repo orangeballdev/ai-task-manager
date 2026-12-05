@@ -25,7 +25,7 @@ import { runCleanup } from "../lib/cleanup";
 import { addUsage, findPricing, isSubscriptionProvider, usageCost, ZERO_USAGE, type TokenUsage } from "../lib/token-cost";
 import { recordProviderAuthFailure } from "../lib/provider-auth-otel";
 import { getNotificationSettings, sendTaskNotification, sendProviderAuthFailureNotification, sendEmailTaskResultReply, getAppHost } from "../lib/notifications";
-import { extractOAuthAccessToken, fetchOAuthUsage, extractExpiresAt, isUsageExhausted, describeUsageExhaustion, detectUsageLimit, usageResetTime, readCliExtraUsage, creditGateMayBeStale, isOverUsageCap } from "../lib/health-check";
+import { extractOAuthAccessToken, fetchOAuthUsage, extractExpiresAt, isUsageExhausted, describeUsageExhaustion, detectUsageLimit, usageResetTime, readCliExtraUsage, creditGateMayBeStale, isOverUsageCap, withLastKnownUsage } from "../lib/health-check";
 import { revalidateProviderThrottle } from "../lib/provider-throttle";
 import { enforceUsageCap, describeUsageCapHit } from "../lib/usage-cap";
 import { comparePriorityThenPosition } from "../lib/priority";
@@ -2670,8 +2670,12 @@ async function refreshCliCredentials(): Promise<void> {
   if (healthResults.length > 0) {
     try {
       const refreshedIds = new Set(healthResults.map((r) => r.providerId));
+      // A rate-limited usage fetch keeps the last known figures rather than dropping them.
+      const withUsage = healthResults.map((r) =>
+        withLastKnownUsage(r, existingCache.results.find((e: ProviderHealthStatus) => e.providerId === r.providerId)),
+      );
       const merged: HealthCheckCache = {
-        results: [...existingCache.results.filter((r: ProviderHealthStatus) => !refreshedIds.has(r.providerId)), ...healthResults],
+        results: [...existingCache.results.filter((r: ProviderHealthStatus) => !refreshedIds.has(r.providerId)), ...withUsage],
         checkedAt,
       };
       await prisma.setting.upsert({
