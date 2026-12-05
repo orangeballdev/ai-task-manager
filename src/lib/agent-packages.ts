@@ -320,6 +320,7 @@ export function buildToolRequestPromptSection(
     "   - `\"file\": \"https://…\", \"name\": \"model.onnx\"` — a model or data file to download.",
     "   Pin versions you know work. Ask only for what this task actually needs.",
     "   **Check every name, version and URL before you ask** — one wrong character means a failed download and a wasted round trip. Copy them from the official source (the project's docs, its model list in the source code, PyPI, npm) rather than from memory, and check what you can from here: a file URL should answer 200 to `curl -sIL -o /dev/null -w '%{http_code}' <url>`, and `pip index versions <name>` / `npm view <name> versions` list what exists.",
+    "   The same goes for a tool that is here but doesn't work — an import error, a missing dependency or model file: request what's missing (re-requesting the package is fine) instead of dropping the approach.",
     "2. Then stop: end your turn with a short message saying what you asked for and why. Don't keep working around the missing tool.",
     "",
     "The task pauses until the user approves. Approved tools are installed for every later task too, and this task then resumes in this same workspace, with a note saying what's installed. If the user declines, you'll resume and should finish as well as you can without it. If a download fails, you'll resume with the error and can fix the request or carry on without it.",

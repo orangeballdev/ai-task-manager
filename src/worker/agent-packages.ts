@@ -27,6 +27,9 @@ export interface PackageRecord {
   name: string;
   installedAt: string;
   sizeBytes?: number;
+  /** pip only: installed with the worker's PYTHONPATH cleared (see pipEnv()). Older records
+   *  lack it and are reinstalled once, which fills in the dependencies they're missing. */
+  depsInVenv?: boolean;
 }
 
 export function agentPackagesDir(): string {
@@ -73,7 +76,8 @@ export function planPackageActions(desired: DesiredAgentPackages, records: Recor
   const actions: PackageAction[] = [];
   for (const [id, pkg] of Object.entries(desired)) {
     if (failures.get(id)?.requestedAt === pkg.requestedAt) continue;
-    if (records[id]?.spec !== pkg.spec) actions.push({ kind: "install", id, pkg });
+    const rec = records[id];
+    if (rec?.spec !== pkg.spec || (pkg.kind === "pip" && !rec.depsInVenv)) actions.push({ kind: "install", id, pkg });
   }
   for (const [id, record] of Object.entries(records)) {
     if (!desired[id]) actions.push({ kind: "remove", id, record });
@@ -94,7 +98,15 @@ async function ensureVenv(): Promise<string> {
   return python;
 }
 
-const pipEnv = () => ({ ...process.env, PIP_DISABLE_PIP_VERSION_CHECK: "1" });
+// Without PYTHONPATH: the worker's points at the plugin components' package folders (Whisper's
+// has typing_extensions, pyyaml, filelock, …), and pip would count those as already installed
+// and leave them out of the venv. The packages then only import while that PYTHONPATH is set,
+// and break when an agent sets its own or the component is removed.
+function pipEnv(): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...process.env, PIP_DISABLE_PIP_VERSION_CHECK: "1" };
+  delete env.PYTHONPATH;
+  return env;
+}
 
 export async function installPackage(id: string, pkg: DesiredAgentPackage, step: (s: string) => void): Promise<boolean> {
   try {
@@ -117,7 +129,7 @@ export async function installPackage(id: string, pkg: DesiredAgentPackage, step:
       sizeBytes = fs.statSync(dest).size;
     }
     fs.mkdirSync(recordsDir(), { recursive: true });
-    const record: PackageRecord = { kind: pkg.kind, spec: pkg.spec, name: pkg.name, installedAt: new Date().toISOString(), ...(sizeBytes !== undefined && { sizeBytes }) };
+    const record: PackageRecord = { kind: pkg.kind, spec: pkg.spec, name: pkg.name, installedAt: new Date().toISOString(), ...(sizeBytes !== undefined && { sizeBytes }), ...(pkg.kind === "pip" && { depsInVenv: true }) };
     fs.writeFileSync(recordPath(id), JSON.stringify(record, null, 2));
     failures.delete(id);
     return true;
