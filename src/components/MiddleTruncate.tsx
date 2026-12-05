@@ -57,7 +57,6 @@ export function MiddleTruncate({
       // A pixel of slack so rounding never pushes the browser onto an extra line.
       setShown(middleTruncate(text, width - 1, lines, measure));
     };
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- measuring the DOM is the point
     fit();
     const ro = new ResizeObserver(() => {
       cancelAnimationFrame(frame);

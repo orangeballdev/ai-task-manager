@@ -45,9 +45,8 @@ export function StorageBrowser({ connections, value, onChange, hideSelected }: S
   // (resetListing), so this effect only fetches.
   useEffect(() => {
     if (!connectionId) return;
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- load() is the fetch; its state updates are what the effect is for
     void load(connectionId, prefix, undefined);
-  }, [connectionId, prefix]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [connectionId, prefix]);
 
   function resetListing() {
     setSelectedKeys(new Set());

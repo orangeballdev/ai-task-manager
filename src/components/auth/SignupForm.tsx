@@ -30,6 +30,7 @@ export function SignupForm() {
       });
       const data = await res.json().catch(() => ({}));
       if (res.ok) {
+        // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- full reload so the layout renders with the new session
         window.location.assign("/settings/account");
         return;
       }
