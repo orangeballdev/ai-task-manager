@@ -287,7 +287,30 @@ function listExistingOutputFiles(outputDir: string, limit = 500): string[] {
   return found;
 }
 
-export async function buildPrompt(task: Task, isResume = false, priorLogs?: string, globalInstructions?: string, enableAgentDelegation = false, stagedInputs: { path: string; size: number }[] = [], referencedFiles: StagedFile[] = []): Promise<PromptContent> {
+export interface BuildPromptOptions {
+  /**
+   * Paste each repo's CLAUDE.md into the prompt (default true). The Claude CLI loads a repo's
+   * CLAUDE.md by itself as soon as the agent works in that repo, so for CLI runs inlining it
+   * puts the same file in context twice — tens of thousands of tokens re-sent on every turn for
+   * a large CLAUDE.md. Those runs get a one-line pointer instead (claudeMdPointer()).
+   */
+  inlineClaudeMd?: boolean;
+}
+
+/** Instead of the inlined CLAUDE.md: where each repo's instructions are, for the agent to follow. */
+function claudeMdPointer(task: Task): string {
+  const found = task.repos
+    .map((r: TaskRepo) => path.join(getRepoDest(task.id, r.alias), "CLAUDE.md"))
+    .filter((p: string) => fs.existsSync(p));
+  if (found.length === 0) return "";
+  return `### Repository instructions
+Follow the conventions in ${found.map((p: string) => `\`${p}\``).join(", ")} (and any CLAUDE.md files in subfolders you work in). They load into your context automatically as you work in each repo — don't read them again.
+
+`;
+}
+
+export async function buildPrompt(task: Task, isResume = false, priorLogs?: string, globalInstructions?: string, enableAgentDelegation = false, stagedInputs: { path: string; size: number }[] = [], referencedFiles: StagedFile[] = [], options: BuildPromptOptions = {}): Promise<PromptContent> {
+  const inlineClaudeMd = options.inlineClaudeMd ?? true;
   const hasRepos = task.repos.length > 0;
   const isFileOutput = isFileBasedOutput(task.outputType);
   const isDesign = isDesignOutput(task.outputType);
@@ -397,7 +420,7 @@ export async function buildPrompt(task: Task, isResume = false, priorLogs?: stri
     const repoContextSection = hasRepos
       ? `### Reference Repositories (read-only context — do NOT commit or modify)\n${task.repos.map((r: TaskRepo) => `- ${r.alias}: ${getRepoDest(task.id, r.alias)}`).join("\n")}\n\n`
       : "";
-    const claudeMdSections = hasRepos
+    const claudeMdSections = hasRepos && inlineClaudeMd
       ? task.repos
           .map((r: TaskRepo) => {
             const claudeMdPath = path.join(getRepoDest(task.id, r.alias), "CLAUDE.md");
@@ -435,7 +458,7 @@ ${task.outputType === "video"
   : "Each output should be a separate file with a descriptive filename and an appropriate extension (e.g. `.md`, `.csv`, `.json`). The directory will be created for you — just write files to it."}
 
 ${namingSection}`}
-${repoContextSection}${claudeMdSections ? `### Pre-loaded repository context\n${claudeMdSections}\n` : ""}${repoDefaultContextSection}${resumeSection}Begin working now.`,
+${repoContextSection}${claudeMdSections ? `### Pre-loaded repository context\n${claudeMdSections}\n` : inlineClaudeMd ? "" : claudeMdPointer(task)}${repoDefaultContextSection}${resumeSection}Begin working now.`,
       attachments,
     };
   }
@@ -459,7 +482,7 @@ ${task.context ? `### Context\n${task.context}\n` : ""}${labelsSection}${attachm
     .join("\n");
 
   // Pre-load CLAUDE.md from each repo so Claude doesn't spend a tool call discovering it
-  const claudeMdSections = task.repos
+  const claudeMdSections = !inlineClaudeMd ? "" : task.repos
     .map((r: TaskRepo) => {
       const claudeMdPath = path.join(getRepoDest(task.id, r.alias), "CLAUDE.md");
       try {
@@ -482,7 +505,7 @@ ${task.description}
 ${task.context ? `### Context\n${task.context}\n` : ""}${labelsSection}${attachmentSection}${contextFilesSection}${workloadSection}${globalInstructionsSection}### Repositories
 ${repoPaths}
 
-${claudeMdSections ? `### Pre-loaded repository context\n${claudeMdSections}\n` : ""}${repoDefaultContextSection}${resumeSection}Begin working now.`,
+${claudeMdSections ? `### Pre-loaded repository context\n${claudeMdSections}\n` : inlineClaudeMd ? "" : claudeMdPointer(task)}${repoDefaultContextSection}${resumeSection}Begin working now.`,
     attachments,
   };
 }

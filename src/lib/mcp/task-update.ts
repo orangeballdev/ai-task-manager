@@ -296,6 +296,8 @@ export function planTaskEdit(task: EditableTask, args: Record<string, unknown>):
     data.description = description;
   }
   if (has("context")) data.context = typeof args.context === "string" && args.context.trim() ? args.context.trim() : null;
+  // A changed brief must not re-open an interrupted run's Claude session (providers/cli-session.ts).
+  if (has("description") || has("context")) Object.assign(data, { agentSessionId: null, agentSessionDir: null });
   if (has("priority")) data.priority = normalizePriority(argEnum(args, "priority", PRIORITY_LEVELS));
   if (has("effort")) data.effort = normalizeEffortChoice(args.effort);
   if (has("model")) data.model = argString(args, "model") ?? null;

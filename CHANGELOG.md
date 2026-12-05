@@ -9,6 +9,24 @@ user-noticeable fixes. Each entry is a `## YYYY-MM-DD · Title` heading, a one-p
 summary (shown on the homepage and in the feed), then optional detail. Link docs pages
 as root paths, e.g. `/docs/teams`.
 
+## 2026-12-04 · Paused tasks pick up where they stopped, and long runs cost less
+
+A task paused by your Claude usage limit now continues the agent's own conversation when it resumes, instead of starting over and re-reading the code. Long runs also summarise their conversation sooner, so each step re-sends far less, which uses fewer tokens.
+
+- Resuming works when the task moves to another Claude connection too. If the earlier conversation can't be found, the task starts fresh as before.
+- Settings → AI → Context compaction now takes a token limit (default 400k) instead of a percentage.
+- Smart model now keeps most tasks on the strongest model. Only clearly small changes step down, and the task page shows the model and effort each run actually used.
+- Title, budget and similar suggestions on the task form use a light model.
+- Traces now show one span per model call in a Claude run, each with its own token usage.
+
+## 2026-12-04 · Fewer false tool failures in your traces
+
+Agent tool calls in your OpenTelemetry traces are now marked as failed only when they really failed. A command that simply exits non-zero, such as a search that finds nothing, no longer shows up as a failed tool in your observability backend.
+
+- The exit code is still recorded on the tool call, so you can still find these commands.
+- Commands that couldn't run (not found, not executable, killed or timed out), permission denials and MCP tool errors still count as failures.
+- Error messages on tool calls no longer include parts of the agent's command.
+
 ## 2026-12-04 · Claude subscription tasks use less of your usage window
 
 Tasks and assistant features that run on a Claude subscription now count against your 5-hour window at the same rate as using Claude Code yourself. Before, the same work could use about twice as much of the window.

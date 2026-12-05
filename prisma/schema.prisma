@@ -128,6 +128,16 @@ model Task {
   // through as `--effort` on the Claude CLI or `output_config.effort` on
   // the Anthropic API (see src/lib/providers/cli.ts and api.ts).
   effort        String?
+  // What the last agent run actually used: the model that answered (or the one it was started
+  // with) and the effort passed to it. Differs from `model`/`effort` when those are "smart" or
+  // unset — the task page shows these so a smart pick is visible. Null until the first run.
+  lastRunModel  String?
+  lastRunEffort String?
+  // The Claude CLI session a run interrupted by a usage limit or a login hand-off left behind,
+  // and the config dir its transcript is in. The next run re-opens it with `--resume` instead of
+  // starting over (src/lib/providers/cli-session.ts); cleared by any other outcome.
+  agentSessionId  String?
+  agentSessionDir String?
   retryCount    Int       @default(0)
   // Agent runs that ended in failure or a timeout since the task last succeeded. Unlike
   // retryCount, rate-limit pauses, auth hand-offs and approvals don't count. The Smart Model

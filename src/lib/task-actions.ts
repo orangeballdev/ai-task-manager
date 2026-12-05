@@ -370,10 +370,12 @@ export async function sendTaskMessage(id: string, content: string): Promise<Acti
   if (task.status === "running") {
     const message = await prisma.taskMessage.create({ data: { taskId: id, content: text } });
     // Log immediately so the message shows up right away in the live log/chat
-    // view via SSE — don't wait for the worker to pick it up via
-    // getNextMessage(), which only happens between turns for providers that
-    // support live injection (API/OpenAI) and never happens at all for the
-    // CLI provider (it runs a single non-interactive `claude -p` invocation).
+    // view via SSE — don't wait for the worker to pick it up via getNextMessage().
+    // The Claude CLI provider writes it into the live session over stdin within a
+    // couple of seconds; the API providers add it between tool turns. Either way a
+    // message that arrives as the agent finishes is still handed to it before the
+    // run ends. Codex can't take live input; the worker says so in the log (see
+    // settleUndeliveredMessages() in src/worker/index.ts).
     await prisma.taskLog.create({ data: { taskId: id, content: text, level: "user" } });
     return { ok: true, value: { mode: "sent", messageId: message.id } };
   }
@@ -404,6 +406,8 @@ export async function sendTaskMessage(id: string, content: string): Promise<Acti
       data: {
         description: text,
         context: buildFollowUpContext(task.description, task.context),
+        agentSessionId: null,
+        agentSessionDir: null,
         status: "pending",
         // The follow-up is new work: take the card out of In Review / Done so it goes
         // back to To Do (In Progress once running), and is reviewed afresh when done.
@@ -455,6 +459,8 @@ export async function requestTaskChanges(id: string, description: string): Promi
     data: {
       description: text,
       context: contextParts.join("\n\n"),
+      agentSessionId: null,
+      agentSessionDir: null,
       status: "pending",
       reviewStatus: null,
       // Increment (never reset to 0) so the worker treats this as a resume:

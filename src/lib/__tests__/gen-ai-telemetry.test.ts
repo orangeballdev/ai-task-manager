@@ -5,6 +5,7 @@ import {
   OpenAIStreamUsage,
   agentRunErrorType,
   agentRunUsage,
+  agentSpanUsage,
   anthropicMessageUsage,
   errorTypeOf,
   evaluationAttributes,
@@ -201,4 +202,11 @@ test("savedSpanContext accepts only valid hex ids", () => {
   assert.equal(savedSpanContext(t, "0".repeat(16)), null);
   assert.equal(savedSpanContext("XYZ", s), null);
   assert.equal(savedSpanContext(t.toUpperCase(), s), null);
+});
+
+test("agentSpanUsage drops tokens when per-call chat spans carry them", () => {
+  const run = { success: true, shouldRetry: false, inputTokens: 10, outputTokens: 20, cacheReadTokens: 30, model: "claude-opus-5-5", finishReasons: ["end_turn"] };
+  assert.equal(agentSpanUsage(run).outputTokens, 20);
+  const split = agentSpanUsage({ ...run, callSpans: true });
+  assert.deepEqual(split, { responseModel: "claude-opus-5-5", finishReasons: ["end_turn"] });
 });

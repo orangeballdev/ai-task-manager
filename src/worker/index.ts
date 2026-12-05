@@ -46,6 +46,9 @@ import { runHailMaryDetector } from "../lib/hail-mary";
 import { DEFAULT_ASSISTANT_MODEL, DEFAULT_CODEX_MODEL } from "../lib/models";
 import { codexAuthFile, findCodexBinary, resolveCodexHome, extractCodexExpiresAt, CODEX_NOT_FOUND_MESSAGE } from "../lib/providers/codex-exec";
 import { syncCredentialsToDisk, canAdoptDiskCredentials } from "../lib/providers/cli-credentials";
+import { CliProvider } from "../lib/providers/cli";
+import { buildSessionResumeMessage, planSessionResume, resumeContextSections, shouldKeepSession, storedAgentSession } from "../lib/providers/cli-session";
+import { effectiveClaudeConfigDir, prepareSessionForResume } from "../lib/providers/cli-session-runtime";
 import { getProvider, findAlternateProvider, findSoonestThrottledProvider, providerUnavailableMessage } from "../lib/smart-provider";
 import { isRestartPending, restartForRestore } from "../lib/restart-signal";
 // Pure vendor/model helper — lives next to the Slack proposal code that first needed it,
@@ -102,6 +105,7 @@ import {
   type SmartPick,
 } from "../lib/smart-model";
 import { claudeEntrypointEnv } from "@/lib/claude-entrypoint";
+import { undeliveredMessagesNote } from "@/lib/live-message";
 
 function resolveDbPath(): string {
   const rawUrl = process.env.DATABASE_URL ?? "file:./data/dev.db";
@@ -339,7 +343,7 @@ async function runTeamPipeline(
     // later stages are always a fresh forward pass within this same run. A stage that
     // starts fresh after an approval decision isn't a resume either.
     const stageIsResume = i === startIndex && isResume && !(resume?.freshStage);
-    const prompt = await buildPrompt(stageTask, stageIsResume, stageIsResume ? priorLogs : undefined, globalInstructions, enableAgentDelegation, promptTask.stagedInputs ?? [], promptTask.referencedFiles ?? []);
+    const prompt = await buildPrompt(stageTask, stageIsResume, stageIsResume ? priorLogs : undefined, globalInstructions, enableAgentDelegation, promptTask.stagedInputs ?? [], promptTask.referencedFiles ?? [], { inlineClaudeMd: !(provider instanceof CliProvider) });
     prompt.system = `${prompt.system}\n\nA team of agents is handling this task in sequence. You are currently playing the "${member.name}" role (stage ${i + 1} of ${members.length}). Do the work described in your instructions, then stop — do not attempt later stages.`;
     if (toolAccessPrompt) prompt.system = `${prompt.system}\n\n${toolAccessPrompt}`;
 
@@ -640,6 +644,40 @@ async function getProviderWithinUsageCap(
     result = await getProvider(options);
   }
   return result;
+}
+
+/**
+ * Messages the user sent while the task ran ("Guide the agent") that the agent never got:
+ * they arrived after its last turn, or the provider can't take live input (Codex). Never
+ * leave them silently unread. A run that will resume (rate limit, auth hand-off) gets them
+ * folded into its context, like a message sent to a paused task; otherwise the log says
+ * they weren't delivered, so the user knows to send them as a follow-up.
+ */
+async function settleUndeliveredMessages(taskId: string, result: ExecutionResult): Promise<void> {
+  try {
+    const pending = await prisma.taskMessage.findMany({
+      where: { taskId, sentAt: null },
+      orderBy: { createdAt: "asc" },
+    });
+    if (pending.length === 0) return;
+    await prisma.taskMessage.updateMany({
+      where: { id: { in: pending.map((m: { id: string }) => m.id) } },
+      data: { sentAt: new Date() },
+    });
+    if (result.shouldRetry || result.authFailed) {
+      const task = await prisma.task.findUnique({ where: { id: taskId }, select: { context: true } });
+      const extra = pending.map((m: { content: string }) => `### Additional instructions (sent while the task was running)\n${m.content}`);
+      await prisma.task.update({
+        where: { id: taskId },
+        data: { context: [task?.context, ...extra].filter(Boolean).join("\n\n") },
+      });
+      await log(taskId, "Messages sent during this run will be included when the task resumes.", "system");
+      return;
+    }
+    await log(taskId, undeliveredMessagesNote(pending.length), "system");
+  } catch (err) {
+    await log(taskId, `Warning: couldn't check for undelivered messages: ${err instanceof Error ? err.message : String(err)}`, "system");
+  }
 }
 
 async function runTask(taskId: string) {
@@ -1032,7 +1070,8 @@ async function runTask(taskId: string) {
     : isReviewPr
     ? { ...task, context: effectiveContext, description: "Review the pull request for this task per the instructions in the Context section, make any necessary changes, and end with a PR review comment." }
     : { ...task, context: effectiveContext };
-  const prompt = await buildPrompt(promptTask, isResume, priorLogs, globalInstructions, enableAgentDelegation, stagedInputs, referencedFiles);
+  // The Claude CLI loads each repo's CLAUDE.md itself, so CLI runs get a pointer, not a copy.
+  const prompt = await buildPrompt(promptTask, isResume, priorLogs, globalInstructions, enableAgentDelegation, stagedInputs, referencedFiles, { inlineClaudeMd: preflightProvider?.type !== "cli" });
   // Team stages build their own prompts from promptTask (runTeamPipeline()).
   Object.assign(promptTask, { stagedInputs, referencedFiles });
 
@@ -1272,8 +1311,8 @@ async function runTask(taskId: string) {
     await prisma.task.update({ where: { id: taskId }, data: { status: "failed" } });
     return;
   }
-  // Compact the agent's conversation earlier than the CLI's default (~95% of the context
-  // window), so long runs don't keep paying for stale tool output — see src/lib/auto-compact.ts.
+  // Cap the window the agent's conversation is compacted at (default 400k tokens), so long runs
+  // on 1M-context models don't keep paying for stale tool output — see src/lib/auto-compact.ts.
   const autoCompactSetting = await prisma.setting.findUnique({ where: { key: AUTOCOMPACT_SETTING_KEY } });
   Object.assign(agentTools.env.set, autoCompactEnv(autoCompactSetting?.value));
   if (agentTools.summary.length > 0) await log(taskId, `Tool access — ${agentTools.summary.join(" | ")}`, "system");
@@ -1364,6 +1403,29 @@ async function runTask(taskId: string) {
     effort,
   });
   const provider = makeProvider(runModel, runEffort);
+  // A run interrupted by a usage limit or a login hand-off re-opens its own Claude session
+  // rather than starting over (src/lib/providers/cli-session.ts).
+  const sessionPlan = planSessionResume({
+    stored: storedAgentSession(task),
+    isResume,
+    providerType: providerMode,
+    isTeam: !!teamForPipeline,
+    isRebaseOnly: !!isRebaseOnly,
+    isReviewPr: !!isReviewPr,
+  });
+  if (sessionPlan.resume && provider instanceof CliProvider) {
+    if (prepareSessionForResume(sessionPlan.session, effectiveClaudeConfigDir(configDir))) {
+      provider.resume = {
+        sessionId: sessionPlan.session.sessionId,
+        message: buildSessionResumeMessage({
+          reason: "a usage limit or a sign-in problem stopped it",
+          extraSections: resumeContextSections(effectiveContext),
+        }),
+      };
+    } else {
+      await log(taskId, "The previous run's Claude session isn't available on this worker — starting a fresh session.", "system");
+    }
+  }
   const teamStageProvider = smartClassification && teamForPipeline
     ? (member: TeamForRun["members"][number]): StageProviderPick => {
         const pick = pickTeamStage({
@@ -1469,6 +1531,14 @@ async function runTask(taskId: string) {
   // `invoke_agent <member>` sub-agents carrying theirs (see runTeamPipeline).
   const taskAgentName = task.title.trim() || taskId;
   const agentRunStartedAt = new Date();
+  // What this run uses, so the task page can show a smart pick (or the provider default)
+  // instead of "Smart model". Team runs pick per member, so they record nothing here.
+  if (!teamForPipeline) {
+    await prisma.task.update({
+      where: { id: taskId },
+      data: { lastRunModel: runModel || null, lastRunEffort: runEffort || null },
+    }).catch(() => {});
+  }
   const stopFileRequestWatcher = fileRequestsPrompt
     ? startFileRequestWatcher({ prisma, workspacePath: getWorkspacePath(taskId), log: (m, level) => log(taskId, m, level ?? "system") })
     : () => {};
@@ -1512,6 +1582,25 @@ async function runTask(taskId: string) {
     stopFileRequestWatcher();
     return Promise.all([agentTools.cleanup(), mcpServers.cleanup()]);
   });
+
+  await settleUndeliveredMessages(taskId, result);
+
+  // Keep the session only when the run was interrupted and will resume; anything else clears it.
+  if (!teamForPipeline) {
+    const keep = providerMode === "cli" && shouldKeepSession(result);
+    await prisma.task.update({
+      where: { id: taskId },
+      data: keep
+        ? { agentSessionId: result.sessionId, agentSessionDir: effectiveClaudeConfigDir(configDir) }
+        : { agentSessionId: null, agentSessionDir: null },
+    }).catch(() => {});
+  }
+
+  // The model that actually answered beats the one we asked for (the CLI can fall back to its
+  // default, and with no model pinned this is the only place the real one shows up).
+  if (!teamForPipeline && result.model && result.model !== "<synthetic>" && result.model !== runModel) {
+    await prisma.task.update({ where: { id: taskId }, data: { lastRunModel: result.model } }).catch(() => {});
+  }
 
   // Library files are read in place, so "the agent used it" = this run's log mentions its path.
   await recordLibraryUseFromLogs(taskId, offeredLibraryFiles, agentRunStartedAt);

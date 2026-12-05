@@ -12,7 +12,7 @@ import { SpanKind, SpanStatusCode, context, trace, type Attributes, type Span } 
 import { emitLog, getMeter, getTracer, onMeterReady, type LogLevel } from "../lib/otel";
 import { recordEvaluation, recordGenAiOperation, recordPrompt } from "../lib/gen-ai-otel";
 import { textPrompt } from "../lib/prompt-telemetry";
-import { agentRunErrorType, agentRunUsage, genAiProviderName, taskOutcomeEvaluation, usageAttributes, type AgentRunOutcome } from "../lib/gen-ai-telemetry";
+import { agentRunErrorType, agentRunUsage, agentSpanUsage, genAiProviderName, taskOutcomeEvaluation, usageAttributes, type AgentRunOutcome } from "../lib/gen-ai-telemetry";
 
 export { genAiProviderName };
 
@@ -215,7 +215,8 @@ export async function withAgentSpan<T extends AgentRunOutcome>(taskId: string, i
     const errorType = agentRunErrorType(result);
     const span = trace.getActiveSpan();
     if (span) {
-      span.setAttributes(usageAttributes(usage));
+      // With per-call `chat` spans (Claude CLI) the usage is on those, not here.
+      span.setAttributes(usageAttributes(agentSpanUsage(result)));
       // A span must name a model to count as a model call; fall back to the one that answered.
       if (!info.requestModel && usage.responseModel) span.setAttribute("gen_ai.request.model", usage.responseModel);
       if (errorType) {

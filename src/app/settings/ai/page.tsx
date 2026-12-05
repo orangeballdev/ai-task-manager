@@ -15,7 +15,7 @@ import { EFFORT_LEVELS, EFFORT_LABELS, normalizeEffort, type TaskEffort } from "
 import type { ProviderHealthStatus } from "@/lib/health-check";
 import { ClaudeLoginPanel } from "@/components/ClaudeLoginPanel";
 import { SMART_MODEL_PICKER_SETTING, parseSmartModelSettings } from "@/lib/smart-model";
-import { AUTOCOMPACT_SETTING_KEY, DEFAULT_AUTOCOMPACT_PERCENT, MAX_AUTOCOMPACT_PERCENT, MIN_AUTOCOMPACT_PERCENT, resolveAutoCompactPercent } from "@/lib/auto-compact";
+import { AUTOCOMPACT_SETTING_KEY, DEFAULT_AUTOCOMPACT_WINDOW, MAX_AUTOCOMPACT_WINDOW, MIN_AUTOCOMPACT_WINDOW, formatCompactWindow, resolveAutoCompactWindow } from "@/lib/auto-compact";
 
 async function saveSetting(key: string, value: string) {
   await fetch("/api/settings", {
@@ -817,20 +817,21 @@ function ContextCompactionSettings() {
   const [value, setValue] = useState("");
   const [loaded, setLoaded] = useState(false);
   const savedRef = useRef("");
+  const defaultShown = formatCompactWindow(DEFAULT_AUTOCOMPACT_WINDOW);
 
   useEffect(() => {
     fetch("/api/settings")
       .then((r) => r.json())
       .then((data: Record<string, string>) => {
         const raw = data[AUTOCOMPACT_SETTING_KEY] ?? "";
-        const pct = resolveAutoCompactPercent(raw);
-        const shown = pct === null ? "off" : String(pct);
+        const window = resolveAutoCompactWindow(raw);
+        const shown = window === null ? "off" : formatCompactWindow(window);
         setValue(shown);
-        savedRef.current = raw === "" ? String(DEFAULT_AUTOCOMPACT_PERCENT) : shown;
+        savedRef.current = raw === "" ? defaultShown : shown;
         setLoaded(true);
       })
       .catch(() => setLoaded(true));
-  }, []);
+  }, [defaultShown]);
 
   async function commit(next: string) {
     if (savedRef.current === next) return;
@@ -854,8 +855,9 @@ function ContextCompactionSettings() {
       <CardContent className="flex flex-col gap-4">
         <p className="text-sm text-muted-foreground">
           Every turn of an agent run re-sends the whole conversation so far. Claude Code summarises (&quot;compacts&quot;) it once it
-          reaches this share of the context window, so long runs and follow-up back-and-forths stop paying for stale tool
-          output. Lower = cheaper turns, but the agent keeps less verbatim detail. Claude Code&apos;s own default is ~95%.
+          nears this many tokens, so long runs and follow-up back-and-forths stop paying for stale tool output on every turn.
+          Lower = cheaper turns, but the agent keeps less verbatim detail. Without a limit, models with a 1M-token context only
+          compact near the top of that window.
         </p>
         <div className="flex items-center gap-3">
           <button
@@ -863,7 +865,7 @@ function ContextCompactionSettings() {
             role="switch"
             aria-checked={!off}
             onClick={() => {
-              const next = off ? String(DEFAULT_AUTOCOMPACT_PERCENT) : "off";
+              const next = off ? defaultShown : "off";
               setValue(next);
               void commit(next);
             }}
@@ -871,27 +873,24 @@ function ContextCompactionSettings() {
           >
             <span className={`inline-block h-4 w-4 rounded-full bg-white shadow transition-transform ${!off ? "translate-x-4" : "translate-x-0.5"}`} />
           </button>
-          <Label>Compact earlier than Claude Code&apos;s default</Label>
+          <Label>Limit the context window agents compact at</Label>
         </div>
         {!off && (
           <div className="flex flex-col gap-2 max-w-xs">
-            <Label htmlFor="autocompact-pct">Compact at (% of context window)</Label>
+            <Label htmlFor="autocompact-window">Compact at (tokens)</Label>
             <Input
-              id="autocompact-pct"
-              type="number"
-              min={MIN_AUTOCOMPACT_PERCENT}
-              max={MAX_AUTOCOMPACT_PERCENT}
+              id="autocompact-window"
               value={value}
               onChange={(e) => setValue(e.target.value)}
               onBlur={() => {
-                const pct = resolveAutoCompactPercent(value);
-                const next = pct === null ? "off" : String(pct);
+                const window = resolveAutoCompactWindow(value);
+                const next = window === null ? "off" : formatCompactWindow(window);
                 setValue(next);
                 void commit(next);
               }}
             />
             <p className="text-xs text-muted-foreground">
-              {MIN_AUTOCOMPACT_PERCENT}–{MAX_AUTOCOMPACT_PERCENT}. Default {DEFAULT_AUTOCOMPACT_PERCENT}. Applies to Claude CLI providers from the next run.
+              {formatCompactWindow(MIN_AUTOCOMPACT_WINDOW)}–{formatCompactWindow(MAX_AUTOCOMPACT_WINDOW)}, e.g. 300k. Default {defaultShown}. Applies to Claude CLI providers from the next run.
             </p>
           </div>
         )}

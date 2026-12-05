@@ -121,6 +121,9 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     ...(shouldKillRunning && { status: "killed" }),
     // A re-queue wipes the logs above, so drop the previous team run's progress with them.
     ...(status === "pending" && { teamProgress: null }),
+    // A re-queue or a changed brief must not re-open the interrupted run's Claude session,
+    // which would carry on with the old instructions (src/lib/providers/cli-session.ts).
+    ...((status === "pending" || description !== undefined || context !== undefined) && { agentSessionId: null, agentSessionDir: null }),
     ...(position !== undefined && { position }),
     ...(priority !== undefined && { priority: normalizePriority(priority) }),
     ...(effort !== undefined && { effort: normalizeEffortChoice(effort) }),

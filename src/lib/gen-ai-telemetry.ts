@@ -4,10 +4,11 @@
  * reasons out of provider results and Anthropic/OpenAI responses and stream events.
  * No SDK imports, so it is unit-testable and safe to import anywhere.
  *
- * Who emits what (see CLAUDE.md → Observability):
- *  - worker: one `invoke_agent <agent>` span per agent run / team stage carrying the run's
- *    aggregate usage (the model calls happen inside the claude/codex process, out of reach),
- *    plus `execute_tool <tool>` children for the API providers' in-process tools;
+ * Who emits what (see docs/architecture/observability.md):
+ *  - worker: one `invoke_agent <agent>` span per agent run / team stage, with `execute_tool
+ *    <tool>` children. Claude CLI runs also get one `chat <model>` child per model call carrying
+ *    that call's usage (rebuilt from the CLI stream, providers/tool-spans.ts), and the agent span
+ *    then carries none (agentSpanUsage()); other providers' agent spans carry the run's usage;
  *  - LLM gateway: one `chat <model>` span per request.
  * Exactly one span per unit of model work carries `gen_ai.usage.*`, so backends that sum
  * tokens per span (ObiStack's AI pages) don't double count — `task.run` uses `ctm.*` names.
@@ -60,6 +61,19 @@ export interface AgentRunOutcome {
   cacheCreationTokens?: number;
   model?: string;
   finishReasons?: string[];
+  /** Usage is already on per-call `chat` spans (Claude CLI); see agentSpanUsage(). */
+  callSpans?: boolean;
+}
+
+/**
+ * What the `invoke_agent` span itself carries: the run's usage, unless the provider reported it
+ * on per-call `chat` child spans — then only the answering model and finish reasons, so each
+ * token is on exactly one span.
+ */
+export function agentSpanUsage(r: AgentRunOutcome): GenAiUsage {
+  const usage = agentRunUsage(r);
+  if (!r.callSpans) return usage;
+  return { responseModel: usage.responseModel, finishReasons: usage.finishReasons };
 }
 
 /**
