@@ -54,10 +54,13 @@ export class ToolSpanTracker {
     this.open.delete(callId!);
     try {
       if (isError) {
-        const { message, exitCode } = describeToolError(content);
-        span.setStatus({ code: SpanStatusCode.ERROR, message });
-        span.setAttribute("error.type", "tool_error");
+        const { message, exitCode, failed } = describeToolError(content);
         if (exitCode !== undefined) span.setAttribute("process.exit.code", exitCode);
+        // A plain non-zero exit keeps an unset status: see ToolErrorDescription.failed.
+        if (failed) {
+          span.setStatus({ code: SpanStatusCode.ERROR, message });
+          span.setAttribute("error.type", "tool_error");
+        }
       }
     } catch {
       /* telemetry must never affect the run */
