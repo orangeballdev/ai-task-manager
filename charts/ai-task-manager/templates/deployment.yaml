@@ -8,13 +8,13 @@ metadata:
   name: {{ include "atm.fullname" . }}
   labels: {{- include "atm.labels" . | nindent 4 }}
 spec:
-  # SQLite has one writer and the volume is ReadWriteOnce: never run two pods,
-  # not even briefly during a rollout.
+  # One pod. During a RollingUpdate (see updateStrategy in values.yaml) the old
+  # and new pods overlap briefly on the same volume: SQLite in WAL mode takes
+  # several processes, and workers claim tasks atomically.
   replicas: 1
   # Old ReplicaSets are only for `kubectl rollout undo`; keep the list short.
   revisionHistoryLimit: 2
-  strategy:
-    type: Recreate
+  strategy: {{- toYaml .Values.updateStrategy | nindent 4 }}
   selector:
     matchLabels: {{- include "atm.selectorLabels" . | nindent 6 }}
   template:
@@ -114,6 +114,13 @@ spec:
           livenessProbe:
             tcpSocket: { port: http }
             periodSeconds: 30
+          {{- if semverCompare ">=1.30-0" .Capabilities.KubeVersion.Version }}
+          # Keep serving for a moment after the pod is marked terminating, so the
+          # Service stops sending it traffic before the server shuts down.
+          lifecycle:
+            preStop:
+              sleep: { seconds: 5 }
+          {{- end }}
           resources: {{- toYaml .Values.app.resources | nindent 12 }}
         - name: worker
           image: {{ include "atm.image" . }}

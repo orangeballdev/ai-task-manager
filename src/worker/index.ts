@@ -2784,16 +2784,35 @@ async function getTasksStartedInLastHour(): Promise<number> {
   return rows.length;
 }
 
+async function requeueTasks(tasks: { id: string; title: string; repos: Array<{ alias: string }> }[], reason: string): Promise<void> {
+  if (tasks.length === 0) return;
+  for (const t of tasks) {
+    await writeTaskStateFile(t.id, t.title, t.repos, reason);
+  }
+  // Only rows still running: a task that finished in the meantime keeps its result.
+  await prisma.task.updateMany({
+    where: { id: { in: tasks.map((t) => t.id) }, status: "running" },
+    data: { status: "pending", retryCount: { increment: 1 }, workerId: null },
+  });
+  for (const t of tasks) {
+    console.log(`  - Reset to pending: ${t.id} (${t.title})`);
+  }
+}
+
+async function liveOtherWorkerIds(): Promise<string[]> {
+  const staleBefore = new Date(Date.now() - HEARTBEAT_STALE_MS);
+  const rows: { id: string }[] = await prisma.workerHeartbeat.findMany({
+    where: { lastSeenAt: { gte: staleBefore }, id: { not: WORKER_ID } },
+    select: { id: true },
+  });
+  return rows.map((w) => w.id);
+}
+
 async function recoverInterruptedTasks() {
   // With several workers on one database, only reset tasks this worker was running (same
   // WORKER_ID), unclaimed legacy rows, or tasks whose worker stopped heart-beating — never a
   // task another live worker is in the middle of.
-  const staleBefore = new Date(Date.now() - HEARTBEAT_STALE_MS);
-  const liveOthers: { id: string }[] = await prisma.workerHeartbeat.findMany({
-    where: { lastSeenAt: { gte: staleBefore }, id: { not: WORKER_ID } },
-    select: { id: true },
-  });
-  const liveIds = liveOthers.map((w) => w.id);
+  const liveIds = await liveOtherWorkerIds();
   const interrupted = await prisma.task.findMany({
     where: {
       status: "running",
@@ -2804,16 +2823,53 @@ async function recoverInterruptedTasks() {
   });
   if (interrupted.length === 0) return;
   console.log(`Recovering ${interrupted.length} interrupted task(s) from previous run...`);
-  for (const t of interrupted) {
-    await writeTaskStateFile(t.id, t.title, t.repos, "Worker process restarted unexpectedly");
-  }
-  await prisma.task.updateMany({
-    where: { id: { in: interrupted.map((t: { id: string }) => t.id) } },
-    data: { status: "pending", retryCount: { increment: 1 }, workerId: null },
+  await requeueTasks(interrupted, "Worker process restarted unexpectedly");
+}
+
+/**
+ * Periodic sweep for tasks left running by another worker that is gone (its heartbeat row is
+ * missing or stale): a worker that was OOM-killed or lost its pod during a rolling update, while
+ * this one was already up and past its startup recovery. Never touches this worker's own tasks
+ * or a live worker's.
+ */
+async function recoverOrphanedTasks() {
+  const liveIds = await liveOtherWorkerIds();
+  const orphaned = await prisma.task.findMany({
+    where: {
+      status: "running",
+      isRecurringTemplate: false,
+      workerId: { notIn: [WORKER_ID, ...liveIds] },
+    },
+    select: { id: true, title: true, repos: true },
   });
-  for (const t of interrupted) {
-    console.log(`  - Reset to pending: ${t.id} (${t.title})`);
+  if (orphaned.length === 0) return;
+  console.log(`Recovering ${orphaned.length} task(s) left running by a worker that is gone...`);
+  await requeueTasks(orphaned, "Its worker stopped and the task was picked up again");
+}
+
+/**
+ * Graceful shutdown (SIGTERM from Kubernetes or Docker, Ctrl-C locally). Puts this worker's
+ * running tasks back in the queue and removes its heartbeat row so another worker (the new pod
+ * of a rolling update) resumes them within one poll, then exits. The container then stops,
+ * taking the agent processes with it. Without a handler, Node as PID 1 ignores SIGTERM and the
+ * pod sits out its whole grace period before being killed.
+ */
+let shuttingDown = false;
+async function shutdown(signal: string): Promise<void> {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  console.log(`${signal} received: requeueing this worker's running tasks and exiting.`);
+  try {
+    const mine = await prisma.task.findMany({
+      where: { status: "running", workerId: WORKER_ID, isRecurringTemplate: false },
+      select: { id: true, title: true, repos: true },
+    });
+    await requeueTasks(mine, "The worker was restarted (for example by an upgrade)");
+    await prisma.workerHeartbeat.deleteMany({ where: { id: WORKER_ID } });
+  } catch (err) {
+    console.error("Graceful shutdown failed; tasks are recovered by the next worker instead:", err);
   }
+  process.exit(0);
 }
 
 /** This worker's probed capabilities (ffmpeg, whisper, …), refreshed with the heartbeat. */
@@ -2897,6 +2953,8 @@ async function main() {
   await refreshCapabilityHeartbeat(true);
   console.log(`Worker capabilities: ${workerCapabilities.length > 0 ? workerCapabilities.join(", ") : "none beyond the base toolchain"}`);
   await recoverInterruptedTasks();
+  process.on("SIGTERM", () => void shutdown("SIGTERM"));
+  process.on("SIGINT", () => void shutdown("SIGINT"));
   // Default-on plugins (design) seed their starter teams on the first start after an
   // upgrade; never re-creates a team the user deleted or renamed.
   seedEnabledStarterTeams(prisma)
@@ -2925,6 +2983,7 @@ async function main() {
   // Check for Hail Mary eligibility every 30 minutes (aligned with credential-refresh cadence)
   const HAIL_MARY_CHECK_INTERVAL_MS = 30 * 60 * 1000;
   let lastPRSyncAt = 0;
+  let lastOrphanSweepAt = Date.now();
   const PR_SYNC_INTERVAL_MS = 2 * 60 * 1000;
   let restartPendingWarnedAt = 0;
   // Skills Library: watched Git repos are pulled on their own interval (default 5 min);
@@ -2933,6 +2992,11 @@ async function main() {
   const RESTART_WARN_INTERVAL_MS = 60 * 1000;
 
   while (true) {
+    // Shutting down: stop heart-beating and picking up work until the process exits.
+    if (shuttingDown) {
+      await sleep(1000);
+      continue;
+    }
     // Heartbeat: let the UI know this worker process is alive
     void updateWorkerHeartbeat();
     // Capabilities + WorkerHeartbeat row, re-probed every HEARTBEAT_INTERVAL_MS.
@@ -2961,6 +3025,11 @@ async function main() {
     }
 
     await triggerRecurringTasks();
+
+    if (Date.now() - lastOrphanSweepAt >= HEARTBEAT_INTERVAL_MS) {
+      lastOrphanSweepAt = Date.now();
+      recoverOrphanedTasks().catch((err) => console.error("Orphaned task sweep failed:", err));
+    }
 
     if (Date.now() - lastCleanupAt >= CLEANUP_INTERVAL_MS) {
       lastCleanupAt = Date.now();
