@@ -74,17 +74,28 @@ const insert = db.prepare(
 const finish = db.prepare(`UPDATE "_prisma_migrations" SET finished_at = ?, applied_steps_count = 1 WHERE id = ?`);
 const fail = db.prepare(`UPDATE "_prisma_migrations" SET logs = ? WHERE id = ?`);
 
+// Foreign keys off for this connection, as Prisma's generated migrations
+// intend: they rebuild a table by copying it and dropping the original, and
+// with foreign keys on, that DROP would cascade-delete rows in tables that
+// reference it. The migrations' own `PRAGMA foreign_keys=OFF` is a no-op inside
+// the transaction below, so it has to happen here, before BEGIN.
+db.pragma("foreign_keys = OFF");
+
 for (const name of pending) {
   const sql = fs.readFileSync(path.join(migrationsDir, name, "migration.sql"));
   const id = randomUUID();
   insert.run(id, createHash("sha256").update(sql).digest("hex"), name, Date.now());
   try {
-    // Run as written, like Prisma: generated SQLite migrations toggle PRAGMA
-    // foreign_keys, which has no effect inside a transaction.
+    // One transaction holding the write lock from the start: another process
+    // (the previous pod) cannot write between a rebuild's copy and its DROP,
+    // where the row would be lost. Its writes wait for COMMIT instead.
+    db.exec("BEGIN IMMEDIATE");
     db.exec(sql.toString("utf8"));
+    db.exec("COMMIT");
   } catch (err) {
+    if (db.inTransaction) db.exec("ROLLBACK");
     fail.run(String(err?.stack ?? err), id);
-    console.error(`Migration ${name} failed:`, err);
+    console.error(`Migration ${name} failed and was rolled back:`, err);
     process.exit(1);
   }
   finish.run(Date.now(), id);
