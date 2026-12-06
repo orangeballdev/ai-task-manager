@@ -77,7 +77,7 @@ import { buildInstalledToolsPrompt } from "../lib/plugin-components";
 import { advanceToolRequests, collectToolRequest, toolRequestPromptSections } from "./tool-requests";
 import { buildLibraryPrompt, buildLibrarySaveSection, libraryFilesForWorkload, LIBRARY_SAVE_FILE, LIBRARY_SAVE_PROCESSED_FILE, parseLibrarySaveRequests } from "../lib/library";
 import { getLibraryDir, libraryFilePath, listLibraryFiles, presentOnDisk, saveLibraryFileFromPath } from "../lib/library-store";
-import { HEARTBEAT_INTERVAL_MS, HEARTBEAT_STALE_MS, runnableWorkloads } from "../lib/capabilities";
+import { HEARTBEAT_INTERVAL_MS, HEARTBEAT_PING_MS, HEARTBEAT_STALE_MS, runnableWorkloads } from "../lib/capabilities";
 import { getEnabledPlugins, seedEnabledStarterTeams } from "../lib/workload-settings";
 import { getWorkloadRuntime } from "../plugins/runtime";
 import { materializeSourceTaskFiles } from "../lib/design-handoff-runtime";
@@ -2953,6 +2953,15 @@ async function main() {
   await refreshCapabilityHeartbeat(true);
   console.log(`Worker capabilities: ${workerCapabilities.length > 0 ? workerCapabilities.join(", ") : "none beyond the base toolchain"}`);
   await recoverInterruptedTasks();
+  // Liveness ping on its own timer, not the poll loop, so a slow pass through the loop
+  // (recurring tasks, a long DB call) can't make this worker look gone to the others.
+  const pingTimer = setInterval(() => {
+    if (shuttingDown) return;
+    prisma.workerHeartbeat
+      .updateMany({ where: { id: WORKER_ID }, data: { lastSeenAt: new Date() } })
+      .catch((err: unknown) => console.error("Heartbeat ping failed:", err));
+  }, HEARTBEAT_PING_MS);
+  pingTimer.unref();
   process.on("SIGTERM", () => void shutdown("SIGTERM"));
   process.on("SIGINT", () => void shutdown("SIGINT"));
   // Default-on plugins (design) seed their starter teams on the first start after an
@@ -2984,6 +2993,9 @@ async function main() {
   const HAIL_MARY_CHECK_INTERVAL_MS = 30 * 60 * 1000;
   let lastPRSyncAt = 0;
   let lastOrphanSweepAt = Date.now();
+  // A worker that died without shutting down cleanly has its tasks requeued within
+  // HEARTBEAT_STALE_MS plus this.
+  const ORPHAN_SWEEP_INTERVAL_MS = 10 * 1000;
   const PR_SYNC_INTERVAL_MS = 2 * 60 * 1000;
   let restartPendingWarnedAt = 0;
   // Skills Library: watched Git repos are pulled on their own interval (default 5 min);
@@ -3026,7 +3038,7 @@ async function main() {
 
     await triggerRecurringTasks();
 
-    if (Date.now() - lastOrphanSweepAt >= HEARTBEAT_INTERVAL_MS) {
+    if (Date.now() - lastOrphanSweepAt >= ORPHAN_SWEEP_INTERVAL_MS) {
       lastOrphanSweepAt = Date.now();
       recoverOrphanedTasks().catch((err) => console.error("Orphaned task sweep failed:", err));
     }

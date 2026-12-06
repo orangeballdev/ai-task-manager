@@ -13,7 +13,7 @@ import {
 } from "../capabilities";
 
 const now = new Date("2026-11-29T12:00:00Z");
-const fresh = new Date("2026-11-29T11:59:00Z");
+const fresh = new Date("2026-11-29T11:59:50Z");
 const stale = new Date("2026-11-29T10:00:00Z");
 const enabled = { coding: true, general: true, design: true, video: true };
 const video = getWorkloadPlugin("video")!;

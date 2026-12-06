@@ -12,7 +12,7 @@ import {
 } from "../plugin-components";
 
 const now = new Date("2026-11-30T12:00:00Z");
-const fresh = new Date("2026-11-30T11:59:00Z");
+const fresh = new Date("2026-11-30T11:59:50Z");
 const video = getWorkloadPlugin("video")!;
 const whisper = findComponent("whisper")!.component;
 const ffmpeg = findComponent("ffmpeg")!.component;
