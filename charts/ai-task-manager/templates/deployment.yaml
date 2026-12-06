@@ -58,10 +58,14 @@ spec:
           resources:
             requests: { cpu: 10m, memory: 16Mi }
             limits: { memory: 64Mi }
+        # Not `prisma migrate deploy`: Prisma needs the SQLite file to itself,
+        # so it fails while the previous pod is still serving during a rolling
+        # update. The script shares the file and records migrations like Prisma.
+        # Images built before the script existed fall back to Prisma.
         - name: migrate
           image: {{ include "atm.image" . }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
-          command: ["npx", "prisma", "migrate", "deploy"]
+          command: ["sh", "-c", "if [ -f scripts/migrate-deploy.mjs ]; then exec node scripts/migrate-deploy.mjs; else exec npx prisma migrate deploy; fi"]
           env: {{- include "atm.env" . | nindent 12 }}
           volumeMounts: {{- include "atm.mounts" . | nindent 12 }}
           resources: {{- toYaml .Values.migrate.resources | nindent 12 }}
