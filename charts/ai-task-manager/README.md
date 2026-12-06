@@ -3,7 +3,9 @@
 Runs the app, the background worker and (optionally) the Slack/email
 integrations as three containers in **one pod**, in its own namespace. They
 share one SQLite database, so they share one `ReadWriteOnce` volume. That is
-also why there is exactly one replica and rollouts use `Recreate`.
+also why there is exactly one replica. Rollouts use `Recreate` by default; set
+`updateStrategy` to `RollingUpdate` for upgrades without downtime when the
+volume is node-local (k3s local-path) or ReadWriteMany (see `values.yaml`).
 
 Sized for a small cluster: about 830Mi of memory and 160m of CPU requested in
 total, and no CPU limits. The worker's 2Gi memory limit is the budget for the
