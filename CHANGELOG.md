@@ -9,6 +9,13 @@ user-noticeable fixes. Each entry is a `## YYYY-MM-DD · Title` heading, a one-p
 summary (shown on the homepage and in the feed), then optional detail. Link docs pages
 as root paths, e.g. `/docs/teams`.
 
+## 2026-12-06 · Agents can drive a web browser
+
+The image now includes a headless browser and the Playwright MCP server, so agents can open websites, click through them, take screenshots and record demo videos with an animated cursor and chapter cards. Turn it on by adding it in Settings → MCP Servers.
+
+- Type `stdio`, command `playwright-mcp`, arguments `--headless --browser chromium --isolated --caps devtools --output-dir output`.
+- Recordings and screenshots saved under `output/` appear in the task's Files.
+
 ## 2026-12-05 · Send a follow-up to one team member
 
 On a task run by a team, you can now address a follow-up to a specific member with the new "Send to" picker next to the message box. The team picks up at that member and carries on through the rest of the team, keeping the earlier members' work instead of redoing it.
