@@ -4,10 +4,17 @@
 import { getWorkloadPlugin, WORKLOAD_PLUGINS, workloadDisabledMessage } from "../plugins/registry";
 import type { WorkloadManifest } from "../plugins/types";
 
-/** How often a worker re-probes and refreshes its heartbeat. */
+/** How often a worker re-probes its capabilities and rewrites its whole heartbeat row. */
 export const HEARTBEAT_INTERVAL_MS = 2 * 60 * 1000;
-/** A heartbeat older than this means the worker is gone. */
-export const HEARTBEAT_STALE_MS = 6 * 60 * 1000;
+/** How often a worker touches its heartbeat's lastSeenAt between those probes (cheap). */
+export const HEARTBEAT_PING_MS = 5 * 1000;
+/**
+ * A heartbeat older than this means the worker is gone, and other workers requeue the tasks
+ * it left running. Nine missed pings: long enough that a briefly busy event loop doesn't make a
+ * live worker look dead (its task would then run twice), short enough that a crashed worker's
+ * tasks are back in the queue within about a minute.
+ */
+export const HEARTBEAT_STALE_MS = 45 * 1000;
 
 export interface HeartbeatLike {
   id: string;
