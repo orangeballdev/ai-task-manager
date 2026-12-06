@@ -885,7 +885,6 @@ export function FolderBrowser({ initialFolderId = null, initialShowLibrary = fal
   const selectionHasAgentTools = selectedEntries.some((e) => e.agentTool);
   const selectionDeletable = selectedEntries.every(canDelete);
   const selectedIds = selectedEntries.map((e) => e.id);
-  const selectedSingleFolder = selectedEntries.length === 1 && selectedEntries[0]!.isFolder ? selectedEntries[0]! : null;
   // "Create task with this file/folder attached": the new-task form references the item by its
   // `files/…` path, which the worker copies into the agent's workspace. Virtual folders and
   // Agent tools have no such path (agents already get Agent tools at their absolute path).
@@ -1087,12 +1086,6 @@ export function FolderBrowser({ initialFolderId = null, initialShowLibrary = fal
                       Create task with this {selectedSingleAttachable.isFolder ? "folder" : "file"}
                     </DropdownMenuItem>
                   )}
-                  {selectedSingleFolder && selectedSingleAttachable && (
-                    <DropdownMenuItem onClick={() => router.push(`/tasks/new?fromFolder=${encodeURIComponent(selectedSingleFolder.id)}`)}>
-                      <ListPlus />
-                      Create task from folder contents
-                    </DropdownMenuItem>
-                  )}
                   {!selectionHasAgentTools && (
                     <DropdownMenuItem onClick={openMoveDialog}>
                       <FolderInput />
@@ -1172,9 +1165,9 @@ export function FolderBrowser({ initialFolderId = null, initialShowLibrary = fal
                   size="sm"
                   className="px-2 sm:px-3"
                   onClick={() =>
-                    router.push(`/tasks/new?fromFolder=${encodeURIComponent(currentFolder)}`)
+                    router.push(`/tasks/new?attachFile=${encodeURIComponent(currentFolder)}`)
                   }
-                  title="Create a task from this folder"
+                  title="Create a task with this folder"
                 >
                   <ListPlus className="size-4 sm:mr-1.5" />
                   <span className="hidden sm:inline">Create Task</span>
@@ -1299,6 +1292,9 @@ export function FolderBrowser({ initialFolderId = null, initialShowLibrary = fal
                 const isDragTarget = dragOverFolder === entry.id;
                 const isDragging = draggingItem?.id === entry.id || (draggingItem !== null && draggingIds.includes(entry.id));
                 const isSelected = !entry.virtual && selected.has(entry.id);
+                // The context menu opens at the pointer, on the tile's edge: hold one highlight
+                // while it's open so hovering on and off the tile doesn't make it pulse.
+                const hasContextMenu = contextMenu?.entry.id === entry.id;
                 // On touch, a tap opens (selection is via the checkbox); with a mouse, a click
                 // selects and a double-click opens, like Finder.
                 const href = !isMobile || !isOpenableFile(entry) ? undefined : `/files/${encodeURIComponent(entry.id)}`;
@@ -1474,6 +1470,9 @@ export function FolderBrowser({ initialFolderId = null, initialShowLibrary = fal
                     }}
                     onDragLeave={(e) => {
                       e.stopPropagation();
+                      // dragleave also fires when the pointer moves onto the tile's own icon or
+                      // label; clearing then would make the drop highlight flicker.
+                      if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
                       if (dragOverFolder === entry.id) setDragOverFolder(null);
                     }}
                     onDrop={
@@ -1516,11 +1515,12 @@ export function FolderBrowser({ initialFolderId = null, initialShowLibrary = fal
                             "items-center gap-3 rounded-md pl-7 py-1.5 border border-transparent",
                             // Room for the always-visible actions on touch devices.
                             isMobile ? "pr-[5.5rem]" : "pr-2",
-                            isSelected ? "bg-blue-500/20" : "hover:bg-muted/50 even:bg-muted/20",
+                            isSelected || hasContextMenu ? "bg-blue-500/20" : "hover:bg-muted/50 even:bg-muted/20",
                           )
                         : cn(
                             "flex flex-col items-center gap-1.5 sm:gap-2 p-2 sm:p-3 rounded-xl border border-transparent transition-all hover:border-border hover:bg-muted/50",
-                            isSelected && "border-blue-400/60 bg-blue-500/15 hover:border-blue-400/70 hover:bg-blue-500/20",
+                            isSelected && !hasContextMenu && "border-blue-400/60 bg-blue-500/15 hover:border-blue-400/70 hover:bg-blue-500/20",
+                            hasContextMenu && "border-blue-400/70 bg-blue-500/20 hover:border-blue-400/70 hover:bg-blue-500/20",
                           ),
                       entry.isFolder || entry.virtual || (tool && isOpenableFile(entry)) ? "cursor-pointer" : "cursor-default",
                       isDragging && "opacity-40",
@@ -1582,11 +1582,11 @@ export function FolderBrowser({ initialFolderId = null, initialShowLibrary = fal
                         <button
                           type="button"
                           className="p-1 rounded bg-card/70 backdrop-blur-sm sm:bg-transparent hover:bg-muted text-muted-foreground hover:text-foreground transition-colors"
-                          title="Create task from this folder"
-                          aria-label="Create task from this folder"
+                          title="Create task with this folder"
+                          aria-label="Create task with this folder"
                           onClick={(e) => {
                             e.stopPropagation();
-                            router.push(`/tasks/new?fromFolder=${encodeURIComponent(entry.id)}`);
+                            createTaskWith(entry);
                           }}
                         >
                           <ListPlus className="size-3" />
@@ -1811,19 +1811,6 @@ export function FolderBrowser({ initialFolderId = null, initialShowLibrary = fal
             >
               <ListPlus className="size-3.5" />
               Create task with this {contextMenu.entry.isFolder ? "folder" : "file"}
-            </button>
-          )}
-          {contextMenu.entry.isFolder && canAttachToTask(contextMenu.entry) && (
-            <button
-              type="button"
-              className="w-full flex items-center gap-2 px-3 py-2 hover:bg-muted transition-colors text-left"
-              onClick={() => {
-                router.push(`/tasks/new?fromFolder=${encodeURIComponent(contextMenu.entry.id)}`);
-                setContextMenu(null);
-              }}
-            >
-              <ListPlus className="size-3.5" />
-              Create task from folder contents
             </button>
           )}
           {!contextMenu.entry.agentTool && (

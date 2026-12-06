@@ -224,7 +224,7 @@ export function RepoUrlInput({
 }
 
 // A Files item linked to the task as context (the new-task page seeds these from
-// ?fromFile / ?fromFolder / ?attachFile), shown as a card under the description.
+// ?fromFile / ?attachFile), shown as a card under the description.
 export interface LinkedContextItem {
   key: string;
   name: string;

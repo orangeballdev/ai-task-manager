@@ -42,7 +42,7 @@ export const FILES_DOC = {
     "**Download a folder**: right-click it (or select it and open **Actions**) and pick **Download as ZIP** to get the folder and everything inside it as one ZIP file. Task outputs and Agent tools themselves can't be zipped, but any folder inside Task outputs can.",
     "**Move**: drag items onto a folder (dragging a selected item moves the whole selection), or use **Move** to pick a destination.",
     "**Search**: the search box looks through every folder, not just the one you're in.",
-    "**Create a task from a folder**: **Create Task** in a folder (or on a folder's card) opens the new-task form with that folder's files as the task's context.",
+    "**Create a task with a file or folder**: **Create Task** in a folder, the button on a folder's card, or **Create task with this folder/file** in the right-click menu opens the new-task form with it attached; before the agent starts, it's copied into the agent's workspace (any file type or size, folders with everything inside).",
   ],
 
   viewingIntro: "Opening a file shows it in the browser where it can:",

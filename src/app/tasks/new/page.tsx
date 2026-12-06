@@ -676,7 +676,6 @@ function NewTaskPageContent() {
   const searchParams = useSearchParams();
   const fromId = searchParams.get("from");
   const fromFileId = searchParams.get("fromFile");
-  const fromFolderId = searchParams.get("fromFolder");
   // "Create task with this file" (Files → right-click / Actions): a file or folder to reference by
   // its `files/…` path, which the worker copies into the agent's workspace (src/lib/file-refs.ts).
   const attachFileId = searchParams.get("attachFile");
@@ -744,10 +743,9 @@ function NewTaskPageContent() {
     if (!next.storage?.output) setStorageOutput({ mode: "local" });
   }
   const [draftRestored, setDraftRestored] = useState(false);
-  // Files items this task was seeded from (?fromFile / ?fromFolder / ?attachFile). Each remembers
+  // Files items this task was seeded from (?fromFile / ?attachFile). Each remembers
   // what it put into the form so "Remove" on the form's "Linked from Files" card can take it out again.
   const [fromFile, setFromFile] = useState<{ name: string; content: string } | null>(null);
-  const [fromFolder, setFromFolder] = useState<{ name: string; context: string; attachmentIds: string[] } | null>(null);
   const [attachedFile, setAttachedFile] = useState<{ name: string; path: string; isFolder: boolean; line: string } | null>(null);
   const [homePage, setHomePage] = useState("/tasks");
   const [autoEnhanceDescription, setAutoEnhanceDescription] = useState(false);
@@ -775,7 +773,7 @@ function NewTaskPageContent() {
   // Restore last-used tab mode from localStorage (runs before other effects so
   // provider-not-configured and draft-restore effects can still override it)
   useEffect(() => {
-    if (fromId || fromFileId || fromFolderId || attachFileId) return; // cloning/seeding always uses manual (handled below)
+    if (fromId || fromFileId || attachFileId) return; // cloning/seeding always uses manual (handled below)
     if (searchParams.get("mode") === "review") return;
     try {
       const saved = localStorage.getItem(LAST_MODE_KEY);
@@ -805,24 +803,24 @@ function NewTaskPageContent() {
         setAutoApplyPreviousRunSettings(data.git_auto_apply_previous_run_settings === "true");
         // When the global Smart Provider Picker is enabled, default new tasks to it
         // (unless cloning an existing task, which carries its own provider selection).
-        if (!fromId && !fromFileId && !fromFolderId && !attachFileId && data.smart_provider_picker === "true") {
+        if (!fromId && !fromFileId && !attachFileId && data.smart_provider_picker === "true") {
           setUseSmartProvider(true);
         }
         // Pre-fill the Effort field from the configured default (unless cloning an
         // existing task, which carries over its own effort override instead).
         // …except while the Smart Model & Effort Picker is on: an unset effort is what lets
         // it choose one per task (src/lib/smart-model.ts).
-        if (!fromId && !fromFileId && !fromFolderId && !attachFileId && data.smart_model_picker !== "true") {
+        if (!fromId && !fromFileId && !attachFileId && data.smart_model_picker !== "true") {
           const defaultEffort = normalizeEffort(data.default_effort);
           if (defaultEffort) setEffort(defaultEffort);
         }
       })
       .catch(() => {});
-  }, [fromId, fromFileId, fromFolderId, attachFileId]);
+  }, [fromId, fromFileId, attachFileId]);
 
   // Restore draft from localStorage on mount (only when not cloning another task)
   useEffect(() => {
-    if (fromId || fromFileId || fromFolderId || attachFileId) return;
+    if (fromId || fromFileId || attachFileId) return;
     try {
       const raw = localStorage.getItem(DRAFT_KEY);
       if (!raw) return;
@@ -1024,42 +1022,6 @@ function NewTaskPageContent() {
       .catch(() => {});
   }, [fromFileId]);
 
-  // Seed a new task from a Files folder, e.g. "implement these design mockups".
-  // The endpoint lists the folder's files, inlines text contents, and
-  // materializes any images as task attachments so the agent can view them.
-  useEffect(() => {
-    if (!fromFolderId) return;
-    fetch(`/api/files/${fromFolderId}/task-seed`)
-      .then(async (r) => {
-        if (!r.ok) {
-          const err = await r.json().catch(() => ({})) as { error?: string };
-          throw new Error(err.error || "Failed to load folder");
-        }
-        return r.json() as Promise<{
-          folderName: string;
-          context: string;
-          attachments: TaskAttachment[];
-          attachmentsFolder: string;
-        }>;
-      })
-      .then((seed) => {
-        setForm((f) => ({
-          ...f,
-          title: f.title || `Implement ${seed.folderName}`,
-          context: seed.context ?? "",
-        }));
-        if (seed.attachments && seed.attachments.length > 0) {
-          setAttachments(seed.attachments);
-          if (seed.attachmentsFolder) setAttachmentsFolder(seed.attachmentsFolder);
-        }
-        setFromFolder({ name: seed.folderName, context: seed.context ?? "", attachmentIds: (seed.attachments ?? []).map((a) => a.id) });
-        setTab("manual");
-      })
-      .catch((err) => {
-        toast.error(err instanceof Error ? err.message : "Failed to load folder");
-      });
-  }, [fromFolderId]);
-
   // Seed a new task with a Files item (file or folder) as context. Its `files/…` path goes into
   // the context; before the agent starts, the worker copies it into that path in the workspace —
   // any file type or size, and folders recursively.
@@ -1111,19 +1073,6 @@ function NewTaskPageContent() {
       isFolder: false,
       detail: "File contents added to Additional Instructions",
       onRemove: () => { stripFromContext(fromFile.content); setFromFile(null); },
-    }] : []),
-    ...(fromFolder && (form.context.trim() || attachments.some((a) => fromFolder.attachmentIds.includes(a.id))) ? [{
-      key: "folder",
-      name: fromFolder.name,
-      isFolder: true,
-      detail: fromFolder.attachmentIds.length > 0
-        ? `Text files added to Additional Instructions; ${fromFolder.attachmentIds.length} image${fromFolder.attachmentIds.length === 1 ? "" : "s"} attached`
-        : "Text files added to Additional Instructions",
-      onRemove: () => {
-        stripFromContext(fromFolder.context);
-        setAttachments((prev) => prev.filter((a) => !fromFolder.attachmentIds.includes(a.id)));
-        setFromFolder(null);
-      },
     }] : []),
     ...(attachedFile && form.context.includes(attachedFile.path) ? [{
       key: "attached",
