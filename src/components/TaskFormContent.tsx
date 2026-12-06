@@ -6,7 +6,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { AlertTriangle, Bookmark, BookmarkCheck, FileText, GitFork, History, Sparkles, Timer, Wand2, X } from "lucide-react";
+import { AlertTriangle, Bookmark, BookmarkCheck, FileText, Folder, GitFork, Link2, History, Sparkles, Timer, Wand2, X } from "lucide-react";
 import { PreviewPromptModal } from "@/components/PreviewPromptModal";
 import { OutputTypeSelector, type OutputType } from "@/components/OutputTypeSelector";
 import {
@@ -223,6 +223,16 @@ export function RepoUrlInput({
   );
 }
 
+// A Files item linked to the task as context (the new-task page seeds these from
+// ?fromFile / ?attachFile), shown as a card under the description.
+export interface LinkedContextItem {
+  key: string;
+  name: string;
+  isFolder: boolean;
+  detail: string;
+  onRemove: () => void;
+}
+
 export interface TaskFormContentProps {
   // Values
   title: string;
@@ -306,6 +316,9 @@ export interface TaskFormContentProps {
   onAttachmentsChange?: (attachments: TaskAttachment[]) => void;
   onAttachmentsFolderChange?: (folder: string) => void;
   onContextFilesChange?: (files: TaskContextFile[]) => void;
+  // Files items linked as context — listed in plain view under the description so the link
+  // doesn't hide inside Advanced Options, where the context text itself is edited.
+  linkedContext?: LinkedContextItem[];
 
   // Provider selection
   aiProviderId?: string | null;
@@ -843,6 +856,7 @@ export function TaskFormContent({
   onAttachmentsChange,
   onAttachmentsFolderChange,
   onContextFilesChange,
+  linkedContext = [],
   aiProviderId,
   onAiProviderIdChange,
   useSmartProvider = false,
@@ -900,15 +914,17 @@ export function TaskFormContent({
   useEffect(() => { attachmentsRef.current = attachments; }, [attachments]);
   const [descriptionDragOver, setDescriptionDragOver] = useState(false);
 
-  // Uploads images to the attachments store and appends them to the task.
-  // Shared by the "Attach Images" button and paste/drop on the description.
-  async function uploadAttachmentFiles(files: File[]) {
-    if (!onAttachmentsChange || files.length === 0) return;
+  // Turns files already sent in chunks to /api/uploads (by TaskFilesField) into task
+  // attachments and appends them to the task. Any file type or size.
+  async function attachUploads(uploads: LocalInputFile[]) {
+    if (!onAttachmentsChange || uploads.length === 0) return;
     setUploadingAttachments(true);
     try {
-      const formData = new FormData();
-      files.forEach((f) => formData.append("file", f));
-      const res = await fetch("/api/tasks/attachments", { method: "POST", body: formData });
+      const res = await fetch("/api/tasks/attachments", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ uploadIds: uploads.map((u) => u.id) }),
+      });
       if (!res.ok) {
         const err = await res.json().catch(() => ({})) as { error?: string };
         throw new Error(err.error || "Upload failed");
@@ -1412,12 +1428,39 @@ export function TaskFormContent({
                 handleRef={filesRef}
                 attachments={attachments}
                 onRemoveAttachment={(att) => removeAttachment(att as TaskAttachment)}
-                onAttachImages={uploadAttachmentFiles}
-                attachingImages={uploadingAttachments}
+                onAttachUploads={attachUploads}
+                attachingFiles={uploadingAttachments}
                 uploads={canTakeInputUploads ? localInputFiles : undefined}
                 onUploadsChange={canTakeInputUploads ? setLocalInputFiles : undefined}
                 remote={canTakeInputUploads ? { connections: inputConnections, value: remoteInputs, onChange: setRemoteInputs } : undefined}
               />
+            )}
+            {linkedContext.length > 0 && (
+              <div className="mt-2 rounded-md border border-sky-500/40 bg-sky-500/5 px-3 py-2.5 flex flex-col gap-2">
+                <div className="flex items-center gap-1.5 text-xs font-medium text-sky-400">
+                  <Link2 size={13} />
+                  Linked from Files
+                  <span className="font-normal text-muted-foreground">— the agent gets {linkedContext.length === 1 ? "this" : "these"} as context</span>
+                </div>
+                {linkedContext.map((item) => (
+                  <div key={item.key} className="flex items-start gap-2 text-sm">
+                    {item.isFolder ? <Folder size={14} className="mt-0.5 shrink-0 text-sky-400" /> : <FileText size={14} className="mt-0.5 shrink-0 text-sky-400" />}
+                    <div className="min-w-0 flex-1">
+                      <div className="font-medium break-all">{item.name}</div>
+                      <div className="text-xs text-muted-foreground break-all">{item.detail}</div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={item.onRemove}
+                      className="shrink-0 flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground transition-colors"
+                      title="Unlink this item and take its text out of the task's context"
+                    >
+                      <X size={13} />
+                      Remove
+                    </button>
+                  </div>
+                ))}
+              </div>
             )}
             {workloadEstimate && (
               <div className={`mt-2 rounded-md border px-3 py-2.5 flex items-start gap-2 ${
@@ -1741,9 +1784,9 @@ export function TaskFormContent({
                       put uploads in input/ instead, so there's nothing to choose there. */}
                   {onAttachmentsChange && onAttachmentsFolderChange && showsSection("attachments") && !canTakeInputUploads && (
                     <div>
-                      <Label>Attached images location <span className="text-muted-foreground font-normal">(optional)</span></Label>
+                      <Label>Attached files location <span className="text-muted-foreground font-normal">(optional)</span></Label>
                       <p className="text-xs text-muted-foreground mt-0.5 mb-1.5">
-                        Where in the workspace images attached under the description are placed. Defaults to the repository root.
+                        Where in the workspace files attached under the description are placed. Defaults to the workspace root.
                       </p>
                       <FolderSelector
                         value={attachmentsFolder}

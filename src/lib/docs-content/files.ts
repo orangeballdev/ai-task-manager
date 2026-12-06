@@ -39,9 +39,10 @@ export const FILES_DOC = {
     "**Select**: click an item, ⌘/Ctrl-click to add more, Shift-click for a range, or drag a box across empty space. **Esc** clears the selection. On a touch screen, tap opens an item and the checkbox selects it.",
     "**Open**: double-click a file or folder.",
     "**Act on the selection**: the **Actions** menu, or right-click, offers open, download, move, protect, unprotect and delete for everything selected at once. Bulk actions are all-or-nothing: if one item can't be moved or deleted, none are.",
+    "**Download a folder**: right-click it (or select it and open **Actions**) and pick **Download as ZIP** to get the folder and everything inside it as one ZIP file. Task outputs and Agent tools themselves can't be zipped, but any folder inside Task outputs can.",
     "**Move**: drag items onto a folder (dragging a selected item moves the whole selection), or use **Move** to pick a destination.",
     "**Search**: the search box looks through every folder, not just the one you're in.",
-    "**Create a task from a folder**: **Create Task** in a folder (or on a folder's card) opens the new-task form with that folder's files as the task's context.",
+    "**Create a task with a file or folder**: **Create Task** in a folder, the button on a folder's card, or **Create task with this folder/file** in the right-click menu opens the new-task form with it attached; before the agent starts, it's copied into the agent's workspace (any file type or size, folders with everything inside).",
   ],
 
   viewingIntro: "Opening a file shows it in the browser where it can:",

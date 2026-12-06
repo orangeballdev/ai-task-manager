@@ -1,6 +1,6 @@
 "use client";
 import { useState, useEffect, useCallback, useRef } from "react";
-import { X, RefreshCw, Stethoscope } from "lucide-react";
+import { X, RefreshCw, Stethoscope, AlertTriangle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { ProviderHealthStatus, HealthCheckCache, OAuthUsageWindow, OAuthExtraUsage } from "@/lib/health-check";
 
@@ -60,6 +60,28 @@ function ExtraUsageLine({ extra }: { extra: OAuthExtraUsage }) {
   );
 }
 
+// Warning triangle that reveals a longer explanation on hover, keyboard focus or tap.
+// The shared ui/Tooltip doesn't wrap, which a sentence-long message needs inside the modal.
+function WarningHint({ message }: { message: string }) {
+  return (
+    <span className="relative inline-flex group/warn">
+      <button
+        type="button"
+        aria-label={message}
+        className="inline-flex items-center text-yellow-400 hover:text-yellow-300 focus:outline-none focus-visible:ring-1 focus-visible:ring-yellow-400 rounded-sm cursor-help"
+      >
+        <AlertTriangle size={13} />
+      </button>
+      <span
+        role="tooltip"
+        className="pointer-events-none absolute right-0 top-full mt-1.5 w-64 max-w-[calc(100vw-4rem)] rounded border border-border bg-popover px-2 py-1.5 text-xs font-normal leading-snug text-popover-foreground shadow-md opacity-0 transition-opacity z-50 group-hover/warn:opacity-100 group-focus-within/warn:opacity-100"
+      >
+        {message}
+      </span>
+    </span>
+  );
+}
+
 function UsageBar({ label, window: w }: { label: string; window: OAuthUsageWindow }) {
   const pct = Math.min(100, Math.max(0, w.utilization));
   const barColor =
@@ -109,6 +131,9 @@ function ProviderRow({ status }: { status: ProviderHealthStatus }) {
   const authOk = status.authStatus === "ok";
   const livenessOk = status.livenessStatus === "ok";
   const disabled = status.isEnabled === false;
+  // When out of tokens, the skip explanation lives behind a warning icon next to the
+  // "Out of tokens" badge rather than as a long line of text in the row.
+  const exhaustedSkip = !status.healthy && status.usageExhausted === true && status.livenessStatus === "skipped";
 
   return (
     <div className={`flex flex-col gap-2 rounded-lg border border-border bg-muted/20 px-3 py-3 ${disabled ? "opacity-80" : ""}`}>
@@ -121,11 +146,12 @@ function ProviderRow({ status }: { status: ProviderHealthStatus }) {
           )}
         </div>
         <span
-          className={`text-xs font-semibold shrink-0 ${
+          className={`inline-flex items-center gap-1.5 text-xs font-semibold shrink-0 ${
             status.healthy ? "text-green-400" : status.usageExhausted ? "text-yellow-400" : "text-red-400"
           }`}
         >
           {status.healthy ? "✓ Healthy" : status.usageExhausted ? "◌ Out of tokens" : "✗ Unhealthy"}
+          {exhaustedSkip && <WarningHint message={status.livenessSkipReason ?? "Liveness check skipped"} />}
         </span>
       </div>
 
@@ -158,7 +184,7 @@ function ProviderRow({ status }: { status: ProviderHealthStatus }) {
           </div>
         )}
 
-        {status.livenessStatus === "skipped" && (
+        {status.livenessStatus === "skipped" && !exhaustedSkip && (
           <span className={`text-xs ${status.usageExhausted ? "text-yellow-400/90" : "text-muted-foreground"}`}>
             {status.livenessSkipReason ?? "Liveness check skipped"}
           </span>
@@ -169,7 +195,13 @@ function ProviderRow({ status }: { status: ProviderHealthStatus }) {
         <div className="flex flex-col gap-2 pt-1 border-t border-border/50">
           <p className="text-xs font-medium text-muted-foreground">Usage</p>
           {status.usageRateLimited && (
-            <p className="text-xs text-yellow-400/80">Usage data couldn&apos;t be updated, rate limited. Showing last known values.</p>
+            <p className="text-xs text-yellow-400/80">
+              {status.usageMetrics
+                ? `Usage data couldn't be updated, rate limited. Showing last known values${
+                    status.usageMetricsAt ? ` from ${new Date(status.usageMetricsAt).toLocaleString()}` : ""
+                  }.`
+                : "Usage data couldn't be fetched, rate limited. No earlier values to show yet."}
+            </p>
           )}
           {status.usageMetrics && (
             <>

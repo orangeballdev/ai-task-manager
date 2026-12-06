@@ -15,7 +15,7 @@ import { serializeToolAccess } from "@/lib/agent-tools";
 import { normalizeOutputType } from "@/lib/output-type";
 import { gitFieldsForMode, resolveRepoBranches, resolveRepoDefaults } from "@/lib/repos";
 import { existingTeamId } from "@/lib/teams";
-import { AWAITING_APPROVAL_STATUS, approveStage, parseTeamProgress, requestStageRestartByName, requestStageRevision, serializeTeamProgress } from "@/lib/team-progress";
+import { AWAITING_APPROVAL_STATUS, addressFollowUpToMember, approveStage, liveMessageBlocker, parseTeamProgress, requestStageRestartByName, requestStageRevision, serializeTeamProgress } from "@/lib/team-progress";
 import { applyFileReviews, fileChangesContext, parseFileReviews, resumeStageForChanges, type FileReviewInput } from "@/lib/file-review";
 import { readStoredManifest } from "@/lib/output-manifest";
 import {
@@ -359,22 +359,52 @@ export type MessageOutcome =
  * The task-detail chat box. What happens depends on the task's state:
  * running → delivered to the live session; paused/throttled → appended to the context
  * used when it resumes; finished → the message becomes a follow-up run.
+ *
+ * On a team task `member` (a TeamMember id or name) addresses one member: a live message
+ * waits until that member's stage runs, held instructions are labelled for them, and a
+ * follow-up re-runs the team from that member onward (earlier members' work is kept —
+ * see addressFollowUpToMember()). Without it a follow-up re-runs the whole team.
  */
-export async function sendTaskMessage(id: string, content: string): Promise<ActionResult<MessageOutcome>> {
+export async function sendTaskMessage(
+  id: string,
+  content: string,
+  options: { member?: string | null } = {},
+): Promise<ActionResult<MessageOutcome>> {
   const text = content?.trim();
   if (!text) return fail(400, "invalid_request", "content is required");
 
-  const task = await prisma.task.findUnique({ where: { id } });
+  const task = await prisma.task.findUnique({
+    where: { id },
+    include: { team: { include: { members: { orderBy: { position: "asc" }, select: { id: true, name: true, requiresApproval: true } } } } },
+  });
   if (!task) return fail(404, "not_found", `No task found with id '${id}'.`);
 
+  const members: { id: string; name: string; requiresApproval: boolean }[] = task.team?.members ?? [];
+  const wanted = options.member?.trim();
+  let member: { id: string; name: string } | null = null;
+  if (wanted) {
+    if (members.length === 0) return fail(400, "invalid_request", "This task doesn't run as a team, so a message can't be addressed to a member.");
+    member = members.find((m) => m.id === wanted) ?? members.find((m) => m.name.trim().toLowerCase() === wanted.toLowerCase()) ?? null;
+    if (!member) {
+      return fail(400, "invalid_request", `No member '${wanted}' on team "${task.team!.name}". Members: ${members.map((m) => m.name).join(", ")}.`);
+    }
+  }
+  const logText = member ? `To ${member.name}: ${text}` : text;
+
   if (task.status === "running") {
-    const message = await prisma.taskMessage.create({ data: { taskId: id, content: text } });
+    if (member) {
+      const blocker = liveMessageBlocker(parseTeamProgress(task.teamProgress), members, member.id);
+      if (blocker) return fail(409, "invalid_state", blocker);
+    }
+    const message = await prisma.taskMessage.create({ data: { taskId: id, content: text, memberId: member?.id ?? null } });
     // Log immediately so the message shows up right away in the live log/chat
-    // view via SSE — don't wait for the worker to pick it up via
-    // getNextMessage(), which only happens between turns for providers that
-    // support live injection (API/OpenAI) and never happens at all for the
-    // CLI provider (it runs a single non-interactive `claude -p` invocation).
-    await prisma.taskLog.create({ data: { taskId: id, content: text, level: "user" } });
+    // view via SSE — don't wait for the worker to pick it up via getNextMessage().
+    // The Claude CLI provider writes it into the live session over stdin within a
+    // couple of seconds; the API providers add it between tool turns. Either way a
+    // message that arrives as the agent finishes is still handed to it before the
+    // run ends. Codex can't take live input; the worker says so in the log (see
+    // settleUndeliveredMessages() in src/worker/index.ts).
+    await prisma.taskLog.create({ data: { taskId: id, content: logText, level: "user" } });
     return { ok: true, value: { mode: "sent", messageId: message.id } };
   }
 
@@ -387,23 +417,43 @@ export async function sendTaskMessage(id: string, content: string): Promise<Acti
     // status and nextRetryAt untouched so the existing auto-resume keeps working.
     const updatedContext = [
       task.context,
-      `### Additional instructions (added while task was ${task.status})\n${text}`,
+      member
+        ? `### Additional instructions for the "${member.name}" member (added while task was ${task.status})\n${text}`
+        : `### Additional instructions (added while task was ${task.status})\n${text}`,
     ].filter(Boolean).join("\n\n");
     await prisma.task.update({ where: { id }, data: { context: updatedContext } });
-    await prisma.taskLog.create({ data: { taskId: id, content: text, level: "user" } });
+    await prisma.taskLog.create({ data: { taskId: id, content: logText, level: "user" } });
     return { ok: true, value: { mode: "queued" } };
   }
 
   if (task.reviewOnly) return fail(409, "review_only", REVIEW_ONLY_RUN_REFUSAL);
 
   if (FINISHED_STATUSES.has(task.status)) {
+    // Team tasks: addressed to a member → the next run picks up at that member, in the
+    // same workspace (retryCount bumped, as for an approval decision). Otherwise the
+    // whole team runs again from the first member — the recorded progress is cleared so
+    // an old approval doesn't make the follow-up skip ahead.
+    const teamData: Record<string, unknown> = {};
+    if (members.length > 0) {
+      const addressed = member ? addressFollowUpToMember(parseTeamProgress(task.teamProgress), members, member.id, text) : null;
+      if (addressed && !addressed.ok) return fail(409, "invalid_state", addressed.reason);
+      if (addressed?.ok && addressed.progress) {
+        teamData.teamProgress = serializeTeamProgress(addressed.progress);
+        teamData.retryCount = { increment: 1 };
+      } else {
+        teamData.teamProgress = null;
+      }
+    }
     // Compact history (original task + the last few requests, each trimmed) rather than
     // nesting the whole chain into the context on every round trip — see follow-up-context.ts.
     await prisma.task.update({
       where: { id },
       data: {
+        ...teamData,
         description: text,
         context: buildFollowUpContext(task.description, task.context),
+        agentSessionId: null,
+        agentSessionDir: null,
         status: "pending",
         // The follow-up is new work: take the card out of In Review / Done so it goes
         // back to To Do (In Progress once running), and is reviewed afresh when done.
@@ -412,7 +462,7 @@ export async function sendTaskMessage(id: string, content: string): Promise<Acti
         prSummary: null,
       },
     });
-    await prisma.taskLog.create({ data: { taskId: id, content: text, level: "user" } });
+    await prisma.taskLog.create({ data: { taskId: id, content: logText, level: "user" } });
     return { ok: true, value: { mode: "requeued" } };
   }
 
@@ -455,6 +505,8 @@ export async function requestTaskChanges(id: string, description: string): Promi
     data: {
       description: text,
       context: contextParts.join("\n\n"),
+      agentSessionId: null,
+      agentSessionDir: null,
       status: "pending",
       reviewStatus: null,
       // Increment (never reset to 0) so the worker treats this as a resume:

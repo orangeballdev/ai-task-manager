@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
-import { checkProvider } from "@/lib/health-check";
+import { checkProvider, withLastKnownUsage } from "@/lib/health-check";
 import { recordProviderAuthFailure } from "@/lib/provider-auth-otel";
 import { healthCheckAuthFailure } from "@/lib/provider-auth-telemetry";
 import { canAdoptDiskCredentials } from "@/lib/providers/cli-credentials";
@@ -76,7 +76,11 @@ async function runHealthChecks(model: string): Promise<HealthCheckCache> {
     ).map((t: { aiProviderId: string | null }) => t.aiProviderId!),
   );
 
-  const results: ProviderHealthStatus[] = await Promise.all(
+  // The previous run's results, so a provider whose usage fetch is rate-limited this time keeps
+  // showing its last known figures (see withLastKnownUsage) instead of an empty Usage section.
+  const previousById = new Map((await getCachedResults())?.results.map((r) => [r.providerId, r]) ?? []);
+
+  const checked: ProviderHealthStatus[] = await Promise.all(
     (providers as DBProviderRow[]).map((p) =>
       checkProvider(p, model || undefined, {
         busy: busyProviderIds.has(p.id),
@@ -89,6 +93,8 @@ async function runHealthChecks(model: string): Promise<HealthCheckCache> {
       }),
     ),
   );
+
+  const results = checked.map((r) => withLastKnownUsage(r, previousById.get(r.providerId)));
 
   // checkProvider() doesn't know about the enabled flag — annotate results afterward so the
   // UI can show a "Disabled" chip without treating the provider as unhealthy.

@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import type React from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, Circle, FileText, FolderOpen, Hand, Loader2, MinusCircle, OctagonX, PauseCircle, ShieldCheck, XCircle } from "lucide-react";
+import { AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, Circle, ExternalLink, FileText, FolderOpen, Hand, Loader2, MinusCircle, OctagonX, PauseCircle, ShieldCheck, XCircle } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -370,11 +370,11 @@ function StageFilesList({
               : `Files ${stageName} wrote (${files.length + omitted})`}
         </p>
         <Link href={browseHref} target="_blank" className="text-xs text-muted-foreground hover:text-foreground inline-flex items-center gap-1">
-          <FolderOpen className="size-3.5" /> Browse workspace
+          <FolderOpen className="size-3.5" /> Open in Files view
         </Link>
       </div>
       {files === null && (
-        <p className="text-xs text-muted-foreground">Use &ldquo;Browse workspace&rdquo; to open the files written so far.</p>
+        <p className="text-xs text-muted-foreground">Use &ldquo;Open in Files view&rdquo; to open the files written so far.</p>
       )}
       {files && files.length > 0 && (
         <ul className="rounded border border-border bg-background divide-y divide-border">
@@ -382,17 +382,28 @@ function StageFilesList({
             const isOpen = open === f.path;
             return (
               <li key={f.path}>
-                <button
-                  type="button"
-                  onClick={() => setOpen(isOpen ? null : f.path)}
-                  className="w-full flex items-center gap-2 px-2.5 py-1.5 text-left text-sm hover:bg-muted/60"
-                  aria-expanded={isOpen}
-                >
-                  {isOpen ? <ChevronDown className="size-3.5 shrink-0" /> : <ChevronRight className="size-3.5 shrink-0" />}
-                  <FileText className="size-3.5 shrink-0 text-muted-foreground" />
-                  <span className="truncate font-mono text-xs">{f.path}</span>
-                  <span className="ml-auto text-xs text-muted-foreground tabular-nums shrink-0">{formatBytes(f.size)}</span>
-                </button>
+                <div className="flex items-center hover:bg-muted/60">
+                  <button
+                    type="button"
+                    onClick={() => setOpen(isOpen ? null : f.path)}
+                    className="min-w-0 flex-1 flex items-center gap-2 px-2.5 py-1.5 text-left text-sm"
+                    aria-expanded={isOpen}
+                  >
+                    {isOpen ? <ChevronDown className="size-3.5 shrink-0" /> : <ChevronRight className="size-3.5 shrink-0" />}
+                    <FileText className="size-3.5 shrink-0 text-muted-foreground" />
+                    <span className="truncate font-mono text-xs">{f.path}</span>
+                    <span className="ml-auto text-xs text-muted-foreground tabular-nums shrink-0">{formatBytes(f.size)}</span>
+                  </button>
+                  <Link
+                    href={`/tasks/${taskId}/files?file=${encodeURIComponent(f.path)}`}
+                    target="_blank"
+                    title="Open in Files view"
+                    aria-label={`Open ${f.path} in Files view`}
+                    className="shrink-0 px-2.5 py-1.5 text-muted-foreground hover:text-foreground"
+                  >
+                    <ExternalLink className="size-3.5" />
+                  </Link>
+                </div>
                 {isOpen && (
                   <div className="max-h-[32rem] overflow-auto border-t border-border">
                     <FileViewer key={f.path} taskId={taskId} filePath={f.path} />
@@ -402,7 +413,7 @@ function StageFilesList({
             );
           })}
           {omitted > 0 && (
-            <li className="px-2.5 py-1.5 text-xs text-muted-foreground">…and {omitted} more — browse the workspace to see them all.</li>
+            <li className="px-2.5 py-1.5 text-xs text-muted-foreground">…and {omitted} more — open the Files view to see them all.</li>
           )}
         </ul>
       )}

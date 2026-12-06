@@ -6,7 +6,7 @@ import type React from "react";
 import {
   AlertTriangle, Bot, CalendarClock, CheckCircle2, ClipboardList, Clock, ExternalLink, FileText, FolderOpen,
   GitBranch, GitCommitHorizontal, GitPullRequest, Info, MinusCircle, Pencil, PlayCircle, Repeat, ScrollText,
-  ListTree, SquareTerminal, Tag, Users, Eye, StickyNote, Clapperboard, Database, Cloud,
+  ListTree, SquareTerminal, Tag, Users, Eye, StickyNote, Clapperboard, Database,
   Package, Settings2,
 } from "lucide-react";
 import { CronExpressionParser } from "cron-parser";
@@ -61,7 +61,7 @@ import { workloadBadge, parseStoredWorkloadOptions } from "@/lib/workloads";
 import { explainWhyNotRunnable } from "@/lib/capabilities";
 import { getEnabledPlugins, listHeartbeats } from "@/lib/workload-settings";
 import { workloadPluginOrDefault } from "@/plugins/registry";
-import { isLocalInput, readStoredStorageSpec, formatBytes, isVideoName, contentTypeFor, parseRemoteOutputs } from "@/lib/storage";
+import { isLocalInput, readStoredStorageSpec, isVideoName, contentTypeFor, parseRemoteOutputs } from "@/lib/storage";
 import { readStoredManifest } from "@/lib/output-manifest";
 import { parseFileReviews } from "@/lib/file-review";
 import { isDesignTask } from "@/lib/design-handoff";
@@ -210,7 +210,7 @@ export default async function TaskDetailPage({ params, searchParams }: { params:
   // once the cap is hit the worker stops spawning instances, so suppress "next runs" here.
   const runLimitReached = task.isRecurringTemplate && hasReachedRunLimit(task);
 
-  const [instances, recurringTemplate, taskDuration, taskStartedAt, lastAiMessage, gitProviderSettings, logCount] = await Promise.all([
+  const [instances, recurringTemplate, taskDuration, taskStartedAt, lastAiMessage, gitProviderSettings, logCount, errorLogCount] = await Promise.all([
     task.isRecurringTemplate
       ? prisma.task.findMany({ where: { recurringTemplateId: id }, orderBy: { createdAt: "desc" } })
       : Promise.resolve([]),
@@ -259,6 +259,8 @@ export default async function TaskDetailPage({ params, searchParams }: { params:
     // Whether this task has any history — a follow-up re-queues a finished task to
     // "pending", and its earlier conversation should stay visible while it waits.
     task.isRecurringTemplate ? Promise.resolve(0) : prisma.taskLog.count({ where: { taskId: id } }),
+    // Error lines in the activity log, flagged on the Activity tab so they aren't missed.
+    task.isRecurringTemplate ? Promise.resolve(0) : prisma.taskLog.count({ where: { taskId: id, level: "error" } }),
   ]);
   const gitDefaultBaseBranch = gitProviderSettings.defaultBaseBranch;
 
@@ -383,7 +385,13 @@ export default async function TaskDetailPage({ params, searchParams }: { params:
     : [];
   const isScheduledInFuture = !!task.scheduledFor && task.status === "pending" && new Date(task.scheduledFor) > new Date();
   const providerLabel = displayProvider?.name ?? (isSmartPick ? "Smart pick" : task.provider);
-  const modelLabel = task.model === SMART_CHOICE ? "Smart model" : task.model ?? displayProvider?.model ?? null;
+  // "Smart" (or unset) is a choice, not a model: once a run has started, show what it used.
+  const modelLabel = task.model === SMART_CHOICE
+    ? (task.lastRunModel ? `${task.lastRunModel} (smart pick)` : "Smart model")
+    : task.model ?? task.lastRunModel ?? displayProvider?.model ?? null;
+  const effortLabel = task.effort === SMART_CHOICE
+    ? (task.lastRunEffort ? `${task.lastRunEffort} (smart pick)` : "Smart effort")
+    : task.effort ?? task.lastRunEffort ?? null;
 
   // ── Main column tabs ──────────────────────────────────────────────────────
   // What used to be a stack of collapsible cards is one tabbed panel; the sidebar
@@ -499,6 +507,7 @@ export default async function TaskDetailPage({ params, searchParams }: { params:
       id: "activity",
       label: "Activity",
       icon: <ScrollText />,
+      errorCount: errorLogCount,
       content: <LogViewer taskId={task.id} initialStatus={task.status} />,
     });
   }
@@ -815,7 +824,7 @@ export default async function TaskDetailPage({ params, searchParams }: { params:
               open, and sticks to the bottom of the viewport while scrolling. */}
           {showComposer && (
             <div className="sticky bottom-4 z-20">
-              <TaskComposer taskId={task.id} status={task.status} />
+              <TaskComposer taskId={task.id} status={task.status} teamMembers={team?.members.map((m: { id: string; name: string }) => ({ id: m.id, name: m.name })) ?? []} />
             </div>
           )}
         </main>
@@ -896,6 +905,7 @@ export default async function TaskDetailPage({ params, searchParams }: { params:
               )}
             </DetailRow>}
             {!reviewOnly && modelLabel && <DetailRow label="Model"><span className="font-mono text-xs">{modelLabel}</span></DetailRow>}
+            {!reviewOnly && !team && effortLabel && <DetailRow label="Effort"><span className="font-mono text-xs">{effortLabel}</span></DetailRow>}
             {!reviewOnly && task.outputType && task.outputType !== "repository" && (
               <DetailRow label="Output">
                 {isResultOutput(task.outputType) ? "Result only" : task.outputType === "design" ? "Design" : "File(s)"}

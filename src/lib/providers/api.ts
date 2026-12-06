@@ -7,6 +7,7 @@ import { executeTool } from "./tools";
 import { CostMeter } from "../token-cost";
 import { DEFAULT_ASSISTANT_MODEL, modelSupportsEffort } from "@/lib/models";
 import type { AgentEnvOverlay } from "../agent-tools";
+import { formatLiveUserMessage, LIVE_MESSAGE_DELIVERED } from "../live-message";
 
 const TASK_COMPLETE_MARKER = "---TASK_COMPLETE---";
 const MAX_ITERATIONS = 200;
@@ -197,11 +198,20 @@ export class ApiProvider implements Provider {
           return { success: false, shouldRetry: false, error: "Task killed", ...usage() };
         }
 
+        // Messages the user sent while the task runs ("Guide the agent"). The user's own
+        // TaskLog entry was written when it was sent, so only note the delivery here.
         if (getNextMessage && iterations > 1) {
           const nextMsg = await getNextMessage();
           if (nextMsg) {
-            messages.push({ role: "user", content: nextMsg.content });
-            onOutput(nextMsg.content, "user" as "info");
+            const text = formatLiveUserMessage(nextMsg.content);
+            const last = messages[messages.length - 1];
+            // Usually the last turn is the tool results: add the message to that turn.
+            if (last?.role === "user" && Array.isArray(last.content)) {
+              last.content.push({ type: "text", text });
+            } else {
+              messages.push({ role: "user", content: text });
+            }
+            onOutput(LIVE_MESSAGE_DELIVERED, "system");
           }
         }
 
@@ -254,7 +264,14 @@ export class ApiProvider implements Provider {
         }
 
         if (completed || message.stop_reason === "end_turn") {
-          return { success: true, shouldRetry: false, ...usage() };
+          // The agent is done — unless the user sent a message meanwhile, which it must
+          // still see and answer. Feed it in as the next turn instead of ending the run.
+          const pending = getNextMessage ? await getNextMessage() : null;
+          if (!pending) return { success: true, shouldRetry: false, ...usage() };
+          messages.push({ role: "assistant", content: message.content });
+          messages.push({ role: "user", content: formatLiveUserMessage(pending.content) });
+          onOutput(LIVE_MESSAGE_DELIVERED, "system");
+          continue;
         }
 
         if (message.stop_reason === "pause_turn") {

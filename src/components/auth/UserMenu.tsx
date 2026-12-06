@@ -16,6 +16,7 @@ export function UserMenu({ email, name }: { email: string; name: string | null }
 
   async function signOut() {
     await fetch("/api/auth/logout", { method: "POST" }).catch(() => {});
+    // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- full reload drops all signed-in UI and client state
     window.location.assign("/login");
   }
 

@@ -60,6 +60,9 @@ export interface ProviderHealthStatus {
   checkedAt: string;
   usageMetrics?: OAuthUsageMetrics;
   usageRateLimited?: boolean;
+  // When `usageMetrics` were last fetched successfully. Differs from `checkedAt` when the usage
+  // API rate-limited this check and the figures shown are carried over from an earlier one.
+  usageMetricsAt?: string;
 }
 
 export interface HealthCheckCache {
@@ -435,6 +438,33 @@ async function readCredentialsJson(provider: DBProvider): Promise<string | null>
   } catch {
     return null;
   }
+}
+
+/**
+ * The usage API rate-limits aggressively (429), and a check that hits that has no figures of
+ * its own. Carry the previous result's figures over so the UI can keep showing them under the
+ * "rate limited, showing last known values" note instead of an empty Usage section. Fresh
+ * figures are stamped with `usageMetricsAt` so carried-over ones can say how old they are.
+ */
+export function withLastKnownUsage(
+  result: ProviderHealthStatus,
+  previous?: ProviderHealthStatus | null,
+): ProviderHealthStatus {
+  if (result.usageMetrics) {
+    // The worker seeds its check with the cached figures, so the same object coming back
+    // means nothing newer was fetched: keep the original timestamp.
+    const carried = previous?.usageMetrics === result.usageMetrics;
+    const usageMetricsAt = carried
+      ? previous?.usageMetricsAt ?? previous?.checkedAt
+      : result.usageMetricsAt ?? result.checkedAt;
+    return { ...result, usageMetricsAt };
+  }
+  if (!result.usageRateLimited || !previous?.usageMetrics) return result;
+  return {
+    ...result,
+    usageMetrics: previous.usageMetrics,
+    usageMetricsAt: previous.usageMetricsAt ?? previous.checkedAt,
+  };
 }
 
 export async function fetchOAuthUsage(accessToken: string): Promise<{ metrics: OAuthUsageMetrics; rateLimited: false } | { metrics: null; rateLimited: boolean }> {

@@ -12,6 +12,7 @@ import {
   classifyMemberRole,
   classifyTask,
   describeSmartPick,
+  lightHelperModel,
   parseSmartModelSettings,
   pickTeamStage,
   planSmartRun,
@@ -57,6 +58,16 @@ describe("classifyTask", () => {
     assert.equal(classifyTask({ title: "Fix typo", description: "Fix the typo in the README heading" }).complexity, "trivial");
   });
 
+  it("doesn't step a short brief down on its own", () => {
+    assert.equal(classifyTask({ title: "Fix SPLK-1002 exam", description: "Fix SPLK-1002 exam simulator showing 500 questions instead of 65" }).complexity, "standard");
+    assert.equal(classifyTask({ description: "Add practice exams call-to-action to dumps page" }).complexity, "standard");
+  });
+
+  it("rates a small change in a longer brief as simple, not trivial", () => {
+    const words = "The settings page should keep its layout exactly as it is today with every card in place. ".repeat(3);
+    assert.equal(classifyTask({ description: `${words}Change the wording on the save button.` }).complexity, "simple");
+  });
+
   it("rates a long multi-requirement feature as complex", () => {
     const c = classifyTask({ title: "Export plugins", description: LONG_FEATURE, repoCount: 2 });
     assert.equal(c.complexity, "complex");
@@ -91,7 +102,7 @@ describe("planSmartRun", () => {
 
   it("only steps clearly small tasks down", () => {
     assert.deepEqual([pick("trivial").model, pick("trivial").effort], ["claude-haiku-5-5", "low"]);
-    assert.deepEqual([pick("simple").model, pick("simple").effort], ["claude-sonnet-5-5", "low"]);
+    assert.deepEqual([pick("simple").model, pick("simple").effort], ["claude-sonnet-5-5", "medium"]);
     assert.deepEqual([pick("standard").model, pick("standard").effort], ["claude-opus-5-5", "medium"]);
     assert.deepEqual([pick("complex").model, pick("complex").effort], ["claude-opus-5-5", "high"]);
   });
@@ -154,5 +165,15 @@ describe("team stages", () => {
     const pick = pickTeamStage({ classification: of("complex"), providerType: "cli", memberName: "Planner", smartModel: false, smartEffort: true });
     assert.equal(pick.model, undefined);
     assert.equal(pick.effort, "xhigh");
+  });
+});
+
+describe("lightHelperModel", () => {
+  it("uses the provider family's light model unless pinned to a custom one", () => {
+    assert.equal(lightHelperModel("cli", null), "claude-haiku-5-5");
+    assert.equal(lightHelperModel("api", "claude-opus-5-5"), "claude-haiku-5-5");
+    assert.equal(lightHelperModel("codex-cli"), "gpt-5.6-luna");
+    assert.equal(lightHelperModel("openai"), "gpt-4.1-mini");
+    assert.equal(lightHelperModel("api", "my-gateway-model"), "my-gateway-model");
   });
 });

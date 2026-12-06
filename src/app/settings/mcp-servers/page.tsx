@@ -10,8 +10,10 @@ import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { toast } from "sonner";
 import { confirm } from "@/components/ui/confirm-dialog";
-import { Server, Trash2, Pencil, Plus, PlugZap, ShieldCheck, CheckCircle2, KeyRound, XCircle, Loader2 } from "lucide-react";
+import { Server, Trash2, Pencil, Plus, PlugZap, ShieldCheck, CheckCircle2, KeyRound, XCircle, Loader2, LogIn, LogOut } from "lucide-react";
+import type { McpAuthType } from "@/lib/mcp-server-oauth";
 import {
+  MCP_SECRET_MASK,
   MCP_GUARDRAILS_MAX,
   MCP_SERVER_NAME_RE,
   MCP_TRANSPORTS,
@@ -39,6 +41,10 @@ interface FormState {
   /** Rules the agent must follow with this server's tools. */
   guardrails: string;
   enabled: boolean;
+  authType: McpAuthType;
+  /** Only for servers without dynamic client registration; blank = register automatically. */
+  oauthClientId: string;
+  oauthClientSecret: string;
 }
 
 const EMPTY_FORM: FormState = {
@@ -52,6 +58,9 @@ const EMPTY_FORM: FormState = {
   headers: "",
   guardrails: "",
   enabled: true,
+  authType: "none",
+  oauthClientId: "",
+  oauthClientSecret: "",
 };
 
 function toForm(s: PublicMcpServer): FormState {
@@ -66,7 +75,29 @@ function toForm(s: PublicMcpServer): FormState {
     headers: formatKeyValueLines(s.headers, "headers"),
     guardrails: s.guardrails ?? "",
     enabled: s.enabled,
+    authType: s.authType,
+    oauthClientId: s.oauth?.clientId ?? "",
+    oauthClientSecret: s.oauth?.hasClientSecret ? MCP_SECRET_MASK : "",
   };
+}
+
+const AUTH_TYPE_LABELS: Record<McpAuthType, string> = {
+  none: "Headers only (API key, token, or none)",
+  oauth: "OAuth sign-in",
+};
+
+/** "Signed in · token renews automatically" style line for an OAuth server. */
+function oauthStatus(s: PublicMcpServer): string {
+  const o = s.oauth;
+  if (!o?.connected) return "Not signed in — agents run without this server until you sign in";
+  const since = o.connectedAt ? `signed in ${timeAgo(o.connectedAt)}` : "signed in";
+  if (o.canRefresh) return `${since} · token renews automatically`;
+  if (o.expiresAt) {
+    return new Date(o.expiresAt).getTime() < Date.now()
+      ? `${since} · token expired, sign in again`
+      : `${since} · token expires ${new Date(o.expiresAt).toLocaleString()}`;
+  }
+  return since;
 }
 
 const TEST_STATUS_LABEL: Record<McpTestStatus, string> = {
@@ -130,6 +161,8 @@ export default function McpServersSettingsPage() {
   // Per-row "Test" runs: ids in flight, and the latest full result to show under the row.
   const [rowTesting, setRowTesting] = useState<Set<string>>(new Set());
   const [rowResults, setRowResults] = useState<Record<string, McpTestResult>>({});
+  // Server ids whose OAuth sign-in is being started / signed out.
+  const [rowSigningIn, setRowSigningIn] = useState<Set<string>>(new Set());
 
   const load = useCallback(async () => {
     try {
@@ -145,6 +178,53 @@ export default function McpServersSettingsPage() {
 
   // eslint-disable-next-line react-hooks/set-state-in-effect -- load() is async; setState is in a Promise, not synchronously in the effect body
   useEffect(() => { void load(); }, [load]);
+
+  // Back from an OAuth sign-in (/api/mcp-servers/oauth/callback): say how it went, then tidy the URL.
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const outcome = params.get("oauth");
+    if (!outcome) return;
+    if (outcome === "connected") toast.success(`Signed in to "${params.get("server") ?? "server"}" — agents can use it from the next run`);
+    else toast.error(`OAuth sign-in failed: ${params.get("message") ?? "unknown error"}`);
+    window.history.replaceState(null, "", window.location.pathname + window.location.hash);
+  }, []);
+
+  /** Start an OAuth sign-in: the browser goes to the provider and comes back here. */
+  async function startSignIn(id: string, name: string) {
+    setRowSigningIn((prev) => new Set(prev).add(id));
+    try {
+      const res = await fetch(`/api/mcp-servers/${id}/oauth`, { method: "POST" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.authorizationUrl) throw new Error(data.error || "Couldn't start the sign-in");
+      window.location.assign(data.authorizationUrl);
+    } catch (err) {
+      toast.error(`${name}: ${err instanceof Error ? err.message : "Couldn't start the sign-in"}`);
+      setRowSigningIn((prev) => {
+        const next = new Set(prev);
+        next.delete(id);
+        return next;
+      });
+    }
+  }
+
+  async function handleSignOut(s: PublicMcpServer) {
+    const ok = await confirm({
+      title: "Sign out?",
+      description: `The stored OAuth token for "${s.name}" is deleted. Tasks run without this server until you sign in again.`,
+      confirmLabel: "Sign out",
+      variant: "destructive",
+    });
+    if (!ok) return;
+    try {
+      const res = await fetch(`/api/mcp-servers/${s.id}/oauth`, { method: "DELETE" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "Failed");
+      setServers((prev) => prev.map((x) => (x.id === s.id ? data : x)));
+      toast.success(`Signed out of "${s.name}"`);
+    } catch {
+      toast.error("Failed to sign out");
+    }
+  }
 
   function openNew() {
     setForm(EMPTY_FORM);
@@ -201,6 +281,11 @@ export default function McpServersSettingsPage() {
       }
       body.url = form.url.trim();
       body.headers = headers.value;
+      body.authType = form.authType;
+      if (form.authType === "oauth") {
+        body.oauthClientId = form.oauthClientId.trim();
+        body.oauthClientSecret = form.oauthClientSecret.trim() === MCP_SECRET_MASK ? MCP_SECRET_MASK : form.oauthClientSecret.trim();
+      }
     }
     return body;
   }
@@ -264,6 +349,15 @@ export default function McpServersSettingsPage() {
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || "Failed to save MCP server");
+      const saved = data as PublicMcpServer;
+      if (saved.authType === "oauth" && !saved.oauth?.connected) {
+        // Straight on to the provider's sign-in page; the callback brings the user back here.
+        toast.info(`Saved "${name}" — opening the sign-in page…`);
+        setEditing(null);
+        await startSignIn(saved.id, name);
+        await load();
+        return;
+      }
       toast.success(isNew ? `Added "${name}"` : `Saved "${name}"`);
       setEditing(null);
       if (!isNew) {
@@ -403,7 +497,55 @@ export default function McpServersSettingsPage() {
                     />
                   </div>
                   <div className="flex flex-col gap-2">
-                    <Label htmlFor="mcp-server-headers">Headers (one per line)</Label>
+                    <Label>Authentication</Label>
+                    <Select value={form.authType} onValueChange={(v) => { if (v) set("authType", v as McpAuthType); }}>
+                      <SelectTrigger><SelectValue>{AUTH_TYPE_LABELS[form.authType]}</SelectValue></SelectTrigger>
+                      <SelectContent>
+                        {(Object.keys(AUTH_TYPE_LABELS) as McpAuthType[]).map((t) => (
+                          <SelectItem key={t} value={t}>{AUTH_TYPE_LABELS[t]}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    {form.authType === "oauth" && (
+                      <p className="text-xs text-muted-foreground">
+                        For servers you sign in to in a browser, such as Notion (https://mcp.notion.com/mcp). After saving
+                        you&apos;re sent to the provider to sign in. The token is stored here, renewed automatically and given
+                        to every task run. Agents act as the account you sign in with.
+                      </p>
+                    )}
+                  </div>
+                  {form.authType === "oauth" && (
+                    <div className="grid gap-4 sm:grid-cols-2">
+                      <div className="flex flex-col gap-2">
+                        <Label htmlFor="mcp-server-client-id">OAuth client ID (optional)</Label>
+                        <Input
+                          id="mcp-server-client-id"
+                          value={form.oauthClientId}
+                          onChange={(e) => set("oauthClientId", e.target.value)}
+                          placeholder="Registered automatically"
+                          className="font-mono text-xs"
+                        />
+                        <p className="text-xs text-muted-foreground">
+                          Leave blank unless the provider doesn&apos;t support automatic registration. Then register an
+                          app with it using the redirect URL{" "}
+                          <code className="break-all">{typeof window !== "undefined" ? `${window.location.origin}/api/mcp-servers/oauth/callback` : "/api/mcp-servers/oauth/callback"}</code>.
+                        </p>
+                      </div>
+                      <div className="flex flex-col gap-2">
+                        <Label htmlFor="mcp-server-client-secret">OAuth client secret (optional)</Label>
+                        <Input
+                          id="mcp-server-client-secret"
+                          type="password"
+                          value={form.oauthClientSecret}
+                          onChange={(e) => set("oauthClientSecret", e.target.value)}
+                          disabled={!form.oauthClientId.trim()}
+                          className="font-mono text-xs"
+                        />
+                      </div>
+                    </div>
+                  )}
+                  <div className="flex flex-col gap-2">
+                    <Label htmlFor="mcp-server-headers">{form.authType === "oauth" ? "Extra headers (optional, one per line)" : "Headers (one per line)"}</Label>
                     <Textarea
                       id="mcp-server-headers"
                       value={form.headers}
@@ -489,7 +631,9 @@ export default function McpServersSettingsPage() {
               </div>
 
               <div className="flex gap-2">
-                <Button onClick={handleSave} disabled={saving}>{saving ? "Saving…" : "Save"}</Button>
+                <Button onClick={handleSave} disabled={saving}>
+                  {saving ? "Saving…" : isRemote && form.authType === "oauth" && !servers.find((x) => x.id === editing)?.oauth?.connected ? "Save and sign in" : "Save"}
+                </Button>
                 <Button variant="ghost" onClick={() => setEditing(null)} disabled={saving}>Cancel</Button>
               </div>
             </div>
@@ -509,6 +653,11 @@ export default function McpServersSettingsPage() {
                       {s.name}
                       <Badge variant="secondary">{s.transport === "stdio" ? "stdio" : s.transport.toUpperCase()}</Badge>
                       {!s.enabled && <Badge variant="outline">Disabled</Badge>}
+                      {s.authType === "oauth" && (
+                        <Badge variant={s.oauth?.connected ? "secondary" : "outline"} className="gap-1">
+                          <KeyRound className="size-3" /> OAuth
+                        </Badge>
+                      )}
                       {s.guardrails && (
                         <Badge variant="outline" className="gap-1" title={s.guardrails}>
                           <ShieldCheck className="size-3" /> Guardrails
@@ -517,6 +666,11 @@ export default function McpServersSettingsPage() {
                     </span>
                     {s.description && <span className="text-xs text-muted-foreground truncate">{s.description}</span>}
                     <span className="text-xs text-muted-foreground font-mono truncate">{summary(s)}</span>
+                    {s.authType === "oauth" && (
+                      <span className={`text-xs flex items-center gap-1.5 ${s.oauth?.connected ? "text-muted-foreground" : "text-amber-600 dark:text-amber-500"}`}>
+                        <KeyRound className="size-3.5 shrink-0" /> <span className="truncate">{oauthStatus(s)}</span>
+                      </span>
+                    )}
                     {s.lastTest && (
                       <span className="text-xs text-muted-foreground flex items-center gap-1.5 min-w-0" title={s.lastTest.message}>
                         <TestStatusIcon status={s.lastTest.status} className="size-3.5 shrink-0" />
@@ -525,6 +679,23 @@ export default function McpServersSettingsPage() {
                     )}
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
+                    {s.authType === "oauth" && (
+                      <Button
+                        variant={s.oauth?.connected ? "ghost" : "default"}
+                        size="sm"
+                        onClick={() => void startSignIn(s.id, s.name)}
+                        disabled={rowSigningIn.has(s.id)}
+                        aria-label={`${s.oauth?.connected ? "Sign in again to" : "Sign in to"} ${s.name}`}
+                      >
+                        {rowSigningIn.has(s.id) ? <Loader2 className="size-4 animate-spin" /> : <LogIn className="size-4" />}
+                        {s.oauth?.connected ? "Reconnect" : "Sign in"}
+                      </Button>
+                    )}
+                    {s.authType === "oauth" && s.oauth?.connected && (
+                      <Button variant="ghost" size="sm" onClick={() => void handleSignOut(s)} aria-label={`Sign out of ${s.name}`}>
+                        <LogOut className="size-4" />
+                      </Button>
+                    )}
                     <Button
                       variant="outline"
                       size="sm"

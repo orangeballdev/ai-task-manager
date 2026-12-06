@@ -2,7 +2,9 @@
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type React from "react";
+import { AlertCircle } from "lucide-react";
 import { TEAM_MEMBER_FILTER_EVENT, type TeamMemberFilterDetail } from "@/components/TeamProgressTracker";
+import { TASK_LOG_ERRORS_EVENT, type TaskLogErrorsDetail } from "@/components/LogViewer";
 
 export interface TaskDetailTab {
   /** Stable id, also used as the URL hash (`/tasks/<id>#activity`). */
@@ -13,6 +15,12 @@ export interface TaskDetailTab {
   count?: number;
   /** Draws attention to a tab that needs the user (a pending decision). */
   attention?: boolean;
+  /**
+   * Errors this tab holds (the activity log's error lines). Above zero, the tab gets a
+   * red count so a failure isn't missed while another tab is open. The Activity tab's
+   * count is kept live by LogViewer (TASK_LOG_ERRORS_EVENT).
+   */
+  errorCount?: number;
   content: React.ReactNode;
 }
 
@@ -43,7 +51,7 @@ export function TaskDetailTabs({
     const handler = () => { setChosen(null); onChange(); };
     window.addEventListener("hashchange", handler);
     return () => window.removeEventListener("hashchange", handler);
-  }, []);
+  }, [setChosen]);
   const hash = useSyncExternalStore(
     subscribeHash,
     () => decodeURIComponent(window.location.hash.slice(1)),
@@ -62,7 +70,19 @@ export function TaskDetailTabs({
     url.hash = id;
     window.history.replaceState(window.history.state, "", url);
     if (opts?.focus) tabRefs.current.get(id)?.focus();
-  }, []);
+  }, [setChosen]);
+
+  // Live error count for the Activity tab, reported by its LogViewer as lines stream in;
+  // null until it reports, so the server-rendered count shows first.
+  const [liveActivityErrors, setLiveActivityErrors] = useState<number | null>(null);
+  useEffect(() => {
+    const onErrors = (e: Event) => {
+      const detail = (e as CustomEvent<TaskLogErrorsDetail>).detail;
+      if (detail?.taskId === taskId) setLiveActivityErrors(detail.count);
+    };
+    window.addEventListener(TASK_LOG_ERRORS_EVENT, onErrors);
+    return () => window.removeEventListener(TASK_LOG_ERRORS_EVENT, onErrors);
+  }, [taskId]);
 
   // Bring the relevant tab forward when another part of the page acts on it:
   // "Verify completion" in the Actions menu renders into the Result tab, and
@@ -106,6 +126,10 @@ export function TaskDetailTabs({
       >
         {tabs.map((t) => {
           const isActive = t.id === active;
+          const errorCount = t.id === "activity" && liveActivityErrors !== null
+            ? liveActivityErrors
+            : t.errorCount ?? 0;
+          const hasErrors = errorCount > 0;
           return (
             <button
               key={t.id}
@@ -131,6 +155,16 @@ export function TaskDetailTabs({
               {t.count !== undefined && (
                 <span className="rounded-full bg-muted px-1.5 py-px text-[11px] tabular-nums text-muted-foreground">
                   {t.count}
+                </span>
+              )}
+              {hasErrors && (
+                <span
+                  className="flex items-center gap-0.5 rounded-full bg-red-500/15 px-1.5 py-px text-[11px] font-semibold tabular-nums text-red-600 dark:text-red-400"
+                  title={`${errorCount} error${errorCount === 1 ? "" : "s"} in the log`}
+                  aria-label={`${errorCount} error${errorCount === 1 ? "" : "s"}`}
+                >
+                  <AlertCircle className="size-3" aria-hidden />
+                  {errorCount}
                 </span>
               )}
               {t.attention && (

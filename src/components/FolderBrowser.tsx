@@ -28,6 +28,7 @@ import {
   Loader2,
   Settings2,
   Library,
+  FolderDown,
 } from "lucide-react";
 import { LibraryManager } from "@/components/LibraryManager";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -58,6 +59,7 @@ import { AGENT_TOOL_STATUS_LABELS, agentToolIcon } from "@/components/agent-tool
 import { AGENT_TOOLS_FOLDER_ID, AGENT_TOOL_BUSY_STATUSES, TASK_OUTPUTS_FOLDER_ID, VIRTUAL_FOLDER_REFUSAL, isVirtualFolderId, type AgentToolInfo } from "@/lib/file-tree";
 import { confirm } from "@/components/ui/confirm-dialog";
 import { formatBytes } from "@/lib/storage";
+import { uploadErrorOf, uploadInChunks } from "@/lib/chunked-upload-client";
 
 interface FileEntry {
   id: string;
@@ -334,6 +336,8 @@ export function FolderBrowser({ initialFolderId = null, initialShowLibrary = fal
 
   // Upload
   const [uploading, setUploading] = useState(false);
+  /** Upload progress across the files being sent, 0–100; null when nothing's uploading. */
+  const [uploadPct, setUploadPct] = useState<number | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   // Context menu
@@ -548,15 +552,23 @@ export function FolderBrowser({ initialFolderId = null, initialShowLibrary = fal
     const filesToUpload = Array.from(fileList);
     if (!filesToUpload.length) return;
     setUploading(true);
+    setUploadPct(0);
     try {
-      const formData = new FormData();
-      filesToUpload.forEach((f) => formData.append("file", f));
+      // Each file goes up in chunks (any type or size: the proxy only buffers 10 MB of a
+      // request), then the finished uploads are filed into the folder.
+      const total = filesToUpload.reduce((n, f) => n + f.size, 0);
+      let done = 0;
+      const uploadIds: string[] = [];
+      for (const f of filesToUpload) {
+        const up = await uploadInChunks(f, f.name, (sent) => setUploadPct(total > 0 ? Math.round(((done + sent) / total) * 100) : 100));
+        uploadIds.push(up.id);
+        done += f.size;
+      }
       const url = targetFolderId
         ? `/api/files/upload?parentId=${encodeURIComponent(targetFolderId)}`
         : "/api/files/upload";
-      const res = await fetch(url, { method: "POST", body: formData });
-      const data = await res.json() as { error?: string; files?: unknown[] };
-      if (!res.ok) throw new Error(data.error ?? "Upload failed");
+      const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ uploadIds }) });
+      if (!res.ok) throw new Error(await uploadErrorOf(res));
       toast.success(
         `${filesToUpload.length} file${filesToUpload.length > 1 ? "s" : ""} uploaded`,
       );
@@ -565,6 +577,7 @@ export function FolderBrowser({ initialFolderId = null, initialShowLibrary = fal
       toast.error(err instanceof Error ? err.message : "Upload failed");
     } finally {
       setUploading(false);
+      setUploadPct(null);
       if (fileInputRef.current) fileInputRef.current.value = "";
     }
   };
@@ -872,11 +885,13 @@ export function FolderBrowser({ initialFolderId = null, initialShowLibrary = fal
   const selectionHasAgentTools = selectedEntries.some((e) => e.agentTool);
   const selectionDeletable = selectedEntries.every(canDelete);
   const selectedIds = selectedEntries.map((e) => e.id);
-  const selectedSingleFolder = selectedEntries.length === 1 && selectedEntries[0]!.isFolder ? selectedEntries[0]! : null;
   // "Create task with this file/folder attached": the new-task form references the item by its
   // `files/…` path, which the worker copies into the agent's workspace. Virtual folders and
   // Agent tools have no such path (agents already get Agent tools at their absolute path).
   const canAttachToTask = (entry: FileEntry) => !entry.virtual && !entry.agentTool;
+  // A real folder (not Task outputs / Agent tools) can be downloaded whole as a ZIP.
+  const canDownloadZip = (entry: FileEntry) => entry.isFolder && !entry.virtual && !entry.agentTool;
+  const zipHref = (entry: FileEntry) => `/api/files/${encodeURIComponent(entry.id)}/zip`;
   const createTaskWith = (entry: FileEntry) => router.push(`/tasks/new?attachFile=${encodeURIComponent(entry.id)}`);
   const selectedSingleAttachable = selectedEntries.length === 1 && canAttachToTask(selectedEntries[0]!) ? selectedEntries[0]! : null;
   const openMoveDialog = () => {
@@ -1059,16 +1074,16 @@ export function FolderBrowser({ initialFolderId = null, initialShowLibrary = fal
                       Download
                     </DropdownMenuItem>
                   )}
+                  {selectedEntries.length === 1 && canDownloadZip(selectedEntries[0]!) && (
+                    <DropdownMenuItem render={<a href={zipHref(selectedEntries[0]!)} download={`${selectedEntries[0]!.name}.zip`} />}>
+                      <FolderDown />
+                      Download as ZIP
+                    </DropdownMenuItem>
+                  )}
                   {selectedSingleAttachable && (
                     <DropdownMenuItem onClick={() => createTaskWith(selectedSingleAttachable)}>
                       <ListPlus />
                       Create task with this {selectedSingleAttachable.isFolder ? "folder" : "file"}
-                    </DropdownMenuItem>
-                  )}
-                  {selectedSingleFolder && selectedSingleAttachable && (
-                    <DropdownMenuItem onClick={() => router.push(`/tasks/new?fromFolder=${encodeURIComponent(selectedSingleFolder.id)}`)}>
-                      <ListPlus />
-                      Create task from folder contents
                     </DropdownMenuItem>
                   )}
                   {!selectionHasAgentTools && (
@@ -1150,9 +1165,9 @@ export function FolderBrowser({ initialFolderId = null, initialShowLibrary = fal
                   size="sm"
                   className="px-2 sm:px-3"
                   onClick={() =>
-                    router.push(`/tasks/new?fromFolder=${encodeURIComponent(currentFolder)}`)
+                    router.push(`/tasks/new?attachFile=${encodeURIComponent(currentFolder)}`)
                   }
-                  title="Create a task from this folder"
+                  title="Create a task with this folder"
                 >
                   <ListPlus className="size-4 sm:mr-1.5" />
                   <span className="hidden sm:inline">Create Task</span>
@@ -1182,7 +1197,7 @@ export function FolderBrowser({ initialFolderId = null, initialShowLibrary = fal
                     title="Upload"
                   >
                     <Upload className="size-4 sm:mr-1.5" />
-                    <span className="hidden sm:inline">{uploading ? "Uploading…" : "Upload"}</span>
+                    <span className="hidden sm:inline">{uploading ? `Uploading… ${uploadPct ?? 0}%` : "Upload"}</span>
                   </Button>
                 </>
               )}
@@ -1277,6 +1292,9 @@ export function FolderBrowser({ initialFolderId = null, initialShowLibrary = fal
                 const isDragTarget = dragOverFolder === entry.id;
                 const isDragging = draggingItem?.id === entry.id || (draggingItem !== null && draggingIds.includes(entry.id));
                 const isSelected = !entry.virtual && selected.has(entry.id);
+                // The context menu opens at the pointer, on the tile's edge: hold one highlight
+                // while it's open so hovering on and off the tile doesn't make it pulse.
+                const hasContextMenu = contextMenu?.entry.id === entry.id;
                 // On touch, a tap opens (selection is via the checkbox); with a mouse, a click
                 // selects and a double-click opens, like Finder.
                 const href = !isMobile || !isOpenableFile(entry) ? undefined : `/files/${encodeURIComponent(entry.id)}`;
@@ -1452,6 +1470,9 @@ export function FolderBrowser({ initialFolderId = null, initialShowLibrary = fal
                     }}
                     onDragLeave={(e) => {
                       e.stopPropagation();
+                      // dragleave also fires when the pointer moves onto the tile's own icon or
+                      // label; clearing then would make the drop highlight flicker.
+                      if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
                       if (dragOverFolder === entry.id) setDragOverFolder(null);
                     }}
                     onDrop={
@@ -1494,11 +1515,12 @@ export function FolderBrowser({ initialFolderId = null, initialShowLibrary = fal
                             "items-center gap-3 rounded-md pl-7 py-1.5 border border-transparent",
                             // Room for the always-visible actions on touch devices.
                             isMobile ? "pr-[5.5rem]" : "pr-2",
-                            isSelected ? "bg-blue-500/20" : "hover:bg-muted/50 even:bg-muted/20",
+                            isSelected || hasContextMenu ? "bg-blue-500/20" : "hover:bg-muted/50 even:bg-muted/20",
                           )
                         : cn(
                             "flex flex-col items-center gap-1.5 sm:gap-2 p-2 sm:p-3 rounded-xl border border-transparent transition-all hover:border-border hover:bg-muted/50",
-                            isSelected && "border-blue-400/60 bg-blue-500/15 hover:border-blue-400/70 hover:bg-blue-500/20",
+                            isSelected && !hasContextMenu && "border-blue-400/60 bg-blue-500/15 hover:border-blue-400/70 hover:bg-blue-500/20",
+                            hasContextMenu && "border-blue-400/70 bg-blue-500/20 hover:border-blue-400/70 hover:bg-blue-500/20",
                           ),
                       entry.isFolder || entry.virtual || (tool && isOpenableFile(entry)) ? "cursor-pointer" : "cursor-default",
                       isDragging && "opacity-40",
@@ -1560,11 +1582,11 @@ export function FolderBrowser({ initialFolderId = null, initialShowLibrary = fal
                         <button
                           type="button"
                           className="p-1 rounded bg-card/70 backdrop-blur-sm sm:bg-transparent hover:bg-muted text-muted-foreground hover:text-foreground transition-colors"
-                          title="Create task from this folder"
-                          aria-label="Create task from this folder"
+                          title="Create task with this folder"
+                          aria-label="Create task with this folder"
                           onClick={(e) => {
                             e.stopPropagation();
-                            router.push(`/tasks/new?fromFolder=${encodeURIComponent(entry.id)}`);
+                            createTaskWith(entry);
                           }}
                         >
                           <ListPlus className="size-3" />
@@ -1731,6 +1753,17 @@ export function FolderBrowser({ initialFolderId = null, initialShowLibrary = fal
               Download
             </a>
           )}
+          {canDownloadZip(contextMenu.entry) && (
+            <a
+              href={zipHref(contextMenu.entry)}
+              download={`${contextMenu.entry.name}.zip`}
+              className="flex items-center gap-2 px-3 py-2 hover:bg-muted transition-colors cursor-pointer"
+              onClick={() => setContextMenu(null)}
+            >
+              <FolderDown className="size-3.5" />
+              Download as ZIP
+            </a>
+          )}
           {!contextMenu.entry.virtual && (!contextMenu.entry.agentTool || contextMenu.entry.agentTool.path) && (
             <button
               type="button"
@@ -1778,19 +1811,6 @@ export function FolderBrowser({ initialFolderId = null, initialShowLibrary = fal
             >
               <ListPlus className="size-3.5" />
               Create task with this {contextMenu.entry.isFolder ? "folder" : "file"}
-            </button>
-          )}
-          {contextMenu.entry.isFolder && canAttachToTask(contextMenu.entry) && (
-            <button
-              type="button"
-              className="w-full flex items-center gap-2 px-3 py-2 hover:bg-muted transition-colors text-left"
-              onClick={() => {
-                router.push(`/tasks/new?fromFolder=${encodeURIComponent(contextMenu.entry.id)}`);
-                setContextMenu(null);
-              }}
-            >
-              <ListPlus className="size-3.5" />
-              Create task from folder contents
             </button>
           )}
           {!contextMenu.entry.agentTool && (

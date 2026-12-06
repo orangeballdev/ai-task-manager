@@ -44,6 +44,18 @@ RUN ARCH=$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/') && \
 # (and the RUN line changes, which also busts the Docker cache).
 RUN npm install -g @anthropic-ai/claude-code@2.1.281 @openai/codex
 
+# Browser control for agents: the Playwright MCP server (`playwright-mcp`) plus the headless
+# Chromium its bundled Playwright expects, so a task can open websites, click through them
+# and record videos. It does nothing until it's added in Settings -> MCP Servers (stdio,
+# command `playwright-mcp`; see docs/architecture/agent-environment.md). The browser is
+# installed by the MCP package itself so the two versions always match (the full browser,
+# which the MCP uses even when headless, plus Playwright's ffmpeg for video recording; not
+# the separate headless shell). Pinned for the same build-cache reason as claude-code above.
+ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright
+RUN npm install -g @playwright/mcp@0.0.86 && \
+    playwright-mcp install-browser --no-shell --no-progress chromium && \
+    chmod -R a+rX /opt/ms-playwright
+
 # uid pinned (it was already 1001: node:20-slim's own `node` user is 1000) so the
 # build cache mounts below can be owned by it.
 RUN useradd -m -u 1001 -s /bin/bash appuser && \

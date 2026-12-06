@@ -4,11 +4,11 @@ import { RecurringTemplateList } from "@/components/RecurringTemplateList";
 import { TaskList } from "@/components/TaskList";
 import type { Task } from "@/lib/types";
 import Link from "next/link";
-import { Flame, List, Repeat, Webhook, Zap } from "lucide-react";
+import { Flame, LayoutGrid, LayoutList, List, Repeat, Table2, Webhook, Zap } from "lucide-react";
 import { useState, useMemo, useCallback } from "react";
 import { toast } from "sonner";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useViewMode } from "@/lib/use-layout-preferences";
+import { setViewMode, useViewMode, type ViewMode } from "@/lib/use-layout-preferences";
 import { getAnalytics } from "@/components/WebAnalytics";
 
 type Tab = "all" | "adhoc" | "scheduled" | "webhook";
@@ -49,6 +49,35 @@ function CountBadge({ count, active }: { count: number; active: boolean }) {
     >
       {count}
     </span>
+  );
+}
+
+const LAYOUTS: { mode: ViewMode; label: string; Icon: typeof List }[] = [
+  { mode: "list", label: "List", Icon: LayoutList },
+  { mode: "grid", label: "Grid", Icon: LayoutGrid },
+  { mode: "table", label: "Table", Icon: Table2 },
+];
+
+// List / grid / table switch, beside the tabs. The same preference is in Settings → Layout.
+function LayoutToggle({ value }: { value: ViewMode }) {
+  return (
+    <div className="hidden sm:flex items-center gap-0.5 rounded-lg border border-border p-0.5 shrink-0" role="group" aria-label="Layout">
+      {LAYOUTS.map(({ mode, label, Icon }) => (
+        <button
+          key={mode}
+          type="button"
+          onClick={() => setViewMode(mode)}
+          aria-pressed={value === mode}
+          title={`${label} layout`}
+          className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs transition-colors ${
+            value === mode ? "bg-muted text-foreground" : "text-muted-foreground hover:text-foreground"
+          }`}
+        >
+          <Icon className="size-3.5" />
+          <span className="hidden md:inline">{label}</span>
+        </button>
+      ))}
+    </div>
   );
 }
 
@@ -164,6 +193,7 @@ export function TasksPageView({
             )}
           </TabButton>
         </div>
+        <LayoutToggle value={viewMode} />
       </div>
 
       {activeTab === "all" && (

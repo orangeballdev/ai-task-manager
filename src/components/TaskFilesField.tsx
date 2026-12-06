@@ -8,8 +8,10 @@
 //  - workloads with Input Files (`uploads` set): every file, any type or size, is uploaded
 //    in chunks to /api/uploads and copied into the workspace's input/ by the worker
 //    (src/lib/local-uploads.ts);
-//  - other workloads: images only, as task attachments (`onAttachImages`).
-// Image attachments already on the task are listed (and removable) either way.
+//  - other workloads: as task attachments, copied into the workspace root (or the task's
+//    attachments folder). Files go up in the same chunks, then `onAttachUploads` turns
+//    the finished uploads into attachments (POST /api/tasks/attachments { uploadIds }).
+// Attachments already on the task are listed (and removable) either way.
 //
 // When the workload takes Input Files and at least one enabled storage connection exists
 // (`remote`), "Attach files" becomes a menu: "From computer" (the file picker) or "From
@@ -20,11 +22,12 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { ChevronDown, Cloud, File as FileIcon, HardDrive, Paperclip, X } from "lucide-react";
+import { contentTypeFor } from "@/lib/storage";
 import { StorageBrowser, describeEntry, type StorageBrowserConnection } from "@/components/storage/StorageBrowser";
 import { toast } from "sonner";
 import { formatBytes, type LocalInputFile, type RemoteInputSpec } from "@/lib/storage";
 import { uploadInChunks } from "@/lib/chunked-upload-client";
-import { ATTACHABLE_IMAGE_TYPES, pastedImageName } from "@/lib/pasted-images";
+import { pastedImageName } from "@/lib/pasted-images";
 
 export interface TaskFileAttachment {
   id: string;
@@ -40,9 +43,9 @@ interface TaskFilesFieldProps {
   handleRef?: Ref<TaskFilesHandle>;
   attachments: TaskFileAttachment[];
   onRemoveAttachment: (att: TaskFileAttachment) => void;
-  /** Image attachments upload (the non-Input-Files workloads). */
-  onAttachImages: (files: File[]) => Promise<unknown>;
-  attachingImages: boolean;
+  /** Turns finished uploads into task attachments (the non-Input-Files workloads). */
+  onAttachUploads: (uploads: LocalInputFile[]) => Promise<unknown>;
+  attachingFiles: boolean;
   /** Uploaded input files; undefined when the workload has no Input Files. */
   uploads?: LocalInputFile[];
   onUploadsChange?: (files: LocalInputFile[]) => void;
@@ -67,7 +70,7 @@ function uniqueName(name: string, taken: Set<string>): string {
 }
 
 export function TaskFilesField({
-  handleRef, attachments, onRemoveAttachment, onAttachImages, attachingImages, uploads, onUploadsChange, remote,
+  handleRef, attachments, onRemoveAttachment, onAttachUploads, attachingFiles, uploads, onUploadsChange, remote,
 }: TaskFilesFieldProps) {
   const takesAnyFile = uploads !== undefined && onUploadsChange !== undefined;
   // Remote entries already on the task stay listed (and removable) even if their
@@ -85,20 +88,28 @@ export function TaskFilesField({
   const runningRef = useRef(false);
 
   async function drainQueue() {
-    if (runningRef.current || !onUploadsChange) return;
+    if (runningRef.current) return;
     runningRef.current = true;
     const now = new Date();
     let i = 0;
+    // Names attached during this drain, which `attachments` (a render-time value) doesn't have yet.
+    const attachedNow: string[] = [];
     while (queueRef.current.length > 0) {
       const file = queueRef.current.shift()!;
-      const name = uniqueName(pastedImageName(file, now, i++), new Set(uploadsRef.current.map((f) => f.name)));
+      const taken = new Set([...uploadsRef.current, ...attachments].map((f) => f.name).concat(attachedNow));
+      const name = uniqueName(pastedImageName(file, now, i++), taken);
       const queued = queueRef.current.length;
       setProgress({ name, sent: 0, total: file.size, queued });
       try {
         const uploaded = await uploadInChunks(file, name, (sent, total) => setProgress({ name, sent, total, queued: queueRef.current.length }));
-        const next = [...uploadsRef.current, uploaded];
-        uploadsRef.current = next;
-        onUploadsChange(next);
+        if (takesAnyFile && onUploadsChange) {
+          const next = [...uploadsRef.current, uploaded];
+          uploadsRef.current = next;
+          onUploadsChange(next);
+        } else {
+          await onAttachUploads([uploaded]);
+          attachedNow.push(name);
+        }
       } catch (err) {
         toast.error(`Couldn't upload ${file.name}: ${err instanceof Error ? err.message : String(err)}`);
       }
@@ -109,18 +120,8 @@ export function TaskFilesField({
 
   function addFiles(files: File[]) {
     if (files.length === 0) return;
-    if (takesAnyFile) {
-      queueRef.current.push(...files);
-      void drainQueue();
-      return;
-    }
-    const images = files.filter((f) => ATTACHABLE_IMAGE_TYPES.has(f.type));
-    const others = files.filter((f) => !ATTACHABLE_IMAGE_TYPES.has(f.type));
-    if (others.length > 0) {
-      const label = others.length === 1 ? others[0].name : `${others.length} files`;
-      toast.error(`Can't attach ${label}: this workload only takes images (PNG, JPEG, GIF, WebP, SVG). Use the General or Video workload to give the agent videos or other files.`);
-    }
-    if (images.length > 0) void onAttachImages(images);
+    queueRef.current.push(...files);
+    void drainQueue();
   }
 
   useImperativeHandle(handleRef, () => ({ addFiles }));
@@ -133,7 +134,7 @@ export function TaskFilesField({
     onUploadsChange?.(next);
   }
 
-  const busy = progress !== null || attachingImages;
+  const busy = progress !== null || attachingFiles;
   const pct = progress && progress.total > 0 ? Math.round((progress.sent / progress.total) * 100) : 0;
   const hasFiles = attachments.length > 0 || (uploads?.length ?? 0) > 0 || remoteValue.length > 0;
 
@@ -143,7 +144,6 @@ export function TaskFilesField({
         ref={inputRef}
         type="file"
         multiple
-        accept={takesAnyFile ? undefined : "image/*"}
         className="hidden"
         onChange={(e) => {
           const files = Array.from(e.target.files ?? []);
@@ -155,8 +155,12 @@ export function TaskFilesField({
         <ul className="flex flex-col gap-1">
           {attachments.map((att) => (
             <li key={att.id} className="flex items-center gap-2 rounded-md border border-border px-2.5 py-1.5 text-sm">
-              {/* eslint-disable-next-line @next/next/no-img-element -- tiny thumbnail of an uploaded attachment served by our own API */}
-              <img src={`/api/attachments/${att.id}.${att.name.split(".").pop()}`} alt="" className="h-6 w-6 shrink-0 rounded object-cover" />
+              {contentTypeFor(att.name).startsWith("image/") ? (
+                // eslint-disable-next-line @next/next/no-img-element -- tiny thumbnail of an uploaded attachment served by our own API
+                <img src={`/api/attachments/${att.id}.${att.name.split(".").pop()}`} alt="" className="h-6 w-6 shrink-0 rounded object-cover" />
+              ) : (
+                <FileIcon size={14} className="shrink-0 text-muted-foreground" />
+              )}
               <span className="truncate">{att.name}</span>
               <button type="button" onClick={() => onRemoveAttachment(att)} className="ml-auto shrink-0 text-muted-foreground hover:text-foreground" aria-label={`Remove ${att.name}`}>
                 <X size={14} />
@@ -203,7 +207,7 @@ export function TaskFilesField({
         {canPickRemote ? (
           <DropdownMenu>
             <DropdownMenuTrigger
-              disabled={attachingImages}
+              disabled={attachingFiles}
               className={`${buttonVariants({ variant: "outline", size: "sm" })} flex items-center gap-2`}
             >
               <Paperclip size={14} />
@@ -220,7 +224,7 @@ export function TaskFilesField({
             </DropdownMenuContent>
           </DropdownMenu>
         ) : (
-          <Button type="button" variant="outline" size="sm" onClick={() => inputRef.current?.click()} disabled={attachingImages} className="flex items-center gap-2">
+          <Button type="button" variant="outline" size="sm" onClick={() => inputRef.current?.click()} disabled={attachingFiles} className="flex items-center gap-2">
             <Paperclip size={14} />
             {busy ? "Uploading…" : "Attach files"}
           </Button>
@@ -228,7 +232,7 @@ export function TaskFilesField({
         <span className="text-xs text-muted-foreground">
           {takesAnyFile
             ? <>Or drop / paste them on the description. Any file — video, audio, images, documents — is copied into <code>input/</code> for the agent.</>
-            : "Or drop / paste screenshots on the description. Images only for this workload."}
+            : "Or drop / paste them on the description. Any file — screenshots, video, documents — is copied into the agent's workspace."}
         </span>
       </div>
       {canPickRemote && remote && (

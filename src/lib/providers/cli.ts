@@ -7,7 +7,7 @@ import type { CancelChecker, ExecutionResult, Provider, TokenUpdateCallback } fr
 import { applyEnvOverlay, type AgentEnvOverlay } from "../agent-tools";
 import type { AgentMcpConfig } from "../mcp-servers";
 import { ToolSpanTracker } from "./tool-spans";
-import { CliUsageTracker, type CliApiUsage, type CliModelUsage } from "./cli-usage";
+import { CliUsageTracker, cliModelUsageByModel, fromCliApiUsage, type CliApiUsage, type CliModelUsage } from "./cli-usage";
 import {
   describeModelFallback,
   describeUnrecognizedModelWarning,
@@ -16,6 +16,8 @@ import {
   type CliModelRejection,
 } from "./cli-model-errors";
 import { claudeEntrypointEnv } from "@/lib/claude-entrypoint";
+import { cliUserMessageLine, formatLiveUserMessage, LIVE_MESSAGE_DELIVERED } from "../live-message";
+import { isMissingSessionError, isValidSessionId } from "./cli-session";
 
 const TASK_COMPLETE_MARKER = "---TASK_COMPLETE---";
 
@@ -25,13 +27,17 @@ interface StreamEvent {
   message?: {
     content?: Array<
       | { type: "text"; text: string }
+      | { type: "thinking"; thinking: string }
       | { type: "tool_use"; id: string; name: string; input: unknown }
       | { type: "tool_result"; tool_use_id: string; content?: unknown; is_error?: boolean }
     >;
     id?: string;
     usage?: CliApiUsage;
     model?: string;
+    stop_reason?: string | null;
   };
+  /** Set on events of a subagent's conversation: the Agent tool call that started it. */
+  parent_tool_use_id?: string | null;
   result?: string;
   is_error?: boolean;
   /** On the `result` event: the main conversation's cumulative usage. */
@@ -40,6 +46,8 @@ interface StreamEvent {
   modelUsage?: Record<string, CliModelUsage>;
   /** On the final `result` event: why the last model turn stopped (`end_turn`, `max_tokens`, …). */
   stop_reason?: string | null;
+  /** The CLI session this event belongs to (on `system` init and every later event). */
+  session_id?: string;
 }
 
 /**
@@ -87,6 +95,12 @@ function processStreamEvent(
         } else if (block.text) {
           onOutput(block.text, "info");
         }
+      } else if (block.type === "thinking") {
+        // Usually redacted (empty), but the model sometimes says something meant for the
+        // user here — e.g. its answer to a "Guide the agent" message, or the progress
+        // note the CLI nudges it for after a long silence. Dropping it hid those replies.
+        const thought = block.thinking?.trim();
+        if (thought) onOutput(thought, "info");
       } else if (block.type === "tool_use") {
         onOutput(`[${block.name}] ${JSON.stringify(block.input)}`, "system");
         if (bashTracker && /^bash$/i.test(block.name)) {
@@ -127,6 +141,12 @@ function processStreamEvent(
 export class CliProvider implements Provider {
   agentEnv?: AgentEnvOverlay;
   mcp?: AgentMcpConfig;
+  /**
+   * Re-open an interrupted run's own session (`--resume`) and send `message` instead of the
+   * prompt's user text — see src/lib/providers/cli-session.ts. If the CLI can't find the
+   * session, the run starts fresh with the full prompt.
+   */
+  resume?: { sessionId: string; message: string };
   private timeoutMs: number;
   private maxTokens?: number;
   private configDir?: string;
@@ -148,6 +168,8 @@ export class CliProvider implements Provider {
   // Set by runOnce() when the CLI refused to run `--model` (see cli-model-errors.ts). Its
   // `[claude-code:unrecognized_model]` stderr warning is *not* a refusal: the run continues.
   private modelRejection: CliModelRejection | null = null;
+  // Set by runOnce() when `--resume` named a session the CLI doesn't have.
+  private resumeMissing = false;
 
   async execute(
     taskId: string,
@@ -159,7 +181,13 @@ export class CliProvider implements Provider {
     onTokenUpdate?: TokenUpdateCallback,
   ): Promise<ExecutionResult> {
     this.modelRejection = null;
-    const result = await this.runOnce(taskId, prompt, onOutput, getNextMessage, cwd, isCancelled, onTokenUpdate);
+    let result = await this.runOnce(taskId, prompt, onOutput, getNextMessage, cwd, isCancelled, onTokenUpdate);
+    if (this.resumeMissing) {
+      onOutput("The previous Claude session couldn't be found — starting a fresh session with the full prompt.", "system");
+      this.resume = undefined;
+      this.resumeMissing = false;
+      result = await this.runOnce(taskId, prompt, onOutput, getNextMessage, cwd, isCancelled, onTokenUpdate);
+    }
     // A model the CLI refuses outright (doesn't exist, or needs a newer CLI) must not fail the
     // task: retry once without `--model`, so the CLI uses its own default model.
     if (!result.success && this.model && this.modelRejection) {
@@ -174,13 +202,14 @@ export class CliProvider implements Provider {
     taskId: string,
     prompt: import("./index").PromptContent,
     onOutput: (chunk: string, level?: "info" | "error" | "system") => void,
-    _getNextMessage?: import("./index").MessageFetcher,
+    getNextMessage?: import("./index").MessageFetcher,
     cwd?: string,
     isCancelled?: CancelChecker,
     onTokenUpdate?: TokenUpdateCallback,
   ): Promise<ExecutionResult> {
     // Tools run inside the CLI; their spans are rebuilt from its event stream (telemetry only).
-    const toolSpans = new ToolSpanTracker();
+    // Tools and model calls run inside the CLI; their spans are rebuilt from its event stream.
+    const toolSpans = new ToolSpanTracker({ conversationId: taskId, providerName: "anthropic" });
     return new Promise<ExecutionResult>((resolve) => {
       const infoOutput: string[] = [];
       const stderrOutput: string[] = [];
@@ -195,6 +224,9 @@ export class CliProvider implements Provider {
       const usageTracker = new CliUsageTracker(this.model);
       let responseModel: string | undefined;
       let finalStopReason: string | undefined;
+      let sessionId: string | undefined;
+      let sawAssistant = false;
+      const resume = this.resume;
 
       const trackingOnOutput = (chunk: string, level?: "info" | "error" | "system") => {
         if (level === "info") infoOutput.push(chunk);
@@ -205,12 +237,24 @@ export class CliProvider implements Provider {
       const bashTracker: BashTracker = { pending: new Map(), workspacePath: cwd };
 
       const handleEvent = (event: StreamEvent) => {
+        if (isValidSessionId(event.session_id)) sessionId = event.session_id;
+        if (event.type === "assistant") sawAssistant = true;
+        // One `chat <model>` span per model call, carrying that call's usage (tool-spans.ts).
+        if (event.type === "assistant" && event.message?.usage) {
+          toolSpans.modelTurn(event.message.id, event.message.model, fromCliApiUsage(event.message.usage), { thread: event.parent_tool_use_id, stopReason: event.message.stop_reason });
+        } else if (event.type === "user") {
+          toolSpans.turnInput(event.parent_tool_use_id);
+        } else if (event.type === "result" && event.modelUsage) {
+          toolSpans.backgroundUsage(cliModelUsageByModel(event.modelUsage));
+        }
         for (const block of event.message?.content ?? []) {
           if (event.type === "assistant" && block.type === "tool_use") toolSpans.start(block.id, block.name, block.input);
           else if (event.type === "user" && block.type === "tool_result") toolSpans.end(block.tool_use_id, block.is_error, block.content);
         }
         const r = processStreamEvent(event, trackingOnOutput, bashTracker);
         if (r.completed) completed = true;
+        // Each turn ends with a result event; stdin stays open until the last one.
+        if (event.type === "result") onTurnResult(Boolean(event.is_error) || (event.subtype !== undefined && event.subtype !== "success"));
         // The CLI reports a refused model as an error result (subtype "success", is_error true).
         if (event.type === "result" && event.is_error && event.result && this.model) {
           this.modelRejection ??= detectCliModelRejection(event.result);
@@ -240,7 +284,7 @@ export class CliProvider implements Provider {
       };
       const getTokens = () => {
         if (!usageTracker.hasUsage) {
-          return { model: responseModel, finishReasons: finalStopReason ? [finalStopReason] : undefined };
+          return { model: responseModel, finishReasons: finalStopReason ? [finalStopReason] : undefined, sessionId };
         }
         const { usage, costUsd } = usageTracker.current();
         return {
@@ -248,6 +292,9 @@ export class CliProvider implements Provider {
           costUsd,
           model: responseModel,
           finishReasons: finalStopReason ? [finalStopReason] : undefined,
+          sessionId,
+          // The usage is on per-call `chat` spans; the agent span mustn't carry it as well.
+          callSpans: toolSpans.callCount > 0,
         };
       };
 
@@ -257,14 +304,23 @@ export class CliProvider implements Provider {
       // provider runs (copyAttachmentsToWorkspace() in runTask), so every provider
       // type — and every team stage — sees them, and a missing file is logged.
 
-      const cliArgs = ["--system-prompt", prompt.system, "-p", prompt.user, "--output-format", "stream-json", "--verbose", "--dangerously-skip-permissions"];
+      // The prompt goes in over stdin as stream-json, and stdin stays open for the whole
+      // run: that's how messages the user sends while the task runs ("Guide the agent")
+      // reach the live session. The CLI folds a message written mid-turn into that turn,
+      // or runs it as a new turn after it; it exits once stdin is closed and every queued
+      // turn is done. See the message delivery below.
+      const cliArgs = ["--system-prompt", prompt.system, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--dangerously-skip-permissions"];
       if (this.model) cliArgs.push("--model", this.model);
       if (this.effort) cliArgs.push("--effort", this.effort);
       // Settings → MCP Servers: additive to any .mcp.json the cloned repos bring along.
       if (this.mcp?.claudeConfigPath) cliArgs.push("--mcp-config", this.mcp.claudeConfigPath);
+      if (resume) {
+        cliArgs.push("--resume", resume.sessionId);
+        onOutput(`Resuming the agent's previous Claude session (${resume.sessionId}) instead of starting over.`, "system");
+      }
 
       const child = spawn("claude", cliArgs, {
-        stdio: ["ignore", "pipe", "pipe"],
+        stdio: ["pipe", "pipe", "pipe"],
         cwd,
         env: applyEnvOverlay({
           ...process.env,
@@ -277,13 +333,68 @@ export class CliProvider implements Provider {
         }, this.agentEnv),
       });
 
-      killProcess = () => child.kill("SIGTERM");
+      // ── Live input: the prompt, then any message the user sends while the task runs ──
+      let inputOpen = true;
+      // Serializes the message poller and the end-of-turn check, so a message is never
+      // written after stdin was closed, and two checks can't race for the same message.
+      let inputQueue: Promise<void> = Promise.resolve();
+      const writeInput = (text: string): boolean => {
+        if (!inputOpen || !child.stdin || child.stdin.destroyed) return false;
+        try {
+          child.stdin.write(cliUserMessageLine(text));
+          return true;
+        } catch {
+          return false;
+        }
+      };
+      const closeInput = () => {
+        if (!inputOpen) return;
+        inputOpen = false;
+        if (messagePoller) { clearInterval(messagePoller); messagePoller = null; }
+        try { child.stdin?.end(); } catch { /* already gone */ }
+      };
+      /** Delivers the oldest unsent message, if any. Returns whether one was delivered. */
+      const deliverNextMessage = async (): Promise<boolean> => {
+        if (!getNextMessage || !inputOpen) return false;
+        const msg = await getNextMessage();
+        if (!msg) return false;
+        if (!writeInput(formatLiveUserMessage(msg.content))) return false;
+        onOutput(LIVE_MESSAGE_DELIVERED, "system");
+        return true;
+      };
+      const enqueueInput = (fn: () => Promise<void>) => {
+        inputQueue = inputQueue.then(fn).catch(() => { /* a DB hiccup must never fail the run */ });
+      };
+      // A turn just ended. Hand the agent anything the user sent meanwhile; with nothing
+      // left to say, close stdin so the CLI exits. An error result (rate limit, refused
+      // model, …) ends the run outright.
+      const onTurnResult = (isError: boolean) => {
+        enqueueInput(async () => {
+          if (!inputOpen) return;
+          if (!isError && await deliverNextMessage()) return;
+          closeInput();
+        });
+      };
+
+      child.stdin?.on("error", () => { /* EPIPE once the CLI has exited — nothing to do */ });
+      writeInput(resume ? resume.message : prompt.user);
+
+      let messagePoller: ReturnType<typeof setInterval> | null = getNextMessage
+        ? setInterval(() => {
+            enqueueInput(async () => {
+              while (await deliverNextMessage()) { /* drain everything queued */ }
+            });
+          }, 2000)
+        : null;
+
+      killProcess = () => { closeInput(); child.kill("SIGTERM"); };
       onOutput(`Claude CLI started (PID: ${child.pid})`, "system");
 
       const timer = this.timeoutMs > 0
         ? setTimeout(() => {
             if (resolved) return;
             resolved = true;
+            closeInput();
             child.kill("SIGTERM");
             const minutes = Math.round(this.timeoutMs / 60000);
             onOutput(`Task timed out after ${minutes} minute${minutes !== 1 ? "s" : ""}`, "error");
@@ -298,6 +409,7 @@ export class CliProvider implements Provider {
             if (await isCancelled()) {
               clearInterval(cancelPoller!);
               cancelPoller = null;
+              closeInput();
               child.kill("SIGTERM");
               if (!resolved) {
                 resolved = true;
@@ -312,6 +424,7 @@ export class CliProvider implements Provider {
 
       const finish = (code: number | null) => {
         if (cancelPoller) { clearInterval(cancelPoller); cancelPoller = null; }
+        closeInput();
         if (timer) clearTimeout(timer);
         if (resolved) return;
         resolved = true;
@@ -328,6 +441,13 @@ export class CliProvider implements Provider {
         }
 
         onOutput(`Claude CLI exited with code: ${code ?? "null"}`, "system");
+
+        // `--resume` of a session the CLI doesn't have: execute() reruns with the full prompt.
+        if (resume && !sawAssistant && !completed && isMissingSessionError(stderrOutput.join("") + "\n" + errorOutput.join("\n"))) {
+          this.resumeMissing = true;
+          resolve({ success: false, shouldRetry: false, error: "Previous session not found", ...getTokens() });
+          return;
+        }
 
         if (budgetExceeded) {
           resolve({ success: true, shouldRetry: false, budgetExceeded: true, ...getTokens() });
@@ -412,6 +532,7 @@ export class CliProvider implements Provider {
       child.on("close", finish);
       child.on("error", (err) => {
         if (cancelPoller) { clearInterval(cancelPoller); cancelPoller = null; }
+        closeInput();
         clearTimeout(timer);
         if (resolved) return;
         resolved = true;

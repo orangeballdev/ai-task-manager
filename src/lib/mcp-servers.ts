@@ -11,6 +11,12 @@
  * writes the config file is src/lib/mcp-servers-runtime.ts.
  */
 
+import {
+  isMcpAuthType,
+  type McpAuthType,
+  type PublicMcpOAuthState,
+} from "@/lib/mcp-server-oauth";
+
 export const MCP_TRANSPORTS = ["stdio", "http", "sse"] as const;
 export type McpTransport = (typeof MCP_TRANSPORTS)[number];
 
@@ -70,6 +76,15 @@ export interface McpServerRow {
   headers: string;
   guardrails?: string | null;
   enabled: boolean;
+  authType?: string | null;
+  oauthClientId?: string | null;
+  oauthClientSecret?: string | null;
+  oauthClientManual?: boolean | null;
+  oauthAccessToken?: string | null;
+  oauthRefreshToken?: string | null;
+  oauthExpiresAt?: Date | string | null;
+  oauthConnectedAt?: Date | string | null;
+  oauthMetadata?: string | null;
   lastTestStatus?: string | null;
   lastTestMessage?: string | null;
   lastTestedAt?: Date | string | null;
@@ -120,7 +135,29 @@ function maskRecord(r: Record<string, string>): Record<string, string> {
   return Object.fromEntries(Object.keys(r).map((k) => [k, MCP_SECRET_MASK]));
 }
 
-/** API-safe view of a row: JSON parsed, env/header values masked. */
+/** The row's auth type; stdio servers never use OAuth. */
+export function rowAuthType(row: Pick<McpServerRow, "authType" | "transport">): McpAuthType {
+  return row.transport !== "stdio" && row.authType === "oauth" ? "oauth" : "none";
+}
+
+/** OAuth state for the API: whether it's signed in and until when, never the tokens. */
+export function publicOAuthState(row: McpServerRow): PublicMcpOAuthState | null {
+  if (rowAuthType(row) !== "oauth") return null;
+  let scope: string | null = null;
+  try { scope = row.oauthMetadata ? (JSON.parse(row.oauthMetadata).grantedScope ?? null) : null; } catch { /* ignore */ }
+  return {
+    connected: !!row.oauthAccessToken,
+    connectedAt: row.oauthConnectedAt ?? null,
+    expiresAt: row.oauthExpiresAt ?? null,
+    canRefresh: !!row.oauthRefreshToken,
+    scope,
+    clientId: row.oauthClientManual ? row.oauthClientId ?? null : null,
+    clientManual: !!row.oauthClientManual,
+    hasClientSecret: !!(row.oauthClientManual && row.oauthClientSecret),
+  };
+}
+
+/** API-safe view of a row: JSON parsed, env/header values masked, OAuth tokens left out. */
 export function toPublicMcpServer(row: McpServerRow) {
   const cfg = rowToConfig(row);
   return {
@@ -135,6 +172,8 @@ export function toPublicMcpServer(row: McpServerRow) {
     headers: maskRecord(cfg.headers),
     guardrails: cfg.guardrails ?? null,
     enabled: row.enabled,
+    authType: rowAuthType(row),
+    oauth: publicOAuthState(row),
     lastTest: row.lastTestedAt && isMcpTestStatus(row.lastTestStatus)
       ? { status: row.lastTestStatus, message: row.lastTestMessage ?? "", testedAt: row.lastTestedAt }
       : null,
@@ -199,6 +238,10 @@ export interface McpServerData {
   headers: string;
   guardrails: string | null;
   enabled: boolean;
+  authType: McpAuthType;
+  oauthClientId: string | null;
+  oauthClientSecret: string | null;
+  oauthClientManual: boolean;
 }
 
 /**
@@ -279,6 +322,34 @@ export function validateMcpServerInput(
     }
   }
 
+  // OAuth: remote servers only. The client is registered dynamically unless a
+  // client ID is entered by hand (servers without dynamic registration).
+  const rawAuth = b.authType !== undefined ? b.authType : existing?.authType ?? "none";
+  if (!isMcpAuthType(rawAuth)) return { ok: false, error: "authType must be 'none' or 'oauth'" };
+  const authType: McpAuthType = transport === "stdio" ? "none" : rawAuth;
+  let oauthClientId = existing?.oauthClientId ?? null;
+  let oauthClientSecret = existing?.oauthClientSecret ?? null;
+  let oauthClientManual = !!existing?.oauthClientManual;
+  if (b.oauthClientId !== undefined) {
+    if (b.oauthClientId !== null && typeof b.oauthClientId !== "string") return { ok: false, error: "oauthClientId must be a string" };
+    const id = typeof b.oauthClientId === "string" ? b.oauthClientId.trim() : "";
+    if (!id) {
+      if (oauthClientManual) {
+        oauthClientId = null;
+        oauthClientSecret = null;
+      }
+      oauthClientManual = false;
+    } else if (!oauthClientManual || id !== oauthClientId) {
+      oauthClientId = id;
+      oauthClientManual = true;
+      if (b.oauthClientSecret === undefined || b.oauthClientSecret === MCP_SECRET_MASK) oauthClientSecret = null;
+    }
+  }
+  if (b.oauthClientSecret !== undefined && b.oauthClientSecret !== MCP_SECRET_MASK && oauthClientManual) {
+    if (b.oauthClientSecret !== null && typeof b.oauthClientSecret !== "string") return { ok: false, error: "oauthClientSecret must be a string" };
+    oauthClientSecret = typeof b.oauthClientSecret === "string" && b.oauthClientSecret.trim() ? b.oauthClientSecret.trim() : null;
+  }
+
   return {
     ok: true,
     data: {
@@ -292,6 +363,10 @@ export function validateMcpServerInput(
       headers: JSON.stringify(headers),
       guardrails,
       enabled,
+      authType,
+      oauthClientId,
+      oauthClientSecret,
+      oauthClientManual,
     },
   };
 }
@@ -465,7 +540,7 @@ export function describeHttpFailure(status: number, wwwAuthenticate: string | nu
   if (status === 401 || status === 403) {
     const oauth = !!wwwAuthenticate && /resource_metadata|bearer/i.test(wwwAuthenticate);
     const hint = oauth
-      ? "The server expects an OAuth/Bearer token: add an \"Authorization: Bearer <token>\" header (agents can't complete an interactive sign-in)."
+      ? "The server expects an OAuth/Bearer token: set Authentication to \"OAuth sign-in\" and sign in, or add an \"Authorization: Bearer <token>\" header."
       : "Check the credentials in the headers.";
     return new McpTestError(
       `Not authenticated (HTTP ${status}${status === 401 ? " Unauthorized" : " Forbidden"}). ${hint}${snippet ? ` Server said: ${snippet}` : ""}`,
@@ -491,13 +566,29 @@ export function describeTestSuccess(r: Pick<McpTestResult, "serverName" | "serve
 
 /** Whether an update changes how the server is reached (which makes the last test result stale). */
 export function connectionChanged(
-  before: Pick<McpServerRow, "transport" | "command" | "args" | "env" | "url" | "headers">,
-  after: Pick<McpServerData, "transport" | "command" | "args" | "env" | "url" | "headers">,
+  before: Pick<McpServerRow, "transport" | "command" | "args" | "env" | "url" | "headers" | "authType" | "oauthClientId">,
+  after: Pick<McpServerData, "transport" | "command" | "args" | "env" | "url" | "headers" | "authType" | "oauthClientId">,
 ): boolean {
-  return before.transport !== after.transport
+  return oauthSessionInvalidated(before, after)
+    || before.transport !== after.transport
     || (before.command ?? null) !== (after.command ?? null)
     || before.args !== after.args
     || before.env !== after.env
     || (before.url ?? null) !== (after.url ?? null)
     || before.headers !== after.headers;
+}
+
+/**
+ * Whether an update makes the stored OAuth sign-in unusable: a different server
+ * (URL/transport), OAuth turned off, or a different client. The tokens and the
+ * discovered endpoints are then cleared and the user signs in again.
+ */
+export function oauthSessionInvalidated(
+  before: Pick<McpServerRow, "transport" | "url" | "authType" | "oauthClientId">,
+  after: Pick<McpServerData, "transport" | "url" | "authType" | "oauthClientId">,
+): boolean {
+  return before.transport !== after.transport
+    || (before.url ?? null) !== (after.url ?? null)
+    || (before.authType ?? "none") !== after.authType
+    || (before.oauthClientId ?? null) !== (after.oauthClientId ?? null);
 }

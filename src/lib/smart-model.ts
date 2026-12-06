@@ -139,9 +139,10 @@ export function classifyTask(input: ClassifyInput): Classification {
   const words = text.split(/\s+/).filter(Boolean).length;
   let score = 0;
 
-  if (words < 25) { score -= 2; reasons.push("very short brief"); }
-  else if (words < 80) { score -= 1; reasons.push("short brief"); }
-  else if (words > 600) { score += 3; reasons.push("very long brief"); }
+  // A short brief is *not* a sign of a small task — "Fix the exam simulator showing 500
+  // questions instead of 65" is ten words and real debugging. Brevity only counts alongside
+  // small-change wording (below); on its own it sent most tasks to the lightest model.
+  if (words > 600) { score += 3; reasons.push("very long brief"); }
   else if (words > 250) { score += 2; reasons.push("long brief"); }
   else if (words > 150) { score += 1; reasons.push("detailed brief"); }
 
@@ -152,7 +153,12 @@ export function classifyTask(input: ClassifyInput): Classification {
 
   const light = countMatches(text, LIGHT_PATTERNS);
   const heavy = countMatches(text, HEAVY_PATTERNS);
-  if (light > 0) { score -= Math.min(2, light); reasons.push("small-change wording"); }
+  if (light > 0) {
+    score -= 1;
+    reasons.push("small-change wording");
+    // A one-line request that says it's a small change is the one case brevity confirms.
+    if (words < 25 && heavy === 0) { score -= 1; reasons.push("very short brief"); }
+  }
   if (heavy > 0) { score += Math.min(3, heavy); reasons.push("design/debugging wording"); }
 
   const repos = input.repoCount ?? 0;
@@ -167,7 +173,9 @@ export function classifyTask(input: ClassifyInput): Classification {
   const failed = input.failedAttempts ?? 0;
   if (failed > 0) { score += Math.min(2, failed) * 2; reasons.push(`${failed} earlier failed attempt(s)`); }
 
-  const complexity: TaskComplexity = score <= -2 ? "trivial" : score <= 0 ? "simple" : score <= 3 ? "standard" : "complex";
+  // Standard (strong tier) is the default: nothing but explicit small-change wording, or a
+  // light workload, steps a task down.
+  const complexity: TaskComplexity = score <= -2 ? "trivial" : score <= -1 ? "simple" : score <= 3 ? "standard" : "complex";
   return { complexity, score, reasons };
 }
 
@@ -212,7 +220,7 @@ function shiftEffort(effort: TaskEffort, by: number): TaskEffort {
 /** Model tier and effort for a task of each size. Only clearly small work steps down. */
 const TASK_PROFILE: Record<TaskComplexity, { tier: ModelTier; effort: TaskEffort }> = {
   trivial: { tier: "light", effort: "low" },
-  simple: { tier: "balanced", effort: "low" },
+  simple: { tier: "balanced", effort: "medium" },
   standard: { tier: "strong", effort: "medium" },
   complex: { tier: "strong", effort: "high" },
 };
@@ -334,4 +342,17 @@ export function describeSmartPick(pick: SmartPick, actual: { model?: string | nu
   const why = c.reasons.length ? ` (${c.reasons.join(", ")})` : "";
   const notes = pick.notes.length ? ` — ${pick.notes.join("; ")}` : "";
   return `Smart model picker: ${COMPLEXITY_LABELS[c.complexity].toLowerCase()} task${why} → ${run}${notes}.`;
+}
+
+/**
+ * The model for small one-shot helpers (suggest a title / budget / context, duplicate check,
+ * cron from text, workload estimate): the lightest model of the provider's family. Their answers
+ * are a few dozen tokens and don't need the strong tier, which a connection with no pinned model
+ * (the CLI's own default) would otherwise use. A connection pinned to a custom model keeps it,
+ * since that may be the only model its endpoint serves.
+ */
+export function lightHelperModel(providerType: string, connectionModel?: string | null): string {
+  const pinned = connectionModel?.trim();
+  if (pinned && !canSwapModel(providerType, pinned)) return pinned;
+  return TIER_MODELS[vendorForProvider(providerType)].light;
 }

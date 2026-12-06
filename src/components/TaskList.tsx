@@ -14,6 +14,7 @@ import { SortableContext, verticalListSortingStrategy, arrayMove } from "@dnd-ki
 import { ArrowDownUp, ChevronDown, Filter, RotateCcw, Star, Tag, Trash2, X } from "lucide-react";
 import { useCompactView, type ViewMode } from "@/lib/use-layout-preferences";
 import { TaskCard } from "./TaskCard";
+import { TaskTable } from "./TaskTable";
 import { Button } from "@/components/ui/button";
 import type { Task } from "@/lib/types";
 import { toast } from "sonner";
@@ -843,6 +844,22 @@ export function TaskList({ initialTasks, viewMode = "list" }: { initialTasks: Ta
             Create your first task
           </Link>
         </div>
+      </>
+    );
+  }
+
+  if (viewMode === "table") {
+    return (
+      <>
+        {statsBar}
+        {filterBar && <div className="mb-3">{filterBar}</div>}
+        <TaskTable
+          tasks={visibleTasks}
+          pinnedIds={pinnedIds}
+          queuePositions={queuePositions}
+          onPin={handlePin}
+          onRunNow={handleRunNow}
+        />
       </>
     );
   }

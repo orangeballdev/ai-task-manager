@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "fs";
 import os from "os";
 import path from "path";
-import { appendUploadChunk, checkUploadToken, createUpload, deleteUpload, getUploadStatus, uploadPath } from "../local-uploads";
+import { appendUploadChunk, checkUploadToken, claimUpload, createUpload, deleteUpload, getUploadStatus, uploadPath } from "../local-uploads";
 import { shellQuote, uploadCurlScript } from "../upload-script";
 
 describe("local uploads", () => {
@@ -36,6 +36,24 @@ describe("local uploads", () => {
     assert.deepEqual(await getUploadStatus(id), { id, name: "clip.mp4", size: 5, received: 5, complete: true });
     await deleteUpload(id);
     assert.equal(await getUploadStatus(id), null);
+  });
+
+  it("claims only a finished upload, moving its bytes and removing it", async () => {
+    const r = await createUpload("clip.mp4", 3);
+    assert.ok(r.ok);
+    const id = r.value.id;
+    const dest = path.join(dir, "claimed", "out.mp4");
+    await appendUploadChunk(id, 0, new Uint8Array([7, 8]));
+    const early = await claimUpload(id, dest);
+    assert.ok(!early.ok && early.status === 409, "refused while bytes are missing");
+    assert.equal(fs.existsSync(dest), false);
+    await appendUploadChunk(id, 2, new Uint8Array([9]));
+    const done = await claimUpload(id, dest);
+    assert.deepEqual(done, { ok: true, value: { id, name: "clip.mp4", size: 3 } });
+    assert.deepEqual([...fs.readFileSync(dest)], [7, 8, 9]);
+    assert.equal(await getUploadStatus(id), null, "the upload is gone");
+    const again = await claimUpload(id, dest);
+    assert.ok(!again.ok && again.status === 404);
   });
 
   it("rejects bad names and sizes", async () => {

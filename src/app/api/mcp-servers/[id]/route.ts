@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
-import { connectionChanged, toPublicMcpServer, validateMcpServerInput } from "@/lib/mcp-servers";
+import { connectionChanged, oauthSessionInvalidated, toPublicMcpServer, validateMcpServerInput } from "@/lib/mcp-servers";
+import { CLEARED_OAUTH_SESSION } from "@/lib/mcp-server-oauth";
 
 /** Update a server (fields left out keep their value). Takes effect from the next task run. */
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
@@ -18,7 +19,9 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   const resetTest = connectionChanged(existing, parsed.data)
     ? { lastTestStatus: null, lastTestMessage: null, lastTestedAt: null }
     : {};
-  const row = await prisma.mcpServer.update({ where: { id }, data: { ...parsed.data, ...resetTest } });
+  // A different server, client or auth type makes the OAuth sign-in unusable.
+  const resetOAuth = oauthSessionInvalidated(existing, parsed.data) ? CLEARED_OAUTH_SESSION : {};
+  const row = await prisma.mcpServer.update({ where: { id }, data: { ...parsed.data, ...resetTest, ...resetOAuth } });
   return NextResponse.json(toPublicMcpServer(row));
 }
 

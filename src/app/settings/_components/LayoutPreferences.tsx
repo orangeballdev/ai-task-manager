@@ -1,6 +1,6 @@
 "use client";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { FolderOpen, LayoutGrid, LayoutList, Rows2, Rows4 } from "lucide-react";
+import { FolderOpen, LayoutGrid, LayoutList, Rows2, Rows4, Table2 } from "lucide-react";
 import {
   useViewMode,
   useCompactView,
@@ -56,9 +56,9 @@ export default function LayoutPreferences() {
         </CardHeader>
         <CardContent className="flex flex-col gap-3">
           <p className="text-sm text-muted-foreground">
-            Choose how task cards are arranged on the page.
+            Choose how tasks are arranged on the Tasks page. You can also switch it from the toggle beside the tabs there.
           </p>
-          <div className="flex gap-3">
+          <div className="flex flex-col sm:flex-row gap-3">
             <OptionButton
               active={viewMode === "list"}
               onClick={() => setViewMode("list")}
@@ -72,6 +72,13 @@ export default function LayoutPreferences() {
               icon={<LayoutGrid className="size-4" />}
               label="Grid view"
               description="Cards laid out in a multi-column grid."
+            />
+            <OptionButton
+              active={viewMode === "table"}
+              onClick={() => setViewMode("table")}
+              icon={<Table2 className="size-4" />}
+              label="Table view"
+              description="One row per task with sortable columns, for long backlogs."
             />
           </div>
         </CardContent>

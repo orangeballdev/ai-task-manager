@@ -145,6 +145,7 @@ export default function FileDetailPage({ params }: { params: Promise<{ id: strin
   function downloadFile() {
     if (!file) return;
     if (isBinary) {
+      // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- an API route that sends the file as a download, not a page
       window.location.href = `${fileUrl}/download`;
       return;
     }

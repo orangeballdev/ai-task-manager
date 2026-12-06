@@ -128,6 +128,16 @@ model Task {
   // through as `--effort` on the Claude CLI or `output_config.effort` on
   // the Anthropic API (see src/lib/providers/cli.ts and api.ts).
   effort        String?
+  // What the last agent run actually used: the model that answered (or the one it was started
+  // with) and the effort passed to it. Differs from `model`/`effort` when those are "smart" or
+  // unset — the task page shows these so a smart pick is visible. Null until the first run.
+  lastRunModel  String?
+  lastRunEffort String?
+  // The Claude CLI session a run interrupted by a usage limit or a login hand-off left behind,
+  // and the config dir its transcript is in. The next run re-opens it with `--resume` instead of
+  // starting over (src/lib/providers/cli-session.ts); cleared by any other outcome.
+  agentSessionId  String?
+  agentSessionDir String?
   retryCount    Int       @default(0)
   // Agent runs that ended in failure or a timeout since the task last succeeded. Unlike
   // retryCount, rate-limit pauses, auth hand-offs and approvals don't count. The Smart Model
@@ -328,6 +338,9 @@ model TaskMessage {
   id        String    @id @default(cuid())
   taskId    String
   content   String
+  /// Team tasks: the TeamMember this message is addressed to — held until that member's
+  /// stage runs. Null = whoever is working.
+  memberId  String?
   sentAt    DateTime?
   createdAt DateTime  @default(now())
   task      Task      @relation(fields: [taskId], references: [id], onDelete: Cascade)
@@ -462,6 +475,22 @@ model McpServer {
   lastTestStatus  String?
   lastTestMessage String?
   lastTestedAt    DateTime?
+  /// How the app authenticates to a remote server: "none" (headers only) or "oauth" (signed in via OAuth, token sent as a Bearer header).
+  authType          String    @default("none")
+  /// OAuth client: registered dynamically (RFC 7591) unless entered by hand (oauthClientManual).
+  oauthClientId     String?
+  oauthClientSecret String?
+  oauthClientManual Boolean   @default(false)
+  /// JSON: discovered endpoints, resource, scope, token endpoint auth method and the redirect URI the client was registered with.
+  oauthMetadata     String?
+  oauthAccessToken  String?
+  oauthRefreshToken String?
+  oauthExpiresAt    DateTime?
+  oauthConnectedAt  DateTime?
+  /// Pending sign-in: random state, PKCE verifier, and when it stops being valid.
+  oauthState        String?   @unique
+  oauthCodeVerifier String?
+  oauthStateExpiresAt DateTime?
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 }

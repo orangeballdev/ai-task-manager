@@ -5,6 +5,7 @@ import { executeTool } from "./tools";
 import { CostMeter, fromOpenAIUsage } from "../token-cost";
 import type { AgentEnvOverlay } from "../agent-tools";
 import { resolveAttachmentPath } from "../attachments";
+import { formatLiveUserMessage, LIVE_MESSAGE_DELIVERED } from "../live-message";
 
 const TASK_COMPLETE_MARKER = "---TASK_COMPLETE---";
 const MAX_ITERATIONS = 200;
@@ -155,11 +156,13 @@ export class OpenAIProvider implements Provider {
           return { success: false, shouldRetry: false, error: "Task killed", ...usage() };
         }
 
+        // Messages the user sent while the task runs ("Guide the agent"). The user's own
+        // TaskLog entry was written when it was sent, so only note the delivery here.
         if (getNextMessage && iterations > 1) {
           const nextMsg = await getNextMessage();
           if (nextMsg) {
-            messages.push({ role: "user", content: nextMsg.content });
-            onOutput(nextMsg.content, "user" as "info");
+            messages.push({ role: "user", content: formatLiveUserMessage(nextMsg.content) });
+            onOutput(LIVE_MESSAGE_DELIVERED, "system");
           }
         }
 
@@ -224,12 +227,15 @@ export class OpenAIProvider implements Provider {
           return { success: true, shouldRetry: false, budgetExceeded: true, ...usage() };
         }
 
-        if (completed || finishReason === "stop" || finishReason === null) {
-          return { success: true, shouldRetry: false, ...usage() };
-        }
-
-        if (finishReason !== "tool_calls" || toolCallsAcc.length === 0) {
-          return { success: true, shouldRetry: false, ...usage() };
+        if (completed || finishReason !== "tool_calls" || toolCallsAcc.length === 0) {
+          // The agent is done — unless the user sent a message meanwhile, which it must
+          // still see and answer. Feed it in as the next turn instead of ending the run.
+          const pending = getNextMessage ? await getNextMessage() : null;
+          if (!pending) return { success: true, shouldRetry: false, ...usage() };
+          messages.push({ role: "assistant", content: assistantContent || "" });
+          messages.push({ role: "user", content: formatLiveUserMessage(pending.content) });
+          onOutput(LIVE_MESSAGE_DELIVERED, "system");
+          continue;
         }
 
         const toolCallObjects: OpenAI.ChatCompletionMessageToolCall[] = toolCallsAcc.map((tc) => ({

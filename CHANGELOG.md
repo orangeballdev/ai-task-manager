@@ -9,6 +9,58 @@ user-noticeable fixes. Each entry is a `## YYYY-MM-DD · Title` heading, a one-p
 summary (shown on the homepage and in the feed), then optional detail. Link docs pages
 as root paths, e.g. `/docs/teams`.
 
+## 2026-12-06 · Agents can drive a web browser
+
+The image now includes a headless browser and the Playwright MCP server, so agents can open websites, click through them, take screenshots and record demo videos with an animated cursor and chapter cards. Turn it on by adding it in Settings → MCP Servers.
+
+- Type `stdio`, command `playwright-mcp`, arguments `--headless --browser chromium --isolated --caps devtools --output-dir output`.
+- Recordings and screenshots saved under `output/` appear in the task's Files.
+
+## 2026-12-05 · Send a follow-up to one team member
+
+On a task run by a team, you can now address a follow-up to a specific member with the new "Send to" picker next to the message box. The team picks up at that member and carries on through the rest of the team, keeping the earlier members' work instead of redoing it.
+
+- "Whole team" (the default) now re-runs the team from its first member, rather than picking up after the last approved stage.
+- While a team task is running, a message addressed to a member is handed over when that member starts working.
+- The MCP `send_task_message` tool takes the same choice as a `member` argument.
+
+## 2026-12-05 · Table layout for the Tasks page
+
+The Tasks page has a new table layout, like a Jira backlog: one compact row per task with its key, title, repo, status, priority, labels and last update. It makes a long backlog easy to scan.
+
+- Switch between List, Grid and Table with the toggle beside the tabs, or in Settings → General.
+- Click a column header to sort by it. Use **Group by** to split rows by repo, status or priority, and **Columns** to choose what's shown, including type, provider, cost and created date.
+- The existing filters, the Sort menu and pinned tasks still apply.
+
+## 2026-12-05 · LLM gateway requests now show up in your traces
+
+Requests sent through the Anthropic- and OpenAI-compatible gateway now appear in your OpenTelemetry backend as `chat <model>` spans with token usage and the API key that made them. Before this fix only their metrics were exported. The app's own request spans are exported again too.
+
+## 2026-12-05 · Sign in to MCP servers with OAuth
+
+Agents can now use MCP servers that you sign in to in a browser, such as Notion. Set the server's authentication to OAuth sign-in and sign in once. Every task run then gets a valid token, renewed automatically.
+
+- Works with any remote server that follows the MCP authorization spec. The app registers itself with the provider automatically. If the provider doesn't support that, you can enter your own client ID and secret.
+- If a server's sign-in expires or is revoked, tasks run without that server and the task log says so. Use **Reconnect** in Settings → MCP Servers to sign in again.
+
+## 2026-12-04 · Paused tasks pick up where they stopped, and long runs cost less
+
+A task paused by your Claude usage limit now continues the agent's own conversation when it resumes, instead of starting over and re-reading the code. Long runs also summarise their conversation sooner, so each step re-sends far less, which uses fewer tokens.
+
+- Resuming works when the task moves to another Claude connection too. If the earlier conversation can't be found, the task starts fresh as before.
+- Settings → AI → Context compaction now takes a token limit (default 400k) instead of a percentage.
+- Smart model now keeps most tasks on the strongest model. Only clearly small changes step down, and the task page shows the model and effort each run actually used.
+- Title, budget and similar suggestions on the task form use a light model.
+- Traces now show one span per model call in a Claude run, each with its own token usage.
+
+## 2026-12-04 · Fewer false tool failures in your traces
+
+Agent tool calls in your OpenTelemetry traces are now marked as failed only when they really failed. A command that simply exits non-zero, such as a search that finds nothing, no longer shows up as a failed tool in your observability backend.
+
+- The exit code is still recorded on the tool call, so you can still find these commands.
+- Commands that couldn't run (not found, not executable, killed or timed out), permission denials and MCP tool errors still count as failures.
+- Error messages on tool calls no longer include parts of the agent's command.
+
 ## 2026-12-04 · Claude subscription tasks use less of your usage window
 
 Tasks and assistant features that run on a Claude subscription now count against your 5-hour window at the same rate as using Claude Code yourself. Before, the same work could use about twice as much of the window.

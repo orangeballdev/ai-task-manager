@@ -1395,12 +1395,16 @@ const sendMessage: Tool = {
   description:
     "Send instructions to a task's agent, like the chat box on the task page. Running → delivered to the live " +
     "session. Paused/throttled → added to its context for when it resumes. Finished (completed, failed, killed…) → " +
-    "the message becomes a follow-up run of the task, which is re-queued.",
+    "the message becomes a follow-up run of the task, which is re-queued. On a team task, `member` addresses one " +
+    "team member: a finished task re-runs from that member onward (earlier members' work is kept, not re-run), a " +
+    "running one hands the message over when that member's stage runs. Without `member`, a follow-up re-runs the " +
+    "whole team from the first member.",
   inputSchema: {
     type: "object",
     properties: {
       id: { type: "string", description: "Task id." },
       message: { type: "string", description: "What to tell the agent." },
+      member: { type: "string", description: "Team tasks only: the team member's name (or id) to address. Omit for the whole team." },
     },
     required: ["id", "message"],
     additionalProperties: false,
@@ -1408,7 +1412,8 @@ const sendMessage: Tool = {
   async handler(args) {
     const id = argString(args, "id", { required: true });
     const message = argString(args, "message", { required: true });
-    const outcome = unwrap(await sendTaskMessage(id, message));
+    const member = argString(args, "member") ?? null;
+    const outcome = unwrap(await sendTaskMessage(id, message, { member }));
     const explanation = {
       sent: "Delivered to the running agent.",
       queued: "The task is paused — the message was added to its context and will be used when it resumes.",
