@@ -13,7 +13,7 @@ as root paths, e.g. `/docs/teams`.
 
 Tasks an assistant creates through the MCP server now start disabled in the backlog, so nothing runs until you've looked them over and started them. Ask the assistant to start a task straight away and it will queue it as before.
 
-- Details: `/docs/mcp`
+- See the [MCP server guide](/docs/mcp).
 
 ## 2026-12-06 · Agents can drive a web browser
 
