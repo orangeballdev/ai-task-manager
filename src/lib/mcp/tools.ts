@@ -933,8 +933,9 @@ const createTask: Tool = {
   access: "write",
   annotations: { destructiveHint: false, idempotentHint: false },
   description:
-    "Queue a new task for an AI agent to run against one or more Git repositories (or produce files). The worker " +
-    "picks it up within seconds unless autoStart is false or it's scheduled. Repos saved on the Repositories page " +
+    "Create a new task for an AI agent to run against one or more Git repositories (or produce files). By default " +
+    "it's created disabled in the backlog and doesn't run until it's started (start_task, or enabled in the UI); pass " +
+    "autoStart: true to queue it right away (the worker then picks it up within seconds unless it's scheduled). Repos saved on the Repositories page " +
     "supply defaults (branch, after-completion mode, priority, …) for anything you leave out — call " +
     "list_repositories to see them. Write the description as instructions to the agent. " +
     "reviewOnly: true instead creates a review-only ticket — a reminder to review work done elsewhere (a hand-pushed " +
@@ -980,7 +981,7 @@ const createTask: Tool = {
       effort: { type: "string", enum: [...EFFORT_LEVELS, SMART_CHOICE], description: "Thinking effort for the agent. 'smart' = picked per task by size when it runs." },
       model: { type: "string", description: "Model id override, e.g. claude-opus-5-5, or 'smart' to pick one per task by size when it runs." },
       labels: { type: "array", items: { type: "string" } },
-      autoStart: { type: "boolean", description: "false = create it in the backlog without running (start later with start_task). Default true." },
+      autoStart: { type: "boolean", description: "true = queue it to run right away (or at scheduledFor / on its cron schedule). Default false: the task is created disabled in the backlog — start it later with start_task." },
       scheduledFor: { type: "string", description: "ISO-8601 time to run it at instead of now." },
       dependsOnTaskId: { type: "string", description: "Don't run until this task has finished." },
       teamId: { type: "string", description: "Run through an agent team (see list_teams) instead of a single agent. Omit to use the repo's default team (defaultTeamId in list_repositories), if it has one." },
@@ -993,7 +994,7 @@ const createTask: Tool = {
       },
       cronExpression: {
         type: "string",
-        description: "Make it a recurring task: a cron schedule (minute hour day-of-month month day-of-week, server time zone), e.g. \"0 9 * * 1-5\". Each time it fires the worker spawns a new run. autoStart false creates the schedule paused.",
+        description: "Make it a recurring task: a cron schedule (minute hour day-of-month month day-of-week, server time zone), e.g. \"0 9 * * 1-5\". Each time it fires the worker spawns a new run. Created paused unless autoStart is true.",
       },
       maxRuns: { type: "integer", minimum: 1, description: "With cronExpression: stop after this many runs. Default unlimited." },
       reviewOnly: {
@@ -1073,7 +1074,8 @@ const createTask: Tool = {
       model: argString(args, "model"),
       labels: argStringList(args, "labels"),
       ...(git && { pushToMain: git.pushToMain, createPR: git.createPR, targetBranch: git.targetBranch ?? undefined }),
-      autoStart: argBoolean(args, "autoStart"),
+      // MCP-created tasks start disabled unless the caller explicitly opts in.
+      autoStart: argBoolean(args, "autoStart") ?? false,
       scheduledFor: parseDate(argString(args, "scheduledFor"), "scheduledFor"),
       dependsOnTaskId: argString(args, "dependsOnTaskId"),
       teamId: argString(args, "teamId"),
@@ -1101,7 +1103,9 @@ const createTask: Tool = {
       created: true,
       message: task.isEnabled
         ? (task.scheduledFor ? `Task scheduled for ${task.scheduledFor.toISOString()}.` : "Task queued — the worker will pick it up shortly.")
-        : "Task created in the backlog; call start_task to run it.",
+        : (task.scheduledFor
+          ? `Task created disabled in the backlog; enable it with update_task enabled: true to keep its schedule (${task.scheduledFor.toISOString()}), or start_task to run it now.`
+          : "Task created disabled in the backlog; call start_task to run it."),
       task: summarizeTask(task),
     };
   },

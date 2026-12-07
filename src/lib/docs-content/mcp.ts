@@ -59,10 +59,12 @@ export const MCP_USE_CASES: { id: string; title: string; intro: string; prompts:
     id: "create",
     title: "Create tasks",
     intro:
-      "Needs a Read & write token. Repo defaults from the Repositories page (branch, PR vs. branch, priority, labels…) apply to anything you don't specify.",
+      "Needs a Read & write token. Repo defaults from the Repositories page (branch, PR vs. branch, priority, labels…) apply to anything you don't specify. " +
+      "Tasks created over MCP start disabled in the backlog, so nothing runs until you start them (start_task, or enable them on the board); " +
+      "ask for them to start right away and the assistant passes autoStart: true.",
     prompts: [
       "Create a task on https://github.com/acme/web.git to add rate limiting to the /login endpoint, and open a PR when it's done.",
-      "Create a high-priority task to upgrade Next.js in acme/web, but leave it in the backlog — I'll start it later.",
+      "Create a high-priority task to upgrade Next.js in acme/web and start it right away.",
       "Break \"migrate the billing service from REST to gRPC\" into 4–5 tasks that run one after another, and show me the plan before creating them.",
       "Schedule a task for tomorrow 9am UTC to regenerate the API client in acme/sdk.",
       "Look at the TODO comments in this file and create one task per TODO against our repo.",

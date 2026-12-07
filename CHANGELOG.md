@@ -9,6 +9,12 @@ user-noticeable fixes. Each entry is a `## YYYY-MM-DD · Title` heading, a one-p
 summary (shown on the homepage and in the feed), then optional detail. Link docs pages
 as root paths, e.g. `/docs/teams`.
 
+## 2026-12-07 · Tasks created by assistants wait for you to start them
+
+Tasks an assistant creates through the MCP server now start disabled in the backlog, so nothing runs until you've looked them over and started them. Ask the assistant to start a task straight away and it will queue it as before.
+
+- Details: `/docs/mcp`
+
 ## 2026-12-06 · Agents can drive a web browser
 
 The image now includes a headless browser and the Playwright MCP server, so agents can open websites, click through them, take screenshots and record demo videos with an animated cursor and chapter cards. Turn it on by adding it in Settings → MCP Servers.
