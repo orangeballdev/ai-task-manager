@@ -166,9 +166,11 @@ function AgentTurn({ logs, isStreaming, searchQuery, filterMode = "all" }: { log
   }
 
   return (
-    <div className="flex flex-col gap-1.5 max-w-[85%]">
+    // Only the AI chat bubbles are capped at 85% (to read as a conversation);
+    // errors and system events are log output, so they span the full width.
+    <div className="flex flex-col gap-1.5 w-full min-w-0">
       {visibleInfo.map((log) => (
-        <div key={log.id} className="flex flex-col gap-0.5">
+        <div key={log.id} className="flex flex-col gap-0.5 max-w-[85%]">
           <MemberPrefix member={log.member} />
           <div className="bg-muted rounded-2xl rounded-tl-sm px-4 py-3 text-sm text-foreground whitespace-pre-wrap break-words">
             {searchQuery ? <HighlightText text={log.content} query={searchQuery} /> : log.content}
@@ -198,7 +200,7 @@ function AgentTurn({ logs, isStreaming, searchQuery, filterMode = "all" }: { log
         </div>
       )}
       {visibleSystem.length > 0 && (
-        <div className="flex flex-col gap-1.5">
+        <div className="flex flex-col gap-1.5 w-full">
           <button
             onClick={() => setDetailsOpen((o) => !o)}
             aria-expanded={detailsOpen}
@@ -234,13 +236,13 @@ function AgentTurn({ logs, isStreaming, searchQuery, filterMode = "all" }: { log
                     >
                       {formatTimestamp(log.createdAt)}
                     </time>
-                    <div className="min-w-0 flex-1 flex flex-col gap-0.5">
+                    <div className="min-w-0 flex-1 flex flex-wrap items-start gap-x-2 gap-y-0.5">
                       {log.member && (
-                        <span className={`self-start rounded border px-1.5 text-[10px] font-semibold uppercase tracking-wide ${memberColor(log.member)}`}>
+                        <span className={`shrink-0 mt-px rounded border px-1.5 text-[10px] font-semibold uppercase tracking-wide ${memberColor(log.member)}`}>
                           {log.member}
                         </span>
                       )}
-                      <span className={`whitespace-pre-wrap break-words ${warn ? "text-amber-700 dark:text-amber-300" : "text-foreground/80"}`}>
+                      <span className={`min-w-0 flex-1 whitespace-pre-wrap break-words ${warn ? "text-amber-700 dark:text-amber-300" : "text-foreground/80"}`}>
                         {searchQuery ? <HighlightText text={log.content} query={searchQuery} /> : log.content}
                       </span>
                     </div>
