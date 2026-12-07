@@ -2,7 +2,14 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { changelogPlainText, formatChangelogDate, parseChangelog } from "../changelog";
+import {
+  changelogEntryPath,
+  changelogPagePath,
+  changelogPlainText,
+  formatChangelogDate,
+  paginateChangelog,
+  parseChangelog,
+} from "../changelog";
 
 test("parses entries newest first with summary and body", () => {
   const md = [
@@ -57,4 +64,21 @@ test("formats dates and strips markdown", () => {
 test("the repo's CHANGELOG.md parses", () => {
   const md = fs.readFileSync(path.join(__dirname, "../../../CHANGELOG.md"), "utf8");
   assert.ok(parseChangelog(md).length > 0);
+});
+
+test("paginates the What's new list and links entries to their page", () => {
+  const entries = Array.from({ length: 23 }, (_, i) => ({ id: `e${i}` }));
+  const pages = paginateChangelog(entries, 10);
+  assert.deepEqual(pages.map((p) => p.length), [10, 10, 3]);
+  assert.equal(pages[1][0].id, "e10");
+  assert.deepEqual(paginateChangelog([], 10), [[]]);
+  assert.throws(() => paginateChangelog(entries, 0));
+
+  assert.equal(changelogPagePath(1), "changelog/");
+  assert.equal(changelogPagePath(3), "changelog/page/3/");
+  assert.equal(changelogEntryPath(entries, "e0", 10), "changelog/#e0");
+  assert.equal(changelogEntryPath(entries, "e9", 10), "changelog/#e9");
+  assert.equal(changelogEntryPath(entries, "e10", 10), "changelog/page/2/#e10");
+  assert.equal(changelogEntryPath(entries, "e22", 10), "changelog/page/3/#e22");
+  assert.equal(changelogEntryPath(entries, "missing", 10), "changelog/#missing");
 });

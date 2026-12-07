@@ -9,7 +9,8 @@
 //   site/content/docs/*.md        hand-written guides (front matter: title, description)
 //   src/lib/docs-content/*        the in-app /docs reference pages (REST API, API proxy, MCP),
 //                                 rendered here too so the two never drift apart
-//   CHANGELOG.md                  customer-facing changes → changelog/ ("What's new"), the
+//   CHANGELOG.md                  customer-facing changes → changelog/ ("What's new", paginated:
+//                                 changelog/page/N/), the
 //                                 homepage's latest entries, changelog.xml (Atom) and changelog.md
 //   site/public/                  copied as-is (styles, screenshots from `npm run demo:screenshots`);
 //                                 each screenshot also gets a lossless .webp copy
@@ -34,7 +35,15 @@ import { Layout } from "./layout";
 import { absoluteUrl, changelogFeed, docJsonLd, llmsTxt, robotsTxt, sitemapXml } from "./seo";
 import { GITHUB_URL, IMAGE, PRODUCT_NAME, SITE_ANALYTICS, SITE_DESCRIPTION } from "./site-config";
 import { PUBLIC_SITE_URL } from "../../src/lib/public-site";
-import { changelogPlainText, formatChangelogDate, parseChangelog, type ChangelogEntry } from "../../src/lib/changelog";
+import {
+  changelogEntryPath,
+  changelogPagePath,
+  changelogPlainText,
+  formatChangelogDate,
+  paginateChangelog,
+  parseChangelog,
+  type ChangelogEntry,
+} from "../../src/lib/changelog";
 
 const ROOT = path.resolve(__dirname, "../..");
 const SITE = path.join(ROOT, "site");
@@ -207,10 +216,60 @@ function DocsPageView({ page, pages, prefix }: { page: DocPage; pages: DocPage[]
   );
 }
 
-function ChangelogPageView({ entries, prefix }: { entries: ChangelogEntry[]; prefix: string }) {
+function ChangelogPager({ page, pageCount, prefix }: { page: number; pageCount: number; prefix: string }) {
+  if (pageCount <= 1) return null;
+  const href = (n: number) => `${prefix}${changelogPagePath(n)}`;
+  return (
+    <nav className="changelog-pager" aria-label="What's new pages">
+      {page > 1 ? (
+        <a className="changelog-pager-step" href={href(page - 1)} rel="prev">← Newer</a>
+      ) : (
+        <span className="changelog-pager-step" aria-hidden="true">← Newer</span>
+      )}
+      <span className="changelog-pager-pages">
+        {Array.from({ length: pageCount }, (_, i) => i + 1).map((n) =>
+          n === page ? (
+            <span key={n} className="current" aria-current="page">{n}</span>
+          ) : (
+            <a key={n} href={href(n)} aria-label={`Page ${n}`}>{n}</a>
+          ),
+        )}
+      </span>
+      {page < pageCount ? (
+        <a className="changelog-pager-step" href={href(page + 1)} rel="next">Older →</a>
+      ) : (
+        <span className="changelog-pager-step" aria-hidden="true">Older →</span>
+      )}
+    </nav>
+  );
+}
+
+/**
+ * Entry links are written as `changelog/#<id>` (homepage, feed, older bookmarks), but entries
+ * move to later pages as new ones are added. If the hash names an entry that isn't on this
+ * page, jump to the page that has it.
+ */
+function changelogHashRedirect(paths: Record<string, string>, prefix: string): string {
+  return `(function(){var p=${JSON.stringify(paths).replace(/</g, "\\u003c")};var id=decodeURIComponent(location.hash.slice(1));if(id&&p[id]&&!document.getElementById(id))location.replace(${JSON.stringify(prefix)}+p[id]+location.hash);})();`;
+}
+
+function ChangelogPageView({
+  entries,
+  page,
+  pageCount,
+  entryPaths,
+  prefix,
+}: {
+  entries: ChangelogEntry[];
+  page: number;
+  pageCount: number;
+  /** Entry id → root-relative path of the page holding it. */
+  entryPaths: Record<string, string>;
+  prefix: string;
+}) {
   return (
     <main className="changelog prose">
-      <h1>What&apos;s new</h1>
+      <h1>What&apos;s new{page > 1 && <span className="changelog-page-label"> · Page {page} of {pageCount}</span>}</h1>
       <p className="changelog-lede">
         New features and improvements in {PRODUCT_NAME}, newest first. Update with <code>docker compose pull &amp;&amp; docker compose up -d</code>, or
         follow along in a feed reader with <a href={`${prefix}changelog.xml`}>changelog.xml</a>.
@@ -226,6 +285,8 @@ function ChangelogPageView({ entries, prefix }: { entries: ChangelogEntry[]; pre
           </div>
         </article>
       ))}
+      <ChangelogPager page={page} pageCount={pageCount} prefix={prefix} />
+      {pageCount > 1 && <script dangerouslySetInnerHTML={{ __html: changelogHashRedirect(entryPaths, prefix) }} />}
     </main>
   );
 }
@@ -374,28 +435,37 @@ async function main() {
   const whatsNew = changelog.map((e) => ({ id: e.id, date: e.date, title: e.title, summary: changelogPlainText(e.summary) }));
   write("index.html", <Home prefix="" analytics={analytics} whatsNew={whatsNew} />);
 
+  const changelogPages = paginateChangelog(changelog);
   {
-    const out = "changelog/index.html";
-    const prefix = prefixFor(out);
-    const description = `New features and improvements in ${PRODUCT_NAME}, newest first.`;
-    write(
-      out,
-      <Layout
-        title={`What's new · ${PRODUCT_NAME}`}
-        description={description}
-        prefix={prefix}
-        path="changelog/"
-        active="changelog"
-        jsonLd={[]}
-        markdownPath="changelog.md"
-        analytics={analytics}
-      >
-        <ChangelogPageView entries={changelog} prefix={prefix} />
-      </Layout>,
-    );
+    const entryPaths = Object.fromEntries(changelog.map((e) => [e.id, changelogEntryPath(changelog, e.id).split("#")[0]]));
+    changelogPages.forEach((entries, i) => {
+      const page = i + 1;
+      const rootPath = changelogPagePath(page);
+      const out = `${rootPath}index.html`;
+      const prefix = prefixFor(out);
+      const pageSuffix = page > 1 ? ` · Page ${page}` : "";
+      const description = `New features and improvements in ${PRODUCT_NAME}, newest first${page > 1 ? ` (page ${page} of ${changelogPages.length})` : ""}.`;
+      write(
+        out,
+        <Layout
+          title={`What's new${pageSuffix} · ${PRODUCT_NAME}`}
+          description={description}
+          prefix={prefix}
+          path={rootPath}
+          active="changelog"
+          jsonLd={[]}
+          markdownPath="changelog.md"
+          analytics={analytics}
+        >
+          <ChangelogPageView entries={entries} page={page} pageCount={changelogPages.length} entryPaths={entryPaths} prefix={prefix} />
+        </Layout>,
+      );
+    });
     fs.writeFileSync(path.join(DIST, "changelog.md"), absoluteMarkdown(changelogMarkdown(changelog)).trim() + "\n");
     fs.writeFileSync(
       path.join(DIST, "changelog.xml"),
+      // Stable `changelog/#id` links (Atom ids must not change as entries move to later pages);
+      // the page redirects to the entry's current page.
       changelogFeed(whatsNew.map((e) => ({ ...e, rootPath: `changelog/#${e.id}` }))),
     );
   }
@@ -423,7 +493,7 @@ async function main() {
   }
 
   // For search engines and LLM tools.
-  fs.writeFileSync(path.join(DIST, "sitemap.xml"), sitemapXml(["", "changelog/", ...pages.map((p) => docPaths(p.slug).rootPath)]));
+  fs.writeFileSync(path.join(DIST, "sitemap.xml"), sitemapXml(["", ...changelogPages.map((_, i) => changelogPagePath(i + 1)), ...pages.map((p) => docPaths(p.slug).rootPath)]));
   fs.writeFileSync(path.join(DIST, "robots.txt"), robotsTxt());
   fs.writeFileSync(
     path.join(DIST, "llms.txt"),

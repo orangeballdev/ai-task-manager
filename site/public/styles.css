@@ -176,6 +176,14 @@ pre:hover .copy, pre .copy:focus { opacity: 1; }
 .changelog-date:hover { text-decoration: none; color: var(--link); }
 .changelog-body > h2 { margin: 0 0 12px; padding: 0; }
 .changelog-body > :last-child { margin-bottom: 0; }
+.changelog-page-label { color: var(--muted); font-weight: 400; }
+.changelog-pager { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 32px 0 0; border-top: 1px solid var(--border); }
+.changelog-pager-pages { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px; }
+.changelog-pager-pages > * { min-width: 36px; padding: 6px 10px; border-radius: 8px; text-align: center; font-size: 14px; }
+.changelog-pager-pages a:hover { text-decoration: none; background: var(--border); }
+.changelog-pager-pages .current { background: var(--accent); color: #fff; font-weight: 600; }
+.changelog-pager-step { font-size: 14px; font-weight: 600; white-space: nowrap; }
+span.changelog-pager-step { color: var(--muted); opacity: 0.5; }
 
 /* ---------- docs ---------- */
 .docs {
