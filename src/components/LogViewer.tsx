@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useRef, useState, useCallback } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowDown, ChevronDown, ChevronRight, Download, Search, X } from "lucide-react";
+import { ArrowDown, ChevronDown, ChevronRight, Download, Search, Settings2, X } from "lucide-react";
 import { TASK_MESSAGE_SENT_EVENT, type TaskMessageSentDetail } from "@/components/TaskComposer";
 import { TEAM_MEMBER_FILTER_EVENT, type TeamMemberFilterDetail } from "@/components/TeamProgressTracker";
 
@@ -33,7 +33,7 @@ function memberColor(name: string): string {
 function MemberPrefix({ member, compact }: { member?: string | null; compact?: boolean }) {
   if (!member) return null;
   if (compact) {
-    // Inline in the monospace error/system lines.
+    // Inline in the monospace error lines.
     return <span className="text-violet-400 mr-2 select-none">[{member}]</span>;
   }
   return (
@@ -61,7 +61,7 @@ function HighlightText({ text, query }: { text: string; query: string }) {
     <>
       {parts.map((part, i) =>
         part.toLowerCase() === query.toLowerCase() ? (
-          <mark key={i} className="bg-yellow-400/30 text-yellow-200 rounded px-0.5">
+          <mark key={i} className="bg-yellow-400/30 text-yellow-900 dark:text-yellow-200 rounded px-0.5">
             {part}
           </mark>
         ) : (
@@ -70,6 +70,14 @@ function HighlightText({ text, query }: { text: string; query: string }) {
       )}
     </>
   );
+}
+
+// System events are mostly routine notes; flag the ones that report a problem
+// ("Warning: …", "couldn't …", "… failed …") so they stand out in the list.
+const SYSTEM_WARNING_RE = /^(warning\b|.*\b(couldn't|could not|failed|error)\b)/i;
+
+function isSystemWarning(content: string): boolean {
+  return SYSTEM_WARNING_RE.test(content.split("\n", 1)[0]);
 }
 
 function formatTimestamp(iso: string): string {
@@ -112,6 +120,7 @@ function AgentTurn({ logs, isStreaming, searchQuery, filterMode = "all" }: { log
   const infoLogs = logs.filter((l) => l.level === "info");
   const systemLogs = logs.filter((l) => l.level === "system");
   const errorLogs = logs.filter((l) => l.level === "error");
+  const systemWarnings = systemLogs.filter((l) => isSystemWarning(l.content)).length;
 
   // Each tab shows ONLY its own category. "All" shows everything. This is the
   // core fix: previously the tabs filtered whole turns but every turn still
@@ -189,24 +198,56 @@ function AgentTurn({ logs, isStreaming, searchQuery, filterMode = "all" }: { log
         </div>
       )}
       {visibleSystem.length > 0 && (
-        <div>
+        <div className="flex flex-col gap-1.5">
           <button
             onClick={() => setDetailsOpen((o) => !o)}
-            className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground transition-colors"
+            aria-expanded={detailsOpen}
+            className="inline-flex items-center gap-1.5 self-start rounded-full border border-border bg-muted/40 px-2.5 py-1 text-xs text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
           >
+            <Settings2 className="size-3" />
+            <span>
+              <span className="tabular-nums font-medium">{visibleSystem.length}</span> system event{visibleSystem.length !== 1 ? "s" : ""}
+            </span>
+            {systemWarnings > 0 && (
+              <span className="inline-flex items-center gap-1 text-amber-600 dark:text-amber-400">
+                <span className="size-1.5 rounded-full bg-current" />
+                <span className="tabular-nums">{systemWarnings}</span> warning{systemWarnings !== 1 ? "s" : ""}
+              </span>
+            )}
             {detailsOpen ? <ChevronDown className="size-3" /> : <ChevronRight className="size-3" />}
-            {visibleSystem.length} system event{visibleSystem.length !== 1 ? "s" : ""}
           </button>
           {detailsOpen && (
-            <div className="mt-1 bg-zinc-950 border border-zinc-800 rounded-lg p-3 font-mono text-xs space-y-0.5">
-              {visibleSystem.map((log) => (
-                <div key={log.id} className="whitespace-pre-wrap break-all text-blue-400">
-                  <span className="text-zinc-500 mr-2 select-none">{formatTimestamp(log.createdAt)}</span>
-                  <MemberPrefix member={log.member} compact />
-                  {searchQuery ? <HighlightText text={log.content} query={searchQuery} /> : log.content}
-                </div>
-              ))}
-            </div>
+            <ol className="rounded-lg border border-border bg-muted/30 divide-y divide-border/60 overflow-hidden">
+              {visibleSystem.map((log) => {
+                const warn = isSystemWarning(log.content);
+                return (
+                  <li
+                    key={log.id}
+                    className={`flex gap-3 px-3 py-1.5 text-xs leading-relaxed border-l-2 hover:bg-muted/60 transition-colors ${
+                      warn ? "border-l-amber-500/70 bg-amber-500/5" : "border-l-transparent"
+                    }`}
+                  >
+                    <time
+                      dateTime={log.createdAt}
+                      title={new Date(log.createdAt).toLocaleString()}
+                      className="shrink-0 pt-px font-mono text-[11px] tabular-nums text-muted-foreground/70 select-none"
+                    >
+                      {formatTimestamp(log.createdAt)}
+                    </time>
+                    <div className="min-w-0 flex-1 flex flex-col gap-0.5">
+                      {log.member && (
+                        <span className={`self-start rounded border px-1.5 text-[10px] font-semibold uppercase tracking-wide ${memberColor(log.member)}`}>
+                          {log.member}
+                        </span>
+                      )}
+                      <span className={`whitespace-pre-wrap break-words ${warn ? "text-amber-700 dark:text-amber-300" : "text-foreground/80"}`}>
+                        {searchQuery ? <HighlightText text={log.content} query={searchQuery} /> : log.content}
+                      </span>
+                    </div>
+                  </li>
+                );
+              })}
+            </ol>
           )}
         </div>
       )}
