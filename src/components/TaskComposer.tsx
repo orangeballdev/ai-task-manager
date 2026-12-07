@@ -1,5 +1,5 @@
 "use client";
-import { useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { toast } from "sonner";
 import { ArrowUp, Loader2, MessageSquareText, Mic } from "lucide-react";
 import { useSpeechDictation } from "@/hooks/useSpeechDictation";
@@ -7,6 +7,10 @@ import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { taskMessageMode, type TaskMessageMode } from "@/lib/task-message-mode";
 import { getAnalytics } from "@/components/WebAnalytics";
+import { TaskFilesField, type TaskFilesHandle } from "@/components/TaskFilesField";
+import { extractTransferFiles } from "@/lib/pasted-images";
+import type { LocalInputFile } from "@/lib/storage";
+import type { TaskAttachment } from "@/lib/types";
 
 /**
  * Window event fired after a message is accepted by `POST /api/tasks/[id]/message`.
@@ -64,6 +68,19 @@ export function TaskComposer({
   const [recipient, setRecipient] = useState<string>(WHOLE_TEAM);
   const [sending, setSending] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  // Files sent with the message: uploaded as task attachments right away (same chunked
+  // upload as the new-task form), then handed to the message API, which adds them to the task.
+  const [attachments, setAttachments] = useState<TaskAttachment[]>([]);
+  const attachmentsRef = useRef<TaskAttachment[]>([]);
+  const [attaching, setAttaching] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [dragOver, setDragOver] = useState(false);
+  const filesRef = useRef<TaskFilesHandle>(null);
+  const updateAttachments = (next: TaskAttachment[]) => {
+    attachmentsRef.current = next;
+    setAttachments(next);
+  };
+  const onBusyChange = useCallback((busy: boolean) => setUploading(busy), []);
   const { isRecording, isSupported: isSpeechSupported, toggleRecording } = useSpeechDictation((transcript) => {
     setMessage((prev) => (prev ? `${prev} ${transcript}` : transcript));
   });
@@ -78,23 +95,58 @@ export function TaskComposer({
       ? "Re-runs the whole team from the first member with your message as the new prompt, in the same workspace."
       : copy.hint;
 
+  const attachUploads = async (uploads: LocalInputFile[]) => {
+    if (uploads.length === 0) return;
+    setAttaching(true);
+    try {
+      const res = await fetch("/api/tasks/attachments", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ uploadIds: uploads.map((u) => u.id) }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { attachments?: TaskAttachment[]; error?: string };
+      if (!res.ok || !data.attachments) throw new Error(data.error || "Upload failed");
+      updateAttachments([...attachmentsRef.current, ...data.attachments]);
+      return data.attachments;
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Upload failed");
+    } finally {
+      setAttaching(false);
+    }
+  };
+
+  const removeAttachment = (att: { id: string; path: string }) => {
+    // Not on the task yet, so the stored file can go straight away.
+    void fetch("/api/tasks/attachments", {
+      method: "DELETE",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ filePath: att.path }),
+    }).catch(() => {});
+    updateAttachments(attachmentsRef.current.filter((a) => a.id !== att.id));
+  };
+
+  const filesBusy = uploading || attaching;
+  const canSend = (message.trim().length > 0 || attachments.length > 0) && !sending && !filesBusy;
+
   const send = async () => {
     const content = message.trim();
-    if (!content || sending) return;
+    if (!canSend) return;
     setSending(true);
     try {
       const res = await fetch(`/api/tasks/${taskId}/message`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ content, memberId: member?.id ?? null }),
+        body: JSON.stringify({ content, memberId: member?.id ?? null, attachments: attachmentsRef.current }),
       });
       const data = (await res.json().catch(() => ({}))) as { requeued?: boolean; queued?: boolean; error?: string };
       if (!res.ok) {
         toast.error(data.error ?? "Couldn't send message");
         return;
       }
+      const fileCount = attachmentsRef.current.length;
       setMessage("");
-      getAnalytics()?.capture("task_message_sent", { task_status: status, mode, requeued: !!data.requeued, to_member: !!member });
+      updateAttachments([]);
+      getAnalytics()?.capture("task_message_sent", { task_status: status, mode, requeued: !!data.requeued, to_member: !!member, files: fileCount });
       window.dispatchEvent(
         new CustomEvent<TaskMessageSentDetail>(TASK_MESSAGE_SENT_EVENT, {
           detail: { taskId, requeued: !!data.requeued },
@@ -144,7 +196,7 @@ export function TaskComposer({
         )}
       </div>
       <div className="p-3 pt-2">
-        <div className="flex items-end gap-2 rounded-lg border border-input bg-background/60 focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/30 transition-colors pr-1.5 pb-1.5">
+        <div className={`flex items-end gap-2 rounded-lg border border-input bg-background/60 focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/30 transition-colors pr-1.5 pb-1.5 ${dragOver ? "ring-2 ring-primary border-primary" : ""}`}>
           <Textarea
             ref={inputRef}
             value={message}
@@ -154,6 +206,26 @@ export function TaskComposer({
                 e.preventDefault();
                 send();
               }
+            }}
+            onPaste={(e) => {
+              const files = extractTransferFiles<File>(e.clipboardData);
+              if (files.length === 0) return;
+              e.preventDefault();
+              filesRef.current?.addFiles(files);
+            }}
+            onDragOver={(e) => {
+              if (!Array.from(e.dataTransfer.types).includes("Files")) return;
+              e.preventDefault();
+              e.dataTransfer.dropEffect = "copy";
+              if (!dragOver) setDragOver(true);
+            }}
+            onDragLeave={() => setDragOver(false)}
+            onDrop={(e) => {
+              setDragOver(false);
+              const files = extractTransferFiles<File>(e.dataTransfer, { ignoreWhenText: false });
+              if (files.length === 0) return;
+              e.preventDefault();
+              filesRef.current?.addFiles(files);
             }}
             placeholder={copy.placeholder}
             aria-label={copy.title}
@@ -179,13 +251,23 @@ export function TaskComposer({
           <button
             type="button"
             onClick={send}
-            disabled={!message.trim() || sending}
+            disabled={!canSend}
+            title={filesBusy ? "Waiting for files to finish uploading" : undefined}
             className="shrink-0 inline-flex items-center gap-1.5 h-8 px-3 rounded-md bg-primary text-primary-foreground text-sm font-medium hover:bg-primary/90 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
           >
             {sending ? <Loader2 className="size-3.5 animate-spin" /> : <ArrowUp className="size-3.5" />}
             {sending ? "Sending…" : copy.cta}
           </button>
         </div>
+        <TaskFilesField
+          handleRef={filesRef}
+          attachments={attachments}
+          onRemoveAttachment={removeAttachment}
+          onAttachUploads={attachUploads}
+          attachingFiles={attaching}
+          onBusyChange={onBusyChange}
+          hint="Or paste / drop them on the message. Any file is copied into the agent's workspace."
+        />
         <p className="mt-1.5 px-1 text-[11px] text-muted-foreground/70">
           <kbd className="font-sans">Enter</kbd> to send · <kbd className="font-sans">Shift+Enter</kbd> for a new line
         </p>

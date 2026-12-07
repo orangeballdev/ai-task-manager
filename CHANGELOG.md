@@ -9,6 +9,14 @@ user-noticeable fixes. Each entry is a `## YYYY-MM-DD · Title` heading, a one-p
 summary (shown on the homepage and in the feed), then optional detail. Link docs pages
 as root paths, e.g. `/docs/teams`.
 
+## 2026-12-07 · Attach files to a follow-up
+
+The message box on a task page ("Send a follow-up", "Guide the agent", "Add instructions") now takes files, just like the new-task form: click "Attach files", or paste or drop them onto the message. They're copied into the task's workspace and the message tells the agent which files came with it.
+
+- Any file type or size; screenshots pasted from the clipboard get a timestamped name.
+- Files sent to a running agent are copied into its workspace straight away.
+- You can send files with no text; the agent is asked to look at them.
+
 ## 2026-12-07 · Tasks created by assistants wait for you to start them
 
 Tasks an assistant creates through the MCP server now start disabled in the backlog, so nothing runs until you've looked them over and started them. Ask the assistant to start a task straight away and it will queue it as before.

@@ -29,6 +29,8 @@ import { validateWorkloadTask, type ValidatedWorkloadTask } from "@/lib/workload
 import { loadWorkloadContext } from "@/lib/workload-settings";
 import { parseToolRequestState, type ToolRequestState } from "@/lib/agent-packages";
 import { approveToolRequest } from "@/lib/tool-request-approval";
+import { copyAttachmentsToWorkspace, describeMessageAttachments, mergeMessageAttachments, type MessageAttachment } from "@/lib/attachments";
+import { getWorkspacePath } from "@/lib/workspace";
 
 export type ActionResult<T> =
   | { ok: true; value: T }
@@ -368,10 +370,11 @@ export type MessageOutcome =
 export async function sendTaskMessage(
   id: string,
   content: string,
-  options: { member?: string | null } = {},
+  options: { member?: string | null; attachments?: MessageAttachment[] } = {},
 ): Promise<ActionResult<MessageOutcome>> {
-  const text = content?.trim();
-  if (!text) return fail(400, "invalid_request", "content is required");
+  const files = options.attachments ?? [];
+  const typed = content?.trim() ?? "";
+  if (!typed && files.length === 0) return fail(400, "invalid_request", "content is required");
 
   const task = await prisma.task.findUnique({
     where: { id },
@@ -389,12 +392,35 @@ export async function sendTaskMessage(
       return fail(400, "invalid_request", `No member '${wanted}' on team "${task.team!.name}". Members: ${members.map((m) => m.name).join(", ")}.`);
     }
   }
+  // Files sent with the message join the task's attachments (the worker copies every
+  // attachment into the workspace when a run starts); the message itself names them so
+  // the agent knows which ones are new. A file-only message gets a stock prompt.
+  let text = typed || "See the attached file(s).";
+  let attachmentsData: { attachments: string } | Record<string, never> = {};
+  let addedFiles: MessageAttachment[] = [];
+  if (files.length > 0) {
+    const merged = mergeMessageAttachments(task.attachments, files);
+    addedFiles = merged.added;
+    if (addedFiles.length > 0) {
+      attachmentsData = { attachments: JSON.stringify(merged.all) };
+      text = `${text}\n\n${describeMessageAttachments(addedFiles, task.attachmentsFolder)}`;
+    }
+  }
   const logText = member ? `To ${member.name}: ${text}` : text;
 
   if (task.status === "running") {
     if (member) {
       const blocker = liveMessageBlocker(parseTeamProgress(task.teamProgress), members, member.id);
       if (blocker) return fail(409, "invalid_state", blocker);
+    }
+    if (addedFiles.length > 0) {
+      // The run already copied its attachments, so the new files go into the live
+      // workspace now (the app and worker share the workspaces volume).
+      await prisma.task.update({ where: { id }, data: attachmentsData });
+      const copied = copyAttachmentsToWorkspace(addedFiles, getWorkspacePath(id), task.attachmentsFolder);
+      for (const miss of copied.missing) {
+        await prisma.taskLog.create({ data: { taskId: id, content: `Attached file "${miss.name}" could not be copied into the workspace: ${miss.reason}.`, level: "error" } });
+      }
     }
     const message = await prisma.taskMessage.create({ data: { taskId: id, content: text, memberId: member?.id ?? null } });
     // Log immediately so the message shows up right away in the live log/chat
@@ -421,7 +447,7 @@ export async function sendTaskMessage(
         ? `### Additional instructions for the "${member.name}" member (added while task was ${task.status})\n${text}`
         : `### Additional instructions (added while task was ${task.status})\n${text}`,
     ].filter(Boolean).join("\n\n");
-    await prisma.task.update({ where: { id }, data: { context: updatedContext } });
+    await prisma.task.update({ where: { id }, data: { context: updatedContext, ...attachmentsData } });
     await prisma.taskLog.create({ data: { taskId: id, content: logText, level: "user" } });
     return { ok: true, value: { mode: "queued" } };
   }
@@ -450,6 +476,7 @@ export async function sendTaskMessage(
       where: { id },
       data: {
         ...teamData,
+        ...attachmentsData,
         description: text,
         context: buildFollowUpContext(task.description, task.context),
         agentSessionId: null,

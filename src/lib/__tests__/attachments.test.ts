@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "fs";
 import os from "os";
 import path from "path";
-import { copyAttachmentsToWorkspace, getAttachmentsDir, resolveAttachmentPath } from "../attachments";
+import { copyAttachmentsToWorkspace, describeMessageAttachments, getAttachmentsDir, mergeMessageAttachments, resolveAttachmentPath, validateMessageAttachments } from "../attachments";
 
 function tmp(prefix: string): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -67,4 +67,42 @@ test("copyAttachmentsToWorkspace never writes outside the workspace", () => {
   assert.equal(res.targetDir, path.resolve(ws));
   assert.deepEqual(res.copied, ["evil.png"]);
   assert.ok(fs.existsSync(path.join(ws, "evil.png")));
+});
+
+test("validateMessageAttachments keeps only existing files inside the attachments dir", () => {
+  const dir = tmp("msg-att-");
+  const inside = path.join(dir, "abc.png");
+  fs.writeFileSync(inside, "x");
+  const outside = path.join(tmp("msg-out-"), "secret.txt");
+  fs.writeFileSync(outside, "x");
+  const result = validateMessageAttachments([
+    { id: "abc", name: "../shot.png", path: inside, mimeType: "image/png", size: 1 },
+    { id: "evil", name: "secret.txt", path: outside },
+    { id: "gone", name: "gone.png", path: path.join(dir, "gone.png") },
+    { id: "trav", name: "x", path: path.join(dir, "..", "secret.txt") },
+    "junk",
+  ], dir);
+  assert.equal(result.length, 1);
+  assert.equal(result[0].name, "shot.png");
+  assert.equal(result[0].path, inside);
+  assert.deepEqual(validateMessageAttachments("nope", dir), []);
+});
+
+test("mergeMessageAttachments renames clashing names and skips files already on the task", () => {
+  const existing = JSON.stringify([{ id: "1", name: "shot.png", path: "/a/1.png", mimeType: "image/png", size: 1 }]);
+  const { all, added } = mergeMessageAttachments(existing, [
+    { id: "2", name: "shot.png", path: "/a/2.png", mimeType: "image/png", size: 1 },
+    { id: "3", name: "shot.png", path: "/a/3.png", mimeType: "image/png", size: 1 },
+    { id: "1", name: "shot.png", path: "/a/1.png", mimeType: "image/png", size: 1 },
+  ]);
+  assert.deepEqual(added.map((a) => a.name), ["shot (2).png", "shot (3).png"]);
+  assert.equal(all.length, 3);
+  assert.equal(mergeMessageAttachments(null, added).all.length, 2);
+  assert.equal(mergeMessageAttachments("not json", added).all.length, 2);
+});
+
+test("describeMessageAttachments names the files and where they are", () => {
+  assert.equal(describeMessageAttachments([]), "");
+  assert.equal(describeMessageAttachments([{ name: "a.png" }]), "Attached file (copied into the workspace root):\n- a.png");
+  assert.equal(describeMessageAttachments([{ name: "a.png" }, { name: "b.pdf" }], "/docs/"), "Attached files (copied into `docs/`):\n- docs/a.png\n- docs/b.pdf");
 });

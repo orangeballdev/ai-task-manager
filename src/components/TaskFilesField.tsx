@@ -55,6 +55,10 @@ interface TaskFilesFieldProps {
     value: RemoteInputSpec[];
     onChange: (v: RemoteInputSpec[]) => void;
   };
+  /** Replaces the default "Or drop / paste them on the description…" line beside the button. */
+  hint?: string;
+  /** Told when an upload starts and when the queue empties, so a parent can hold its submit. */
+  onBusyChange?: (busy: boolean) => void;
 }
 
 /** "clip.mp4" → "clip (2).mp4" until the name is free. */
@@ -70,7 +74,7 @@ function uniqueName(name: string, taken: Set<string>): string {
 }
 
 export function TaskFilesField({
-  handleRef, attachments, onRemoveAttachment, onAttachUploads, attachingFiles, uploads, onUploadsChange, remote,
+  handleRef, attachments, onRemoveAttachment, onAttachUploads, attachingFiles, uploads, onUploadsChange, remote, hint, onBusyChange,
 }: TaskFilesFieldProps) {
   const takesAnyFile = uploads !== undefined && onUploadsChange !== undefined;
   // Remote entries already on the task stay listed (and removable) even if their
@@ -135,6 +139,8 @@ export function TaskFilesField({
   }
 
   const busy = progress !== null || attachingFiles;
+  const uploading = progress !== null;
+  useEffect(() => { onBusyChange?.(uploading); }, [uploading, onBusyChange]);
   const pct = progress && progress.total > 0 ? Math.round((progress.sent / progress.total) * 100) : 0;
   const hasFiles = attachments.length > 0 || (uploads?.length ?? 0) > 0 || remoteValue.length > 0;
 
@@ -230,7 +236,9 @@ export function TaskFilesField({
           </Button>
         )}
         <span className="text-xs text-muted-foreground">
-          {takesAnyFile
+          {hint !== undefined
+            ? hint
+            : takesAnyFile
             ? <>Or drop / paste them on the description. Any file — video, audio, images, documents — is copied into <code>input/</code> for the agent.</>
             : "Or drop / paste them on the description. Any file — screenshots, video, documents — is copied into the agent's workspace."}
         </span>
