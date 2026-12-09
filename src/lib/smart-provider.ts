@@ -72,8 +72,9 @@ export function isProviderUsable(provider: UsabilityShape | null | undefined, no
  * Whether the smart picker (either the per-task opt-in or the global default) may
  * auto-select this provider. Beyond the usual usability check, a provider can be opted out of
  * auto-selection specifically via `excludeFromSmartPicker` — set from the AI Providers settings
- * page — while remaining fully usable when chosen explicitly (a task's `aiProviderId`, the
- * global default, or the last-resort fallback tier). This lets someone keep a provider around
+ * page — while remaining fully usable when chosen explicitly (a task's `aiProviderId` or the
+ * global default). In smart mode the automatic tiers (last-resort fallback, rate-limit /
+ * auth-failure hand-offs, the throttled provider a task waits on) skip it as well. This lets someone keep a provider around
  * for manual/default use without the smart picker ever grabbing it on its own.
  */
 export function isSmartPickable(provider: SmartPickableShape | null | undefined, now: Date = new Date()): boolean {
@@ -91,6 +92,22 @@ function usableWhere(now: Date) {
   };
 }
 
+// Extra `where` clause that keeps providers opted out of auto-selection out of a query. Used
+// whenever a provider is being chosen *for* a smart-picked task, so a fallback or hand-off
+// can't quietly route it to a connection the user excluded from the smart picker.
+function smartPickableWhere(smartOnly: boolean | undefined) {
+  return smartOnly ? { excludeFromSmartPicker: false } : {};
+}
+
+export interface ProviderSearchOptions {
+  /**
+   * Skip providers marked `excludeFromSmartPicker`. Set for tasks running in smart mode:
+   * the exclusion means "never auto-select this", and an automatic hand-off or fallback for a
+   * smart task is exactly that.
+   */
+  smartPickableOnly?: boolean;
+}
+
 /**
  * Any usable provider other than `excludeId` (one id, or several — e.g. every connection a
  * task has already failed to authenticate with), for handing a task off when its current
@@ -100,10 +117,11 @@ export async function findAlternateProvider(
   excludeId: string | string[],
   client: PrismaLike = prisma,
   now: Date = new Date(),
+  options: ProviderSearchOptions = {},
 ): Promise<ProviderRecord | null> {
   const excluded = Array.isArray(excludeId) ? excludeId : [excludeId];
   return client.aIProvider.findFirst({
-    where: { id: { notIn: excluded }, ...usableWhere(now) },
+    where: { id: { notIn: excluded }, ...usableWhere(now), ...smartPickableWhere(options.smartPickableOnly) },
     orderBy: { createdAt: "asc" },
   });
 }
@@ -115,9 +133,15 @@ export async function findAlternateProvider(
 export async function findSoonestThrottledProvider(
   client: PrismaLike = prisma,
   type?: string,
+  options: ProviderSearchOptions = {},
 ): Promise<ProviderRecord | null> {
   return client.aIProvider.findFirst({
-    where: { isEnabled: true, throttledUntil: { not: null }, ...(type ? { type } : {}) },
+    where: {
+      isEnabled: true,
+      throttledUntil: { not: null },
+      ...(type ? { type } : {}),
+      ...smartPickableWhere(options.smartPickableOnly),
+    },
     orderBy: { throttledUntil: "asc" },
   });
 }
@@ -399,7 +423,7 @@ export interface GetProviderResult {
  * they can't disagree about whether a given connection is usable.
  *
  * Order: explicit choice → per-task smart pick → global smart pick → enabled default →
- * any enabled provider → nothing (with the soonest-resetting throttled provider surfaced
+ * any enabled provider (smart-pickable only, in smart mode) → nothing (with the soonest-resetting throttled provider surfaced
  * as `throttledFallback`).
  */
 export async function getProvider(
@@ -412,7 +436,12 @@ export async function getProvider(
 
   if (options.explicitProviderId) {
     const explicit = await client.aIProvider.findUnique({ where: { id: options.explicitProviderId } });
-    if (ofType(explicit)) {
+    // A smart task's `aiProviderId` is only a record of where it last ran (the worker persists
+    // the resolved provider, and hand-offs rewrite it). If that connection has since been
+    // excluded from the smart picker — or was reached through a fallback — don't let it stick:
+    // re-pick instead.
+    const staleForSmart = options.useSmartProvider && explicit?.excludeFromSmartPicker;
+    if (ofType(explicit) && !staleForSmart) {
       if (isProviderUsable(explicit, now)) return { provider: explicit, source: "explicit", throttledFallback: null };
       // Throttled (but otherwise fine) and the caller opted out of switching — wait for this one.
       if (explicit?.isEnabled && options.autoSwitch === false) {
@@ -431,18 +460,23 @@ export async function getProvider(
     if (ofType(picked)) return { provider: picked, source: "smart", throttledFallback: null };
   }
 
+  // The configured default is an explicit choice, so it stays usable even when it's excluded
+  // from the smart picker.
   const defaultProvider = await client.aIProvider.findFirst({ where: { isDefault: true, isEnabled: true, ...typeFilter } });
   if (isProviderUsable(defaultProvider, now)) return { provider: defaultProvider, source: "default", throttledFallback: null };
 
   // Safety net: the configured default can be disabled or throttled while a perfectly good
   // connection sits unused. Without this, that combination fails as "no provider configured".
+  // This tier is an automatic pick, so in smart mode it must respect `excludeFromSmartPicker`
+  // too — otherwise an excluded provider gets used whenever the smart pick comes up empty.
+  const search = { smartPickableOnly: smartEnabled };
   const anyUsable = await client.aIProvider.findFirst({
-    where: { ...usableWhere(now), ...typeFilter },
+    where: { ...usableWhere(now), ...typeFilter, ...smartPickableWhere(search.smartPickableOnly) },
     orderBy: { createdAt: "asc" },
   });
   if (anyUsable) return { provider: anyUsable, source: "fallback", throttledFallback: null };
 
-  return { provider: null, source: null, throttledFallback: await findSoonestThrottledProvider(client, options.type) };
+  return { provider: null, source: null, throttledFallback: await findSoonestThrottledProvider(client, options.type, search) };
 }
 
 /**

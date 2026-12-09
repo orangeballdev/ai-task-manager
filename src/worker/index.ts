@@ -716,14 +716,22 @@ async function runTask(taskId: string) {
     useSmartProvider: task.useSmartProvider,
     autoSwitch,
   };
-  let { provider: preflightProvider, throttledFallback } = await getProviderWithinUsageCap(taskId, providerOptions);
+  let { provider: preflightProvider, source: preflightSource, throttledFallback } = await getProviderWithinUsageCap(taskId, providerOptions);
 
   // A throttle is a cached verdict from whenever the provider last hit a limit — the window may
   // have reset, or usage credits may have been switched on, since. Confirm it against live usage
   // before parking anything; otherwise a resumed task bounces straight back to "throttled".
   if (!preflightProvider && throttledFallback && !(await revalidateProviderThrottle(throttledFallback))) {
-    ({ provider: preflightProvider, throttledFallback } = await getProviderWithinUsageCap(taskId, providerOptions));
+    ({ provider: preflightProvider, source: preflightSource, throttledFallback } = await getProviderWithinUsageCap(taskId, providerOptions));
   }
+
+  // Whether this run's provider is being chosen automatically by the smart picker — the task's
+  // own opt-in, or the global setting picking for a task with no provider of its own. The
+  // automatic hand-offs below (rate limit, dead login) must then honour the providers' smart
+  // picker exclusions too, or a task can land on a connection the user excluded from it.
+  // (Captured before the resolved provider is persisted onto the task, after which it would
+  // look like an explicit choice.)
+  const smartMode = Boolean(task.useSmartProvider) || preflightSource === "smart";
 
   if (preflightProvider && preflightProvider.id !== task.aiProviderId) {
     if (task.aiProviderId) {
@@ -1748,7 +1756,7 @@ async function runTask(taskId: string) {
       return false;
     }
 
-    const altProvider = await findAlternateProvider([...failed]);
+    const altProvider = await findAlternateProvider([...failed], undefined, undefined, { smartPickableOnly: smartMode });
     if (!altProvider) {
       await log(taskId, "No other enabled, un-throttled provider is available to continue this task.", "system");
       return false;
@@ -2273,7 +2281,7 @@ async function runTask(taskId: string) {
     });
 
     if (autoSwitch) {
-      const altProvider = await findAlternateProvider(resolvedAIProvider.id);
+      const altProvider = await findAlternateProvider(resolvedAIProvider.id, undefined, undefined, { smartPickableOnly: smartMode });
 
       if (altProvider) {
         await log(taskId, `Provider "${providerName}" is throttled (resets ${throttledUntil.toISOString()}). Auto-switching to "${altProvider.name}".`, "system");
@@ -2291,7 +2299,7 @@ async function runTask(taskId: string) {
       }
 
       // All providers are throttled — schedule with whichever resets soonest
-      const soonestProvider = await findSoonestThrottledProvider();
+      const soonestProvider = await findSoonestThrottledProvider(undefined, undefined, { smartPickableOnly: smartMode });
 
       if (soonestProvider?.throttledUntil) {
         await log(taskId, `All providers are throttled. Scheduling to use "${soonestProvider.name}" at ${soonestProvider.throttledUntil.toISOString()}.`, "system");
