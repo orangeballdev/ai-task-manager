@@ -58,6 +58,9 @@ import { fetchReviewPrState } from "@/lib/review-pr-state";
 import { ReviewMetadataDetails } from "@/components/ReviewMetadataDetails";
 import { ReviewDecisionButtons } from "@/components/ReviewDecisionButtons";
 import { workloadBadge, parseStoredWorkloadOptions } from "@/lib/workloads";
+import { loadRunHistory } from "@/lib/run-history-runtime";
+import { earlierRunsWithResults, type RunSummary } from "@/lib/run-history";
+import { EarlierRuns } from "@/components/EarlierRuns";
 import { explainWhyNotRunnable } from "@/lib/capabilities";
 import { getEnabledPlugins, listHeartbeats } from "@/lib/workload-settings";
 import { workloadPluginOrDefault } from "@/plugins/registry";
@@ -210,6 +213,11 @@ export default async function TaskDetailPage({ params, searchParams }: { params:
   // once the cap is hit the worker stops spawning instances, so suppress "next runs" here.
   const runLimitReached = task.isRecurringTemplate && hasReachedRunLimit(task);
 
+  // Every run the task has had (first run, retries, follow-ups), oldest first — the log keeps
+  // them all, and the Result tab lists what the earlier ones ended with (src/lib/run-history.ts).
+  const runsPromise: Promise<RunSummary[]> = (isRunning || isTerminalTask) && !task.isRecurringTemplate
+    ? loadRunHistory(prisma, id)
+    : Promise.resolve([]);
   const [instances, recurringTemplate, taskDuration, taskStartedAt, lastAiMessage, gitProviderSettings, logCount, errorLogCount] = await Promise.all([
     task.isRecurringTemplate
       ? prisma.task.findMany({ where: { recurringTemplateId: id }, orderBy: { createdAt: "desc" } })
@@ -217,39 +225,33 @@ export default async function TaskDetailPage({ params, searchParams }: { params:
     task.recurringTemplateId
       ? prisma.task.findUnique({ where: { id: task.recurringTemplateId }, select: { id: true, title: true } })
       : Promise.resolve(null),
+    // Duration of the latest run: its start line to the last log line. Earlier runs
+    // (retries, follow-ups) stay in the log, so the first-ever start would overcount.
     isTerminalTask
-      ? (async () => {
-          // Find the "Starting task" log and the last log to compute duration
-          const [startLog, endLog] = await Promise.all([
-            prisma.taskLog.findFirst({
-              where: { taskId: id, level: "system", content: { startsWith: "Starting task:" } },
-              orderBy: { createdAt: "asc" },
-              select: { createdAt: true },
-            }),
-            prisma.taskLog.findFirst({
-              where: { taskId: id },
-              orderBy: { createdAt: "desc" },
-              select: { createdAt: true },
-            }),
-          ]);
-          if (!startLog || !endLog) return null;
-          return new Date(endLog.createdAt).getTime() - new Date(startLog.createdAt).getTime();
-        })()
+      ? runsPromise.then(async (runs: RunSummary[]) => {
+          const latest = runs[runs.length - 1];
+          if (!latest) return null;
+          const endLog = await prisma.taskLog.findFirst({
+            where: { taskId: id },
+            orderBy: { createdAt: "desc" },
+            select: { createdAt: true },
+          });
+          if (!endLog) return null;
+          return new Date(endLog.createdAt).getTime() - new Date(latest.startedAt).getTime();
+        })
       : Promise.resolve(null),
-    // For running tasks: grab the start log timestamp so the client can show a live elapsed timer
+    // For running tasks: the latest run's start, so the client can show a live elapsed timer
     (isRunning || isTerminalTask)
-      ? prisma.taskLog.findFirst({
-          where: { taskId: id, level: "system", content: { startsWith: "Starting task:" } },
-          orderBy: { createdAt: "asc" },
-          select: { createdAt: true },
-        }).then((l: { createdAt: Date } | null) => (l ? new Date(l.createdAt).toISOString() : null))
+      ? runsPromise.then((runs: RunSummary[]) => {
+          const latest = runs[runs.length - 1];
+          return latest ? new Date(latest.startedAt).toISOString() : null;
+        })
       : Promise.resolve(null),
-    // For completed/failed tasks: grab the last AI info log as a result summary
+    // For completed/failed tasks: the latest run's last AI message as a result summary
     isTerminalTask
-      ? prisma.taskLog.findFirst({
-          where: { taskId: id, level: "info" },
-          orderBy: { createdAt: "desc" },
-          select: { content: true, createdAt: true },
+      ? runsPromise.then((runs: RunSummary[]) => {
+          const latest = runs[runs.length - 1];
+          return latest?.result && latest.resultAt ? { content: latest.result, createdAt: new Date(latest.resultAt).toISOString() } : null;
         })
       : Promise.resolve(null),
     // "Push directly to main" actually pushes to whatever Settings > Git's default base
@@ -263,6 +265,8 @@ export default async function TaskDetailPage({ params, searchParams }: { params:
     task.isRecurringTemplate ? Promise.resolve(0) : prisma.taskLog.count({ where: { taskId: id, level: "error" } }),
   ]);
   const gitDefaultBaseBranch = gitProviderSettings.defaultBaseBranch;
+  // Earlier runs' results (retries, follow-ups), newest first — shown under the latest result.
+  const earlierRuns = earlierRunsWithResults(await runsPromise);
 
   // ── Workload plugin: badge, waiting reason, options, storage, remote outputs, file review,
   // and the design → coding hand-off ──────────────────────────────────────────────────────
@@ -400,6 +404,7 @@ export default async function TaskDetailPage({ params, searchParams }: { params:
     task.status === "failed" ||
     task.status === "completed" ||
     (isTerminalTask && !!lastAiMessage) ||
+    (isTerminalTask && earlierRuns.length > 0) ||
     !!changesSummary ||
     !!task.testPlan
   );
@@ -446,6 +451,7 @@ export default async function TaskDetailPage({ params, searchParams }: { params:
           {task.status === "completed" && !lastAiMessage && !changesSummary && !task.testPlan && (
             <p className="text-sm text-muted-foreground">The agent didn&apos;t leave a written result for this run.</p>
           )}
+          {isTerminalTask && <EarlierRuns runs={earlierRuns} />}
         </PanelStack>
       ),
     });

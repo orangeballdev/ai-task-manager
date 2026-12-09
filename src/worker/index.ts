@@ -776,6 +776,9 @@ async function runTask(taskId: string) {
     console.log(`Task ${taskId} was claimed by another worker (or is no longer queued) — skipping.`);
     return;
   }
+  // Earlier runs' lines stay in the log (retries and follow-ups keep it, see
+  // src/lib/run-history.ts), so "this run's" result / test plan is read from here on.
+  const runStartedAt = new Date(Date.now() - 1);
   await log(taskId, isResume ? `Resuming task: ${task.title}` : `Starting task: ${task.title}`, "system");
   const workloadPlugin = workloadPluginOrDefault(task.workload);
   if (workloadPlugin.id !== "coding") await log(taskId, `Workload: ${workloadPlugin.label}`, "system");
@@ -1798,7 +1801,7 @@ async function runTask(taskId: string) {
     // detail page (see src/app/tasks/[id]/page.tsx) once the task is terminal. Computed here,
     // before any git/PR work below, since none of that work adds further "info"-level logs.
     const lastAILogEarly = await prisma.taskLog.findFirst({
-      where: { taskId, level: "info" },
+      where: { taskId, level: "info", createdAt: { gte: runStartedAt } },
       orderBy: { createdAt: "desc" },
     });
     const lastAIMessage = lastAILogEarly?.content?.trim() || undefined;
@@ -1872,7 +1875,7 @@ async function runTask(taskId: string) {
 
       // Extract the test plan now (Claude has finished running) so we can include it in the PR body
       const infoLogsForPR = await prisma.taskLog.findMany({
-        where: { taskId, level: "info" },
+        where: { taskId, level: "info", createdAt: { gte: runStartedAt } },
         orderBy: { createdAt: "asc" },
         select: { content: true },
       });
@@ -2121,7 +2124,7 @@ async function runTask(taskId: string) {
 
     if (!hasErrors) {
       const infoLogs = await prisma.taskLog.findMany({
-        where: { taskId, level: "info" },
+        where: { taskId, level: "info", createdAt: { gte: runStartedAt } },
         orderBy: { createdAt: "asc" },
         select: { content: true },
       });
@@ -2357,7 +2360,7 @@ async function runTask(taskId: string) {
       await log(taskId, `Task failed: ${result.error ?? "unknown error"}`, "error");
       try {
         const lastAILog2 = await prisma.taskLog.findFirst({
-          where: { taskId, level: "info" },
+          where: { taskId, level: "info", createdAt: { gte: runStartedAt } },
           orderBy: { createdAt: "desc" },
         });
         const notif = await getNotificationSettings(prisma);

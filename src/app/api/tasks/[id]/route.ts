@@ -44,7 +44,9 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   }
 
   if (status === "pending") {
-    await prisma.taskLog.deleteMany({ where: { taskId: id } });
+    // The activity log is deliberately kept: a retry/resume starts a new run below the
+    // earlier ones (src/lib/run-history.ts), so their output stays readable on the task page
+    // and a resumed run is handed the earlier run's last lines as context.
     // Resume / retry / un-backlog all land here. If a provider is carrying a throttle from an
     // earlier limit, check whether it still holds before the worker picks this task up —
     // otherwise the pre-flight check re-parks the task as "throttled" seconds after the user

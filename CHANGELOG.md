@@ -9,6 +9,13 @@ user-noticeable fixes. Each entry is a `## YYYY-MM-DD · Title` heading, a one-p
 summary (shown on the homepage and in the feed), then optional detail. Link docs pages
 as root paths, e.g. `/docs/teams`.
 
+## 2026-12-09 · Earlier runs stay on the task
+
+Retrying a task or sending it a follow-up no longer wipes what the previous run said: the full activity log is kept, the Result tab lists what each earlier run ended with, and the agent is given those earlier results so you can talk back through them.
+
+- **Earlier runs** on the Result tab shows each previous run's request and result, newest first.
+- A retry carries on with the previous attempt's output in view, instead of starting blind.
+
 ## 2026-12-07 · Attach files to a follow-up
 
 The message box on a task page ("Send a follow-up", "Guide the agent", "Add instructions") now takes files, just like the new-task form: click "Attach files", or paste or drop them onto the message. They're copied into the task's workspace and the message tells the agent which files came with it.

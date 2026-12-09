@@ -8,6 +8,7 @@
 // error envelope.
 import { recordTaskReview } from "./task-evaluation";
 import { buildFollowUpContext } from "./follow-up-context";
+import { latestRunStart } from "./run-history-runtime";
 import { prisma } from "@/lib/db";
 import { normalizePriority } from "@/lib/priority";
 import { normalizeEffortChoice } from "@/lib/effort";
@@ -470,6 +471,14 @@ export async function sendTaskMessage(
         teamData.teamProgress = null;
       }
     }
+    // What the run being followed up ended with (its last agent message), kept in the
+    // history beside the request so the next run can talk back through earlier results.
+    const runStart = await latestRunStart(prisma, id);
+    const previousResult = await prisma.taskLog.findFirst({
+      where: { taskId: id, level: "info", ...(runStart ? { createdAt: { gte: runStart } } : {}) },
+      orderBy: { createdAt: "desc" },
+      select: { content: true },
+    });
     // Compact history (original task + the last few requests, each trimmed) rather than
     // nesting the whole chain into the context on every round trip — see follow-up-context.ts.
     await prisma.task.update({
@@ -478,7 +487,7 @@ export async function sendTaskMessage(
         ...teamData,
         ...attachmentsData,
         description: text,
-        context: buildFollowUpContext(task.description, task.context),
+        context: buildFollowUpContext(task.description, task.context, previousResult?.content),
         agentSessionId: null,
         agentSessionDir: null,
         status: "pending",
