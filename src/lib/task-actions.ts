@@ -31,7 +31,8 @@ import { loadWorkloadContext } from "@/lib/workload-settings";
 import { parseToolRequestState, type ToolRequestState } from "@/lib/agent-packages";
 import { approveToolRequest } from "@/lib/tool-request-approval";
 import { copyAttachmentsToWorkspace, describeMessageAttachments, mergeMessageAttachments, type MessageAttachment } from "@/lib/attachments";
-import { getWorkspacePath } from "@/lib/workspace";
+import { cleanWorkspacesInBackground, getWorkspacePath } from "@/lib/workspace";
+import { deleteOutputRows, planTaskOutputDeletion, releaseTaskResourcesInBackground, resourcesOfTasks } from "@/lib/task-cleanup-store";
 
 export type ActionResult<T> =
   | { ok: true; value: T }
@@ -348,6 +349,44 @@ export async function killTask(id: string, reason = "Task killed by user."): Pro
     prisma.taskLog.create({ data: { taskId: id, content: reason, level: "system" } }),
   ]);
   return { ok: true, value: null };
+}
+
+export interface DeleteTaskOptions {
+  /** Also delete the task's output files in Files (protected ones are kept either way). */
+  deleteOutputs?: boolean;
+  /**
+   * Delete even while the agent is running. The UI's Delete button allows it; the public API
+   * and MCP refuse with 409 `task_running` so a script can't pull a task out from under the
+   * worker — cancel it first.
+   */
+  allowRunning?: boolean;
+}
+
+/**
+ * Same as the Delete button (DELETE /api/tasks/[id]): removes the task, its logs and its
+ * workspace, and the uploads/attachments no other task uses. Its output files in Files are
+ * kept (labelled "Task deleted") unless `deleteOutputs` is set. Recurring runs of a deleted
+ * template and tasks that depended on it are kept, just unlinked.
+ */
+export async function deleteTask(id: string, options: DeleteTaskOptions = {}): Promise<ActionResult<{ id: string; title: string }>> {
+  const task = await prisma.task.findUnique({ where: { id }, select: { id: true, title: true, status: true } });
+  if (!task) return fail(404, "not_found", `No task found with id '${id}'.`);
+  if (task.status === "running" && !options.allowRunning) {
+    return fail(409, "task_running", "Task is running. Cancel it first, then delete it.");
+  }
+
+  const resources = await resourcesOfTasks(prisma, { id });
+  if (options.deleteOutputs) await deleteOutputRows(prisma, await planTaskOutputDeletion(prisma, [id]));
+  // Explicitly null out self-referential FKs before deleting to avoid constraint
+  // issues with SQLite's foreign key handling in the better-sqlite3 adapter.
+  await prisma.task.updateMany({ where: { recurringTemplateId: id }, data: { recurringTemplateId: null } });
+  await prisma.task.updateMany({ where: { dependsOnTaskId: id }, data: { dependsOnTaskId: null } });
+  await prisma.task.delete({ where: { id } });
+  // Uploaded inputs and image attachments no other task uses.
+  releaseTaskResourcesInBackground(prisma, resources);
+  // Don't block on removing the on-disk clone — it can take minutes for big repos.
+  cleanWorkspacesInBackground([id]);
+  return { ok: true, value: { id: task.id, title: task.title } };
 }
 
 export type MessageOutcome =

@@ -248,6 +248,22 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     ),
   },
   {
+    id: "delete-task",
+    method: "DELETE",
+    path: "/api/v1/tasks/{id}",
+    summary: "Delete a task",
+    description:
+      "Permanently deletes a task — the same as the Delete button in the UI: its run log, its workspace, and " +
+      "uploads or attachments no other task uses. Its output files in Files are kept (labelled \"Task deleted\") " +
+      "unless you pass `?deleteOutputs=true`; protected files are kept either way. Deleting a recurring template " +
+      "keeps its past runs, and tasks that depended on it lose the dependency. A running task is refused with 409 " +
+      "(`task_running`): cancel it first. This can't be undone.",
+    pathParams: [{ name: "id", type: "string", required: true, description: "Task id." }],
+    queryParams: [{ name: "deleteOutputs", type: "boolean", description: "Also delete the task's output files in Files. Defaults to false." }],
+    successStatus: 200,
+    responseExample: JSON.stringify({ data: { id: "clx1a2b3c0000", deleted: true, outputsDeleted: false } }, null, 2),
+  },
+  {
     id: "list-tasks",
     method: "GET",
     path: "/api/v1/tasks",

@@ -190,7 +190,7 @@ export const MCP_DOC = {
     "laptop\") and choose its access:",
   tokenAccess: [
     ["Read only", "Only the read tools are visible: search and inspect tasks, logs, output files, repos, teams, stats and these docs. Perfect for asking questions — it can't change anything."],
-    ["Read & write", "Adds the tools that create, edit, start, cancel, message and review tasks, and that save, update and remove repositories."],
+    ["Read & write", "Adds the tools that create, edit, start, cancel, message, review and delete tasks, and that save, update and remove repositories."],
   ],
   tokenNote:
     "The token is shown once — copy it straight away. You can change a token's access or revoke it at any time; the " +
@@ -221,12 +221,12 @@ export const MCP_DOC = {
     "`/mcp__task-manager__review_task cmw123…`; other clients list them in their prompt/attachment menu.",
   toolsIntro: (reads: number, writes: number) =>
     `${reads} read tools available to every token, plus ${writes} write tools for Read & write tokens. Read-only ` +
-    "tokens don't see write tools at all. Deleting tasks and changing settings are deliberately not exposed.",
+    "tokens don't see write tools at all. Changing settings is deliberately not exposed.",
 
   security: [
     "Only a SHA-256 hash of each token is stored; the token itself is shown once, at creation.",
     "Use one token per client/device so you can revoke one without disconnecting the rest.",
-    "Prefer **Read only** unless you want the assistant to change tasks. Write tools that cancel or re-run work are " +
+    "Prefer **Read only** unless you want the assistant to change tasks. Write tools that cancel, delete or re-run work are " +
       "marked destructive, so well-behaved clients ask before calling them.",
     "Anything an agent run can do, a write token can trigger — tasks run with the Git, provider and tool access " +
       "configured in Settings. Treat write tokens like a password.",

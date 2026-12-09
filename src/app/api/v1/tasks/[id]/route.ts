@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { authenticateApiRequest, apiError } from "@/lib/api-auth";
 import { serializeTask } from "@/lib/api-v1";
-import { updateTaskFromInput, type UpdateTaskInput } from "@/lib/task-actions";
+import { deleteTask, updateTaskFromInput, type UpdateTaskInput } from "@/lib/task-actions";
 
 // Public API — fetch a task's current status/results. Pass `?logs=true` to include the
 // full run log (otherwise omitted to keep the default response small).
@@ -64,4 +64,18 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   if (!result.ok) return apiError(result.status, result.message, result.code);
 
   return NextResponse.json({ data: serializeTask(result.value) });
+}
+
+// Public API — delete a task (same as the UI's Delete button). Its output files in Files are
+// kept unless `?deleteOutputs=true`; a running task is refused with 409 — cancel it first.
+export async function DELETE(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  const auth = await authenticateApiRequest(req);
+  if (!auth.ok) return auth.response;
+
+  const { id } = await params;
+  const deleteOutputs = ["1", "true"].includes(req.nextUrl.searchParams.get("deleteOutputs") ?? "");
+  const result = await deleteTask(id, { deleteOutputs });
+  if (!result.ok) return apiError(result.status, result.message, result.code);
+
+  return NextResponse.json({ data: { id: result.value.id, deleted: true, outputsDeleted: deleteOutputs } });
 }

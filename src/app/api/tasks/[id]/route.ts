@@ -1,8 +1,6 @@
-import { resolveTaskWorkload, workloadColumns } from "@/lib/task-actions";
+import { deleteTask, resolveTaskWorkload, workloadColumns } from "@/lib/task-actions";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
-import { deleteOutputRows, planTaskOutputDeletion, releaseTaskResourcesInBackground, resourcesOfTasks } from "@/lib/task-cleanup-store";
-import { cleanWorkspacesInBackground } from "@/lib/workspace";
 import { normalizePriority } from "@/lib/priority";
 import { normalizeEffortChoice } from "@/lib/effort";
 import { serializeToolAccess } from "@/lib/agent-tools";
@@ -211,18 +209,8 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
   const { id } = await params;
   const deleteOutputs = ["1", "true"].includes(req.nextUrl.searchParams.get("deleteOutputs") ?? "");
   try {
-    const resources = await resourcesOfTasks(prisma, { id });
-    if (deleteOutputs) await deleteOutputRows(prisma, await planTaskOutputDeletion(prisma, [id]));
-    // Explicitly null out self-referential FKs before deleting to avoid constraint
-    // issues with SQLite's foreign key handling in the better-sqlite3 adapter.
-    await prisma.task.updateMany({ where: { recurringTemplateId: id }, data: { recurringTemplateId: null } });
-    await prisma.task.updateMany({ where: { dependsOnTaskId: id }, data: { dependsOnTaskId: null } });
-    await prisma.task.delete({ where: { id } });
-    // Uploaded inputs and image attachments no other task uses.
-    releaseTaskResourcesInBackground(prisma, resources);
-    // Don't block the response on removing the on-disk clone — it can take
-    // minutes for big repos and the user only cares that the task is gone.
-    cleanWorkspacesInBackground([id]);
+    const result = await deleteTask(id, { deleteOutputs, allowRunning: true });
+    if (!result.ok) return NextResponse.json({ error: result.message }, { status: result.status });
     return new NextResponse(null, { status: 204 });
   } catch (error) {
     console.error("Failed to delete task:", error);

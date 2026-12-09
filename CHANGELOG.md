@@ -9,6 +9,14 @@ user-noticeable fixes. Each entry is a `## YYYY-MM-DD · Title` heading, a one-p
 summary (shown on the homepage and in the feed), then optional detail. Link docs pages
 as root paths, e.g. `/docs/teams`.
 
+## 2026-12-09 · Delete tasks from the API and MCP
+
+Scripts and AI assistants can now delete tasks: the REST API has `DELETE /api/v1/tasks/{id}` and the MCP server a `delete_task` tool, both working like the Delete button.
+
+- Output files are kept in Files unless you ask for them to be deleted too.
+- A running task has to be cancelled first.
+- See the [API reference](/docs/api) and the [MCP server guide](/docs/mcp).
+
 ## 2026-12-09 · Earlier runs stay on the task
 
 Retrying a task or sending it a follow-up no longer wipes what the previous run said: the full activity log is kept, the Result tab lists what each earlier run ended with, and the agent is given those earlier results so you can talk back through them.

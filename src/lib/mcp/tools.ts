@@ -57,6 +57,7 @@ import {
   checkProviderUsable,
   createTaskFromInput,
   killTask,
+  deleteTask,
   decideTeamApproval,
   decideToolRequest,
   requestTaskChanges,
@@ -1332,6 +1333,34 @@ const cancelTask: Tool = {
   },
 };
 
+const deleteTaskTool: Tool = {
+  name: "delete_task",
+  title: "Delete a task",
+  access: "write",
+  annotations: { destructiveHint: true, idempotentHint: false },
+  description:
+    "Permanently delete a task (same as the Delete button): its run log, workspace, and uploads/attachments no other " +
+    "task uses. Its output files in Files are kept unless deleteOutputs is true (protected files are always kept). " +
+    "Deleting a recurring template keeps its past runs. A running task is refused — cancel_task it first. " +
+    "Can't be undone: always confirm with the user before calling this.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      id: { type: "string", description: "Task id." },
+      deleteOutputs: { type: "boolean", description: "Also delete the task's output files in Files. Default false." },
+    },
+    required: ["id"],
+    additionalProperties: false,
+  },
+  async handler(args, ctx) {
+    const id = argString(args, "id", { required: true });
+    const deleteOutputs = argBoolean(args, "deleteOutputs") ?? false;
+    const deleted = unwrap(await deleteTask(id, { deleteOutputs }));
+    console.log(`[mcp] task ${deleted.id} deleted via MCP (${ctx.tokenName})`);
+    return { deleted: true, id: deleted.id, title: deleted.title, outputsDeleted: deleteOutputs };
+  },
+};
+
 const approveTeamStage: Tool = {
   name: "approve_team_stage",
   title: "Approve a team stage",
@@ -1574,6 +1603,7 @@ export const MCP_TOOLS: Tool[] = [
   createUploadTool,
   startTaskTool,
   cancelTask,
+  deleteTaskTool,
   approveTeamStage,
   decideToolRequestTool,
   sendMessage,
@@ -1666,8 +1696,8 @@ export const MCP_INSTRUCTIONS = [
     "manage them. Removing a repository only removes the saved entry, never task history.",
   "The Skills Library holds reusable agent instructions: list_skills/get_skill read them, and create_skill, " +
     "update_skill and delete_skill manage manual ones. Skills synced from a Git repository are read-only.",
-  "To change things: create_task, update_task, start_task, cancel_task, approve_team_stage, send_task_message, review_task. " +
-    "Confirm with the user before cancelling tasks or creating more than a couple of tasks at once.",
+  "To change things: create_task, update_task, start_task, cancel_task, delete_task, approve_team_stage, send_task_message, review_task. " +
+    "Confirm with the user before cancelling or deleting tasks, or creating more than a couple of tasks at once.",
 ].join("\n\n");
 
 export function mcpServerConfig(): McpServerConfig<McpToolContext> {

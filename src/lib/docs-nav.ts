@@ -29,6 +29,7 @@ export const DOCS_NAV: DocsNavSection[] = [
       { title: "Start a task", href: "/docs/api", anchor: "start-task" },
       { title: "Get a task", href: "/docs/api", anchor: "get-task" },
       { title: "Update a task", href: "/docs/api", anchor: "update-task" },
+      { title: "Delete a task", href: "/docs/api", anchor: "delete-task" },
       { title: "List tasks", href: "/docs/api", anchor: "list-tasks" },
       { title: "List a task's output files", href: "/docs/api", anchor: "list-task-files" },
       { title: "Read a task's output file", href: "/docs/api", anchor: "read-task-file" },
