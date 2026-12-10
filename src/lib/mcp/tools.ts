@@ -930,6 +930,16 @@ const listTeamsTool: Tool = {
 // Write tools
 // ---------------------------------------------------------------------------
 
+/**
+ * A string argument where `""`/`null` means "explicitly none" (beats the repo default)
+ * and omitted means "use the repo default" — argString() can't tell the two apart.
+ */
+function clearableArg(args: Record<string, unknown>, key: string): string | null | undefined {
+  const v = args[key];
+  if (v === null || (typeof v === "string" && !v.trim())) return null;
+  return argString(args, key);
+}
+
 const createTask: Tool = {
   name: "create_task",
   title: "Create a task",
@@ -939,8 +949,10 @@ const createTask: Tool = {
     "Create a new task for an AI agent to run against one or more Git repositories (or produce files). By default " +
     "it's created disabled in the backlog and doesn't run until it's started (start_task, or enabled in the UI); pass " +
     "autoStart: true to queue it right away (the worker then picks it up within seconds unless it's scheduled). Repos saved on the Repositories page " +
-    "supply defaults (branch, after-completion mode, priority, …) for anything you leave out — call " +
-    "list_repositories to see them. Write the description as instructions to the agent. " +
+    "supply defaults for every argument you leave out — branch per repo, afterCompletion/targetBranch, priority, effort, " +
+    "model, provider, labels, budgets, team, workload, allowSubtasks, createValidationTask — and their default context is " +
+    "added to the prompt at run time; an argument you pass always wins. Call list_repositories to see them. " +
+    "Write the description as instructions to the agent. " +
     "reviewOnly: true instead creates a review-only ticket — a reminder to review work done elsewhere (a hand-pushed " +
     "commit, another session): it goes straight to In Review, never runs an agent and spends no tokens. Its description " +
     "says what to review and why (e.g. the commit message); attach the repo/branch/commits/PR in reviewMetadata. Run " +
@@ -950,7 +962,7 @@ const createTask: Tool = {
     properties: {
       description: { type: "string", description: "What the agent should do — or, for reviewOnly, what to review and why. Required." },
       title: { type: "string", description: "Short title (defaults to the first 80 chars of the description)." },
-      context: { type: "string", description: "Extra background/instructions for the agent." },
+      context: { type: "string", description: "Extra background/instructions for the agent. The repo's saved default context is added to the prompt at run time either way." },
       repos: {
         type: "array",
         description: "Repositories to work in. Each item is a URL string or { url, alias?, branch? }. Required for coding tasks with outputType 'repository'; optional read-only reference for design and file/result output; not used by general and video tasks.",
@@ -979,18 +991,19 @@ const createTask: Tool = {
         enum: [...REPO_GIT_MODES],
         description: "What happens to the work: 'branch' (push a new branch), 'pr' (open a pull request), 'main' (push to the default branch), 'target' (push to targetBranch). Omit to use the repo's default.",
       },
-      targetBranch: { type: "string", description: "Branch to push to when afterCompletion is 'target'." },
-      priority: { type: "string", enum: [...PRIORITY_LEVELS] },
-      effort: { type: "string", enum: [...EFFORT_LEVELS, SMART_CHOICE], description: "Thinking effort for the agent. 'smart' = picked per task by size when it runs." },
-      model: { type: "string", description: "Model id override, e.g. claude-opus-5-5, or 'smart' to pick one per task by size when it runs." },
-      labels: { type: "array", items: { type: "string" } },
+      targetBranch: { type: "string", description: "Branch to push to when afterCompletion is 'target' (passing it alone implies 'target'). Omit both to use the repo's default." },
+      priority: { type: "string", enum: [...PRIORITY_LEVELS], description: "Queue priority. Omit to use the repo's default (defaultPriority), else 'normal'." },
+      effort: { type: "string", enum: [...EFFORT_LEVELS, SMART_CHOICE], description: "Thinking effort for the agent. 'smart' = picked per task by size when it runs. Omit to use the repo's default." },
+      model: { type: "string", description: "Model id override, e.g. claude-opus-5-5, or 'smart' to pick one per task by size when it runs. Omit to use the repo's default; \"\" = the provider's default model." },
+      labels: { type: "array", items: { type: "string" }, description: "Labels. Omit to use the repo's default labels; a list you pass replaces them." },
       autoStart: { type: "boolean", description: "true = queue it to run right away (or at scheduledFor / on its cron schedule). Default false: the task is created disabled in the backlog — start it later with start_task." },
       scheduledFor: { type: "string", description: "ISO-8601 time to run it at instead of now." },
       dependsOnTaskId: { type: "string", description: "Don't run until this task has finished." },
-      teamId: { type: "string", description: "Run through an agent team (see list_teams) instead of a single agent. Omit to use the repo's default team (defaultTeamId in list_repositories), if it has one." },
-      allowSubtasks: { type: "boolean", description: "Let the agent queue follow-up subtasks of its own." },
-      tokenBudget: { type: "integer", minimum: 1 },
-      costBudget: { type: "number", description: "Max spend in USD." },
+      teamId: { type: "string", description: "Run through an agent team (see list_teams) instead of a single agent. Omit to use the repo's default team (defaultTeamId in list_repositories), if it has one; \"\" = run as a single agent anyway." },
+      allowSubtasks: { type: "boolean", description: "Let the agent queue follow-up subtasks of its own. Omit to use the repo's default." },
+      createValidationTask: { type: "boolean", description: "Spawn a follow-up validation task once this one completes. Omit to use the repo's default." },
+      tokenBudget: { type: "integer", minimum: 1, description: "Max total tokens. Omit to use the repo's default." },
+      costBudget: { type: "number", description: "Max spend in USD. Omit to use the repo's default." },
       provider: {
         type: "string",
         description: `AI provider connection id from list_providers, "${SMART_PROVIDER}" for the Smart Provider Picker, or "" for the default. Omit to use the repo's default.`,
@@ -1050,8 +1063,12 @@ const createTask: Tool = {
       throw new McpToolError("Each repo must be a URL string or an object with a 'url'.");
     });
 
-    const mode = argEnum(args, "afterCompletion", REPO_GIT_MODES) as RepoGitMode | undefined;
+    // "After task completes": only sent when the caller chose it (afterCompletion, or a
+    // targetBranch on its own, which means 'target'). Left out, createTaskFromInput()
+    // applies the repo's defaultGitMode/defaultTargetBranch — so never fill a mode in here.
     const targetBranch = argString(args, "targetBranch");
+    const mode = (argEnum(args, "afterCompletion", REPO_GIT_MODES) as RepoGitMode | undefined)
+      ?? (targetBranch ? "target" : undefined);
     if (mode === "target" && !targetBranch) throw new McpToolError("'targetBranch' is required when afterCompletion is 'target'.");
     const git = mode ? gitFieldsForMode(mode, targetBranch) : undefined;
 
@@ -1074,15 +1091,16 @@ const createTask: Tool = {
       storageOutput: args.storageOutput,
       priority: argEnum(args, "priority", PRIORITY_LEVELS),
       effort: argEnum(args, "effort", [...EFFORT_LEVELS, SMART_CHOICE]),
-      model: argString(args, "model"),
+      model: clearableArg(args, "model"),
       labels: argStringList(args, "labels"),
       ...(git && { pushToMain: git.pushToMain, createPR: git.createPR, targetBranch: git.targetBranch ?? undefined }),
       // MCP-created tasks start disabled unless the caller explicitly opts in.
       autoStart: argBoolean(args, "autoStart") ?? false,
       scheduledFor: parseDate(argString(args, "scheduledFor"), "scheduledFor"),
       dependsOnTaskId: argString(args, "dependsOnTaskId"),
-      teamId: argString(args, "teamId"),
+      teamId: clearableArg(args, "teamId"),
       allowSubtasks: argBoolean(args, "allowSubtasks"),
+      createValidationTask: argBoolean(args, "createValidationTask"),
       tokenBudget: argNumber(args, "tokenBudget", { min: 1, integer: true }),
       costBudget: argNumber(args, "costBudget", { min: 0 }),
       ...(provider && { aiProviderId: provider.aiProviderId, useSmartProvider: provider.useSmartProvider }),

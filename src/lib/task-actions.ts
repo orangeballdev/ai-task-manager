@@ -11,10 +11,10 @@ import { buildFollowUpContext } from "./follow-up-context";
 import { latestRunStart } from "./run-history-runtime";
 import { prisma } from "@/lib/db";
 import { normalizePriority } from "@/lib/priority";
-import { normalizeEffortChoice } from "@/lib/effort";
 import { serializeToolAccess } from "@/lib/agent-tools";
 import { normalizeOutputType } from "@/lib/output-type";
-import { gitFieldsForMode, resolveRepoBranches, resolveRepoDefaults } from "@/lib/repos";
+import { resolveRepoBranches, resolveRepoDefaults } from "@/lib/repos";
+import { applyRepoTaskDefaults } from "@/lib/repo-task-defaults";
 import { existingTeamId } from "@/lib/teams";
 import { AWAITING_APPROVAL_STATUS, addressFollowUpToMember, approveStage, liveMessageBlocker, parseTeamProgress, requestStageRestartByName, requestStageRevision, serializeTeamProgress } from "@/lib/team-progress";
 import { applyFileReviews, fileChangesContext, parseFileReviews, resumeStageForChanges, type FileReviewInput } from "@/lib/file-review";
@@ -114,7 +114,7 @@ export interface CreateTaskInput extends WorkloadFieldsInput {
   outputType?: string;
   priority?: string;
   effort?: string;
-  model?: string;
+  model?: string | null;
   labels?: string[];
   pushToMain?: boolean;
   createPR?: boolean;
@@ -124,9 +124,12 @@ export interface CreateTaskInput extends WorkloadFieldsInput {
   autoStart?: boolean;
   toolAccess?: Record<string, boolean>;
   allowSubtasks?: boolean;
+  /** Spawn a follow-up validation task once this one completes. Omit for the repo default. */
+  createValidationTask?: boolean;
   /** Not on the public REST contract; used by MCP. */
   dependsOnTaskId?: string;
-  teamId?: string;
+  /** Omitted = the repo's default team; null/"" = no team. */
+  teamId?: string | null;
   scheduledFor?: Date;
   /** Pin a provider connection. Not on the public REST contract; used by MCP. */
   aiProviderId?: string | null;
@@ -153,14 +156,16 @@ export interface CreateTaskInput extends WorkloadFieldsInput {
 
 /**
  * Creates a task the way POST /api/v1/tasks does: validates, applies the saved-repo
- * defaults (branch per repo, "after task completes" mode when the caller chose none),
- * and appends it to the end of the queue.
+ * defaults to every field the caller left out (applyRepoTaskDefaults(): priority,
+ * effort, budgets, provider/model, labels, validation task, subtasks, team, "after task
+ * completes" mode; resolveRepoBranches(): branch per repo), and appends it to the end
+ * of the queue. Shared by POST /api/v1/tasks and MCP create_task.
  */
 export async function createTaskFromInput(input: CreateTaskInput): Promise<ActionResult<Task & { repos: TaskRepo[] }>> {
   const {
     title, description, context, repos = [], outputType, priority, effort, model, labels,
     pushToMain, createPR, targetBranch, tokenBudget, costBudget, autoStart = true,
-    toolAccess, allowSubtasks = false, dependsOnTaskId, teamId, scheduledFor,
+    toolAccess, allowSubtasks, createValidationTask, dependsOnTaskId, teamId, scheduledFor,
     aiProviderId, useSmartProvider, cronExpression, maxRuns, reviewOnly, reviewMetadata, notes,
   } = input;
   const recurring = Boolean(cronExpression?.trim());
@@ -177,7 +182,7 @@ export async function createTaskFromInput(input: CreateTaskInput): Promise<Actio
   }
 
   const cleanRepos = (Array.isArray(repos) ? repos : []).filter((r) => r?.url);
-  const earlyDefaults = await resolveRepoDefaults(cleanRepos.map((r) => r.url));
+  const repoDefaults = await resolveRepoDefaults(cleanRepos.map((r) => r.url));
   const wl = await resolveTaskWorkload({
     workload: input.workload,
     outputType: outputType === undefined || outputType === null || outputType === "" ? undefined : normalizeOutputType(outputType),
@@ -185,7 +190,7 @@ export async function createTaskFromInput(input: CreateTaskInput): Promise<Actio
     storageInputs: input.storageInputs,
     storageOutput: input.storageOutput,
     repoCount: cleanRepos.length,
-    repoDefaultWorkload: earlyDefaults.defaultWorkload,
+    repoDefaultWorkload: repoDefaults.defaultWorkload,
     teamId: teamId || null,
   });
   if (!wl.ok) {
@@ -212,25 +217,19 @@ export async function createTaskFromInput(input: CreateTaskInput): Promise<Actio
     return fail(400, "invalid_request", "A recurring task runs on its cron schedule; 'scheduledFor' can't be combined with it.");
   }
 
-  // Saved-repo git defaults (Repositories page): each repo without a branch is
-  // cloned at its default branch, and the default "after task completes" mode
-  // applies when the caller set none of pushToMain / createPR / targetBranch.
-  const repoDefaults = await resolveRepoDefaults(cleanRepos.map((r) => r.url));
-  const gitChosen = pushToMain !== undefined || createPR !== undefined || targetBranch !== undefined;
-  const gitFields = !gitChosen && repoDefaults.defaultGitMode
-    ? gitFieldsForMode(repoDefaults.defaultGitMode, repoDefaults.defaultTargetBranch)
-    : { pushToMain: Boolean(pushToMain), createPR: Boolean(createPR), targetBranch: targetBranch?.trim() || null };
+  // Saved-repo defaults (Repositories page) for every field the caller left out —
+  // the same applyRepoTaskDefaults() POST /api/tasks uses, so MCP create_task and
+  // POST /api/v1/tasks inherit priority, effort, budgets, provider/model, labels,
+  // validation task, subtasks, team and the "after task completes" mode. Each repo
+  // without a branch is cloned at its saved default branch.
+  const d = applyRepoTaskDefaults(
+    { priority, effort, model, labels, tokenBudget, costBudget, createValidationTask, allowSubtasks,
+      pushToMain, createPR, targetBranch, aiProviderId, useSmartProvider, teamId },
+    repoDefaults,
+  );
   const resolvedRepos = await resolveRepoBranches(cleanRepos.map((r) => ({ ...r, branch: r.branch?.trim() })));
-  // The repo's default team applies when the caller didn't pass `teamId` at all
-  // (null/"" = explicitly no team). A since-deleted default team is dropped.
-  const resolvedTeamId = teamId === undefined
-    ? await existingTeamId(repoDefaults.defaultTeamId)
-    : (teamId || null);
-  // Provider and Smart Provider are one choice: a caller that set either one made it,
-  // so the repo's default provider only applies when both were left out (as in POST /api/tasks).
-  const providerChosen = aiProviderId !== undefined || useSmartProvider !== undefined;
-  const resolvedSmart = Boolean(providerChosen ? useSmartProvider : repoDefaults.defaultUseSmartProvider);
-  const resolvedProviderId = resolvedSmart ? null : ((providerChosen ? aiProviderId : repoDefaults.defaultAiProviderId) || null);
+  // A default team deleted since it was saved is dropped (the task runs as a single agent).
+  const resolvedTeamId = d.teamFromDefault ? await existingTeamId(d.teamId) : d.teamId;
 
   const maxPos = await prisma.task.aggregate({ _max: { position: true } });
   const position = (maxPos._max.position ?? -1) + 1;
@@ -241,24 +240,25 @@ export async function createTaskFromInput(input: CreateTaskInput): Promise<Actio
       description: description.trim(),
       context: context?.trim() || null,
       position,
-      priority: normalizePriority(priority),
-      effort: normalizeEffortChoice(effort),
+      priority: d.priority,
+      effort: d.effort,
       toolAccess: serializeToolAccess(toolAccess),
-      allowSubtasks: Boolean(allowSubtasks),
+      allowSubtasks: d.allowSubtasks,
+      createValidationTask: d.createValidationTask,
       ...workloadColumns(wl.value),
-      pushToMain: gitFields.pushToMain,
-      targetBranch: gitFields.targetBranch,
-      createPR: gitFields.createPR,
-      tokenBudget: tokenBudget ? Number(tokenBudget) : null,
-      costBudget: costBudget ? Number(costBudget) : null,
-      model: model?.trim() || null,
-      labels: Array.isArray(labels) && labels.length > 0 ? JSON.stringify(labels) : null,
+      pushToMain: d.pushToMain,
+      targetBranch: d.targetBranch,
+      createPR: d.createPR,
+      tokenBudget: d.tokenBudget,
+      costBudget: d.costBudget,
+      model: d.model,
+      labels: d.labels,
       notes: notes?.trim() ? notes : null,
       dependsOnTaskId: dependsOnTaskId || null,
       teamId: resolvedTeamId,
       scheduledFor: scheduledFor ?? null,
-      aiProviderId: resolvedProviderId,
-      useSmartProvider: resolvedSmart,
+      aiProviderId: d.aiProviderId,
+      useSmartProvider: d.useSmartProvider,
       // A recurring template never runs itself; the worker spawns an instance each
       // time the cron fires, so `autoStart` means "schedule active" for one.
       isRecurringTemplate: recurring,

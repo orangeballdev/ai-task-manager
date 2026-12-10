@@ -2,15 +2,14 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { releaseTaskResourcesInBackground, resourcesOfTasks } from "@/lib/task-cleanup-store";
 import { getProvider } from "@/lib/smart-provider";
-import { normalizePriority } from "@/lib/priority";
-import { normalizeEffortChoice } from "@/lib/effort";
 import { serializeToolAccess } from "@/lib/agent-tools";
 import { resolveTaskWorkload, workloadColumns } from "@/lib/task-actions";
 import { getEnabledPlugins, listHeartbeats } from "@/lib/workload-settings";
 import { explainWhyNotRunnable } from "@/lib/capabilities";
 import { normalizeOutputType } from "@/lib/output-type";
 import { normalizeMaxRuns } from "@/lib/max-runs";
-import { gitFieldsForMode, resolveRepoBranches, resolveRepoDefaults } from "@/lib/repos";
+import { resolveRepoBranches, resolveRepoDefaults } from "@/lib/repos";
+import { applyRepoTaskDefaults } from "@/lib/repo-task-defaults";
 import { existingTeamId } from "@/lib/teams";
 import { createTaskFromInput } from "@/lib/task-actions";
 import { reviewSearchClauses } from "@/lib/review-only";
@@ -170,43 +169,16 @@ export async function POST(req: NextRequest) {
   // the new-task form sends for options the user deliberately cleared — always
   // wins. That keeps headless creation paths (API calls, webhooks, inbound
   // email, Slack) inheriting the repo's defaults without ever overriding a
-  // choice someone actually made.
+  // choice someone actually made. Same resolver as createTaskFromInput()
+  // (POST /api/v1/tasks, MCP create_task) — see src/lib/repo-task-defaults.ts.
   const repoDefaults = await resolveRepoDefaults((repos as { url?: string }[]).map((r) => r?.url));
-  const fromCaller = <T,>(value: T | undefined, repoDefault: T | undefined): T | undefined =>
-    value === undefined ? repoDefault : value;
-
-  // Priority keeps treating null/"" as "unspecified" too — headless callers
-  // have always been able to pass an empty priority to mean "use the default".
-  const resolvedPriority =
-    priority !== undefined && priority !== null && priority !== ""
-      ? normalizePriority(priority)
-      : normalizePriority(repoDefaults.defaultPriority);
-
-  const resolvedTokenBudget = fromCaller(tokenBudget, repoDefaults.defaultTokenBudget);
-  const resolvedCostBudget = fromCaller(costBudget, repoDefaults.defaultCostBudget);
-  const resolvedLabels = fromCaller(labels, repoDefaults.defaultLabels);
-  const resolvedModel = fromCaller(model, repoDefaults.defaultModel);
-  const resolvedCreateValidationTask = fromCaller(createValidationTask, repoDefaults.defaultCreateValidationTask);
-  const resolvedAllowSubtasks = fromCaller(allowSubtasks, repoDefaults.defaultAllowSubtasks);
-  // A repo can run its tasks through a team by default. `teamId: null` (the
-  // form's "Use a team" switched off) opts out; a team deleted since the
-  // default was saved is dropped rather than failing the insert.
-  const resolvedTeamId = teamId === undefined
-    ? await existingTeamId(repoDefaults.defaultTeamId)
-    : (teamId || null);
-  // Provider and Smart Provider are picked together — a caller that specifies
-  // either one has chosen how this task gets its provider, so neither repo
-  // default applies.
-  const providerChosen = aiProviderId !== undefined || useSmartProvider !== undefined;
-  const resolvedUseSmartProvider = providerChosen ? useSmartProvider : repoDefaults.defaultUseSmartProvider;
-  const resolvedAiProviderId = providerChosen ? aiProviderId : repoDefaults.defaultAiProviderId;
-  // "After task completes" is one choice spread over three fields, so a caller
-  // that sets any of them has made it — the repo's default git mode only
-  // applies when all three were left out.
-  const gitChosen = pushToMain !== undefined || targetBranch !== undefined || createPR !== undefined;
-  const gitFields = !gitChosen && repoDefaults.defaultGitMode
-    ? gitFieldsForMode(repoDefaults.defaultGitMode, repoDefaults.defaultTargetBranch)
-    : { pushToMain: Boolean(pushToMain), targetBranch: targetBranch || null, createPR: Boolean(createPR) };
+  const d = applyRepoTaskDefaults(
+    { priority, effort, model, labels, tokenBudget, costBudget, createValidationTask, allowSubtasks,
+      pushToMain, createPR, targetBranch, aiProviderId, useSmartProvider, teamId },
+    repoDefaults,
+  );
+  // A team deleted since it was saved as the repo default is dropped rather than failing the insert.
+  const resolvedTeamId = d.teamFromDefault ? await existingTeamId(d.teamId) : d.teamId;
   // A repo the caller didn't give a branch is cloned at its saved default branch.
   const resolvedRepos = await resolveRepoBranches(repos as { alias: string; url: string; branch?: string }[]);
 
@@ -216,8 +188,8 @@ export async function POST(req: NextRequest) {
       description,
       context: context ?? null,
       position,
-      priority: resolvedPriority,
-      effort: normalizeEffortChoice(fromCaller(effort, repoDefaults.defaultEffort)),
+      priority: d.priority,
+      effort: d.effort,
       // Per-task tool grants/denials (e.g. {"github-cli": true}). Anything left out
       // follows Settings → Agent Tools at run time — see src/lib/agent-tools.ts.
       toolAccess: serializeToolAccess(toolAccess),
@@ -225,13 +197,13 @@ export async function POST(req: NextRequest) {
       cronExpression: isRecurringTemplate ? (cronExpression ?? null) : null,
       // Only meaningful for recurring templates; null == unlimited runs.
       maxRuns: isRecurringTemplate ? normalizeMaxRuns(maxRuns) : null,
-      pushToMain: gitFields.pushToMain,
-      targetBranch: gitFields.targetBranch,
-      createPR: gitFields.createPR,
+      pushToMain: d.pushToMain,
+      targetBranch: d.targetBranch,
+      createPR: d.createPR,
       isRecurringTemplate,
       isEnabled: Boolean(isEnabled),
-      tokenBudget: resolvedTokenBudget ? Number(resolvedTokenBudget) : null,
-      costBudget: resolvedCostBudget ? Number(resolvedCostBudget) : null,
+      tokenBudget: d.tokenBudget,
+      costBudget: d.costBudget,
       attachments: attachments ? JSON.stringify(attachments) : null,
       attachmentsFolder: attachmentsFolder
         ? String(attachmentsFolder).trim().replace(/^\/+|\/+$/g, "") || null
@@ -246,16 +218,16 @@ export async function POST(req: NextRequest) {
               .filter((f) => f.path)
           )
         : null,
-      labels: Array.isArray(resolvedLabels) && resolvedLabels.length > 0 ? JSON.stringify(resolvedLabels) : null,
-      aiProviderId: (resolvedUseSmartProvider ? null : (resolvedAiProviderId || null)),
-      useSmartProvider: Boolean(resolvedUseSmartProvider),
-      model: resolvedModel?.trim() || null,
+      labels: d.labels,
+      aiProviderId: d.aiProviderId,
+      useSmartProvider: d.useSmartProvider,
+      model: d.model,
       dependsOnTaskId: dependsOnTaskId || null,
       teamId: resolvedTeamId,
       systemPrompt: systemPrompt?.trim() || null,
-      createValidationTask: Boolean(resolvedCreateValidationTask),
+      createValidationTask: d.createValidationTask,
       // Lets the agent queue its own subtasks via .subtasks.json — see src/lib/subtasks.ts.
-      allowSubtasks: Boolean(resolvedAllowSubtasks),
+      allowSubtasks: d.allowSubtasks,
       ...workloadColumns(wl.value),
       // "Implement this design" hand-off: the worker copies that task's files into design/.
       sourceTaskId: typeof sourceTaskId === "string" && sourceTaskId ? sourceTaskId : null,

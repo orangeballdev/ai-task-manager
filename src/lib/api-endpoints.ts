@@ -81,6 +81,9 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
       "Creates a task. By default it's queued immediately (`autoStart: true`) and the worker " +
       "picks it up on its next poll (within ~5s). Pass `autoStart: false` to create it " +
       "disabled and start it later with the start endpoint below.\n\n" +
+      "Saved-repo defaults: for a repo saved on the Repositories page, every field you leave out (priority, effort, " +
+      "model, labels, budgets, allowSubtasks, the push/PR choice and the clone branch) takes that repo's default; " +
+      "a field you send always wins.\n\n" +
       "Review-only tickets: pass `reviewOnly: true` to create a reminder to review work done somewhere else " +
       "(a commit pushed by hand, another Claude session) instead of an agent task. It goes straight to In Review " +
       "(`status: 'completed'`, `reviewStatus: 'in_review'`), the worker never picks it up and it spends no tokens. " +
@@ -98,11 +101,11 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
       { name: "workloadOptions", type: "object", description: "Plugin-specific fields, e.g. design { target, fidelity, variants, brand } or video { creativeNotes }. Unknown keys and bad values are a 400 naming the field." },
       { name: "storageInputs", type: "array", description: "Workloads with storage only (general, video): files copied into input/ before the run. Each entry is { connectionId, keys: [...] } or { connectionId, prefix } for a storage connection (Settings → Storage), or { local: [{ id, name, size }] } for files you uploaded (see Upload an input file; its response has the entry ready to use)." },
       { name: "storageOutput", type: "object", description: "Workloads with storage only: where output/ goes, { mode: 'local' | 'remote' | 'both', connectionId?, prefix? }. 'both' uploads and also keeps everything in the Files section. The prefix supports {taskId}, {date} and {slug}." },
-      { name: "priority", type: "string", description: "'low' | 'normal' (default) | 'high' | 'urgent'." },
-      { name: "effort", type: "string", description: "'low' | 'medium' | 'high' | 'xhigh' | 'max'. Omit to use the provider default." },
-      { name: "model", type: "string", description: "Override model id. Omit to use the configured default." },
+      { name: "priority", type: "string", description: "'low' | 'normal' | 'high' | 'urgent'. Omit to use the repo's default, else 'normal'." },
+      { name: "effort", type: "string", description: "'low' | 'medium' | 'high' | 'xhigh' | 'max'. Omit to use the repo's default, else the provider default." },
+      { name: "model", type: "string", description: "Override model id. Omit to use the repo's default, else the configured default." },
       { name: "toolAccess", type: "object", description: "Per-task external tool access, e.g. { \"github-cli\": true } to let the agent use the GitHub CLI, or false to deny it. Tools left out follow Settings → Agent Tools." },
-      { name: "labels", type: "array", description: "Freeform string labels, e.g. [\"bug\", \"backend\"]." },
+      { name: "labels", type: "array", description: "Freeform string labels, e.g. [\"bug\", \"backend\"]. Omit to use the repo's default labels." },
       { name: "pushToMain", type: "boolean", description: "Push directly to the default branch instead of opening a PR." },
       { name: "createPR", type: "boolean", description: "Open a pull request when the task finishes." },
       { name: "targetBranch", type: "string", description: "Branch to base work/PRs off of. Defaults to the repo's default branch." },

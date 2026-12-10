@@ -59,7 +59,7 @@ export const MCP_USE_CASES: { id: string; title: string; intro: string; prompts:
     id: "create",
     title: "Create tasks",
     intro:
-      "Needs a Read & write token. Repo defaults from the Repositories page (branch, PR vs. branch, priority, labels…) apply to anything you don't specify. " +
+      "Needs a Read & write token. Repo defaults from the Repositories page (branch, what happens after the task completes, priority, effort, model, provider, labels, budgets, team…) apply to anything you don't specify; anything you do specify wins. " +
       "Tasks created over MCP start disabled in the backlog, so nothing runs until you start them (start_task, or enable them on the board); " +
       "ask for them to start right away and the assistant passes autoStart: true.",
     prompts: [

@@ -9,6 +9,13 @@ user-noticeable fixes. Each entry is a `## YYYY-MM-DD · Title` heading, a one-p
 summary (shown on the homepage and in the feed), then optional detail. Link docs pages
 as root paths, e.g. `/docs/teams`.
 
+## 2026-12-10 · MCP-created tasks use your repository defaults
+
+Tasks created by an AI assistant over MCP now pick up every default saved for the repository on the Repositories page — priority, effort, model, provider, labels, budgets, team, follow-up validation task, subtasks and what happens when the task completes — for anything the assistant didn't specify. Previously only the branch, team and "after task completes" choice carried over, so, for example, tasks on a repo saved as low priority were created as normal priority. The same fix applies to tasks created through the public REST API (`POST /api/v1/tasks`).
+
+- Anything the assistant does specify still wins. Passing an empty `teamId` runs the task as a single agent even when the repo has a default team.
+- See the [MCP server guide](/docs/mcp).
+
 ## 2026-12-10 · Browse Files and check plugins from MCP
 
 AI assistants connected over MCP can now look through the whole Files section — task outputs, your own folders, Agent tools and the Library — find a file by name, read text files and download anything they find. They can also tell you whether a workload such as Video is ready to run and which tools it's still missing.
