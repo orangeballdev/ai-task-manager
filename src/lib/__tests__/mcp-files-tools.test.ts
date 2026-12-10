@@ -1,6 +1,7 @@
 // MCP Files tools (list_files, search_files, get_file_info, read_file, list_agent_tools,
 // get_plugin_status) through the real JSON-RPC dispatcher and a throwaway database, plus
-// get_download_url on what they return — including a Library file served by the signed link.
+// get_download_url on what they return — including an Agent tools reference file served by the signed
+// link. The reference files start as old Library rows, so this also covers the migration end to end.
 import { after, before, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import fs from "fs";
@@ -60,7 +61,8 @@ before(async () => {
   // An output folder whose task was deleted.
   await prisma.file.create({ data: { name: "Old run", isFolder: true, taskId: null, taskOutput: true } });
 
-  // Library: one user upload, one saved by an agent's task, scoped to video.
+  // The old Library: one user upload, one saved by an agent's task, scoped to video. Moved into
+  // Agent tools by the startup migration below.
   const lib = await prisma.libraryFile.create({ data: { name: "brand-guide.md", description: "Colours and fonts for every design", size: 20 } });
   ids.lib = lib.id;
   const libDir = path.join(process.env.ATTACHMENTS_PATH!, "library", lib.id);
@@ -71,6 +73,15 @@ before(async () => {
   const voiceDir = path.join(process.env.ATTACHMENTS_PATH!, "library", voice.id);
   fs.mkdirSync(voiceDir, { recursive: true });
   fs.writeFileSync(path.join(voiceDir, "joe_voice.pt"), Buffer.from([1, 0, 2, 0]));
+  const { migrateLibraryToAgentTools } = await import("../agent-tool-files-store");
+  await migrateLibraryToAgentTools(prisma);
+
+  // An uploaded folder in Agent tools, kept with its structure.
+  const kit = await prisma.agentToolFile.create({ data: { name: "bj-kit", isFolder: true, description: "Reel scripts", size: 12, fileCount: 1, workloads: JSON.stringify(["video"]) } });
+  ids.kit = kit.id;
+  const kitDir = path.join(process.env.ATTACHMENTS_PATH!, "agent-tools", kit.id, "bj-kit", "scripts", "reels");
+  fs.mkdirSync(kitDir, { recursive: true });
+  fs.writeFileSync(path.join(kitDir, "reel_link_av.py"), "print('hi')\n");
 
   // An approved pip package that failed on the live worker, and a downloaded file.
   const requestedAt = "2026-01-01T00:00:00.000Z";
@@ -138,27 +149,52 @@ describe("MCP Files tools", () => {
     assert.deepEqual(rest.data.entries.map((e: { name: string }) => e.name), ["notes.md"]);
   });
 
-  it("opens Agent tools → Library", async () => {
+  it("lists reference files and folders directly in Agent tools, next to the packages", async () => {
     const tools = await call("list_files", { path: "Agent tools" });
     const names = tools.data.entries.map((e: { name: string }) => e.name);
-    assert.equal(names[0], "Library");
     assert.ok(names.includes("demucs==4.0.1"), names.join(", "));
-    assert.ok(!names.includes("brand-guide.md"), "Library files sit in the Library folder");
-
-    const lib = await call("list_files", { id: "agent-tools-library" });
-    assert.deepEqual(lib.data.entries.map((e: { path: string }) => e.path), ["Agent tools/Library/brand-guide.md", "Agent tools/Library/joe_voice.pt"]);
-    const voice = lib.data.entries.find((e: { name: string }) => e.name === "joe_voice.pt");
+    assert.ok(names.includes("brand-guide.md") && names.includes("joe_voice.pt") && names.includes("bj-kit"), names.join(", "));
+    assert.ok(!names.includes("Library"), "no Library folder any more");
+    const voice = tools.data.entries.find((e: { name: string }) => e.name === "joe_voice.pt");
     assert.equal(voice.taskId, ids.task);
+    assert.equal(voice.path, "Agent tools/joe_voice.pt");
+    assert.equal(tools.data.entries.find((e: { name: string }) => e.name === "bj-kit").type, "folder");
+
+    // The old Library folder id and paths still lead to the same place.
+    const legacy = await call("list_files", { id: "agent-tools-library" });
+    assert.equal(legacy.isError, false, legacy.text);
+    assert.equal(legacy.data.path, "Agent tools");
+    const legacyPath = await call("get_file_info", { path: "Agent tools/Library/brand-guide.md" });
+    assert.equal(legacyPath.data.path, "Agent tools/brand-guide.md");
   });
 
-  it("gives a Library file's description, workloads and who saved it", async () => {
-    const user = await call("get_file_info", { path: "Agent tools/Library/brand-guide.md" });
+  it("browses into an uploaded folder, recursively too", async () => {
+    const r = await call("list_files", { path: "Agent tools/bj-kit", recursive: true });
+    assert.equal(r.isError, false, r.text);
+    assert.deepEqual(r.data.entries.map((e: { path: string }) => e.path), [
+      "Agent tools/bj-kit/scripts",
+      "Agent tools/bj-kit/scripts/reels",
+      "Agent tools/bj-kit/scripts/reels/reel_link_av.py",
+    ]);
+    const script = await call("read_file", { path: "Agent tools/bj-kit/scripts/reels/reel_link_av.py" });
+    assert.equal(script.isError, false, script.text);
+    assert.equal(script.data.content, "print('hi')\n");
+    const info = await call("get_file_info", { path: "Agent tools/bj-kit" });
+    assert.equal(info.data.type, "folder");
+    assert.equal(info.data.description, "Reel scripts");
+    assert.deepEqual(info.data.workloads, ["video"]);
+    assert.ok(String(info.data.agentPath).endsWith(path.join(ids.kit, "bj-kit")));
+  });
+
+  it("gives a reference file's description, workloads and who saved it (kept by the migration)", async () => {
+    const user = await call("get_file_info", { path: "Agent tools/brand-guide.md" });
     assert.equal(user.isError, false, user.text);
     assert.equal(user.data.description, "Colours and fonts for every design");
     assert.equal(user.data.workloads, "all");
     assert.deepEqual(user.data.savedBy, { type: "user" });
-    assert.equal(user.data.fileId, `agent-tools:library:${ids.lib}`);
+    assert.equal(user.data.fileId, `agent-tools:file:${ids.lib}`);
 
+    // An old Library id still opens it.
     const agent = await call("get_file_info", { id: `agent-tools:library:${ids.voice}` });
     assert.deepEqual(agent.data.workloads, ["video"]);
     assert.deepEqual(agent.data.savedBy, { type: "agent", taskId: ids.task, taskTitle: "Quarterly report" });
@@ -189,14 +225,14 @@ describe("MCP Files tools", () => {
     const content = await call("search_files", { query: "Revenue" });
     assert.deepEqual(content.data.entries.map((e: { id: string; matchedIn: string }) => [e.id, e.matchedIn]), [[ids.report, "content"]]);
     const lib = await call("search_files", { query: "voice" });
-    assert.ok(lib.data.entries.some((e: { path: string }) => e.path === "Agent tools/Library/joe_voice.pt"));
+    assert.ok(lib.data.entries.some((e: { path: string }) => e.path === "Agent tools/joe_voice.pt"));
   });
 
   it("reads text files and refuses binary ones", async () => {
     const notes = await call("read_file", { path: "Clients/Acme/notes.md" });
     assert.equal(notes.isError, false, notes.text);
     assert.equal(notes.data.content, "Call Wile E. on Monday");
-    const lib = await call("read_file", { id: `agent-tools:library:${ids.lib}` });
+    const lib = await call("read_file", { id: `agent-tools:file:${ids.lib}` });
     assert.equal(lib.data.content, "Primary: #ff6600\nFont: Inter\n");
     const truncated = await call("read_file", { id: ids.report, maxChars: 100 });
     assert.equal(truncated.data.content, "# Q3\nRevenue up.");
@@ -204,18 +240,18 @@ describe("MCP Files tools", () => {
     const png = await call("read_file", { id: ids.blob });
     assert.equal(png.isError, true);
     assert.match(png.text, /binary.*get_download_url/);
-    const model = await call("read_file", { path: "Agent tools/Library/joe_voice.pt" });
+    const model = await call("read_file", { path: "Agent tools/joe_voice.pt" });
     assert.equal(model.isError, true);
     const folder = await call("read_file", { path: "Clients" });
     assert.match(folder.text, /folder/);
   });
 
-  it("gets a download link for a listed File row and a Library file, and the link serves the Library file", async () => {
+  it("gets a download link for a listed File row and a reference file, and the link serves the reference file", async () => {
     const row = await call("get_download_url", { fileId: ids.notes });
     assert.equal(row.isError, false, row.text);
     assert.ok(row.data.url.startsWith(`${ORIGIN}/api/v1/downloads/`));
 
-    const lib = await call("get_download_url", { fileId: `agent-tools:library:${ids.lib}` });
+    const lib = await call("get_download_url", { fileId: `agent-tools:file:${ids.lib}` });
     assert.equal(lib.isError, false, lib.text);
     assert.equal(lib.data.name, "brand-guide.md");
     const token = lib.data.url.split("/").pop();
@@ -225,7 +261,7 @@ describe("MCP Files tools", () => {
     assert.equal(res.status, 200);
     assert.equal(await res.text(), "Primary: #ff6600\nFont: Inter\n");
 
-    const folder = await call("get_download_url", { fileId: "agent-tools-library" });
+    const folder = await call("get_download_url", { fileId: `agent-tools:file:${ids.kit}` });
     assert.equal(folder.isError, true);
     const pkg = await call("get_download_url", { fileId: "agent-tools:package:pip-demucs" });
     assert.equal(pkg.isError, true);
@@ -240,7 +276,8 @@ describe("MCP Files tools", () => {
     assert.equal(demucs.status, "failed");
     assert.equal(demucs.reason, "No matching distribution");
     assert.equal(demucs.purpose, "Split vocals");
-    assert.equal(r.data.library.files, 2);
+    assert.equal(r.data.referenceFiles.count, 3);
+    assert.ok(!r.data.tools.some((t: { name: string }) => t.name === "bj-kit"), "reference items aren't tools");
     const downloads = await call("list_agent_tools", { kind: "downloads" });
     assert.ok(downloads.data.tools.every((t: { kind: string }) => t.kind === "plugin_download"));
   });

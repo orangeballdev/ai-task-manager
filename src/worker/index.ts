@@ -75,15 +75,31 @@ import {
 } from "./components";
 import { buildInstalledToolsPrompt } from "../lib/plugin-components";
 import { advanceToolRequests, collectToolRequest, toolRequestPromptSections } from "./tool-requests";
-import { buildLibraryPrompt, buildLibrarySaveSection, libraryFilesForWorkload, LIBRARY_SAVE_FILE, LIBRARY_SAVE_PROCESSED_FILE, parseLibrarySaveRequests } from "../lib/library";
-import { getLibraryDir, libraryFilePath, listLibraryFiles, presentOnDisk, saveLibraryFileFromPath } from "../lib/library-store";
+import {
+  AGENT_TOOLS_SAVE_FILE,
+  AGENT_TOOLS_SAVE_PROCESSED_FILE,
+  agentToolFilesForWorkload,
+  buildAgentToolFilesPrompt,
+  buildAgentToolSaveSection,
+  LEGACY_LIBRARY_SAVE_FILE,
+  LEGACY_LIBRARY_SAVE_PROCESSED_FILE,
+  parseAgentToolSaveRequests,
+} from "../lib/agent-tool-files";
+import {
+  agentToolFilePath,
+  getAgentToolFilesDir,
+  listAgentToolFiles,
+  migrateLibraryOnStartup,
+  presentOnDisk,
+  saveAgentToolFileFromPath,
+} from "../lib/agent-tool-files-store";
 import { HEARTBEAT_INTERVAL_MS, HEARTBEAT_PING_MS, HEARTBEAT_STALE_MS, runnableWorkloads } from "../lib/capabilities";
 import { getEnabledPlugins, seedEnabledStarterTeams } from "../lib/workload-settings";
 import { getWorkloadRuntime } from "../plugins/runtime";
 import { materializeSourceTaskFiles } from "../lib/design-handoff-runtime";
 import { HANDOFF_DIR } from "../lib/design-handoff";
 import { stageReferencedFiles, startFileRequestWatcher } from "../lib/file-refs-runtime";
-import { recordLibraryFileAccess } from "../lib/file-access";
+import { recordAgentToolFileAccess } from "../lib/file-access";
 import { buildFileRequestsSection } from "../lib/file-refs";
 import { workloadPluginOrDefault } from "../plugins/registry";
 import { formatBytes, readStoredStorageSpec } from "../lib/storage";
@@ -554,62 +570,67 @@ async function createRequestedSubtasks(task: any): Promise<void> {
   }
 }
 
-/**
- * Adds the files the agent listed in `.library-save.json` to the Library (Files → Agent tools → Library,
- * also shown in Files → Agent tools), so later tasks are given their paths. Called after a
- * successful run; the file is renamed afterwards so a re-run doesn't save them twice. Never
- * throws — a problem is logged and leaves the task's own result alone. See src/lib/library.ts.
- */
-/** Marks the Library files a run's log mentions (by absolute path) as accessed by an agent. */
-async function recordLibraryUseFromLogs(taskId: string, files: { id: string; name: string }[], since: Date): Promise<void> {
+/** Marks the Agent tools reference files a run's log mentions (by absolute path) as accessed by an agent. */
+async function recordAgentToolUseFromLogs(taskId: string, files: { id: string; name: string }[], since: Date): Promise<void> {
   if (files.length === 0) return;
   try {
     const used: string[] = [];
     for (const f of files) {
       const hit = await prisma.taskLog.findFirst({
-        where: { taskId, createdAt: { gte: since }, content: { contains: libraryFilePath(f) } },
+        where: { taskId, createdAt: { gte: since }, content: { contains: agentToolFilePath(f) } },
         select: { id: true },
       });
       if (hit) used.push(f.id);
     }
-    await recordLibraryFileAccess(prisma, used, "agent");
+    await recordAgentToolFileAccess(prisma, used, "agent");
   } catch {
     // Best effort — never fails a run.
   }
 }
 
-async function saveRequestedLibraryFiles(taskId: string): Promise<void> {
+/**
+ * Adds the files the agent listed in `.agent-tools-save.json` (or the older `.library-save.json`)
+ * to Files → Agent tools, so later tasks are given their paths. Called after a successful run;
+ * the file is renamed afterwards so a re-run doesn't save them twice. Never throws — a problem is
+ * logged and leaves the task's own result alone. See src/lib/agent-tool-files.ts.
+ */
+async function saveRequestedAgentToolFiles(taskId: string): Promise<void> {
   const workspace = getWorkspacePath(taskId);
-  const filePath = path.join(workspace, LIBRARY_SAVE_FILE);
-  let raw: string;
-  try {
-    raw = await fs.promises.readFile(filePath, "utf8");
-  } catch {
-    return; // nothing to save
-  }
-  try {
-    const { requests, warnings } = parseLibrarySaveRequests(raw);
-    for (const w of warnings) await log(taskId, `Library: ${w}`, "system");
-    const root = await fs.promises.realpath(workspace);
-    for (const req of requests) {
-      // Resolve symlinks too, so an entry can't point the save at a file outside the workspace.
-      const src = await fs.promises.realpath(path.join(workspace, req.path)).catch(() => null);
-      if (!src || !src.startsWith(root + path.sep)) {
-        await log(taskId, `Library: couldn't save ${req.path}: the file doesn't exist in the workspace.`, "system");
-        continue;
-      }
-      const r = await saveLibraryFileFromPath(prisma, src, req, taskId);
-      await log(
-        taskId,
-        r.ok
-          ? `${r.value.replaced ? "Updated" : "Saved"} ${req.name} in the Library (${formatBytes(r.value.file.size)}). Later tasks will be given it.`
-          : `Library: couldn't save ${req.path} as ${req.name}: ${r.error}.`,
-        "system",
-      );
+  for (const [saveFile, processedFile] of [
+    [AGENT_TOOLS_SAVE_FILE, AGENT_TOOLS_SAVE_PROCESSED_FILE],
+    [LEGACY_LIBRARY_SAVE_FILE, LEGACY_LIBRARY_SAVE_PROCESSED_FILE],
+  ] as const) {
+    const filePath = path.join(workspace, saveFile);
+    let raw: string;
+    try {
+      raw = await fs.promises.readFile(filePath, "utf8");
+    } catch {
+      continue; // nothing to save
     }
-    await fs.promises.rename(filePath, path.join(workspace, LIBRARY_SAVE_PROCESSED_FILE)).catch(() => {});
-  } catch (err) {
-    await log(taskId, `Warning: failed to save files to the Library: ${err instanceof Error ? err.message : String(err)}`, "system");
+    try {
+      const { requests, warnings } = parseAgentToolSaveRequests(raw, undefined, saveFile);
+      for (const w of warnings) await log(taskId, `Agent tools: ${w}`, "system");
+      const root = await fs.promises.realpath(workspace);
+      for (const req of requests) {
+        // Resolve symlinks too, so an entry can't point the save at a file outside the workspace.
+        const src = await fs.promises.realpath(path.join(workspace, req.path)).catch(() => null);
+        if (!src || !src.startsWith(root + path.sep)) {
+          await log(taskId, `Agent tools: couldn't save ${req.path}: the file doesn't exist in the workspace.`, "system");
+          continue;
+        }
+        const r = await saveAgentToolFileFromPath(prisma, src, req, taskId);
+        await log(
+          taskId,
+          r.ok
+            ? `${r.value.replaced ? "Updated" : "Saved"} ${req.name} in Files → Agent tools (${formatBytes(r.value.file.size)}). Later tasks will be given it.`
+            : `Agent tools: couldn't save ${req.path} as ${req.name}: ${r.error}.`,
+          "system",
+        );
+      }
+      await fs.promises.rename(filePath, path.join(workspace, processedFile)).catch(() => {});
+    } catch (err) {
+      await log(taskId, `Warning: failed to save files to Agent tools: ${err instanceof Error ? err.message : String(err)}`, "system");
+    }
   }
 }
 
@@ -1351,17 +1372,18 @@ async function runTask(taskId: string) {
 
   // Which of the workload's downloadable tools this worker has (Settings → Plugins), so the
   // agent relies only on those and tells the user what to download otherwise; and the
-  // Library files offered to this workload (Files → Agent tools → Library).
+  // reference files/folders in Files → Agent tools offered to this workload (by absolute path,
+  // nothing copied).
   const toolsPrompt = buildInstalledToolsPrompt(workloadPlugin, workerCapabilities, componentPromptDetails());
-  let libraryPrompt = "";
-  let offeredLibraryFiles: { id: string; name: string }[] = [];
+  let agentToolFilesPrompt = "";
+  let offeredAgentToolFiles: { id: string; name: string }[] = [];
   try {
-    const libraryFiles = presentOnDisk(libraryFilesForWorkload(await listLibraryFiles(prisma), task.workload));
-    libraryPrompt = buildLibraryPrompt(libraryFiles, (f) => libraryFilePath(f));
-    offeredLibraryFiles = libraryFiles;
-    if (libraryFiles.length > 0) await log(taskId, `Library: ${libraryFiles.map((f) => f.name).join(", ")}`, "system");
+    const offered = presentOnDisk(agentToolFilesForWorkload(await listAgentToolFiles(prisma), task.workload));
+    agentToolFilesPrompt = buildAgentToolFilesPrompt(offered, (f) => agentToolFilePath(f));
+    offeredAgentToolFiles = offered;
+    if (offered.length > 0) await log(taskId, `Agent tools files: ${offered.map((f) => f.name).join(", ")}`, "system");
   } catch (err) {
-    await log(taskId, `Couldn't read the library, continuing without it: ${err instanceof Error ? err.message : String(err)}`, "error");
+    await log(taskId, `Couldn't read the Agent tools files, continuing without them: ${err instanceof Error ? err.message : String(err)}`, "error");
   }
   // Skills Library: every skill is written into the workspace (the Claude CLI discovers them as
   // project skills) and listed in the prompt for every provider. See src/lib/skills-runtime.ts.
@@ -1387,10 +1409,10 @@ async function runTask(taskId: string) {
   // The user's Files section: how to look a file up in .files-index.txt and fetch it mid-run
   // (startFileRequestWatcher() below serves the requests while the agent runs).
   const fileRequestsPrompt = isRebaseOnly || isReviewPr ? "" : buildFileRequestsSection(indexedUserFiles);
-  // Where output/ ends up, and how to keep something for later tasks (.library-save.json,
-  // saved after the run by saveRequestedLibraryFiles()).
-  const librarySavePrompt = isRebaseOnly || isReviewPr ? "" : buildLibrarySaveSection();
-  for (const section of [toolsPrompt, libraryPrompt, skillsPrompt, fileRequestsPrompt, librarySavePrompt, ...toolRequestSections]) {
+  // Where output/ ends up, and how to keep something for later tasks (.agent-tools-save.json,
+  // saved after the run by saveRequestedAgentToolFiles()).
+  const agentToolSavePrompt = isRebaseOnly || isReviewPr ? "" : buildAgentToolSaveSection();
+  for (const section of [toolsPrompt, agentToolFilesPrompt, skillsPrompt, fileRequestsPrompt, agentToolSavePrompt, ...toolRequestSections]) {
     if (section) prompt.system = `${prompt.system}\n\n${section}`;
   }
 
@@ -1586,7 +1608,7 @@ async function runTask(taskId: string) {
         getNextMessage,
         isCancelled,
         onTokenUpdate,
-        [agentTools.promptSection, mcpServers.promptSection, toolsPrompt, libraryPrompt, skillsPrompt, fileRequestsPrompt, librarySavePrompt, subtasksPrompt].filter(Boolean).join("\n\n"),
+        [agentTools.promptSection, mcpServers.promptSection, toolsPrompt, agentToolFilesPrompt, skillsPrompt, fileRequestsPrompt, agentToolSavePrompt, subtasksPrompt].filter(Boolean).join("\n\n"),
         agentSpan,
         parseTeamProgress(task.teamProgress),
         teamStageProvider,
@@ -1623,8 +1645,8 @@ async function runTask(taskId: string) {
     await prisma.task.update({ where: { id: taskId }, data: { lastRunModel: result.model } }).catch(() => {});
   }
 
-  // Library files are read in place, so "the agent used it" = this run's log mentions its path.
-  await recordLibraryUseFromLogs(taskId, offeredLibraryFiles, agentRunStartedAt);
+  // Agent tools files are read in place, so "the agent used it" = this run's log mentions its path.
+  await recordAgentToolUseFromLogs(taskId, offeredAgentToolFiles, agentRunStartedAt);
 
   if (tokenUpdateTimeout) clearTimeout(tokenUpdateTimeout);
 
@@ -2198,7 +2220,7 @@ async function runTask(taskId: string) {
 
       // Keep any files the agent asked to save for later tasks.
       if (!isRebaseOnly && !isReviewPr) {
-        await saveRequestedLibraryFiles(taskId);
+        await saveRequestedAgentToolFiles(taskId);
       }
 
       // Spawn a follow-up validation task if requested
@@ -2958,10 +2980,14 @@ async function main() {
   await initTelemetry({ role: "worker", loadSettings: loadAllSettings, pollIntervalMs: 15_000 });
   console.log(`Worker started (id ${WORKER_ID}).`);
   // Downloaded plugin components (Settings → Plugins) go on this process's PATH, which the
-  // capability probes and every agent spawn inherit; the Library's folder is announced too.
+  // capability probes and every agent spawn inherit; the Agent tools files folder is announced
+  // too (CTM_LIBRARY_DIR is its old name, kept so existing skills and prompts keep working).
   refreshInstalledComponents();
   applyToolsEnvironment();
-  process.env.CTM_LIBRARY_DIR = getLibraryDir();
+  process.env.CTM_AGENT_TOOLS_DIR = getAgentToolFilesDir();
+  process.env.CTM_LIBRARY_DIR = getAgentToolFilesDir();
+  // The old Library's files move into Agent tools (idempotent; the app does the same on start).
+  await migrateLibraryOnStartup(prisma);
   await refreshCapabilityHeartbeat(true);
   console.log(`Worker capabilities: ${workerCapabilities.length > 0 ? workerCapabilities.join(", ") : "none beyond the base toolchain"}`);
   await recoverInterruptedTasks();

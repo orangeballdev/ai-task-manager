@@ -34,10 +34,10 @@ export default function WorkloadsDocsPage() {
         <Prose text={d.enablingNote} />
       </section>
 
-      <section id="library" className="scroll-mt-6 flex flex-col gap-4">
-        <h2 className="text-2xl font-semibold border-b border-border pb-3">Library files for agents</h2>
-        <Prose text={d.libraryIntro} />
-        <ProseList items={d.libraryHow} />
+      <section id="reference-files" className="scroll-mt-6 flex flex-col gap-4">
+        <h2 className="text-2xl font-semibold border-b border-border pb-3">Reference files for agents</h2>
+        <Prose text={d.referenceFilesIntro} />
+        <ProseList items={d.referenceFilesHow} />
       </section>
 
       <section id="capabilities" className="scroll-mt-6 flex flex-col gap-4">

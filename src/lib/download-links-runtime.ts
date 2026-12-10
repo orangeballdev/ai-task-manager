@@ -162,7 +162,8 @@ function ok(source: DownloadSource, path: string, size: number | null, url: stri
 
 /**
  * A download URL for any file in the Files section, by id — a File row, or an Agent tools
- * file (a Library file or an approved downloaded file; ids from agentToolEntryId()).
+ * file (a reference file, a file inside an uploaded folder, or an approved downloaded file; ids
+ * from agentToolEntryId()).
  */
 export async function fileDownloadLink(fileId: string, origin: string): Promise<DownloadLinkResult> {
   if (isVirtualFolderId(fileId) || fileId === LIBRARY_FOLDER_ID) {

@@ -27,10 +27,12 @@ import {
   Eye,
   Loader2,
   Settings2,
-  Library,
+  FolderUp,
+  Pencil,
   FolderDown,
 } from "lucide-react";
-import { LibraryManager } from "@/components/LibraryManager";
+import { AgentToolEditDialog, AgentToolUploadDialog, pickedFromDrop, pickedFromInput } from "@/components/AgentToolFileDialogs";
+import { groupAgentToolUploads, type PickedFile, type UploadItem } from "@/lib/agent-tool-upload";
 import { Button, buttonVariants } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -56,7 +58,7 @@ import { nextFileSort, parseFileSort, sortFileEntries, type FileSortKey } from "
 import { setFilesSort, useFilesSortRaw, useFilesViewMode } from "@/lib/use-layout-preferences";
 import { useIsMobile } from "@/hooks/useIsMobile";
 import { AGENT_TOOL_STATUS_LABELS, agentToolIcon } from "@/components/agent-tool-icon";
-import { AGENT_TOOLS_FOLDER_ID, AGENT_TOOL_BUSY_STATUSES, TASK_OUTPUTS_FOLDER_ID, VIRTUAL_FOLDER_REFUSAL, isVirtualFolderId, type AgentToolInfo } from "@/lib/file-tree";
+import { AGENT_TOOLS_FOLDER_ID, AGENT_TOOL_BUSY_STATUSES, TASK_OUTPUTS_FOLDER_ID, VIRTUAL_FOLDER_REFUSAL, isAgentToolEntryId, isVirtualFolderId, type AgentToolInfo } from "@/lib/file-tree";
 import { confirm } from "@/components/ui/confirm-dialog";
 import { formatBytes } from "@/lib/storage";
 import { uploadErrorOf, uploadInChunks } from "@/lib/chunked-upload-client";
@@ -80,9 +82,9 @@ interface FileEntry {
   /** "Task outputs" / "Agent tools" at the root: open-only (src/lib/file-tree.ts). */
   virtual?: boolean;
   /**
-   * Set on Files → Agent tools items (plugin downloads, approved packages/files, Library files).
-   * They come from the same /api/files endpoints and behave like files, but can only be opened,
-   * downloaded and removed — not renamed, moved or protected.
+   * Set on Files → Agent tools items (plugin downloads, approved packages/files, reference files
+   * and folders). They come from the same /api/files endpoints and behave like files, but can't
+   * be moved or protected; reference items can have their details edited (`editable`).
    */
   agentTool?: AgentToolInfo;
 }
@@ -250,7 +252,7 @@ async function fetchFolderTree(folderId: string | null = null): Promise<FolderNo
   return nodes;
 }
 
-export function FolderBrowser({ initialFolderId = null, initialShowLibrary = false }: { initialFolderId?: string | null; initialShowLibrary?: boolean }) {
+export function FolderBrowser({ initialFolderId = null }: { initialFolderId?: string | null }) {
   const isMobile = useIsMobile();
   // Icons or list (toolbar toggle, shared with Settings → Layout); Finder opens in icons.
   const viewMode = useFilesViewMode("icons");
@@ -325,8 +327,11 @@ export function FolderBrowser({ initialFolderId = null, initialShowLibrary = fal
 
   // Modals
   const [showNewFolderDialog, setShowNewFolderDialog] = useState(false);
-  // Files → Agent tools → "Library": upload, describe and scope Library files (was Settings → Library).
-  const [showLibrary, setShowLibrary] = useState(initialShowLibrary);
+  // Files → Agent tools: items waiting for their description/workloads before upload, and the
+  // item whose details are being edited.
+  const [agentToolUpload, setAgentToolUpload] = useState<UploadItem<File>[] | null>(null);
+  const [agentToolEdit, setAgentToolEdit] = useState<FileEntry | null>(null);
+  const folderInputRef = useRef<HTMLInputElement>(null);
   const [newFolderName, setNewFolderName] = useState("");
   const [creatingFolder, setCreatingFolder] = useState(false);
 
@@ -580,6 +585,16 @@ export function FolderBrowser({ initialFolderId = null, initialShowLibrary = fal
       setUploadPct(null);
       if (fileInputRef.current) fileInputRef.current.value = "";
     }
+  };
+
+  // Files → Agent tools: group what was picked/dropped into items (a file, or a folder with its
+  // tree) and ask for each one's description and workloads before uploading.
+  const startAgentToolUpload = (picked: PickedFile<File>[]) => {
+    const { items, skipped } = groupAgentToolUploads(picked);
+    if (fileInputRef.current) fileInputRef.current.value = "";
+    if (folderInputRef.current) folderInputRef.current.value = "";
+    if (skipped) toast.info(`Left out ${skipped} hidden or system file${skipped === 1 ? "" : "s"} (names starting with a dot).`);
+    if (items.length) setAgentToolUpload(items);
   };
 
   // --- Delete ---
@@ -846,7 +861,8 @@ export function FolderBrowser({ initialFolderId = null, initialShowLibrary = fal
     setIsDragOverDropZone(false);
 
     if (e.dataTransfer.files.length > 0 && !draggingItem) {
-      if (isVirtualFolderId(currentFolder)) { toast.error(VIRTUAL_FOLDER_REFUSAL); return; }
+      if (currentFolder === AGENT_TOOLS_FOLDER_ID) { startAgentToolUpload(await pickedFromDrop(e.dataTransfer)); return; }
+      if (isVirtualFolderId(currentFolder) || isAgentToolEntryId(currentFolder)) { toast.error(VIRTUAL_FOLDER_REFUSAL); return; }
       await uploadFiles(e.dataTransfer.files);
       return;
     }
@@ -863,7 +879,8 @@ export function FolderBrowser({ initialFolderId = null, initialShowLibrary = fal
     setDragOverFolder(null);
 
     if (e.dataTransfer.files.length > 0 && !draggingItem) {
-      if (entry.virtual) { toast.error(VIRTUAL_FOLDER_REFUSAL); return; }
+      if (entry.id === AGENT_TOOLS_FOLDER_ID) { startAgentToolUpload(await pickedFromDrop(e.dataTransfer)); return; }
+      if (entry.virtual || entry.agentTool) { toast.error(VIRTUAL_FOLDER_REFUSAL); return; }
       await uploadFiles(e.dataTransfer.files, entry.id);
       return;
     }
@@ -875,8 +892,9 @@ export function FolderBrowser({ initialFolderId = null, initialShowLibrary = fal
 
   const displayedEntries = sortFileEntries(searchResults ?? entries, sort);
   const isSearchMode = searchResults !== null;
-  // Inside "Task outputs" or "Agent tools": nothing can be created, uploaded or moved in.
-  const inVirtualFolder = isVirtualFolderId(currentFolder);
+  // Inside "Task outputs", "Agent tools" or a folder in Agent tools: nothing can be created or
+  // moved in (Agent tools itself takes uploads, which become new items — see inAgentTools).
+  const inVirtualFolder = isVirtualFolderId(currentFolder) || isAgentToolEntryId(currentFolder);
   const hasDeletedTaskOutputs =
     currentFolder === TASK_OUTPUTS_FOLDER_ID && entries.some((e) => e.taskOutput && !e.taskId);
   const inAgentTools = currentFolder === AGENT_TOOLS_FOLDER_ID && !isSearchMode;
@@ -1148,16 +1166,28 @@ export function FolderBrowser({ initialFolderId = null, initialShowLibrary = fal
                 </Button>
               )}
               {inAgentTools && (
-                <Button
-                  variant="default"
-                  size="sm"
-                  className="px-2 sm:px-3"
-                  onClick={() => setShowLibrary(true)}
-                  title="Upload and describe Library files agents can use on any task"
-                >
-                  <Library className="size-4 sm:mr-1.5" />
-                  <span className="hidden sm:inline">Library</span>
-                </Button>
+                <>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="px-2 sm:px-3"
+                    onClick={() => folderInputRef.current?.click()}
+                    title="Upload a folder (its structure is kept) for agents to use on any task"
+                  >
+                    <FolderUp className="size-4 sm:mr-1.5" />
+                    <span className="hidden sm:inline">Upload folder</span>
+                  </Button>
+                  <Button
+                    variant="default"
+                    size="sm"
+                    className="px-2 sm:px-3"
+                    onClick={() => fileInputRef.current?.click()}
+                    title="Upload files agents can use on any task"
+                  >
+                    <Upload className="size-4 sm:mr-1.5" />
+                    <span className="hidden sm:inline">Upload</span>
+                  </Button>
+                </>
               )}
               {currentFolder !== null && !inVirtualFolder && (
                 <Button
@@ -1207,7 +1237,20 @@ export function FolderBrowser({ initialFolderId = null, initialShowLibrary = fal
                 multiple
                 className="hidden"
                 onChange={(e) => {
-                  if (e.target.files?.length) void uploadFiles(e.target.files);
+                  if (!e.target.files?.length) return;
+                  if (currentFolder === AGENT_TOOLS_FOLDER_ID) startAgentToolUpload(pickedFromInput(e.target.files));
+                  else void uploadFiles(e.target.files);
+                }}
+              />
+              <input
+                ref={folderInputRef}
+                type="file"
+                multiple
+                className="hidden"
+                // Folder picker: each file comes with its webkitRelativePath ("bj-kit/scripts/x.py").
+                {...({ webkitdirectory: "", directory: "" } as Record<string, string>)}
+                onChange={(e) => {
+                  if (e.target.files?.length) startAgentToolUpload(pickedFromInput(e.target.files));
                 }}
               />
             </div>
@@ -1224,7 +1267,7 @@ export function FolderBrowser({ initialFolderId = null, initialShowLibrary = fal
             isDragOverDropZone && "bg-blue-500/5 ring-2 ring-inset ring-blue-400/30",
           )}
           onDragOver={(e) => {
-            if (isSearchMode || inVirtualFolder) return;
+            if (isSearchMode || (inVirtualFolder && !inAgentTools)) return;
             e.preventDefault();
             setIsDragOverDropZone(true);
           }}
@@ -1265,7 +1308,15 @@ export function FolderBrowser({ initialFolderId = null, initialShowLibrary = fal
             ) : (
               inVirtualFolder ? (
                 <div className="flex flex-col items-center justify-center h-40 gap-2 text-muted-foreground">
-                  <p className="text-sm">{inAgentTools ? "Nothing downloaded yet." : "No task has saved any files yet."}</p>
+                  {inAgentTools ? (
+                    <p className="text-sm text-center">
+                      Nothing here yet. Drop files or folders here, or click <strong className="text-foreground">Upload</strong>,
+                      <br />
+                      <span className="text-xs">to give agents reference files (models, LUTs, fonts, brand kits, scripts) on every task.</span>
+                    </p>
+                  ) : (
+                    <p className="text-sm">{isAgentToolEntryId(currentFolder) ? "This folder is empty." : "No task has saved any files yet."}</p>
+                  )}
                 </div>
               ) : (
               <div className="flex flex-col items-center justify-center h-40 gap-3 text-muted-foreground">
@@ -1777,6 +1828,19 @@ export function FolderBrowser({ initialFolderId = null, initialShowLibrary = fal
               {contextMenu.entry.agentTool ? "Copy path" : "Copy relative path"}
             </button>
           )}
+          {contextMenu.entry.agentTool?.editable && (
+            <button
+              type="button"
+              className="w-full flex items-center gap-2 px-3 py-2 hover:bg-muted transition-colors text-left"
+              onClick={() => {
+                setAgentToolEdit(contextMenu.entry);
+                setContextMenu(null);
+              }}
+            >
+              <Pencil className="size-3.5" />
+              Edit details…
+            </button>
+          )}
           {contextMenu.entry.agentTool?.manage && (
             <Link
               href={contextMenu.entry.agentTool.manage.href}
@@ -1865,15 +1929,22 @@ export function FolderBrowser({ initialFolderId = null, initialShowLibrary = fal
         </div>
       )}
 
-      {/* Library manager (Files → Agent tools) */}
-      <Dialog open={showLibrary} onOpenChange={setShowLibrary}>
-        <DialogContent className="sm:max-w-3xl max-h-[85vh] overflow-y-auto">
-          <DialogHeader>
-            <DialogTitle className="sr-only">Library</DialogTitle>
-          </DialogHeader>
-          <LibraryManager onChanged={() => { if (currentFolder === AGENT_TOOLS_FOLDER_ID) void loadFiles(AGENT_TOOLS_FOLDER_ID); }} />
-        </DialogContent>
-      </Dialog>
+      {/* Files → Agent tools: describe-then-upload, and editing an item's details */}
+      <AgentToolUploadDialog
+        items={agentToolUpload}
+        onClose={() => setAgentToolUpload(null)}
+        onUploaded={() => { if (currentFolder === AGENT_TOOLS_FOLDER_ID) void loadFiles(AGENT_TOOLS_FOLDER_ID); }}
+      />
+      <AgentToolEditDialog
+        target={agentToolEdit?.agentTool?.meta ? {
+          id: agentToolEdit.id,
+          isFolder: agentToolEdit.isFolder,
+          savedByTask: agentToolEdit.agentTool.meta.savedByTask,
+          details: { name: agentToolEdit.name, description: agentToolEdit.agentTool.meta.description, workloads: agentToolEdit.agentTool.meta.workloads },
+        } : null}
+        onClose={() => setAgentToolEdit(null)}
+        onSaved={() => void loadFiles(currentFolder)}
+      />
 
       {/* New Folder Dialog */}
       <Dialog open={showNewFolderDialog} onOpenChange={setShowNewFolderDialog}>
@@ -1932,8 +2003,8 @@ export function FolderBrowser({ initialFolderId = null, initialShowLibrary = fal
             <strong className="text-foreground">&ldquo;{deleteTarget?.name}&rdquo;</strong>?
             {deleteTarget?.agentTool && (
               <span className="block mt-1 text-xs">
-                {deleteTarget.agentTool.kind === "library"
-                  ? "It's deleted from the Library for good, and later tasks won't be given it."
+                {deleteTarget.agentTool.kind === "file"
+                  ? `It's deleted from Agent tools for good${deleteTarget.isFolder ? ", with everything inside it" : ""}, and later tasks won't be given it.`
                   : "Later tasks won't have it until it's downloaded again (Settings → Plugins, or when an agent asks for it)."}
               </span>
             )}

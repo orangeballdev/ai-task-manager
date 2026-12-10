@@ -14,13 +14,15 @@ export const FILES_DOC = {
   layoutHead: ["Folder", "What's in it"],
   layout: [
     ["**Task outputs**", "One folder per task run that saved files: design mockups, video deliverables, reports, anything an agent wrote to `output/`. Coding tasks deliver to Git instead, so they only appear here if they also produce files."],
-    ["**Agent tools**", "Everything downloaded for agents: plugin tools such as FFmpeg, speech-to-text or voiceover models, and the Python/npm packages and files you approved when an agent asked for them. Each shows its size and what it's for; **Remove** deletes it from the workers."],
+    ["**Agent tools**", "Everything agents can use, in one place: plugin tools such as FFmpeg, speech-to-text or voiceover models; the Python/npm packages and files you approved when an agent asked for them; and your **reference files** — files and folders you upload here (or agents save) for agents to use on any task, each with a description and the workloads it's offered to. Each shows its size and what it's for; **Remove** deletes it. Right-click a reference file or folder and choose **Edit details** to change its description or workloads."],
     ["Your own files", "Folders you create and files you upload. Drop files on the page or use **Upload**."],
   ],
   layoutNote:
-    "You can't upload, create or move anything into Task outputs or Agent tools — they're filled by tasks and " +
-    "workers. Reference files you want agents to use on *every* task belong in the **Library** (Files → Agent tools → Library) instead " +
-    "(see [Workload plugins](/docs/workloads)).",
+    "Task outputs is filled by tasks: you can't upload, create or move anything into it. In **Agent tools**, drop " +
+    "files or folders (or use **Upload** / **Upload folder**) to add reference files for agents: you're asked what " +
+    "each one is and which workloads get it, and a folder keeps its structure. Plugin downloads and approved packages " +
+    "there are managed by the workers, so they can only be removed, and nothing can be moved in or out of Agent tools. " +
+    "See [Workload plugins](/docs/workloads) for how agents are given reference files.",
 
   outputsIntro:
     "Each run of a task that saves files gets its own folder in Task outputs, named after the task. Running the " +
@@ -56,8 +58,8 @@ export const FILES_DOC = {
   ],
   viewingMcp:
     "From an assistant connected over MCP, `list_files` browses Files (the top level, Task outputs, your folders, " +
-    "Agent tools and the Library), `search_files` finds a file by name, `get_file_info` shows one item's details " +
-    "(including a Library file's description, workloads and who saved it) and `read_file` reads a text file; " +
+    "Agent tools, including inside uploaded folders), `search_files` finds a file by name, `get_file_info` shows one " +
+    "item's details (including a reference file's description, workloads and who saved it) and `read_file` reads a text file; " +
     "`list_task_files` and `read_task_file` read one task's workspace. `list_agent_tools` and `get_plugin_status` " +
     "show the plugin downloads and packages and whether each workload is ready. `get_download_url` returns a " +
     "one-hour link (plus a ready-to-run `curl` command) for any of these files, including large or binary ones. " +

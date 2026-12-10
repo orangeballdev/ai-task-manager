@@ -25,7 +25,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ toke
   }
 
   if (target.kind === "file" && isAgentToolEntryId(target.fileId)) {
-    // A Library file or an approved downloaded file (Files → Agent tools).
+    // A reference file or an approved downloaded file (Files → Agent tools).
     const res = await serveAgentToolFile(req, prisma, target.fileId, {});
     return res ?? NextResponse.json({ error: { message: "File not found.", code: "not_found" } }, { status: 404 });
   }

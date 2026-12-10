@@ -30,12 +30,12 @@ type Tool = McpToolDefinition<unknown>;
 
 const ID_ARG = {
   type: "string",
-  description: "A file or folder id from list_files / search_files (also 'task-outputs', 'agent-tools', 'agent-tools-library').",
+  description: "A file or folder id from list_files / search_files (also 'task-outputs' and 'agent-tools').",
 };
 const PATH_ARG = {
   type: "string",
   description:
-    "A path as Files shows it, e.g. 'Task outputs/My run/report.md', 'Agent tools/Library/brand.pdf' or 'Clients/Acme'. " +
+    "A path as Files shows it, e.g. 'Task outputs/My run/report.md', 'Agent tools/brand.pdf', 'Agent tools/bj-kit/scripts/reels/reel_link_av.py' or 'Clients/Acme'. " +
     "A 'files/…' path from \"Copy relative path\" works too.",
 };
 
@@ -63,8 +63,8 @@ const listFilesTool: Tool = {
   description:
     "Lists a folder in the Files section (default: the top level, which holds 'Agent tools', 'Task outputs' and the " +
     "user's own folders). 'Task outputs' has one folder per saved task run; 'Agent tools' has plugin downloads, " +
-    "approved packages/files and a 'Library' folder (files offered to agents on every task — get_file_info shows each " +
-    "one's description). Each entry has id, name, path, type (file/folder), size, modifiedAt, protected, and the " +
+    "approved packages/files and the reference files and folders offered to agents on every matching task (browse " +
+    "into an uploaded folder like any other; get_file_info shows each item's description and workloads). Each entry has id, name, path, type (file/folder), size, modifiedAt, protected, and the " +
     "taskId it came from where there is one. Paged: pass offset = nextOffset for more. Pass an entry's id as " +
     "fileId to get_download_url to download it.",
   inputSchema: {
@@ -98,7 +98,7 @@ const searchFilesTool: Tool = {
   annotations: { readOnlyHint: true },
   description:
     "Finds files anywhere in Files whose name contains the query (or whose text content does, like the search box " +
-    "in Files), newest first, then matching Agent tools items (Library files, downloads, packages — by name or " +
+    "in Files), newest first, then matching Agent tools items (reference files and folders, downloads, packages — by name or " +
     "description). Case-insensitive. Each result has its full path and id (usable with get_file_info, read_file and " +
     "get_download_url's fileId) and matchedIn (name, content or description).",
   inputSchema: {
@@ -131,8 +131,9 @@ const getFileInfoTool: Tool = {
   description:
     "Details of one file or folder in Files, by id or path: size, type, dates, protected, the task it came from, " +
     "and referencePath (the files/… path that, pasted into a task's description, copies it into the agent's " +
-    "workspace). Library files add their description, the workloads they're offered to ('all' or a list) and who " +
-    "saved them (the user, or an agent's task); other Agent tools items add their status and purpose. Downloadable " +
+    "workspace). Agent tools reference files and folders (uploaded by the user or saved by agents) add their " +
+    "description, the workloads they're offered to ('all' or a list) and who saved them (the user, or an agent's " +
+    "task); other Agent tools items add their status and purpose. Downloadable " +
     "files carry a fileId for get_download_url.",
   inputSchema: { type: "object", properties: { id: ID_ARG, path: PATH_ARG }, additionalProperties: false },
   async handler(args) {
@@ -146,7 +147,7 @@ const readFileTool: Tool = {
   access: "read",
   annotations: { readOnlyHint: true },
   description:
-    "Reads a text file from Files (a task output, one of the user's files or a Library file) by id or path. Same " +
+    "Reads a text file from Files (a task output, one of the user's files or an Agent tools reference file) by id or path. Same " +
     `limits as read_task_file: up to ${MAX_API_FILE_SIZE / 1_000_000} MB, truncated after maxChars. Binary files ` +
     "(video, images, models) are refused — use get_download_url with the fileId instead.",
   inputSchema: {
@@ -176,10 +177,11 @@ const listAgentToolsTool: Tool = {
   access: "read",
   annotations: { readOnlyHint: true },
   description:
-    "What's in Files → Agent tools besides the Library: plugin downloads (FFmpeg, speech-to-text, voiceover, …) and " +
+    "The tools in Files → Agent tools: plugin downloads (FFmpeg, speech-to-text, voiceover, …) and " +
     "the pip/npm packages and files approved from agents' tool requests. Each has name, kind, version (when known), " +
     "size, purpose, status (installed, system, installing, queued, removing, failed) and, when it failed, the reason. " +
-    "Library files are listed by list_files path 'Agent tools/Library'; get_plugin_status says which plugin is missing what.",
+    "The reference files and folders there (uploaded by the user or saved by agents) are counted in referenceFiles " +
+    "and listed by list_files path 'Agent tools'; get_plugin_status says which plugin is missing what.",
   inputSchema: {
     type: "object",
     properties: {
@@ -195,7 +197,7 @@ const listAgentToolsTool: Tool = {
     ]);
     const desired = parseDesiredPackages(packagesRow?.value);
     const tools = entries
-      .filter((e) => e.agentTool.kind !== "library")
+      .filter((e) => e.agentTool.kind !== "file")
       .filter((e) => kind === "all" || (kind === "downloads" ? e.agentTool.kind === "component" : e.agentTool.kind === "package"))
       .map((e) => {
         const ref = parseAgentToolEntryId(e.id);
@@ -204,11 +206,11 @@ const listAgentToolsTool: Tool = {
           spec: ref?.kind === "package" ? desired[ref.id]?.spec ?? null : null,
         });
       });
-    const libraryFiles = entries.filter((e) => e.agentTool.kind === "library").length;
+    const referenceFiles = entries.filter((e) => e.agentTool.kind === "file").length;
     return {
       count: tools.length,
       tools,
-      library: { files: libraryFiles, hint: "list_files with path 'Agent tools/Library' lists them." },
+      referenceFiles: { count: referenceFiles, hint: "list_files with path 'Agent tools' lists them; get_file_info shows each one's description and workloads." },
     };
   },
 };

@@ -3,7 +3,7 @@
 import { useState, useEffect, use } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, ChevronRight, Edit2, Save, Trash2, X, Eye, Code, Download, Maximize2, Minimize2, ListPlus, Shield, ShieldOff, Settings2 } from "lucide-react";
+import { ArrowLeft, ChevronRight, Edit2, Save, Trash2, X, Eye, Code, Download, Maximize2, Minimize2, ListPlus, Shield, ShieldOff, Settings2, Pencil } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
@@ -15,6 +15,7 @@ import { getFileIcon, getFileExt } from "@/lib/file-icons";
 import { VideoPlayer } from "@/components/VideoPlayer";
 import { contentTypeFor } from "@/lib/storage";
 import type { AgentToolInfo } from "@/lib/file-tree";
+import { AgentToolEditDialog } from "@/components/AgentToolFileDialogs";
 
 interface FileRecord {
   id: string;
@@ -32,7 +33,7 @@ interface FileRecord {
   /** The access before this one (opening this page records a new one) — src/lib/file-access.ts. */
   lastAccessedAt?: string | null;
   lastAccessedBy?: string | null;
-  /** Files → Agent tools files (Library files, approved downloads): open/download/remove only. */
+  /** Files → Agent tools files (reference files, approved downloads): no move/protect/text edit; reference files have editable details. */
   agentTool?: AgentToolInfo;
 }
 
@@ -69,6 +70,8 @@ export default function FileDetailPage({ params }: { params: Promise<{ id: strin
   const [editContent, setEditContent] = useState("");
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  // Files → Agent tools reference file: the "Edit details" dialog.
+  const [editingDetails, setEditingDetails] = useState(false);
 
   useEffect(() => {
     fetch(`/api/files/${encodeURIComponent(id)}`)
@@ -182,8 +185,8 @@ export default function FileDetailPage({ params }: { params: Promise<{ id: strin
     if (!file) return;
     const ok = await confirm(tool ? {
       title: `Remove ${file.name}?`,
-      description: tool.kind === "library"
-        ? "It's deleted from the Library for good, and later tasks won't be given it."
+      description: tool.kind === "file"
+        ? "It's deleted from Agent tools for good, and later tasks won't be given it."
         : "Later tasks won't have it. An agent that needs it again will ask for it, and you can approve it then.",
       confirmLabel: "Remove",
       variant: "destructive",
@@ -319,6 +322,12 @@ export default function FileDetailPage({ params }: { params: Promise<{ id: strin
                     {tool.manage.label}
                   </Button>
                 </Link>
+              )}
+              {tool?.editable && tool.meta && (
+                <Button variant="outline" size="sm" onClick={() => setEditingDetails(true)}>
+                  <Pencil size={14} />
+                  Edit details
+                </Button>
               )}
               {!isBinary && !tool && (
                 <Link href={`/tasks/new?fromFile=${file.id}`} className="contents">
@@ -482,6 +491,21 @@ export default function FileDetailPage({ params }: { params: Promise<{ id: strin
           </>
         )}
       </div>
+      <AgentToolEditDialog
+        target={editingDetails && tool?.meta ? {
+          id: file.id,
+          isFolder: false,
+          savedByTask: tool.meta.savedByTask,
+          details: { name: file.name, description: tool.meta.description, workloads: tool.meta.workloads },
+        } : null}
+        onClose={() => setEditingDetails(false)}
+        onSaved={() => {
+          fetch(fileUrl)
+            .then((r) => (r.ok ? (r.json() as Promise<FileRecord>) : null))
+            .then((d) => { if (d) setFile(d); })
+            .catch(() => {});
+        }}
+      />
     </div>
   );
 }

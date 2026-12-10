@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
-import { AGENT_TOOL_READ_ONLY, VIRTUAL_FOLDER_REFUSAL, isAgentToolEntryId, isVirtualFolderId } from "@/lib/file-tree";
+import { AGENT_TOOL_NO_MOVE, VIRTUAL_FOLDER_REFUSAL, isAgentToolEntryId, isVirtualFolderId } from "@/lib/file-tree";
 import { removeAgentToolEntry } from "@/lib/agent-tool-entries";
 import { sweepOrphanTaskFilesInBackground } from "@/lib/task-cleanup-store";
 
@@ -45,7 +45,7 @@ export async function POST(req: NextRequest) {
 
   // Files → Agent tools items (not File rows) can only be removed.
   if (ids.some(isAgentToolEntryId)) {
-    if (body.action !== "delete") return NextResponse.json({ error: AGENT_TOOL_READ_ONLY }, { status: 400 });
+    if (body.action !== "delete") return NextResponse.json({ error: AGENT_TOOL_NO_MOVE }, { status: 400 });
     if (!ids.every(isAgentToolEntryId)) {
       return NextResponse.json({ error: "Agent tools can't be deleted together with other files" }, { status: 400 });
     }

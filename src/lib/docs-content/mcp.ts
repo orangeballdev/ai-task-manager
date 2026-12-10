@@ -132,19 +132,20 @@ export const MCP_USE_CASES: { id: string; title: string; intro: string; prompts:
   },
   {
     id: "files",
-    title: "Browse Files, the Library and plugin tools",
+    title: "Browse Files, Agent tools and plugin status",
     intro:
       "Read-only tokens are enough. list_files lists a folder in Files (the top level by default: Agent tools, Task " +
-      "outputs and your own folders; 'Agent tools/Library' for the Library) with paging and an optional recursive " +
-      "walk, search_files finds a file by name anywhere, get_file_info shows one item's details (for a Library file, " +
-      "its description, the workloads it's offered to and who saved it) and read_file reads a text file. " +
+      "outputs and your own folders; 'Agent tools' for plugin downloads, packages and your reference files and folders) " +
+      "with paging and an optional recursive walk, search_files finds a file by name anywhere, get_file_info shows one " +
+      "item's details (for a reference file, its description, the workloads it's offered to and who saved it) and " +
+      "read_file reads a text file. " +
       "list_agent_tools lists the plugin downloads and approved packages with their status, and get_plugin_status " +
       "says whether each workload plugin is ready, which tools it's still missing and what each worker reported. " +
       "Any file they return can be downloaded with get_download_url's fileId. Nothing here changes anything: " +
       "uploading, moving, deleting and protecting stay in the Files page.",
     prompts: [
       "What's in my Files? Show the top level.",
-      "List the Library and tell me what each file is for.",
+      "List my reference files in Agent tools and tell me what each one is for.",
       "Find the file called take_2.m4a and give me a download link.",
       "Read the notes.md in my Clients/Acme folder.",
       "Is the Video plugin ready? If not, which tools are missing?",
@@ -210,7 +211,7 @@ export const MCP_DOC = {
     "Go to [Settings → MCP](/settings/mcp), name the token after the client that will use it (e.g. \"Claude Code – " +
     "laptop\") and choose its access:",
   tokenAccess: [
-    ["Read only", "Only the read tools are visible: search and inspect tasks, logs, output files, the Files section (including the Library and agent tools), plugin status, repos, teams, stats and these docs. Perfect for asking questions — it can't change anything."],
+    ["Read only", "Only the read tools are visible: search and inspect tasks, logs, output files, the Files section (including Agent tools), plugin status, repos, teams, stats and these docs. Perfect for asking questions — it can't change anything."],
     ["Read & write", "Adds the tools that create, edit, start, cancel, message, review and delete tasks, and that save, update and remove repositories."],
   ],
   tokenNote:

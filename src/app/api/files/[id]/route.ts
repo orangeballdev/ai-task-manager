@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
-import { AGENT_TOOL_READ_ONLY, VIRTUAL_FOLDER_REFUSAL, isAgentToolEntryId, isVirtualFolderId } from "@/lib/file-tree";
-import { findAgentToolEntry, removeAgentToolEntry } from "@/lib/agent-tool-entries";
+import { VIRTUAL_FOLDER_REFUSAL, isAgentToolEntryId, isVirtualFolderId } from "@/lib/file-tree";
+import { editAgentToolEntry, findAgentToolEntry, removeAgentToolEntry } from "@/lib/agent-tool-entries";
 import { sweepOrphanTaskFilesInBackground } from "@/lib/task-cleanup-store";
 import { recordFileAccess } from "@/lib/file-access";
 
@@ -51,12 +51,18 @@ async function isDescendant(id: string, parentId: string): Promise<boolean> {
 
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  if (isAgentToolEntryId(id)) return NextResponse.json({ error: AGENT_TOOL_READ_ONLY }, { status: 400 });
+  if (isAgentToolEntryId(id)) {
+    // Reference files/folders: name, description, workloads. Plugin downloads/packages: refused.
+    const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
+    if (!body) return NextResponse.json({ error: "Body must be JSON." }, { status: 400 });
+    const r = await editAgentToolEntry(prisma, id, body);
+    return r.ok ? NextResponse.json(r.value) : NextResponse.json({ error: r.error }, { status: r.status });
+  }
   const body = await req.json() as { name?: string; content?: string; parentId?: string | null; protected?: boolean };
   const { name, content, parentId } = body;
   const isProtected = body.protected;
 
-  if (isVirtualFolderId(parentId)) {
+  if (isVirtualFolderId(parentId) || isAgentToolEntryId(parentId)) {
     return NextResponse.json({ error: VIRTUAL_FOLDER_REFUSAL }, { status: 400 });
   }
   if (parentId !== undefined && parentId !== null) {
@@ -103,7 +109,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
 export async function DELETE(_: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   if (isAgentToolEntryId(id)) {
-    // Files → Agent tools: deletes a Library file, or stops wanting a package/plugin download.
+    // Files → Agent tools: deletes a reference file/folder, or stops wanting a package/plugin download.
     const result = await removeAgentToolEntry(prisma, id);
     return result.ok ? new NextResponse(null, { status: 204 }) : NextResponse.json({ error: result.error }, { status: result.status });
   }

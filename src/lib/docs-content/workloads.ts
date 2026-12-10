@@ -54,16 +54,20 @@ export const WORKLOADS_DOC = {
     "agent tool requests automatically**. To have a plugin on from a fresh install, set `AI_TASK_MANAGER_PLUGINS=video` (installer, " +
     "`.env` or Helm's `plugins` value); its tools still need downloading.",
 
-  libraryIntro:
-    "The **Library** (Files → Agent tools → Library) holds files you want agents to be able to use on any task, not just one: models (say a " +
-    "Whisper `.bin` you already have), LUTs, fonts, logos and brand kits, reference documents. Upload a file, write " +
-    "what it is and when to use it, and choose whether every workload gets it or only some (e.g. only Video).",
-  libraryHow: [
-    "Each task's agent is given the list of library files its workload is offered: absolute path, size and your description. It uses one when the description makes it relevant or the task asks for it.",
-    "Nothing is copied into the task, so a multi-gigabyte model costs nothing per run. Files are stored read-only next to attachments (`ATTACHMENTS_PATH/library`), and the folder is in the agent's `CTM_LIBRARY_DIR` environment variable.",
-    "Agents are told not to modify library files; one that needs to change a file copies it into its working directory first.",
-    "Agents can add to the library too. Ask a task to keep something for later, such as a voice clone, a trained model or a style guide, and once the run succeeds the agent's file is saved to the library with a description of how to use it. Later tasks are then given it like any other library file. An agent can update a file an agent saved, but never replaces one you uploaded.",
-    "Library files also appear in **Files → Agent tools**, next to the downloaded tools. Hover a file to see its description and which task saved it.",
+  referenceFilesIntro:
+    "**Files → Agent tools** is the one place for everything agents can use: the plugin downloads, the packages and " +
+    "files you approved from agents' requests, and your own **reference files** — files and whole folders you want " +
+    "agents to be able to use on any task, not just one: models (say a Whisper `.bin` you already have), LUTs, " +
+    "fonts, logos and brand kits, script kits, reference documents. Drag files or folders onto Agent tools, or use " +
+    "**Upload** / **Upload folder**; for each item, write what it is and when to use it, and choose whether every " +
+    "workload gets it or only some (e.g. only Video).",
+  referenceFilesHow: [
+    "A folder keeps its structure: upload `bj-kit` and agents get `…/bj-kit/scripts/reels/reel_link_av.py` exactly where it was. You can open the folder in Files and browse it, but its files can't be changed one by one — remove it and upload it again instead. Hidden files (names starting with a dot) are left out.",
+    "Each task's agent is given the list of reference files and folders its workload is offered: absolute path, size and your description. It uses one when the description makes it relevant or the task asks for it.",
+    "Nothing is copied into the task, so a multi-gigabyte model costs nothing per run. Files are stored read-only next to attachments (`ATTACHMENTS_PATH/agent-tools`), and the folder is in the agent's `CTM_AGENT_TOOLS_DIR` environment variable.",
+    "Agents are told not to modify them; one that needs to change a file copies it into its working directory first.",
+    "To change an item's name, description or workloads later, right-click it in Agent tools (or open it) and choose **Edit details**. Plugin downloads and approved packages are managed by the workers: you can only remove those.",
+    "Agents can add reference files too. Ask a task to keep something for later, such as a voice clone, a trained model or a style guide, and once the run succeeds the agent's file is saved to Agent tools with a description of how to use it. Later tasks are then given it like any other reference file. An agent can update a file an agent saved, but never replaces one you uploaded.",
     "Uploads go up in resumable chunks, like task input files, so large files are fine.",
   ],
 
@@ -112,9 +116,9 @@ export function workloadsDocsMarkdown(origin: string): string {
       mdTable(d.enablingHead, d.enabling),
       d.enablingInstaller,
       d.enablingNote,
-      "## Library files for agents",
-      d.libraryIntro,
-      mdList(d.libraryHow),
+      "## Reference files for agents",
+      d.referenceFilesIntro,
+      mdList(d.referenceFilesHow),
       "## Worker capabilities & readiness",
       d.capabilitiesIntro,
       mdTable(d.capabilitiesHead, d.capabilitiesStates),

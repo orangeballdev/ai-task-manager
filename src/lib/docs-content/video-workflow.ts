@@ -18,8 +18,8 @@ export const VIDEO_WORKFLOW_DOC = {
     "existing voiceover; **Motion graphics** (the HyperFrames CLI and a headless Chromium) is for animated titles, " +
     "lower thirds and videos made from scratch. Each agent is told which are installed, and if a task needs one that isn't, it says " +
     "which to download instead of failing silently. See [Workload plugins](/docs/workloads) for where downloads are " +
-    "kept. Have your own model files (for example a whisper.cpp `ggml-*.bin`)? Add them in **Files → Agent tools → Library** " +
-    "and offer them to the Video workload.",
+    "kept. Have your own model files (for example a whisper.cpp `ggml-*.bin`)? Upload them to **Files → Agent tools** " +
+    "and offer them to the Video workload; folders of scripts or brand assets work the same way.",
 
   creatingIntro:
     "A video task has no Git repos: footage (if any) is uploaded from your computer or comes from a storage connection, " +

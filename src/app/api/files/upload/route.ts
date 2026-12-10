@@ -2,7 +2,9 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { randomUUID } from "crypto";
 import path from "path";
-import { VIRTUAL_FOLDER_REFUSAL, isVirtualFolderId } from "@/lib/file-tree";
+import { AGENT_TOOLS_FOLDER_ID, VIRTUAL_FOLDER_REFUSAL, agentToolEntryId, isAgentToolEntryId, isVirtualFolderId } from "@/lib/file-tree";
+import { addAgentToolFileFromUploads } from "@/lib/agent-tool-files-store";
+import { findAgentToolEntry } from "@/lib/agent-tool-entries";
 import { claimUpload, getUploadStatus } from "@/lib/local-uploads";
 import { contentTypeFor } from "@/lib/storage";
 import { getTaskFilesDir } from "@/lib/task-files";
@@ -30,11 +32,24 @@ async function freeName(parentId: string | null, name: string): Promise<string> 
 // the browser already sent in chunks to /api/uploads (src/lib/chunked-upload-client.ts), any
 // size or type. Those are moved onto disk under the task-files dir and served from
 // File.diskPath, streamed with range support — never loaded into memory or the DB.
+//
+// POST /api/files/upload?parentId=agent-tools — JSON `{ files: [{ uploadId, path }], description?,
+// workloads?, name? }`: one reference file, or one folder (every path under the same top-level
+// folder, e.g. "bj-kit/scripts/reels/reel_link_av.py"), added to Files → Agent tools for agents
+// to use (src/lib/agent-tool-files.ts). `workloads` null/omitted = every workload.
 export async function POST(req: NextRequest) {
   const url = new URL(req.url);
   const parentId = url.searchParams.get("parentId") || null;
 
-  if (isVirtualFolderId(parentId)) {
+  if (parentId === AGENT_TOOLS_FOLDER_ID) {
+    const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
+    if (!body) return NextResponse.json({ error: "Body must be JSON: { files: [{ uploadId, path }], description, workloads }." }, { status: 400 });
+    const r = await addAgentToolFileFromUploads(prisma, body);
+    if (!r.ok) return NextResponse.json({ error: r.error }, { status: r.status });
+    const entry = await findAgentToolEntry(prisma, agentToolEntryId("file", r.value.id));
+    return NextResponse.json({ files: entry ? [entry] : [] }, { status: 201 });
+  }
+  if (isVirtualFolderId(parentId) || isAgentToolEntryId(parentId)) {
     return NextResponse.json({ error: VIRTUAL_FOLDER_REFUSAL }, { status: 400 });
   }
   if (parentId) {

@@ -2,17 +2,16 @@
 // read_file, list_agent_tools): path parsing, paging, and shaping File rows and Agent tools
 // entries into the entries the tools return. The DB/disk half is files-browse-store.ts.
 //
-// Paths are the ones the Files browser shows: "Task outputs/<run>/…", "Agent tools/<name>",
-// "Agent tools/Library/<name>" and the user's own "<folder>/…". Task output folders are root
-// rows in the DB, shown inside the virtual "Task outputs" folder. Never exposes a File row's
-// diskPath or blob; the only absolute paths are the ones agents are given (Library and
-// approved downloaded files), which the UI shows too.
-import { AGENT_TOOLS_FOLDER_ID, LIBRARY_FOLDER_ID, TASK_OUTPUTS_FOLDER_ID } from "@/lib/file-tree";
+// Paths are the ones the Files browser shows: "Task outputs/<run>/…", "Agent tools/<name>"
+// (and "Agent tools/<folder>/…" inside an uploaded folder) and the user's own "<folder>/…". Task
+// output folders are root rows in the DB, shown inside the virtual "Task outputs" folder. Never
+// exposes a File row's diskPath or blob; the only absolute paths are the ones agents are given
+// (reference files and approved downloaded files), which the UI shows too.
+import { AGENT_TOOLS_FOLDER_ID, TASK_OUTPUTS_FOLDER_ID } from "@/lib/file-tree";
 import type { AgentToolEntry } from "@/lib/agent-tool-entries";
 
 export const TASK_OUTPUTS_NAME = "Task outputs";
 export const AGENT_TOOLS_NAME = "Agent tools";
-export const LIBRARY_NAME = "Library";
 
 export const DEFAULT_LIST_LIMIT = 200;
 export const MAX_LIST_LIMIT = 1000;
@@ -31,12 +30,12 @@ export interface FilesEntry {
   mimeType: string | null;
   modifiedAt: string | null;
   protected: boolean;
-  /** The task it came from (task output folders and their files, agent-saved Library files, requested packages). */
+  /** The task it came from (task output folders and their files, agent-saved reference files, requested packages). */
   taskId?: string;
   taskTitle?: string;
   /** A task output folder whose task was deleted. */
   taskDeleted?: true;
-  /** Agent tools entries: library | package | component, plus their install status. */
+  /** Agent tools entries: file (reference file/folder) | package | component, plus their install status. */
   agentTool?: { kind: string; kindLabel: string; status: string; detail?: string };
 }
 
@@ -128,19 +127,20 @@ export function fileRowEntry(row: FileRowLike, path: string): FilesEntry {
   };
 }
 
-/** Where an Agent tools entry sits: Library files in the Library folder, the rest directly in Agent tools. */
-export function agentToolEntryPath(entry: Pick<AgentToolEntry, "name" | "agentTool">): string {
-  return entry.agentTool.kind === "library"
-    ? `${AGENT_TOOLS_NAME}/${LIBRARY_NAME}/${entry.name}`
-    : `${AGENT_TOOLS_NAME}/${entry.name}`;
+/**
+ * Where an Agent tools entry sits: top-level items directly in Agent tools; something inside an
+ * uploaded folder under its parent's path (`parentPath`).
+ */
+export function agentToolEntryPath(entry: Pick<AgentToolEntry, "name">, parentPath: string = AGENT_TOOLS_NAME): string {
+  return joinFilesPath(parentPath, entry.name);
 }
 
-export function agentToolFilesEntry(entry: AgentToolEntry): FilesEntry {
+export function agentToolFilesEntry(entry: AgentToolEntry, parentPath: string = AGENT_TOOLS_NAME): FilesEntry {
   return {
     id: entry.id,
     name: entry.name,
-    path: agentToolEntryPath(entry),
-    type: "file",
+    path: agentToolEntryPath(entry, parentPath),
+    type: entry.isFolder ? "folder" : "file",
     size: entry.size,
     mimeType: entry.mimeType,
     modifiedAt: entry.updatedAt || null,
@@ -165,10 +165,6 @@ export function rootVirtualEntries(): FilesEntry[] {
     virtualFolder(AGENT_TOOLS_FOLDER_ID, AGENT_TOOLS_NAME, AGENT_TOOLS_NAME),
     virtualFolder(TASK_OUTPUTS_FOLDER_ID, TASK_OUTPUTS_NAME, TASK_OUTPUTS_NAME),
   ];
-}
-
-export function libraryFolderEntry(): FilesEntry {
-  return virtualFolder(LIBRARY_FOLDER_ID, LIBRARY_NAME, `${AGENT_TOOLS_NAME}/${LIBRARY_NAME}`);
 }
 
 /**

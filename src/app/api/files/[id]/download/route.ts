@@ -9,7 +9,7 @@ import { recordFileAccess } from "@/lib/file-access";
 // streamed off disk with HTTP Range support (so a video player can seek without downloading the
 // whole file) instead of being read into memory. `?inline=1` asks for Content-Disposition: inline
 // (e.g. to preview in a <video>/<img> tag) instead of the default download prompt. Files →
-// Agent tools files (Library files, approved agent downloads) are served the same way.
+// Agent tools files (reference files and folders, approved agent downloads) are served the same way.
 export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const inline = req.nextUrl.searchParams.get("inline") === "1";

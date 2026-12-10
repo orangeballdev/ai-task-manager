@@ -7,17 +7,17 @@ import {
   AGENT_TOOLS_FOLDER_ID,
   LIBRARY_FOLDER_ID,
   TASK_OUTPUTS_FOLDER_ID,
+  isAgentToolEntryId,
   parseAgentToolEntryId,
 } from "@/lib/file-tree";
-import { agentToolDiskFile, findAgentToolEntry, listAgentToolEntries, type AgentToolEntry } from "@/lib/agent-tool-entries";
-import { parseLibraryWorkloads } from "@/lib/library";
+import { agentToolDiskFile, findAgentToolEntry, listAgentToolEntries, listAgentToolFolder, type AgentToolEntry } from "@/lib/agent-tool-entries";
+import { parseAgentToolWorkloads } from "@/lib/agent-tool-files";
 import { fileRefPath } from "@/lib/file-refs";
 import { readDiskText, readFileRowText, type SavedReadResult } from "@/lib/download-links-runtime";
-import { recordFileAccess, recordLibraryFileAccess } from "@/lib/file-access";
+import { recordFileAccess, recordAgentToolFileAccess } from "@/lib/file-access";
 import { contentTypeFor } from "@/lib/storage";
 import {
   AGENT_TOOLS_NAME,
-  LIBRARY_NAME,
   MAX_RECURSIVE_ENTRIES,
   TASK_OUTPUTS_NAME,
   agentToolEntryPath,
@@ -26,7 +26,6 @@ import {
   fileRowPath,
   isTaskOutputRoot,
   joinFilesPath,
-  libraryFolderEntry,
   pickByName,
   rootVirtualEntries,
   splitFilesPath,
@@ -61,7 +60,6 @@ export type FilesTarget =
   | { kind: "root"; path: "" }
   | { kind: "task-outputs"; path: string }
   | { kind: "agent-tools"; path: string }
-  | { kind: "library"; path: string }
   | { kind: "row"; path: string; row: Row; chain: Row[] }
   | { kind: "agent-tool"; path: string; entry: AgentToolEntry };
 
@@ -94,10 +92,11 @@ export async function resolveFilesTarget(ref: { id?: string; path?: string }): P
   if (id) {
     if (id === TASK_OUTPUTS_FOLDER_ID) return { ok: true, value: { kind: "task-outputs", path: TASK_OUTPUTS_NAME } };
     if (id === AGENT_TOOLS_FOLDER_ID) return { ok: true, value: { kind: "agent-tools", path: AGENT_TOOLS_NAME } };
-    if (id === LIBRARY_FOLDER_ID) return { ok: true, value: { kind: "library", path: `${AGENT_TOOLS_NAME}/${LIBRARY_NAME}` } };
+    // The old Library's folder id: its files are directly in Agent tools now.
+    if (id === LIBRARY_FOLDER_ID) return { ok: true, value: { kind: "agent-tools", path: AGENT_TOOLS_NAME } };
     if (parseAgentToolEntryId(id)) {
       const entry = await findAgentToolEntry(prisma, id);
-      return entry ? { ok: true, value: { kind: "agent-tool", path: agentToolEntryPath(entry), entry } } : notFound(`id '${id}'`);
+      return entry ? { ok: true, value: { kind: "agent-tool", path: await agentToolPathOf(entry), entry } } : notFound(`id '${id}'`);
     }
     const chain = await rowChain(id);
     if (!chain || chain[chain.length - 1].id !== id) return notFound(`id '${id}'`);
@@ -113,13 +112,26 @@ export async function resolveFilesTarget(ref: { id?: string; path?: string }): P
   if (lower === AGENT_TOOLS_NAME.toLowerCase()) {
     if (rest.length === 0) return { ok: true, value: { kind: "agent-tools", path: AGENT_TOOLS_NAME } };
     const entries = await listAgentToolEntries(prisma);
-    const inLibrary = rest[0].toLowerCase() === LIBRARY_NAME.toLowerCase();
-    if (inLibrary && rest.length === 1) return { ok: true, value: { kind: "library", path: `${AGENT_TOOLS_NAME}/${LIBRARY_NAME}` } };
-    const pool = inLibrary ? entries.filter((e) => e.agentTool.kind === "library") : entries.filter((e) => e.agentTool.kind !== "library");
-    const name = (inLibrary ? rest.slice(1) : rest).join("/");
-    const pick = pickByName(pool, name);
+    let segs = rest;
+    // "Agent tools/Library/<name>" (the old Library's paths) still finds <name>, unless something is really called Library.
+    if (segs.length > 1 && segs[0].toLowerCase() === "library" && !pickByName(entries, segs[0]).ok) segs = segs.slice(1);
+    // An npm spec like "@scope/pkg@1.0" has a slash in its name, so try the whole rest as one name first.
+    const whole = pickByName(entries, segs.join("/"));
+    if (whole.ok) return { ok: true, value: { kind: "agent-tool", path: agentToolEntryPath(whole.item), entry: whole.item } };
+    const pick = pickByName(entries, segs[0]);
     if (!pick.ok) return pick.reason === "ambiguous" ? ambiguous(shown, pick.matches) : notFound(shown);
-    return { ok: true, value: { kind: "agent-tool", path: agentToolEntryPath(pick.item), entry: pick.item } };
+    let entry = pick.item;
+    let p = agentToolEntryPath(entry);
+    // Inside an uploaded folder: walk down its tree on disk.
+    for (const name of segs.slice(1)) {
+      const listing = entry.isFolder ? await listAgentToolFolder(prisma, entry.id) : null;
+      if (!listing) return notFound(shown);
+      const child = pickByName(listing.entries, name);
+      if (!child.ok) return child.reason === "ambiguous" ? ambiguous(shown, child.matches) : notFound(shown);
+      entry = child.item;
+      p = joinFilesPath(p, entry.name);
+    }
+    return { ok: true, value: { kind: "agent-tool", path: p, entry } };
   }
 
   let top: Row;
@@ -160,8 +172,16 @@ function ambiguous(shown: string, matches: { id: string }[]): Resolved<never> {
   return { ok: false, error: `${shown} matches ${matches.length} items — pass one of these ids instead: ${matches.map((m) => m.id).join(", ")}.` };
 }
 
+/** The browse path of an Agent tools entry: "Agent tools/<item>", or "Agent tools/<item>/<sub>/…" inside an uploaded folder. */
+async function agentToolPathOf(entry: AgentToolEntry): Promise<string> {
+  const ref = parseAgentToolEntryId(entry.id);
+  if (ref?.kind !== "file" || ref.rel.length === 0) return agentToolEntryPath(entry);
+  const top = await findAgentToolEntry(prisma, `${AGENT_TOOLS_FOLDER_ID}:file:${ref.id}`);
+  return [AGENT_TOOLS_NAME, top?.name ?? ref.id, ...ref.rel].join("/");
+}
+
 function isFolderTarget(t: FilesTarget): boolean {
-  return t.kind === "root" || t.kind === "task-outputs" || t.kind === "agent-tools" || t.kind === "library" || (t.kind === "row" && t.row.isFolder);
+  return t.kind === "root" || t.kind === "task-outputs" || t.kind === "agent-tools" || (t.kind === "agent-tool" && t.entry.isFolder) || (t.kind === "row" && t.row.isFolder);
 }
 
 /** A folder's direct children, ordered like the Files browser. */
@@ -181,11 +201,12 @@ async function childrenOf(target: FilesTarget): Promise<FilesEntry[]> {
     }
     case "agent-tools": {
       const entries = await listAgentToolEntries(prisma);
-      return [libraryFolderEntry(), ...entries.filter((e) => e.agentTool.kind !== "library").map(agentToolFilesEntry)];
+      return entries.map((e) => agentToolFilesEntry(e));
     }
-    case "library": {
-      const entries = await listAgentToolEntries(prisma);
-      return entries.filter((e) => e.agentTool.kind === "library").map(agentToolFilesEntry);
+    case "agent-tool": {
+      // An uploaded folder (or a folder inside one): read from disk.
+      const listing = target.entry.isFolder ? await listAgentToolFolder(prisma, target.entry.id) : null;
+      return (listing?.entries ?? []).map((e) => agentToolFilesEntry(e, target.path));
     }
     case "row": {
       const rows: Row[] = await prisma.file.findMany({ where: { parentId: target.row.id }, select: rowSelect, orderBy: ROW_ORDER });
@@ -220,8 +241,10 @@ export async function listFolder(target: FilesTarget, recursive: boolean): Promi
     for (const f of folders) {
       if (f.id === TASK_OUTPUTS_FOLDER_ID) next.push(...(await childrenOf({ kind: "task-outputs", path: f.path })));
       else if (f.id === AGENT_TOOLS_FOLDER_ID) next.push(...(await childrenOf({ kind: "agent-tools", path: f.path })));
-      else if (f.id === LIBRARY_FOLDER_ID) next.push(...(await childrenOf({ kind: "library", path: f.path })));
-      else rowFolders.set(f.id, f.path);
+      else if (isAgentToolEntryId(f.id)) {
+        const listing = await listAgentToolFolder(prisma, f.id);
+        next.push(...(listing?.entries ?? []).map((e) => agentToolFilesEntry(e, f.path)));
+      } else rowFolders.set(f.id, f.path);
     }
     if (rowFolders.size > 0) {
       const rows: Row[] = await prisma.file.findMany({
@@ -241,7 +264,7 @@ const SEARCH_SCAN_CAP = 2000;
 
 /**
  * Files whose name (or text content) contains `q`, like the Files search box — newest first —
- * then Agent tools entries (Library files, downloads, packages) whose name or description matches.
+ * then Agent tools entries (reference files/folders, downloads, packages) whose name or description matches.
  */
 export async function searchFiles(q: string): Promise<{ entries: (FilesEntry & { matchedIn: "name" | "content" | "description" })[]; capped: boolean }> {
   const rows: Row[] = await prisma.file.findMany({
@@ -294,11 +317,7 @@ export async function fileInfo(target: FilesTarget) {
         note: "Every task's saved output, one folder per run (Title, Title (v2), …)." };
     case "agent-tools":
       return { id: AGENT_TOOLS_FOLDER_ID, name: AGENT_TOOLS_NAME, path: target.path, type: "folder", virtual: true,
-        note: "Plugin downloads, packages and files approved from agents' tool requests, and the Library (files offered to agents on every matching task). list_agent_tools summarises the tools." };
-    case "library":
-      return { id: LIBRARY_FOLDER_ID, name: LIBRARY_NAME, path: target.path, type: "folder", virtual: true,
-        count: await prisma.libraryFile.count(),
-        note: "Files uploaded once (or saved by agents) for agents to use on any task, each with a description and the workloads it's offered to." };
+        note: "Everything agents can use: plugin downloads, packages and files approved from agents' tool requests, and reference files and folders the user uploaded (or agents saved), each offered to agents on every matching task with its description. list_agent_tools summarises them." };
     case "row": {
       const r = target.row;
       const topIsOutput = isTaskOutputRoot(target.chain[0]);
@@ -335,7 +354,7 @@ export async function fileInfo(target: FilesTarget) {
         ...(t.openable && { fileId: e.id }),
         name: e.name,
         path: target.path,
-        type: "file",
+        type: e.isFolder ? "folder" : "file",
         size: e.size,
         mimeType: e.mimeType,
         createdAt: e.createdAt || null,
@@ -348,17 +367,21 @@ export async function fileInfo(target: FilesTarget) {
         ...(t.path && { agentPath: t.path }),
         downloadable: t.openable,
       };
-      if (ref.kind === "library") {
-        const lib = await prisma.libraryFile.findUnique({ where: { id: ref.id } });
-        const workloads = parseLibraryWorkloads(lib?.workloads);
+      if (ref.kind === "file" && ref.rel.length > 0) {
+        return { ...base, description: t.description, partOf: agentToolEntryPathPrefix(target.path, ref.rel.length) };
+      }
+      if (ref.kind === "file") {
+        const item = await prisma.agentToolFile.findUnique({ where: { id: ref.id } });
+        const workloads = parseAgentToolWorkloads(item?.workloads);
         return {
           ...base,
+          ...(item?.isFolder && { fileCount: item.fileCount }),
           lastAccessedAt: e.lastAccessedAt,
           lastAccessedBy: e.lastAccessedBy,
-          description: lib?.description ?? "",
+          description: item?.description ?? "",
           workloads: workloads ?? "all",
-          savedBy: lib?.sourceTaskId
-            ? { type: "agent", taskId: lib.sourceTaskId, ...(e.task && { taskTitle: e.task.title }) }
+          savedBy: item?.sourceTaskId
+            ? { type: "agent", taskId: item.sourceTaskId, ...(e.task && { taskTitle: e.task.title }) }
             : { type: "user" },
         };
       }
@@ -394,7 +417,7 @@ export async function readFilesText(target: FilesTarget, maxBytes: number): Prom
     }
     result = await readDiskText(disk.path, maxBytes);
     const ref = parseAgentToolEntryId(target.entry.id);
-    if (result.ok && ref?.kind === "library") void recordLibraryFileAccess(prisma, [ref.id], "agent");
+    if (result.ok && ref?.kind === "file") void recordAgentToolFileAccess(prisma, [ref.id], "agent");
   } else {
     return { ok: false, reason: "not_found", error: `'${target.path}' was not found.` };
   }
@@ -402,4 +425,9 @@ export async function readFilesText(target: FilesTarget, maxBytes: number): Prom
   const why = { not_found: "was not found (its bytes are missing)", too_large: "is too large to read", binary: "looks like a binary file" }[result.reason];
   const hint = result.reason === "too_large" || result.reason === "binary" ? " Use get_download_url with its fileId to download it instead." : "";
   return { ok: false, reason: result.reason, error: `'${target.path}' ${why}.${hint}` };
+}
+
+/** The path of the top-level Agent tools item something `depth` levels inside it belongs to. */
+function agentToolEntryPathPrefix(p: string, depth: number): string {
+  return p.split("/").slice(0, -depth).join("/");
 }

@@ -718,20 +718,41 @@ model WorkerHeartbeat {
 // documents… uploaded once and offered to every task's agent (or only some workloads'), by
 // absolute path, read-only. Bytes live in <ATTACHMENTS_PATH>/library/<id>/<name>.
 // See src/lib/library.ts.
-model LibraryFile {
+// Files → Agent tools: reference files and folders agents can use on any task, uploaded by the
+// user or saved by an agent (.agent-tools-save.json). One row per top-level item; a folder's
+// tree lives on disk under <ATTACHMENTS_PATH>/agent-tools/<id>/<name>/. See src/lib/agent-tool-files.ts.
+model AgentToolFile {
   id          String   @id @default(cuid())
-  // File name as the agent sees it; unique so paths don't collide.
+  // Top-level file or folder name as the agent sees it; unique so paths don't collide.
   name        String   @unique
+  isFolder    Boolean  @default(false)
   // What it is and when to use it — shown to the agent next to the path.
   description String   @default("")
   // JSON array of workload ids it's offered to; null = every workload.
   workloads   String?
-  // Bytes (Float: files can be larger than a 32-bit Int).
+  // Total bytes (Float: files can be larger than a 32-bit Int).
   size        Float
-  // Task whose agent saved it (.library-save.json), or null for a file the user uploaded.
+  // Files inside (1 for a single file).
+  fileCount   Int      @default(1)
+  // Task whose agent saved it, or null for an item the user uploaded.
   // Agents may replace files agents saved, never the user's own uploads.
   sourceTaskId String?
   // Last access by a user (download/open) or an agent (a run that used its path) — src/lib/file-access.ts.
+  lastAccessedAt DateTime?
+  lastAccessedBy String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+// Legacy: the old Library. Rows are moved into AgentToolFile on startup
+// (migrateLibraryToAgentTools() in src/lib/agent-tool-files-store.ts); nothing else reads it.
+model LibraryFile {
+  id          String   @id @default(cuid())
+  name        String   @unique
+  description String   @default("")
+  workloads   String?
+  size        Float
+  sourceTaskId String?
   lastAccessedAt DateTime?
   lastAccessedBy String?
   createdAt   DateTime @default(now())

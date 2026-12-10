@@ -1,9 +1,9 @@
-// "Last accessed" for Files and Library files — by users and by agents.
+// "Last accessed" for Files and Agent tools reference files — by users and by agents.
 //
 // A user access is opening a file's page or downloading/previewing it (Files UI, a signed
 // download link). An agent access is a task run getting the file: staged into its workspace
 // (a referenced `files/…` path or a `.file-requests.json` request), read over MCP
-// (`read_task_file`), or — for Library files, which agents read in place — the run's log
+// (`read_task_file`), or — for Agent tools reference files, which agents read in place — the run's log
 // mentioning the file's path.
 //
 // Recording an access never bumps `updatedAt` (that's "Date Modified"), and it's throttled:
@@ -35,7 +35,7 @@ export function idsNeedingAccessUpdate(
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type PrismaLike = any;
 
-type Model = "file" | "libraryFile";
+type Model = "file" | "agentToolFile";
 
 async function record(prisma: PrismaLike, model: Model, ids: string[], by: FileAccessor, now: Date): Promise<void> {
   const unique = [...new Set(ids.filter(Boolean))];
@@ -64,11 +64,11 @@ export async function recordFileAccess(prisma: PrismaLike, ids: string[], by: Fi
   }
 }
 
-/** Records that `ids` (LibraryFile rows) were accessed. Never throws. */
-export async function recordLibraryFileAccess(prisma: PrismaLike, ids: string[], by: FileAccessor, now: Date = new Date()): Promise<void> {
+/** Records that `ids` (AgentToolFile rows) were accessed. Never throws. */
+export async function recordAgentToolFileAccess(prisma: PrismaLike, ids: string[], by: FileAccessor, now: Date = new Date()): Promise<void> {
   try {
-    await record(prisma, "libraryFile", ids, by, now);
+    await record(prisma, "agentToolFile", ids, by, now);
   } catch (err) {
-    console.warn("[file-access] could not record library file access:", err instanceof Error ? err.message : err);
+    console.warn("[file-access] could not record Agent tools file access:", err instanceof Error ? err.message : err);
   }
 }

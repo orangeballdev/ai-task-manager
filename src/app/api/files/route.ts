@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
-import { AGENT_TOOLS_FOLDER_ID, TASK_OUTPUTS_FOLDER_ID, VIRTUAL_FOLDERS, VIRTUAL_FOLDER_REFUSAL, isVirtualFolderId } from "@/lib/file-tree";
-import { listAgentToolEntries } from "@/lib/agent-tool-entries";
+import { AGENT_TOOLS_FOLDER_ID, TASK_OUTPUTS_FOLDER_ID, VIRTUAL_FOLDERS, VIRTUAL_FOLDER_REFUSAL, isAgentToolEntryId, isVirtualFolderId } from "@/lib/file-tree";
+import { listAgentToolEntries, listAgentToolFolder } from "@/lib/agent-tool-entries";
 
 const fileSelect = {
   id: true,
@@ -95,10 +95,16 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ entries, breadcrumbs: [{ id: TASK_OUTPUTS_FOLDER_ID, name: "Task outputs" }], parentId });
   }
   if (parentId === AGENT_TOOLS_FOLDER_ID) {
-    // Plugin downloads, approved agent packages/files and Library files, shaped like File rows
+    // Plugin downloads, approved agent packages/files and reference files/folders, shaped like File rows
     // (src/lib/agent-tool-entries.ts) so they open, download and delete like any other file.
     const entries = await listAgentToolEntries(prisma);
     return NextResponse.json({ entries, breadcrumbs: [{ id: AGENT_TOOLS_FOLDER_ID, name: "Agent tools" }], parentId });
+  }
+  if (isAgentToolEntryId(parentId)) {
+    // Inside an uploaded (or migrated) folder in Agent tools: read straight from disk.
+    const listing = await listAgentToolFolder(prisma, parentId!);
+    if (!listing) return NextResponse.json({ error: "Folder not found" }, { status: 404 });
+    return NextResponse.json({ ...listing, parentId });
   }
   if (parentId) {
     const parent = await prisma.file.findUnique({ where: { id: parentId } });
@@ -125,7 +131,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Folder name is required" }, { status: 400 });
   }
 
-  if (isVirtualFolderId(parentId)) {
+  if (isVirtualFolderId(parentId) || isAgentToolEntryId(parentId)) {
     return NextResponse.json({ error: VIRTUAL_FOLDER_REFUSAL }, { status: 400 });
   }
   if (parentId) {

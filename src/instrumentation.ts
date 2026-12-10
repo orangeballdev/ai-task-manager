@@ -3,7 +3,9 @@
 // src/lib/otel.ts); the SDK is Node-only, so it's loaded only in that runtime.
 export async function register() {
   if (process.env.NEXT_RUNTIME === "nodejs") {
-    const { startTelemetry } = await import("./instrumentation.node");
+    const { startTelemetry, migrateLibrary } = await import("./instrumentation.node");
     await startTelemetry();
+    // Not awaited: a slow disk mustn't hold up serving requests.
+    void migrateLibrary();
   }
 }

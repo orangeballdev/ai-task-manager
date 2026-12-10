@@ -124,9 +124,11 @@ describe("File rows as entries", () => {
 });
 
 describe("Agent tools entries", () => {
-  it("puts Library files in Agent tools/Library and the rest in Agent tools", () => {
-    const lib = agentEntry({ name: "brand.pdf", agentTool: { kind: "library", subtype: null } });
-    assert.equal(agentToolEntryPath(lib), "Agent tools/Library/brand.pdf");
+  it("puts every item directly in Agent tools, and a folder's files under its path", () => {
+    const ref = agentEntry({ name: "brand.pdf", agentTool: { kind: "file", subtype: null } });
+    assert.equal(agentToolEntryPath(ref), "Agent tools/brand.pdf");
+    assert.equal(agentToolEntryPath(agentEntry({ name: "x.py", agentTool: {} }), "Agent tools/bj-kit/scripts"), "Agent tools/bj-kit/scripts/x.py");
+    assert.equal(agentToolFilesEntry(agentEntry({ name: "bj-kit", isFolder: true, agentTool: { kind: "file", subtype: "folder" } })).type, "folder");
     assert.equal(agentToolEntryPath(agentEntry({ agentTool: {} })), "Agent tools/demucs==4.0.1");
     const shaped = agentToolFilesEntry(agentEntry({ agentTool: { status: "failed", detail: "no wheel" } }));
     assert.deepEqual(shaped.agentTool, { kind: "package", kindLabel: "Python package", status: "failed", detail: "no wheel" });

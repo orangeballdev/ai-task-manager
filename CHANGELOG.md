@@ -9,12 +9,21 @@ user-noticeable fixes. Each entry is a `## YYYY-MM-DD · Title` heading, a one-p
 summary (shown on the homepage and in the feed), then optional detail. Link docs pages
 as root paths, e.g. `/docs/teams`.
 
+## 2026-12-10 · Agent tools is now the one place for agents' files
+
+Files → Agent tools now holds everything agents can use: plugin downloads, approved packages and your own reference files. Upload files or whole folders straight into it, say what each one is for and which workloads get it, and every matching task's agent is told where to find it.
+
+- Folders keep their structure, and big files upload in resumable chunks.
+- Change an item's description or workloads any time with **Edit details**.
+- Files agents save for later tasks land here too. The separate Library is gone: its files moved into Agent tools automatically, with their descriptions and settings.
+- See [Workload plugins](/docs/workloads).
+
 ## 2026-12-10 · Browse Files and check plugins from MCP
 
-AI assistants connected over MCP can now look through the whole Files section — task outputs, your own folders, Agent tools and the Library — find a file by name, read text files and download anything they find. They can also tell you whether a workload such as Video is ready to run and which tools it's still missing.
+AI assistants connected over MCP can now look through the whole Files section — task outputs, your own folders and Agent tools — find a file by name, read text files and download anything they find. They can also tell you whether a workload such as Video is ready to run and which tools it's still missing.
 
 - New read-only tools: `list_files`, `search_files`, `get_file_info`, `read_file`, `list_agent_tools` and `get_plugin_status`.
-- Library files show their description, the workloads they're offered to and who saved them.
+- Reference files in Agent tools show their description, the workloads they're offered to and who saved them.
 - See the [MCP server guide](/docs/mcp).
 
 ## 2026-12-09 · Delete tasks from the API and MCP

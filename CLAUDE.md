@@ -54,7 +54,7 @@ Detailed design notes are split by area so an agent only loads what it needs. **
 | Slack | `src/integrations/CLAUDE.md` | task proposal forms, provider fallback |
 | Public website | `site/CLAUDE.md` | static site build, docs, changelog page, screenshots |
 | Observability | `docs/architecture/observability.md` | OTel destinations, hot reload, GenAI spans/metrics, prompts, evaluations, naming |
-| Storage & Files | `docs/architecture/storage-and-files.md` | S3 connections, uploads, task deletion cleanup, Files layout, last accessed, Library |
+| Storage & Files | `docs/architecture/storage-and-files.md` | S3 connections, uploads, task deletion cleanup, Files layout, last accessed, Agent tools reference files |
 | Saved repositories | `docs/architecture/repo-defaults.md` | per-repo task/git/team defaults, concurrency limits, repo Q&A |
 | Agent environment | `docs/architecture/agent-environment.md` | external CLI tool access, external MCP servers, Skills Library |
 | Review-only tickets | `docs/architecture/review-only.md` | tickets that never run |
@@ -84,7 +84,7 @@ When you change behaviour an area's notes describe, update those notes in the sa
 
 ### Database
 
-SQLite at `prisma/dev.db`. Schema: `Task` (with self-referential relation for recurring templates), `TaskRepo`, `TaskLog`, `TaskMessage`, `Setting`, `Team`/`TeamMember`, `ApiKey`, `McpToken`, `OAuthClient`/`OAuthAuthCode`, `McpServer`, `LlmGatewayUsage`, `StorageConnection`, `WorkerHeartbeat`, `LibraryFile`, `Skill`/`SkillRepo`, `User`/`Passkey`/`Session`/`SignInEvent`/`AuthChallenge`. Prisma client is generated into `src/generated/prisma/` — run `db:generate` after any schema change.
+SQLite at `prisma/dev.db`. Schema: `Task` (with self-referential relation for recurring templates), `TaskRepo`, `TaskLog`, `TaskMessage`, `Setting`, `Team`/`TeamMember`, `ApiKey`, `McpToken`, `OAuthClient`/`OAuthAuthCode`, `McpServer`, `LlmGatewayUsage`, `StorageConnection`, `WorkerHeartbeat`, `AgentToolFile` (+ legacy `LibraryFile`, migrated on startup), `Skill`/`SkillRepo`, `User`/`Passkey`/`Session`/`SignInEvent`/`AuthChallenge`. Prisma client is generated into `src/generated/prisma/` — run `db:generate` after any schema change.
 
 Settings are stored as key/value rows: `provider_mode`, `anthropic_api_key`, `anthropic_base_url`, `anthropic_model`.
 
