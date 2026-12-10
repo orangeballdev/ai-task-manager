@@ -7,13 +7,13 @@ export const API_DOC = {
   title: "API Reference",
   intro:
     "A small REST API for driving the Task Manager from your own code: create a task, start it, and pull back its " +
-    "status and results. Every endpoint below has a live console you can send real requests from right on this page.",
+    "status and results, and manage saved repositories and agent teams. Every endpoint below has a live console you can send real requests from right on this page.",
   auth:
     "Every request needs an API key sent as a Bearer token. Create one under [Settings → API](/settings/api), then " +
     "include it on every request:",
   authHeader: "Authorization: Bearer tm_live_...",
   authNote:
-    "Keys aren't scoped yet — anyone with a key can create, start, and read any task. Treat it like a password and " +
+    "Keys aren't scoped yet — anyone with a key can create, start, and read any task, and change repositories and teams. Treat it like a password and " +
     "store it server-side, not in a public client.",
   baseUrl: (origin: string) =>
     `All endpoints are relative to your own deployment's origin, e.g. \`${origin.replace(/\/+$/, "")}${API_BASE_PATH}\`.`,

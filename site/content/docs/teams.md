@@ -22,6 +22,14 @@ Open **Teams** and click **New Team**. Add members in the order they should run,
 
 Drag members to reorder them. Mark one team as the default so it's preselected on the new-task form.
 
+## Manage teams from an assistant or the API
+
+You don't have to use the Teams page. An AI assistant connected over [MCP](/docs/mcp) can create a team with its whole pipeline in one go (`create_team`), read every member's full instructions (`get_team`), edit, add, remove and reorder members, change the team's workload or default flag, and delete it. Just ask, for example: "Create a video team with Selects (needs my approval), Editor and Grader stages."
+
+Scripts can do the same through the [REST API](/docs/api) with an API key: `GET`/`POST /api/v1/teams`, `GET`/`PATCH`/`DELETE /api/v1/teams/{id}`, and `/api/v1/teams/{id}/members` for the members.
+
+A team that unfinished tasks (queued, running, paused or waiting for approval) still use isn't deleted from MCP or the API unless you insist: those tasks would run as a single agent instead.
+
 ## Run a task with a team
 
 On the new-task form, switch on **Use a team** and pick one. A saved repository can also have a default team, so every task on that repo uses it unless you switch it off. Tasks created through the REST API, MCP, Slack, webhooks or email inherit it too.

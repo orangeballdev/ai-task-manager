@@ -40,7 +40,6 @@ import { getModelsForProviderType } from "@/lib/models";
 import { modelFitsProvider } from "@/lib/slack-provider";
 import { columnFor } from "@/lib/kanban-column";
 import type { Task as AppTask } from "@/lib/types";
-import { listTeams } from "@/lib/teams";
 import { hasReviewMetadata, planReviewDecision, readReviewMetadata, reviewSearchClauses } from "@/lib/review-only";
 import { listWorkspaceFiles, readWorkspaceFile, MAX_API_FILE_SIZE } from "@/lib/api-v1-files";
 import { downloadOffer, shellQuote } from "@/lib/download-links";
@@ -82,6 +81,7 @@ import {
 } from "./protocol";
 import { SKILL_TOOLS } from "./skill-tools";
 import { REPO_TOOLS } from "./repo-tools";
+import { TEAM_TOOLS } from "./team-tools";
 import { FILES_TOOLS } from "./files-tools";
 
 /** Per-request context handed to every tool handler. */
@@ -903,29 +903,6 @@ const createUploadTool: Tool = {
   },
 };
 
-const listTeamsTool: Tool = {
-  name: "list_teams",
-  title: "List agent teams",
-  access: "read",
-  description: "Agent teams (ordered pipelines like Planner → Coder → Tester) that a task can be assigned to via teamId. A team tagged with a workload (e.g. video) only runs tasks of that workload; untagged teams run any.",
-  inputSchema: { type: "object", properties: {}, additionalProperties: false },
-  async handler() {
-    const teams = await listTeams();
-    return {
-      teams: teams.map((t) => ({
-        id: t.id,
-        name: t.name,
-        isDefault: t.isDefault,
-        workload: (t as { workload?: string | null }).workload ?? null,
-        members: t.members.map((m) => ({
-          name: m.name, position: m.position, instructions: truncate(m.instructions, 500),
-          ...(m.requiresApproval && { requiresApproval: true }),
-        })),
-      })),
-    };
-  },
-};
-
 // ---------------------------------------------------------------------------
 // Write tools
 // ---------------------------------------------------------------------------
@@ -1617,7 +1594,9 @@ export const MCP_TOOLS: Tool[] = [
   ...FILES_TOOLS,
   // Saved repositories: list_repositories (read); add_repository, update_repository, remove_repository (write).
   ...REPO_TOOLS,
-  listTeamsTool,
+  // Agent teams: list_teams, get_team (read); create_team, update_team, delete_team, add_team_member,
+  // update_team_member, remove_team_member, reorder_team_members (write).
+  ...TEAM_TOOLS,
   listStorageConnections,
   listProviders,
   getDocs,
@@ -1723,10 +1702,14 @@ export const MCP_INSTRUCTIONS = [
   "Repositories saved on the Repositories page carry per-repo task defaults (branch, after-completion mode, " +
     "priority, team, …): list_repositories reads them, and add_repository, update_repository and remove_repository " +
     "manage them. Removing a repository only removes the saved entry, never task history.",
+  "Agent teams are ordered pipelines of agents (e.g. Planner → Coder → Tester) a task can run through (teamId): " +
+    "list_teams/get_team read them, and create_team (optionally with its members, in order), update_team, " +
+    "delete_team, add_team_member, update_team_member, remove_team_member and reorder_team_members create and edit " +
+    "them. A member with requiresApproval pauses the pipeline after its stage until approved (approve_team_stage).",
   "The Skills Library holds reusable agent instructions: list_skills/get_skill read them, and create_skill, " +
     "update_skill and delete_skill manage manual ones. Skills synced from a Git repository are read-only.",
   "To change things: create_task, update_task, start_task, cancel_task, delete_task, approve_team_stage, send_task_message, review_task. " +
-    "Confirm with the user before cancelling or deleting tasks, or creating more than a couple of tasks at once.",
+    "Confirm with the user before cancelling or deleting tasks or teams, or creating more than a couple of tasks at once.",
 ].join("\n\n");
 
 export function mcpServerConfig(): McpServerConfig<McpToolContext> {

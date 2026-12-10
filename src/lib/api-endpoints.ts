@@ -38,6 +38,30 @@ export interface ApiEndpoint {
   codeExample?: { title: string; language: string; code: string };
 }
 
+const TEAM_EXAMPLE = {
+  id: "clt9team0000",
+  name: "Video pipeline",
+  isDefault: false,
+  workload: "video",
+  members: [
+    { id: "cltm0001", name: "Selects", instructions: "Pick the best takes and log them.", position: 0, requiresApproval: true },
+    { id: "cltm0002", name: "Editor", instructions: "Cut the timeline from the approved selects.", position: 1, requiresApproval: false },
+    { id: "cltm0003", name: "Grader", instructions: "Colour grade and export.", position: 2, requiresApproval: false },
+  ],
+  createdAt: "2026-08-01T12:00:00.000Z",
+  updatedAt: "2026-08-01T12:00:00.000Z",
+};
+
+const TEAM_ID_PARAM: ApiParam = { name: "id", type: "string", required: true, description: "Team id (from GET /api/v1/teams).", example: "clt9team0000" };
+const MEMBER_ID_PARAM: ApiParam = { name: "memberId", type: "string", required: true, description: "Member id (from the team's `members`).", example: "cltm0002" };
+const MEMBER_PARAMS: ApiParam[] = [
+  { name: "name", type: "string", required: true, description: "Stage/role name, e.g. Planner, Editor." },
+  { name: "instructions", type: "string", description: "What this stage does; added to its prompt with the previous stage's output." },
+  { name: "requiresApproval", type: "boolean", description: "Pause the pipeline after this stage until a human approves it. Default false." },
+];
+const TEAM_ERRORS =
+  "Errors: 400 `invalid_request` for invalid values, 404 `team_not_found` / `member_not_found` for an unknown id.";
+
 export const API_BASE_PATH = "/api/v1";
 
 const UPLOAD_SCRIPT_EXAMPLE = uploadCurlScript({
@@ -485,5 +509,157 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     bodyExample: JSON.stringify({ url: "https://github.com/acme/api.git" }, null, 2),
     successStatus: 200,
     responseExample: JSON.stringify({ data: SAVED_REPO_EXAMPLE }, null, 2),
+  },
+  {
+    id: "list-teams",
+    method: "GET",
+    path: "/api/v1/teams",
+    summary: "List agent teams",
+    description:
+      "Agent teams — ordered pipelines of agents (e.g. Planner → Coder → Tester) a task can run through via `teamId` — " +
+      "the default team first, each with its members in stage order and their full instructions. With `workload`, " +
+      "only teams that can run that workload (tagged with it, or untagged).",
+    queryParams: [{ name: "workload", type: "string", description: "A workload plugin id, e.g. `video`." }],
+    successStatus: 200,
+    responseExample: JSON.stringify({ data: [TEAM_EXAMPLE] }, null, 2),
+  },
+  {
+    id: "create-team",
+    method: "POST",
+    path: "/api/v1/teams",
+    summary: "Create an agent team",
+    description:
+      "Creates a team, optionally with its whole pipeline: `members` run in the order given. `isDefault` makes it the " +
+      "default team for new tasks (the previous default is unset). A team tagged with a `workload` only runs tasks of " +
+      "that workload; an unknown workload id is a 400.",
+    bodyParams: [
+      { name: "name", type: "string", required: true, description: "Team name." },
+      { name: "workload", type: "string", description: "Workload plugin id (`coding`, `general`, `design`, `video`). Omit for any workload." },
+      { name: "isDefault", type: "boolean", description: "Make it the default team." },
+      { name: "members", type: "array", description: "Stages in run order: `{ name, instructions?, requiresApproval? }`." },
+    ],
+    bodyExample: JSON.stringify(
+      {
+        name: "Video pipeline",
+        workload: "video",
+        members: [
+          { name: "Selects", instructions: "Pick the best takes and log them.", requiresApproval: true },
+          { name: "Editor", instructions: "Cut the timeline from the approved selects." },
+          { name: "Grader", instructions: "Colour grade and export." },
+        ],
+      },
+      null,
+      2
+    ),
+    successStatus: 201,
+    responseExample: JSON.stringify({ data: TEAM_EXAMPLE }, null, 2),
+  },
+  {
+    id: "get-team",
+    method: "GET",
+    path: "/api/v1/teams/{id}",
+    summary: "Get an agent team",
+    description: "One team with its members (ids, full instructions, positions, approval gates). 404 `team_not_found` for an unknown id.",
+    pathParams: [TEAM_ID_PARAM],
+    successStatus: 200,
+    responseExample: JSON.stringify({ data: TEAM_EXAMPLE }, null, 2),
+  },
+  {
+    id: "update-team",
+    method: "PATCH",
+    path: "/api/v1/teams/{id}",
+    summary: "Update an agent team",
+    description:
+      "Renames a team, changes its workload or sets/unsets it as the default. Fields you leave out are unchanged; " +
+      "`workload: null` (or `\"\"`) makes it a team for any workload. " + TEAM_ERRORS,
+    pathParams: [TEAM_ID_PARAM],
+    bodyParams: [
+      { name: "name", type: "string", description: "New name." },
+      { name: "workload", type: "string | null", description: "Workload plugin id, or null for any workload." },
+      { name: "isDefault", type: "boolean", description: "true makes it the default team; false unsets it." },
+    ],
+    bodyExample: JSON.stringify({ name: "Video pipeline v2", isDefault: true }, null, 2),
+    successStatus: 200,
+    responseExample: JSON.stringify({ data: { ...TEAM_EXAMPLE, name: "Video pipeline v2", isDefault: true } }, null, 2),
+  },
+  {
+    id: "delete-team",
+    method: "DELETE",
+    path: "/api/v1/teams/{id}",
+    summary: "Delete an agent team",
+    description:
+      "Deletes a team and its members. Tasks assigned to it then run as a single agent, so while any pending, " +
+      "running, paused or awaiting-approval task uses the team this returns 409 `team_in_use` (the message names the " +
+      "tasks). Move them to another team first, or pass `?force=true` to delete anyway; the response's " +
+      "`affectedTasks` lists the unfinished tasks that were using it.",
+    pathParams: [TEAM_ID_PARAM],
+    queryParams: [{ name: "force", type: "boolean", description: "`true` deletes even while unfinished tasks use the team." }],
+    successStatus: 200,
+    responseExample: JSON.stringify({ data: { team: TEAM_EXAMPLE, affectedTasks: { count: 0, tasks: [] } } }, null, 2),
+  },
+  {
+    id: "add-team-member",
+    method: "POST",
+    path: "/api/v1/teams/{id}/members",
+    summary: "Add a team member",
+    description: "Adds a stage to the end of the team's pipeline. Returns the new member and the updated team. " + TEAM_ERRORS,
+    pathParams: [TEAM_ID_PARAM],
+    bodyParams: MEMBER_PARAMS,
+    bodyExample: JSON.stringify({ name: "QC", instructions: "Check audio levels and captions.", requiresApproval: true }, null, 2),
+    successStatus: 201,
+    responseExample: JSON.stringify(
+      { data: { member: { id: "cltm0004", name: "QC", instructions: "Check audio levels and captions.", position: 3, requiresApproval: true }, team: TEAM_EXAMPLE } },
+      null,
+      2
+    ),
+  },
+  {
+    id: "update-team-member",
+    method: "PATCH",
+    path: "/api/v1/teams/{id}/members/{memberId}",
+    summary: "Update a team member",
+    description:
+      "Changes a stage's name, instructions (replaced whole) and/or approval gate. Fields you leave out are unchanged. " + TEAM_ERRORS,
+    pathParams: [TEAM_ID_PARAM, MEMBER_ID_PARAM],
+    bodyParams: MEMBER_PARAMS.map((p) => ({ ...p, required: false })),
+    bodyExample: JSON.stringify({ instructions: "Cut the timeline to under three minutes." }, null, 2),
+    successStatus: 200,
+    responseExample: JSON.stringify(
+      { data: { member: { ...TEAM_EXAMPLE.members[1], instructions: "Cut the timeline to under three minutes." }, team: TEAM_EXAMPLE } },
+      null,
+      2
+    ),
+  },
+  {
+    id: "remove-team-member",
+    method: "DELETE",
+    path: "/api/v1/teams/{id}/members/{memberId}",
+    summary: "Remove a team member",
+    description: "Removes a stage; the stages after it move up one. Returns the removed member and the updated team. " + TEAM_ERRORS,
+    pathParams: [TEAM_ID_PARAM, MEMBER_ID_PARAM],
+    successStatus: 200,
+    responseExample: JSON.stringify(
+      { data: { member: TEAM_EXAMPLE.members[2], team: { ...TEAM_EXAMPLE, members: TEAM_EXAMPLE.members.slice(0, 2) } } },
+      null,
+      2
+    ),
+  },
+  {
+    id: "reorder-team-members",
+    method: "POST",
+    path: "/api/v1/teams/{id}/members/reorder",
+    summary: "Reorder team members",
+    description:
+      "Sets the stage order. `ids` must list every member of the team exactly once, first stage first; a missing, " +
+      "duplicated or foreign id is a 400.",
+    pathParams: [TEAM_ID_PARAM],
+    bodyParams: [{ name: "ids", type: "string[]", required: true, description: "All member ids, in the new run order." }],
+    bodyExample: JSON.stringify({ ids: ["cltm0002", "cltm0001", "cltm0003"] }, null, 2),
+    successStatus: 200,
+    responseExample: JSON.stringify(
+      { data: { ...TEAM_EXAMPLE, members: [1, 0, 2].map((i, position) => ({ ...TEAM_EXAMPLE.members[i], position })) } },
+      null,
+      2
+    ),
   },
 ];

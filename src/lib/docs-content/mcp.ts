@@ -131,6 +131,27 @@ export const MCP_USE_CASES: { id: string; title: string; intro: string; prompts:
     ],
   },
   {
+    id: "teams",
+    title: "Manage agent teams",
+    intro:
+      "Needs a Read & write token for changes. create_team makes a team and, in the same call, its whole pipeline: " +
+      "members run in the order you give them, each with its own instructions, and requiresApproval pauses the " +
+      "pipeline after that stage until you approve it. A team can be tagged with a workload (e.g. video) so it only " +
+      "runs those tasks. list_teams shows every team with its member ids; get_team returns one team's full, " +
+      "untruncated instructions, so the assistant reads them before editing with update_team_member. " +
+      "add_team_member, remove_team_member and reorder_team_members (every member id, in the new order) change the " +
+      "pipeline; update_team renames a team, changes its workload or makes it the default. delete_team refuses while " +
+      "unfinished tasks use the team, because they'd run as a single agent instead; the assistant tells you which, " +
+      "and only deletes anyway (force) if you say so.",
+    prompts: [
+      "Create a video team with three stages — Selects (needs my approval), Editor, Grader — with sensible instructions for each.",
+      "Show me the full instructions of the Editor stage in my video team, then tell it to keep cuts under three minutes.",
+      "Move the Tester before the Reviewer in the Coding team.",
+      "Make the Research team the default.",
+      "Delete the old Planner → Coder team if nothing queued is using it.",
+    ],
+  },
+  {
     id: "files",
     title: "Browse Files, the Library and plugin tools",
     intro:
@@ -210,7 +231,7 @@ export const MCP_DOC = {
     "Go to [Settings → MCP](/settings/mcp), name the token after the client that will use it (e.g. \"Claude Code – " +
     "laptop\") and choose its access:",
   tokenAccess: [
-    ["Read only", "Only the read tools are visible: search and inspect tasks, logs, output files, the Files section (including the Library and agent tools), plugin status, repos, teams, stats and these docs. Perfect for asking questions — it can't change anything."],
+    ["Read only", "Only the read tools are visible: search and inspect tasks, logs, output files, the Files section (including the Library and agent tools), plugin status, repos, teams (with their full member instructions), stats and these docs. Perfect for asking questions — it can't change anything."],
     ["Read & write", "Adds the tools that create, edit, start, cancel, message, review and delete tasks, and that save, update and remove repositories."],
   ],
   tokenNote:

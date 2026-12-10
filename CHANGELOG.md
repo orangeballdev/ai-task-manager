@@ -9,6 +9,15 @@ user-noticeable fixes. Each entry is a `## YYYY-MM-DD · Title` heading, a one-p
 summary (shown on the homepage and in the feed), then optional detail. Link docs pages
 as root paths, e.g. `/docs/teams`.
 
+## 2026-12-10 · Build and edit agent teams from MCP and the API
+
+AI assistants and scripts can now create and edit agent teams without opening the Teams page: set up a whole pipeline — say Selects, Editor and Grader for video, with an approval gate after the first stage — in one request, then change a stage's instructions, reorder the stages or delete the team.
+
+- New MCP tools: `get_team`, `create_team`, `update_team`, `delete_team`, `add_team_member`, `update_team_member`, `remove_team_member` and `reorder_team_members`. `list_teams` now includes member ids.
+- New REST endpoints under `/api/v1/teams`, using your API key.
+- A team that queued or running tasks still use isn't deleted unless you insist, since those tasks would fall back to a single agent.
+- See [Teams](/docs/teams), the [MCP server guide](/docs/mcp) and the [API reference](/docs/api).
+
 ## 2026-12-10 · MCP-created tasks use your repository defaults
 
 Tasks created by an AI assistant over MCP now pick up every default saved for the repository on the Repositories page — priority, effort, model, provider, labels, budgets, team, follow-up validation task, subtasks and what happens when the task completes — for anything the assistant didn't specify. Previously only the branch, team and "after task completes" choice carried over, so, for example, tasks on a repo saved as low priority were created as normal priority. The same fix applies to tasks created through the public REST API (`POST /api/v1/tasks`).
