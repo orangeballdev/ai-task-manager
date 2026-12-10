@@ -1,27 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
-import { WORKLOAD_PLUGINS, shouldShowWorkloadPicker } from "@/plugins/registry";
+import { WORKLOAD_PLUGINS } from "@/plugins/registry";
 import { getEnabledPlugins, listHeartbeats, setPluginEnabled } from "@/lib/workload-settings";
-import {
-  PLUGIN_COMPONENTS_SETTING,
-  applyComponentRequest,
-  parseDesiredComponents,
-  pluginComponentViews,
-  parseWorkerComponentStatuses,
-} from "@/lib/plugin-components";
-import {
-  detectDeployment,
-  enableInstructions,
-  heartbeatCapabilities,
-  isHeartbeatLive,
-  pluginReadiness,
-  readinessLabel,
-} from "@/lib/capabilities";
+import { PLUGIN_COMPONENTS_SETTING, applyComponentRequest, parseDesiredComponents } from "@/lib/plugin-components";
+import { detectDeployment, pluginReadiness } from "@/lib/capabilities";
+import { buildWorkloadsOverview } from "@/lib/workloads-overview";
 
 // GET /api/workloads — every workload plugin with its enabled state, requirements and
 // readiness (from the workers' heartbeats), the enable steps for this deployment, and
 // the workers themselves. Backs Settings → Plugins, the new-task form's workload
-// picker and the health page.
+// picker and the health page; MCP get_plugin_status reads the same buildWorkloadsOverview().
 async function loadDesired() {
   const row = await prisma.setting.findUnique({ where: { key: PLUGIN_COMPONENTS_SETTING } });
   return parseDesiredComponents(row?.value);
@@ -29,49 +17,14 @@ async function loadDesired() {
 
 export async function GET() {
   const [enabled, heartbeats, desired] = await Promise.all([getEnabledPlugins(prisma), listHeartbeats(prisma), loadDesired()]);
-  const now = new Date();
-  const deployment = detectDeployment(process.env);
-  return NextResponse.json({
-    deployment,
-    showPicker: shouldShowWorkloadPicker(enabled),
-    plugins: WORKLOAD_PLUGINS.map((p) => {
-      const readiness = pluginReadiness(p, enabled[p.id], heartbeats, now);
-      return {
-        id: p.id,
-        label: p.label,
-        icon: p.icon,
-        description: p.description,
-        version: p.version,
-        core: p.core,
-        defaultEnabled: p.defaultEnabled,
-        enabled: enabled[p.id],
-        requires: p.requires,
-        requiresLabels: p.requires.map((id) => p.probes?.find((pr) => pr.id === id)?.label ?? id),
-        components: pluginComponentViews(p, desired, heartbeats, now),
-        starterTeams: (p.starterTeams ?? []).map((t) => t.name),
-        readiness,
-        readinessLabel: readinessLabel(readiness),
-        ready: readiness.state === "ready" || (readiness.state === "no-worker" && p.requires.length === 0),
-        // Whether a live worker has everything it needs, enabled or not (gates the Enable switch).
-        toolsReady: p.requires.length === 0 || pluginReadiness(p, true, heartbeats, now).state === "ready",
-        instructions: {
-          compose: enableInstructions(p, "compose"),
-          helm: enableInstructions(p, "helm"),
-          "bare-metal": enableInstructions(p, "bare-metal"),
-        },
-      };
-    }),
-    workers: heartbeats.map((hb) => ({
-      id: hb.id,
-      hostname: hb.hostname,
-      imageTag: hb.imageTag ?? null,
-      version: hb.version ?? null,
-      capabilities: heartbeatCapabilities(hb),
-      components: parseWorkerComponentStatuses(hb.components),
-      lastSeenAt: new Date(hb.lastSeenAt).toISOString(),
-      live: isHeartbeatLive(hb, now),
-    })),
-  });
+  return NextResponse.json(buildWorkloadsOverview({
+    plugins: WORKLOAD_PLUGINS,
+    enabled,
+    heartbeats,
+    desired,
+    now: new Date(),
+    deployment: detectDeployment(process.env),
+  }));
 }
 
 // PUT /api/workloads { id, enabled } — turn an optional plugin on or off. Enabling seeds

@@ -1,7 +1,7 @@
 // Runtime half of download links (DB, fs, S3): finds a task's output files wherever they live
 // and mints a URL for one. Pure rules (signing, paths, the download offer) are in
 // src/lib/download-links.ts. Used by the MCP tools get_task / list_task_files /
-// read_task_file / get_download_url.
+// read_task_file / get_download_url and the Files tools (read_file).
 import fs from "fs/promises";
 import { randomBytes } from "crypto";
 import { prisma } from "@/lib/db";
@@ -9,6 +9,8 @@ import { parseRemoteOutputs, type RemoteOutputFile } from "@/lib/storage";
 import { presignDownloadUrl } from "@/lib/storage-runtime";
 import { resolveTaskFilePath } from "@/lib/task-files";
 import { resolveRealWorkspacePath } from "@/lib/api-v1-files";
+import { agentToolDiskFile } from "@/lib/agent-tool-entries";
+import { isAgentToolEntryId, isVirtualFolderId, LIBRARY_FOLDER_ID } from "@/lib/file-tree";
 import {
   DOWNLOAD_LINK_TTL_MS,
   DOWNLOAD_LINK_TTL_SECONDS,
@@ -158,8 +160,23 @@ function ok(source: DownloadSource, path: string, size: number | null, url: stri
   return { ok: true, link: { source, path, name, size, url, expiresAt, curl: curlDownloadCommand(url, name) } };
 }
 
-/** A download URL for any file in the Files section, by id. */
+/**
+ * A download URL for any file in the Files section, by id — a File row, or an Agent tools
+ * file (a Library file or an approved downloaded file; ids from agentToolEntryId()).
+ */
 export async function fileDownloadLink(fileId: string, origin: string): Promise<DownloadLinkResult> {
+  if (isVirtualFolderId(fileId) || fileId === LIBRARY_FOLDER_ID) {
+    return { ok: false, error: "That's a folder — download its files one by one (list_files shows them)." };
+  }
+  if (isAgentToolEntryId(fileId)) {
+    const file = await agentToolDiskFile(prisma, fileId);
+    if (!file) return { ok: false, error: `'${fileId}' isn't a single downloadable file (pip/npm packages and plugin downloads aren't).` };
+    const stat = await fs.stat(file.path).catch(() => null);
+    if (!stat) return { ok: false, error: `'${file.name}' isn't on disk here.` };
+    const { url, expiresAt } = await localDownloadUrl(origin, { kind: "file", fileId });
+    const name = downloadFileName(file.name);
+    return { ok: true, link: { source: "files", path: file.name, name, size: stat.size, url, expiresAt, curl: curlDownloadCommand(url, name) } };
+  }
   const file = await prisma.file.findUnique({ where: { id: fileId }, select: { id: true, name: true, isFolder: true, size: true } });
   if (!file) return { ok: false, error: `No file with id '${fileId}'.` };
   if (file.isFolder) return { ok: false, error: `'${file.name}' is a folder — download its files one by one.` };
@@ -183,10 +200,26 @@ export async function readSavedOutput(taskId: string, rawPath: string, maxBytes:
   if (!f) return { ok: false, reason: "not_found" };
   const row = await prisma.file.findUnique({ where: { id: f.fileId } });
   if (!row) return { ok: false, reason: "not_found" };
-  const modifiedAt = row.updatedAt.toISOString();
+  return readFileRowText(row, maxBytes);
+}
 
+/** Looks like a binary file: a NUL byte in the first 8 KB. */
+export function looksBinary(buffer: Buffer): boolean {
+  return buffer.subarray(0, 8000).includes(0);
+}
+
+/**
+ * A Files-section row's text, wherever its bytes are (inline content, the task-files dir or
+ * the blob column). Shared by read_task_file's saved-output fallback and MCP read_file.
+ */
+export async function readFileRowText(
+  row: { content: string | null; diskPath: string | null; blob: Uint8Array | null; size: number | null; updatedAt: Date },
+  maxBytes: number,
+): Promise<SavedReadResult> {
+  const modifiedAt = row.updatedAt.toISOString();
   if (row.content !== null && row.content !== undefined) {
-    return { ok: true, content: row.content, size: row.size ?? Buffer.byteLength(row.content), modifiedAt };
+    const size = row.size ?? Buffer.byteLength(row.content);
+    return { ok: true, content: row.content, size, modifiedAt };
   }
   let buffer: Buffer;
   if (row.diskPath) {
@@ -196,16 +229,23 @@ export async function readSavedOutput(taskId: string, rawPath: string, maxBytes:
     } catch {
       return { ok: false, reason: "not_found" };
     }
-    const stat = await fs.stat(abs).catch(() => null);
-    if (!stat) return { ok: false, reason: "not_found" };
-    if (stat.size > maxBytes) return { ok: false, reason: "too_large", size: stat.size };
-    buffer = await fs.readFile(abs);
+    return readDiskText(abs, maxBytes);
   } else if (row.blob) {
     buffer = Buffer.from(row.blob);
     if (buffer.length > maxBytes) return { ok: false, reason: "too_large", size: buffer.length };
   } else {
     return { ok: true, content: "", size: 0, modifiedAt };
   }
-  if (buffer.subarray(0, 8000).includes(0)) return { ok: false, reason: "binary", size: buffer.length };
+  if (looksBinary(buffer)) return { ok: false, reason: "binary", size: buffer.length };
   return { ok: true, content: buffer.toString("utf-8"), size: buffer.length, modifiedAt };
+}
+
+/** A text file on disk, with the same limits (maxBytes, no binary). */
+export async function readDiskText(abs: string, maxBytes: number): Promise<SavedReadResult> {
+  const stat = await fs.stat(abs).catch(() => null);
+  if (!stat || !stat.isFile()) return { ok: false, reason: "not_found" };
+  if (stat.size > maxBytes) return { ok: false, reason: "too_large", size: stat.size };
+  const buffer = await fs.readFile(abs);
+  if (looksBinary(buffer)) return { ok: false, reason: "binary", size: buffer.length };
+  return { ok: true, content: buffer.toString("utf-8"), size: buffer.length, modifiedAt: stat.mtime.toISOString() };
 }

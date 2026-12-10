@@ -55,9 +55,13 @@ export const FILES_DOC = {
     "Anything else has a **Download** button.",
   ],
   viewingMcp:
-    "From an assistant connected over MCP, `list_task_files` and `read_task_file` read a task's outputs, and " +
-    "`get_download_url` returns a one-hour link (plus a ready-to-run `curl` command) for large or binary files. " +
-    "See [MCP server](/docs/mcp).",
+    "From an assistant connected over MCP, `list_files` browses Files (the top level, Task outputs, your folders, " +
+    "Agent tools and the Library), `search_files` finds a file by name, `get_file_info` shows one item's details " +
+    "(including a Library file's description, workloads and who saved it) and `read_file` reads a text file; " +
+    "`list_task_files` and `read_task_file` read one task's workspace. `list_agent_tools` and `get_plugin_status` " +
+    "show the plugin downloads and packages and whether each workload is ready. `get_download_url` returns a " +
+    "one-hour link (plus a ready-to-run `curl` command) for any of these files, including large or binary ones. " +
+    "All of them are read-only. See [MCP server](/docs/mcp).",
 
   cleanupIntro: "Files can grow large, especially with video. There are four ways things get removed:",
   cleanupHead: ["How", "What it removes"],

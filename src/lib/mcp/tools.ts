@@ -82,6 +82,7 @@ import {
 } from "./protocol";
 import { SKILL_TOOLS } from "./skill-tools";
 import { REPO_TOOLS } from "./repo-tools";
+import { FILES_TOOLS } from "./files-tools";
 
 /** Per-request context handed to every tool handler. */
 export interface McpToolContext {
@@ -737,7 +738,8 @@ const getDownloadUrl: Tool = {
     "ready-to-run curl command. Give a task id and a path: an output path from get_task's outputFiles (relative to " +
     "output/), or a workspace path from list_task_files. It looks in the Files section (the newest saved run), then " +
     "remote storage (a presigned S3 URL), then the task's workspace; 'source' picks one. Or give fileId for any " +
-    "file in the Files section. MCP can't carry file bytes, so run the curl command in a shell on the user's " +
+    "file in the Files section — an id from list_files, search_files or get_file_info, including Library files and " +
+    "downloaded files in Agent tools. MCP can't carry file bytes, so run the curl command in a shell on the user's " +
     "machine. Only do this when the user wants the file: ask first.",
   inputSchema: {
     type: "object",
@@ -746,7 +748,7 @@ const getDownloadUrl: Tool = {
       path: { type: "string", description: "File path, e.g. 'final.mp4', 'output/report.md' or 'my-repo/README.md'." },
       paths: { type: "array", items: { type: "string" }, maxItems: 50, description: "Several paths at once (instead of path)." },
       source: { type: "string", enum: ["files", "remote", "workspace"], description: "Only look here (default: files, then remote, then workspace)." },
-      fileId: { type: "string", description: "A Files-section file id, instead of id + path." },
+      fileId: { type: "string", description: "A Files-section file id (from list_files / search_files / get_file_info), instead of id + path." },
     },
     additionalProperties: false,
   },
@@ -1592,6 +1594,9 @@ export const MCP_TOOLS: Tool[] = [
   listTaskFiles,
   readTaskFile,
   getDownloadUrl,
+  // The Files section and plugin tools (all read): list_files, search_files, get_file_info, read_file,
+  // list_agent_tools, get_plugin_status.
+  ...FILES_TOOLS,
   // Saved repositories: list_repositories (read); add_repository, update_repository, remove_repository (write).
   ...REPO_TOOLS,
   listTeamsTool,
@@ -1683,6 +1688,12 @@ export const MCP_INSTRUCTIONS = [
     "On the board, tasks sit in To Do, In Progress, In Review (finished, awaiting a human) or Done.",
   "To answer questions, use list_tasks (search/filter), get_task (full details + recent logs), get_task_logs, " +
     "get_task_stats, and list_task_files/read_task_file for file outputs. Cite task ids and titles in answers.",
+  "To see what's in Files — task outputs, the user's own files, Agent tools and the Library — use list_files " +
+    "(top level by default; path 'Agent tools/Library' for the Library) and search_files to find a file by name; " +
+    "get_file_info gives one item's details (a Library file's description, workloads and who saved it) and read_file " +
+    "reads a text file. list_agent_tools shows the plugin downloads and approved packages; to check whether a " +
+    "workload (e.g. video) is ready to run tasks and which tools it's missing, use get_plugin_status. Any file these " +
+    "return can be downloaded with get_download_url's fileId (ask the user first).",
   "When a task produced output files, get_task returns them (outputFiles) with a downloadOffer: ask the user whether " +
     "they want them downloaded, and only if they say yes, call get_download_url and run the curl command it returns.",
   "Recurring tasks are templates that spawn a run each time their cron schedule fires: list them with list_tasks " +

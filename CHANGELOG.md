@@ -9,6 +9,14 @@ user-noticeable fixes. Each entry is a `## YYYY-MM-DD · Title` heading, a one-p
 summary (shown on the homepage and in the feed), then optional detail. Link docs pages
 as root paths, e.g. `/docs/teams`.
 
+## 2026-12-10 · Browse Files and check plugins from MCP
+
+AI assistants connected over MCP can now look through the whole Files section — task outputs, your own folders, Agent tools and the Library — find a file by name, read text files and download anything they find. They can also tell you whether a workload such as Video is ready to run and which tools it's still missing.
+
+- New read-only tools: `list_files`, `search_files`, `get_file_info`, `read_file`, `list_agent_tools` and `get_plugin_status`.
+- Library files show their description, the workloads they're offered to and who saved them.
+- See the [MCP server guide](/docs/mcp).
+
 ## 2026-12-09 · Delete tasks from the API and MCP
 
 Scripts and AI assistants can now delete tasks: the REST API has `DELETE /api/v1/tasks/{id}` and the MCP server a `delete_task` tool, both working like the Delete button.
