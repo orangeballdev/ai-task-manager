@@ -6,11 +6,13 @@ import { serveDiskFile, serveFileRow } from "@/lib/file-download";
 import { resolveRealWorkspacePath } from "@/lib/api-v1-files";
 import { contentTypeFor } from "@/lib/storage";
 import { recordFileAccess } from "@/lib/file-access";
+import { isAgentToolEntryId } from "@/lib/file-tree";
+import { serveAgentToolFile } from "@/lib/agent-tool-entries";
 
 // GET /api/v1/downloads/<token> — a signed, expiring link to one task output file, minted by
 // MCP get_download_url (src/lib/download-links-runtime.ts). The token is the credential: no
 // API key or session, so a plain `curl -o file <url>` works. It grants exactly the one
-// Files-section row or workspace file it names until it expires (an hour). Range requests are
+// Files-section row (or Files → Agent tools file) or workspace file it names until it expires (an hour). Range requests are
 // supported, so `curl -C -` can resume a large file.
 export async function GET(req: NextRequest, { params }: { params: Promise<{ token: string }> }) {
   const { token } = await params;
@@ -22,6 +24,11 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ toke
     );
   }
 
+  if (target.kind === "file" && isAgentToolEntryId(target.fileId)) {
+    // A Library file or an approved downloaded file (Files → Agent tools).
+    const res = await serveAgentToolFile(req, prisma, target.fileId, {});
+    return res ?? NextResponse.json({ error: { message: "File not found.", code: "not_found" } }, { status: 404 });
+  }
   if (target.kind === "file") {
     const file = await prisma.file.findUnique({ where: { id: target.fileId } });
     if (!file || file.isFolder) return NextResponse.json({ error: { message: "File not found.", code: "not_found" } }, { status: 404 });

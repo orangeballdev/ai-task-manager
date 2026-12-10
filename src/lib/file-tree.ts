@@ -22,6 +22,12 @@ export function isVirtualFolderId(id: string | null | undefined): boolean {
   return id === TASK_OUTPUTS_FOLDER_ID || id === AGENT_TOOLS_FOLDER_ID;
 }
 
+/**
+ * Agent tools → Library as a folder of its own. Only the MCP Files tools (list_files & co.)
+ * show it: the browser lists Library files flat in Agent tools and manages them in a dialog.
+ */
+export const LIBRARY_FOLDER_ID = "agent-tools-library";
+
 export const VIRTUAL_FOLDER_REFUSAL = "Files can't be added to Task outputs or Agent tools. Pick another folder.";
 
 // ── Agent tools entries ─────────────────────────────────────────────────────────────────
