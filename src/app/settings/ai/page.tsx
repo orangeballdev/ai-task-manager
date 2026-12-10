@@ -702,7 +702,7 @@ function SmartProviderSettings({ onEnabledChange }: { onEnabledChange?: (enabled
           <li>Prefers CLI providers with credentials expiring soonest (but still valid)</li>
           <li>Falls back to API / OpenAI providers when no CLI provider is suitable</li>
           <li>Skips any provider currently throttled or with expired credentials</li>
-          <li>Skips any provider marked &quot;excluded from smart pick&quot; below, even if it would otherwise score best</li>
+          <li>Never uses a provider marked &quot;excluded from smart pick&quot; below — not even as the default or a fallback — unless a task is pinned to it explicitly</li>
         </ul>
         <div className="flex items-center gap-3">
           <button

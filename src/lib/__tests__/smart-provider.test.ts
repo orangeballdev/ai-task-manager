@@ -429,21 +429,48 @@ describe("getProvider", () => {
     assert.equal(source, "smart");
   });
 
-  it("still uses a smart-picker-excluded provider explicitly or as the default", async () => {
+  it("never lands a smart-mode pick on an excluded default, but still uses it explicitly or outside smart mode", async () => {
+    const providers = [
+      { id: "excluded-default", name: "Excluded default", type: "cli", isEnabled: true, isDefault: true, excludeFromSmartPicker: true, createdAt: new Date(0) },
+    ];
+
+    // Global smart picker on: the default is an automatic pick, so the exclusion wins.
+    const globalSmart = await getProvider({ usageLookup: noUsage }, makeGetProviderStub(providers, { smart_provider_picker: "true" }));
+    assert.equal(globalSmart.provider, null);
+    assert.equal(globalSmart.smartMode, true);
+
+    // Same for a task that opted into smart picking.
+    const perTask = await getProvider({ usageLookup: noUsage, useSmartProvider: true }, makeGetProviderStub(providers));
+    assert.equal(perTask.provider, null);
+    assert.equal(perTask.throttledFallback, null);
+
+    // Outside smart mode it's still the default.
+    const plain = await getProvider({ usageLookup: noUsage }, makeGetProviderStub(providers));
+    assert.equal(plain.provider?.id, "excluded-default");
+    assert.equal(plain.source, "default");
+    assert.equal(plain.smartMode, false);
+
+    // And it's still selectable explicitly, even with the global smart picker on.
+    const viaExplicit = await getProvider(
+      { usageLookup: noUsage, explicitProviderId: "excluded-default" },
+      makeGetProviderStub(providers, { smart_provider_picker: "true" }),
+    );
+    assert.equal(viaExplicit.provider?.id, "excluded-default");
+    assert.equal(viaExplicit.source, "explicit");
+  });
+
+  it("skips an excluded default in smart mode in favour of another usable provider", async () => {
     const prisma = makeGetProviderStub(
-      [{ id: "excluded-default", name: "Excluded default", type: "cli", isEnabled: true, isDefault: true, excludeFromSmartPicker: true, createdAt: new Date(0) }],
+      [
+        { id: "excluded-default", name: "Excluded default", type: "cli", isEnabled: true, isDefault: true, excludeFromSmartPicker: true, createdAt: new Date(0) },
+        { id: "throttled", name: "Throttled", type: "cli", isEnabled: true, throttledUntil: soon(), createdAt: new Date(1) },
+      ],
       { smart_provider_picker: "true" },
     );
 
-    // Excluding a provider from the smart picker doesn't disable it — it's still the default.
-    const viaSmart = await getProvider({ usageLookup: noUsage }, prisma);
-    assert.equal(viaSmart.provider?.id, "excluded-default");
-    assert.equal(viaSmart.source, "default");
-
-    // And it's still selectable explicitly.
-    const viaExplicit = await getProvider({ usageLookup: noUsage, explicitProviderId: "excluded-default" }, prisma);
-    assert.equal(viaExplicit.provider?.id, "excluded-default");
-    assert.equal(viaExplicit.source, "explicit");
+    const { provider, throttledFallback } = await getProvider({ usageLookup: noUsage }, prisma);
+    assert.equal(provider, null);
+    assert.equal(throttledFallback?.id, "throttled");
   });
 
   it("doesn't fall back to a smart-picker-excluded provider when the smart pick comes up empty", async () => {

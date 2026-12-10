@@ -716,22 +716,23 @@ async function runTask(taskId: string) {
     useSmartProvider: task.useSmartProvider,
     autoSwitch,
   };
-  let { provider: preflightProvider, source: preflightSource, throttledFallback } = await getProviderWithinUsageCap(taskId, providerOptions);
+  let { provider: preflightProvider, source: preflightSource, throttledFallback, smartMode: resolvedInSmartMode } = await getProviderWithinUsageCap(taskId, providerOptions);
 
   // A throttle is a cached verdict from whenever the provider last hit a limit — the window may
   // have reset, or usage credits may have been switched on, since. Confirm it against live usage
   // before parking anything; otherwise a resumed task bounces straight back to "throttled".
   if (!preflightProvider && throttledFallback && !(await revalidateProviderThrottle(throttledFallback))) {
-    ({ provider: preflightProvider, source: preflightSource, throttledFallback } = await getProviderWithinUsageCap(taskId, providerOptions));
+    ({ provider: preflightProvider, source: preflightSource, throttledFallback, smartMode: resolvedInSmartMode } = await getProviderWithinUsageCap(taskId, providerOptions));
   }
 
   // Whether this run's provider is being chosen automatically by the smart picker — the task's
-  // own opt-in, or the global setting picking for a task with no provider of its own. The
+  // own opt-in, or the global setting choosing for a task with no provider of its own (even when
+  // that choice ended up on the default or a fallback). The
   // automatic hand-offs below (rate limit, dead login) must then honour the providers' smart
   // picker exclusions too, or a task can land on a connection the user excluded from it.
   // (Captured before the resolved provider is persisted onto the task, after which it would
   // look like an explicit choice.)
-  const smartMode = Boolean(task.useSmartProvider) || preflightSource === "smart";
+  const smartMode = Boolean(task.useSmartProvider) || resolvedInSmartMode || preflightSource === "smart";
 
   if (preflightProvider && preflightProvider.id !== task.aiProviderId) {
     if (task.aiProviderId) {

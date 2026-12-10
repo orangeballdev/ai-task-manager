@@ -46,7 +46,7 @@ Turn on **Smart Provider Picker** and each task gets the best connection availab
 2. Among subscriptions, the one whose **weekly window resets soonest** goes first, so capacity that's about to expire gets used rather than lost.
 3. Accounts that are already spent, or over their usage cap, are skipped.
 
-A connection marked **Exclude from Smart Pick** is still available when you pick it by name.
+A connection marked **Exclude from Smart Pick** is never used by smart picking, not even when it is your default connection or the only one left. It is still used when you pick it by name for a task, and as the default when smart picking is off.
 
 ## Smart model and effort picker
 

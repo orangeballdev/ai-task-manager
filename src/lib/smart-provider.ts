@@ -72,10 +72,10 @@ export function isProviderUsable(provider: UsabilityShape | null | undefined, no
  * Whether the smart picker (either the per-task opt-in or the global default) may
  * auto-select this provider. Beyond the usual usability check, a provider can be opted out of
  * auto-selection specifically via `excludeFromSmartPicker` — set from the AI Providers settings
- * page — while remaining fully usable when chosen explicitly (a task's `aiProviderId` or the
- * global default). In smart mode the automatic tiers (last-resort fallback, rate-limit /
- * auth-failure hand-offs, the throttled provider a task waits on) skip it as well. This lets someone keep a provider around
- * for manual/default use without the smart picker ever grabbing it on its own.
+ * page. In smart mode nothing but an explicit pin (a non-smart task's `aiProviderId`, a
+ * request's `providerId`) may land on it: the configured default, the last-resort fallback,
+ * rate-limit / auth-failure hand-offs and the throttled provider a task waits on all skip it.
+ * Outside smart mode it remains a normal provider (default, fallback, …).
  */
 export function isSmartPickable(provider: SmartPickableShape | null | undefined, now: Date = new Date()): boolean {
   if (!isProviderUsable(provider, now)) return false;
@@ -410,6 +410,12 @@ export interface GetProviderResult {
   /** Which tier `provider` came from — for logging and UI labelling. */
   source: "explicit" | "smart" | "default" | "fallback" | null;
   /**
+   * Whether resolution ran in smart mode (the per-task opt-in or the global setting, and no
+   * explicit pin was honoured). Callers doing their own automatic hand-offs afterwards must
+   * then keep `excludeFromSmartPicker` providers out too.
+   */
+  smartMode: boolean;
+  /**
    * Only set when `provider` is null and a throttled-but-enabled provider exists: either the
    * explicit provider `autoSwitch: false` asked us to wait on, or the soonest-resetting one
    * overall. Lets time-sensitive callers schedule work instead of failing it as unconfigured.
@@ -423,7 +429,8 @@ export interface GetProviderResult {
  * they can't disagree about whether a given connection is usable.
  *
  * Order: explicit choice → per-task smart pick → global smart pick → enabled default →
- * any enabled provider (smart-pickable only, in smart mode) → nothing (with the soonest-resetting throttled provider surfaced
+ * any enabled provider → nothing. In smart mode the default and fallback tiers (and the
+ * throttled fallback) skip providers excluded from the smart picker (with the soonest-resetting throttled provider surfaced
  * as `throttledFallback`).
  */
 export async function getProvider(
@@ -442,10 +449,11 @@ export async function getProvider(
     // re-pick instead.
     const staleForSmart = options.useSmartProvider && explicit?.excludeFromSmartPicker;
     if (ofType(explicit) && !staleForSmart) {
-      if (isProviderUsable(explicit, now)) return { provider: explicit, source: "explicit", throttledFallback: null };
+      const smartMode = Boolean(options.useSmartProvider);
+      if (isProviderUsable(explicit, now)) return { provider: explicit, source: "explicit", throttledFallback: null, smartMode };
       // Throttled (but otherwise fine) and the caller opted out of switching — wait for this one.
       if (explicit?.isEnabled && options.autoSwitch === false) {
-        return { provider: null, source: null, throttledFallback: explicit };
+        return { provider: null, source: null, throttledFallback: explicit, smartMode };
       }
     }
   }
@@ -457,26 +465,29 @@ export async function getProvider(
   if (smartEnabled) {
     const pickedId = await pickSmartProvider(client, now, { usageLookup: options.usageLookup });
     const picked = pickedId ? await client.aIProvider.findUnique({ where: { id: pickedId } }) : null;
-    if (ofType(picked)) return { provider: picked, source: "smart", throttledFallback: null };
+    if (ofType(picked)) return { provider: picked, source: "smart", throttledFallback: null, smartMode: true };
   }
 
-  // The configured default is an explicit choice, so it stays usable even when it's excluded
-  // from the smart picker.
-  const defaultProvider = await client.aIProvider.findFirst({ where: { isDefault: true, isEnabled: true, ...typeFilter } });
-  if (isProviderUsable(defaultProvider, now)) return { provider: defaultProvider, source: "default", throttledFallback: null };
+  // In smart mode, landing on the default is still an automatic pick (the task didn't name a
+  // provider), so a default that's excluded from the smart picker is skipped like any other.
+  const smartMode = Boolean(smartEnabled);
+  const defaultProvider = await client.aIProvider.findFirst({
+    where: { isDefault: true, isEnabled: true, ...typeFilter, ...smartPickableWhere(smartMode) },
+  });
+  if (isProviderUsable(defaultProvider, now)) return { provider: defaultProvider, source: "default", throttledFallback: null, smartMode };
 
   // Safety net: the configured default can be disabled or throttled while a perfectly good
   // connection sits unused. Without this, that combination fails as "no provider configured".
   // This tier is an automatic pick, so in smart mode it must respect `excludeFromSmartPicker`
   // too — otherwise an excluded provider gets used whenever the smart pick comes up empty.
-  const search = { smartPickableOnly: smartEnabled };
+  const search = { smartPickableOnly: smartMode };
   const anyUsable = await client.aIProvider.findFirst({
     where: { ...usableWhere(now), ...typeFilter, ...smartPickableWhere(search.smartPickableOnly) },
     orderBy: { createdAt: "asc" },
   });
-  if (anyUsable) return { provider: anyUsable, source: "fallback", throttledFallback: null };
+  if (anyUsable) return { provider: anyUsable, source: "fallback", throttledFallback: null, smartMode };
 
-  return { provider: null, source: null, throttledFallback: await findSoonestThrottledProvider(client, options.type, search) };
+  return { provider: null, source: null, throttledFallback: await findSoonestThrottledProvider(client, options.type, search), smartMode };
 }
 
 /**
