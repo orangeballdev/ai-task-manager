@@ -3,6 +3,7 @@
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { Components } from "react-markdown";
+import { markdownTableComponents } from "@/components/markdown-tables";
 
 interface MarkdownContentProps {
   content: string;
@@ -55,18 +56,7 @@ const components: Components = {
       {children}
     </a>
   ),
-  table: ({ children }) => (
-    <div className="overflow-x-auto mb-2">
-      <table className="min-w-full text-sm border-collapse">{children}</table>
-    </div>
-  ),
-  thead: ({ children }) => <thead className="border-b border-border">{children}</thead>,
-  tbody: ({ children }) => <tbody className="divide-y divide-border">{children}</tbody>,
-  tr: ({ children }) => <tr>{children}</tr>,
-  th: ({ children }) => (
-    <th className="px-3 py-2 text-left font-semibold text-foreground">{children}</th>
-  ),
-  td: ({ children }) => <td className="px-3 py-2 text-card-foreground">{children}</td>,
+  ...markdownTableComponents,
 };
 
 export function MarkdownContent({ content, className }: MarkdownContentProps) {
