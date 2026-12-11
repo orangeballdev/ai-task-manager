@@ -3,7 +3,7 @@ import { prisma } from "@/lib/db";
 import { requireSession } from "@/lib/auth/session";
 import { jsonError, readJson } from "@/lib/auth/http";
 import { isAuthProviderType, validateProviderInput } from "@/lib/auth/oauth-providers";
-import { checkProviderReachable } from "@/lib/auth/oauth-runtime";
+import { checkProviderReachable, forgetProviderCaches } from "@/lib/auth/oauth-runtime";
 
 export const dynamic = "force-dynamic";
 
@@ -23,11 +23,17 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     scopes: existing.scopes,
     allowSignUp: existing.allowSignUp,
     allowedDomains: existing.allowedDomains,
+    emailClaim: existing.emailClaim,
+    nameClaim: existing.nameClaim,
+    requireVerifiedEmail: existing.requireVerifiedEmail,
     isEnabled: existing.isEnabled,
     hasSecret: !!existing.clientSecret,
   });
   if (!v.ok) return jsonError(400, v.error);
   const updated = await prisma.authProvider.update({ where: { id }, data: v.data });
+  // An edit applies to the next sign-in, not after the cached discovery document and keys expire.
+  forgetProviderCaches(existing.issuer);
+  forgetProviderCaches(updated.issuer);
   console.log(`[auth] sign-in provider "${updated.name}" updated by ${auth.session.user.email}`);
   const warning = updated.type !== "github" && updated.isEnabled ? await checkProviderReachable(updated) : null;
   return NextResponse.json({ ok: true, warning });

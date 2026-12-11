@@ -616,7 +616,7 @@ model AuthProvider {
   type           String   // "google" | "github" | "oidc"
   name           String   // button label, e.g. "Google" or "Okta"
   clientId       String
-  clientSecret   String   // never returned by the API
+  clientSecret   String   // never returned by the API; "" = a public OIDC client (PKCE alone)
   // OIDC issuer URL (discovery at <issuer>/.well-known/openid-configuration). Fixed for
   // Google; unused for GitHub (plain OAuth 2.0); for GitHub Enterprise Server set it to
   // the server's base URL.
@@ -626,6 +626,13 @@ model AuthProvider {
   allowSignUp    Boolean  @default(false)
   // Comma-separated email domains allowed to sign in through this provider; empty = any.
   allowedDomains String?
+  // OpenID Connect only. The ID token / UserInfo claim holding the email address (blank =
+  // "email") and the name (blank = "name"); an exact key, or a dotted path such as
+  // user.email. requireVerifiedEmail off trusts addresses from a provider that never
+  // sends email_verified (some Entra ID setups).
+  emailClaim           String?
+  nameClaim            String?
+  requireVerifiedEmail Boolean  @default(true)
   isEnabled      Boolean  @default(true)
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt

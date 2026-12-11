@@ -27,6 +27,9 @@ interface ProviderRow {
   scopes: string | null;
   allowSignUp: boolean;
   allowedDomains: string | null;
+  emailClaim: string | null;
+  nameClaim: string | null;
+  requireVerifiedEmail: boolean;
   isEnabled: boolean;
   identityCount: number;
 }
@@ -40,6 +43,9 @@ interface FormState {
   scopes: string;
   allowSignUp: boolean;
   allowedDomains: string;
+  emailClaim: string;
+  nameClaim: string;
+  requireVerifiedEmail: boolean;
 }
 
 const TYPE_LABELS: Record<ProviderType, string> = { google: "Google", github: "GitHub", oidc: "OpenID Connect" };
@@ -47,7 +53,7 @@ const TYPE_LABELS: Record<ProviderType, string> = { google: "Google", github: "G
 const SETUP: Record<ProviderType, string> = {
   google: "Google Cloud console → APIs & Services → Credentials → Create OAuth client ID (Web application). Add the redirect URI below as an authorised redirect URI.",
   github: "GitHub → Settings → Developer settings → OAuth Apps → New OAuth App (or an organisation's). Set the authorisation callback URL to the redirect URI below.",
-  oidc: "Create a web application (confidential client, authorization code flow) in Okta, Microsoft Entra ID, Keycloak, Auth0, Authentik, … and add the redirect URI below. The issuer is the address its /.well-known/openid-configuration lives under.",
+  oidc: "Create a web application (authorization code flow with PKCE) in Okta, Microsoft Entra ID, Keycloak, Auth0, Authentik, … and add the redirect URI below. The issuer is the address its /.well-known/openid-configuration lives under.",
 };
 
 const emptyForm = (type: ProviderType = "google"): FormState => ({
@@ -59,6 +65,9 @@ const emptyForm = (type: ProviderType = "google"): FormState => ({
   scopes: "",
   allowSignUp: false,
   allowedDomains: "",
+  emailClaim: "",
+  nameClaim: "",
+  requireVerifiedEmail: true,
 });
 
 async function api(url: string, method = "GET", body?: unknown) {
@@ -129,6 +138,9 @@ export function SignInProvidersCard() {
       scopes: p.scopes ?? "",
       allowSignUp: p.allowSignUp,
       allowedDomains: p.allowedDomains ?? "",
+      emailClaim: p.emailClaim ?? "",
+      nameClaim: p.nameClaim ?? "",
+      requireVerifiedEmail: p.requireVerifiedEmail,
     });
     setEditing(p.id);
   }
@@ -289,14 +301,19 @@ export function SignInProvidersCard() {
               </div>
               <div className="flex flex-col gap-1.5">
                 <Label htmlFor="sp-client-secret">
-                  Client secret {editing !== "new" && editingRow?.hasSecret && <span className="text-muted-foreground font-normal">(blank = keep)</span>}
+                  Client secret{" "}
+                  {editing !== "new" && editingRow?.hasSecret ? (
+                    <span className="text-muted-foreground font-normal">(blank = keep)</span>
+                  ) : form.type === "oidc" ? (
+                    <span className="text-muted-foreground font-normal">(blank = public client, PKCE alone)</span>
+                  ) : null}
                 </Label>
                 <Input
                   id="sp-client-secret"
                   type="password"
                   value={form.clientSecret}
                   onChange={(e) => setForm((f) => ({ ...f, clientSecret: e.target.value }))}
-                  required={editing === "new" || !editingRow?.hasSecret}
+                  required={form.type !== "oidc" && (editing === "new" || !editingRow?.hasSecret)}
                   autoComplete="new-password"
                 />
               </div>
@@ -313,7 +330,50 @@ export function SignInProvidersCard() {
                   placeholder={form.type === "github" ? "read:user user:email" : "openid email profile"}
                 />
               </div>
+              {form.type === "oidc" && (
+                <>
+                  <div className="flex flex-col gap-1.5">
+                    <Label htmlFor="sp-email-claim">Email claim <span className="text-muted-foreground font-normal">(optional)</span></Label>
+                    <Input
+                      id="sp-email-claim"
+                      value={form.emailClaim}
+                      onChange={(e) => setForm((f) => ({ ...f, emailClaim: e.target.value }))}
+                      placeholder="email"
+                      autoComplete="off"
+                      spellCheck={false}
+                    />
+                    <p className="text-xs text-muted-foreground">The claim holding the email address. A dotted path such as user.email reads a nested value.</p>
+                  </div>
+                  <div className="flex flex-col gap-1.5">
+                    <Label htmlFor="sp-name-claim">Name claim <span className="text-muted-foreground font-normal">(optional)</span></Label>
+                    <Input
+                      id="sp-name-claim"
+                      value={form.nameClaim}
+                      onChange={(e) => setForm((f) => ({ ...f, nameClaim: e.target.value }))}
+                      placeholder="name"
+                      autoComplete="off"
+                      spellCheck={false}
+                    />
+                    <p className="text-xs text-muted-foreground">The claim holding the person&apos;s name, used when a first sign-in creates their account.</p>
+                  </div>
+                </>
+              )}
             </div>
+            {form.type === "oidc" && (
+              <div className="flex items-start gap-3">
+                <Switch
+                  id="sp-verified"
+                  checked={form.requireVerifiedEmail}
+                  onCheckedChange={(v) => setForm((f) => ({ ...f, requireVerifiedEmail: v }))}
+                />
+                <div className="flex flex-col gap-0.5">
+                  <Label htmlFor="sp-verified">Require the provider to say the email address is verified</Label>
+                  <p className="text-xs text-muted-foreground">
+                    Turn this off only for a provider that never sends email_verified, such as some Microsoft Entra ID setups, and whose addresses you trust.
+                  </p>
+                </div>
+              </div>
+            )}
             <div className="flex items-start gap-3">
               <Switch id="sp-signup" checked={form.allowSignUp} onCheckedChange={(v) => setForm((f) => ({ ...f, allowSignUp: v }))} />
               <div className="flex flex-col gap-0.5">

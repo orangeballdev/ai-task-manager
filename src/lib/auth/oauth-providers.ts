@@ -1,5 +1,5 @@
 // Pure rules for signing in through a provider (AuthProvider rows): Google, GitHub and any
-// OpenID Connect issuer — the same set ObiStack offers. No DB, no fetch; unit-tested in
+// OpenID Connect issuer — the same set, and the same OpenID Connect rules, as ObiStack. No DB, no fetch; unit-tested in
 // src/lib/__tests__/oauth-providers.test.ts. The I/O lives in oauth-runtime.ts and the
 // routes under /api/auth/providers/[id]/{start,callback} and /api/auth/sign-in-providers.
 import { createHash, randomBytes } from "crypto";
@@ -65,7 +65,10 @@ export function githubEndpoints(baseUrl?: string | null): GitHubEndpoints {
   };
 }
 
-/** https, or http only for localhost (a local Keycloak/Dex while trying things out). */
+/**
+ * https, or http only for a local provider (a Keycloak/Dex next to the app while trying
+ * things out): localhost, 127.0.0.1, [::1] or *.localhost — as ObiStack's checkProviderUrl.
+ */
 export function isAllowedIssuerUrl(value: string): boolean {
   let u: URL;
   try {
@@ -75,7 +78,8 @@ export function isAllowedIssuerUrl(value: string): boolean {
   }
   if (u.username || u.password || u.search || u.hash) return false;
   if (u.protocol === "https:") return true;
-  return u.protocol === "http:" && (u.hostname === "localhost" || u.hostname === "127.0.0.1");
+  const local = ["localhost", "127.0.0.1", "[::1]"].includes(u.hostname) || u.hostname.endsWith(".localhost");
+  return u.protocol === "http:" && local;
 }
 
 export function normalizeIssuer(value: string): string {
@@ -91,6 +95,9 @@ export interface ProviderInput {
   scopes?: unknown;
   allowSignUp?: unknown;
   allowedDomains?: unknown;
+  emailClaim?: unknown;
+  nameClaim?: unknown;
+  requireVerifiedEmail?: unknown;
   isEnabled?: unknown;
 }
 
@@ -103,7 +110,25 @@ export interface ProviderData {
   scopes: string | null;
   allowSignUp: boolean;
   allowedDomains: string | null;
+  /** OpenID Connect only (null otherwise): the claim with the email address; null = "email". */
+  emailClaim: string | null;
+  /** OpenID Connect only (null otherwise): the claim with the person's name; null = "name". */
+  nameClaim: string | null;
+  /** OpenID Connect only (true otherwise): refuse an address the provider doesn't say is verified. */
+  requireVerifiedEmail: boolean;
   isEnabled: boolean;
+}
+
+/** A claim name: an exact key (a namespaced https://… claim works) or a dotted path. Same rule as ObiStack. */
+const CLAIM_NAME = /^[A-Za-z0-9_.:/-]{1,200}$/;
+
+/**
+ * Whether a provider of this type can't sign anybody in without a client secret: GitHub
+ * always asks for one on the code exchange, and so does Google for a web application
+ * client. Any other OpenID Connect provider may be a public client using PKCE alone.
+ */
+export function requiresClientSecret(type: AuthProviderType): boolean {
+  return type === "google" || type === "github";
 }
 
 const trimmed = (v: unknown, max = 500): string => (typeof v === "string" ? v.trim().slice(0, max) : "");
@@ -122,7 +147,7 @@ export function validateProviderInput(
   const clientId = input.clientId === undefined && existing ? existing.clientId : trimmed(input.clientId);
   if (!clientId) return { ok: false, error: "Client ID is required." };
   const secret = trimmed(input.clientSecret, 2000);
-  if (!secret && !existing?.hasSecret) return { ok: false, error: "Client secret is required." };
+  if (!secret && !existing?.hasSecret && requiresClientSecret(type)) return { ok: false, error: "Client secret is required." };
 
   let issuer: string | null = input.issuer === undefined && existing ? existing.issuer : trimmed(input.issuer) || null;
   if (type === "google") issuer = GOOGLE_ISSUER;
@@ -141,6 +166,16 @@ export function validateProviderInput(
   if (domains.some((d) => !/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(d))) {
     return { ok: false, error: "Allowed domains must be plain domain names such as example.com, separated by commas." };
   }
+  let emailClaim: string | null = null;
+  let nameClaim: string | null = null;
+  let requireVerifiedEmail = true;
+  if (type === "oidc") {
+    emailClaim = input.emailClaim === undefined && existing ? existing.emailClaim : trimmed(input.emailClaim, 201) || null;
+    if (emailClaim && !CLAIM_NAME.test(emailClaim)) return { ok: false, error: "The email claim is not a valid claim name." };
+    nameClaim = input.nameClaim === undefined && existing ? existing.nameClaim : trimmed(input.nameClaim, 201) || null;
+    if (nameClaim && !CLAIM_NAME.test(nameClaim)) return { ok: false, error: "The name claim is not a valid claim name." };
+    requireVerifiedEmail = typeof input.requireVerifiedEmail === "boolean" ? input.requireVerifiedEmail : existing?.requireVerifiedEmail ?? true;
+  }
   const isEnabled = typeof input.isEnabled === "boolean" ? input.isEnabled : existing?.isEnabled ?? true;
   return {
     ok: true,
@@ -153,6 +188,9 @@ export function validateProviderInput(
       scopes,
       allowSignUp,
       allowedDomains: domains.length ? domains.join(", ") : null,
+      emailClaim,
+      nameClaim,
+      requireVerifiedEmail,
       isEnabled,
     },
   };
@@ -259,43 +297,88 @@ export function callbackPath(providerId: string): string {
   return `/api/auth/providers/${encodeURIComponent(providerId)}/callback`;
 }
 
-// ---- ID tokens --------------------------------------------------------------------
+// ---- OpenID Connect -----------------------------------------------------------------
 
-export function decodeJwtPayload(jwt: string): Record<string, unknown> | null {
-  const parts = jwt.split(".");
-  if (parts.length !== 3) return null;
-  try {
-    const payload = JSON.parse(Buffer.from(parts[1], "base64url").toString("utf8"));
-    return payload && typeof payload === "object" ? (payload as Record<string, unknown>) : null;
-  } catch {
-    return null;
-  }
+/** Providers disagree about a trailing slash on the issuer (Google has none, Auth0 has one). */
+export function sameIssuer(a: string, b: string): boolean {
+  return normalizeIssuer(a) === normalizeIssuer(b);
+}
+
+export interface DiscoveryDocument {
+  issuer: string;
+  authorization_endpoint: string;
+  token_endpoint: string;
+  jwks_uri: string;
+  userinfo_endpoint?: string;
+  token_endpoint_auth_methods_supported?: string[];
 }
 
 /**
- * Checks an ID token's claims. The token came straight from the provider's token
- * endpoint over TLS (the code flow), which OIDC Core §3.1.3.7 accepts in place of
- * checking its signature; the issuer, audience, expiry and nonce must still match.
+ * Checks an issuer's discovery document. It must name every endpoint sign-in uses, and
+ * (OpenID Connect Discovery §4.3) be for the issuer we asked about, or a document served
+ * from one host could vouch for tokens issued by another. Returns an error message or the document.
  */
-export function checkIdTokenClaims(
-  claims: Record<string, unknown>,
-  expected: { issuer: string; clientId: string; nonce: string; nowMs: number },
-): string | null {
-  if (normalizeIssuer(String(claims.iss ?? "")) !== normalizeIssuer(expected.issuer)) return "the ID token is from a different issuer";
-  const aud = claims.aud;
-  const audiences = Array.isArray(aud) ? aud.map(String) : [String(aud ?? "")];
-  if (!audiences.includes(expected.clientId)) return "the ID token is for a different client";
-  if (audiences.length > 1 && claims.azp !== undefined && claims.azp !== expected.clientId) return "the ID token is for a different client";
-  const exp = Number(claims.exp);
-  if (!Number.isFinite(exp) || exp * 1000 < expected.nowMs - 60_000) return "the ID token has expired";
-  if (claims.nonce !== expected.nonce) return "the sign-in attempt doesn't match (nonce)";
-  if (typeof claims.sub !== "string" || !claims.sub) return "the ID token has no subject";
-  return null;
+export function checkDiscoveryDocument(doc: Record<string, unknown>, issuer: string): { ok: true; doc: DiscoveryDocument } | { ok: false; error: string } {
+  for (const field of ["issuer", "authorization_endpoint", "token_endpoint", "jwks_uri"] as const) {
+    if (typeof doc[field] !== "string" || !doc[field]) return { ok: false, error: `the issuer's discovery document has no ${field}` };
+  }
+  if (!sameIssuer(doc.issuer as string, issuer)) {
+    return { ok: false, error: `the discovery document is for ${String(doc.issuer)}, not the configured issuer` };
+  }
+  const methods = doc.token_endpoint_auth_methods_supported;
+  return {
+    ok: true,
+    doc: {
+      issuer: doc.issuer as string,
+      authorization_endpoint: doc.authorization_endpoint as string,
+      token_endpoint: doc.token_endpoint as string,
+      jwks_uri: doc.jwks_uri as string,
+      userinfo_endpoint: typeof doc.userinfo_endpoint === "string" && doc.userinfo_endpoint ? doc.userinfo_endpoint : undefined,
+      token_endpoint_auth_methods_supported: Array.isArray(methods) ? methods.filter((m): m is string => typeof m === "string") : undefined,
+    },
+  };
+}
+
+/**
+ * How the client authenticates to the token endpoint: HTTP Basic (the OAuth default)
+ * unless the issuer says it only takes the secret in the form body. A public client
+ * (no secret) just sends its client_id in the body.
+ */
+export function tokenEndpointAuthMethod(supported: string[] | undefined, hasSecret: boolean): "client_secret_basic" | "client_secret_post" | "none" {
+  if (!hasSecret) return "none";
+  return supported && !supported.includes("client_secret_basic") && supported.includes("client_secret_post")
+    ? "client_secret_post"
+    : "client_secret_basic";
 }
 
 /** email_verified arrives as a boolean, or as "true" from some providers (e.g. older Entra ID / Cognito). */
 export function claimTrue(v: unknown): boolean {
   return v === true || v === "true";
+}
+
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+/**
+ * Who signed in, from an OpenID Connect provider's verified claims (the ID token, plus
+ * UserInfo when the token had no email). The email and name come from the configured
+ * claims; with requireVerifiedEmail off the provider's address is trusted as verified.
+ */
+export function oidcProfileFromClaims(
+  claims: Record<string, unknown>,
+  config: { emailClaim?: string | null; nameClaim?: string | null; requireVerifiedEmail?: boolean | null },
+  read: (claims: Record<string, unknown>, name: string) => unknown,
+): ProviderProfile {
+  const rawEmail = read(claims, config.emailClaim || "email");
+  const email = typeof rawEmail === "string" ? rawEmail.trim() : "";
+  const validEmail = !!email && email.length <= 320 && EMAIL.test(email);
+  const rawName = read(claims, config.nameClaim || "name");
+  const name = typeof rawName === "string" && rawName.trim() && rawName.trim().length <= 200 ? rawName.trim() : null;
+  return {
+    subject: String(claims.sub ?? ""),
+    email: validEmail ? normalizeEmail(email) : "",
+    emailVerified: validEmail && (config.requireVerifiedEmail === false || claimTrue(claims.email_verified)),
+    name,
+  };
 }
 
 export interface ProviderProfile {

@@ -2,9 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   buildAuthorizationUrl,
-  checkIdTokenClaims,
+  checkDiscoveryDocument,
   decideProviderSignIn,
-  decodeJwtPayload,
   effectiveScopes,
   emailDomainAllowed,
   githubEndpoints,
@@ -12,10 +11,13 @@ import {
   parseAttempt,
   pkceChallenge,
   providerBrand,
+  oidcProfileFromClaims,
   publicOrigin,
   serializeAttempt,
+  tokenEndpointAuthMethod,
   validateProviderInput,
 } from "../auth/oauth-providers";
+import { readClaim } from "../auth/jwt";
 import { checkIdentityRemoval, checkPasskeyRemoval, isPublicPath } from "../auth/policy";
 
 test("validateProviderInput: per-type rules", () => {
@@ -45,7 +47,8 @@ test("validateProviderInput: per-type rules", () => {
 test("validateProviderInput: updates keep unspecified fields and the stored secret", () => {
   const existing = {
     type: "oidc" as const, name: "Okta", clientId: "id", issuer: "https://idp.example.com", scopes: null,
-    allowSignUp: true, allowedDomains: "acme.com", isEnabled: true, hasSecret: true,
+    allowSignUp: true, allowedDomains: "acme.com", emailClaim: "upn", nameClaim: null, requireVerifiedEmail: false,
+    isEnabled: true, hasSecret: true,
   };
   const r = validateProviderInput({ isEnabled: false }, existing);
   assert.ok(r.ok);
@@ -53,6 +56,8 @@ test("validateProviderInput: updates keep unspecified fields and the stored secr
     assert.equal(r.data.isEnabled, false);
     assert.equal(r.data.allowSignUp, true);
     assert.equal(r.data.issuer, "https://idp.example.com");
+    assert.equal(r.data.emailClaim, "upn");
+    assert.equal(r.data.requireVerifiedEmail, false);
     assert.equal("clientSecret" in r.data, false);
   }
 });
@@ -99,20 +104,63 @@ test("attempts round-trip and junk is rejected", () => {
   assert.equal(parseAttempt('{"providerId":"p"}'), null);
 });
 
-test("checkIdTokenClaims", () => {
-  const now = Date.now();
-  const good = { iss: "https://accounts.google.com", aud: "cid", exp: Math.floor(now / 1000) + 300, nonce: "n", sub: "123" };
-  const exp = { issuer: "https://accounts.google.com/", clientId: "cid", nonce: "n", nowMs: now };
-  assert.equal(checkIdTokenClaims(good, exp), null);
-  assert.match(checkIdTokenClaims({ ...good, iss: "https://evil" }, exp) ?? "", /issuer/);
-  assert.match(checkIdTokenClaims({ ...good, aud: "other" }, exp) ?? "", /client/);
-  assert.equal(checkIdTokenClaims({ ...good, aud: ["other", "cid"], azp: "cid" }, exp), null);
-  assert.match(checkIdTokenClaims({ ...good, aud: ["other", "cid"], azp: "other" }, exp) ?? "", /client/);
-  assert.match(checkIdTokenClaims({ ...good, exp: Math.floor(now / 1000) - 3600 }, exp) ?? "", /expired/);
-  assert.match(checkIdTokenClaims({ ...good, nonce: "x" }, exp) ?? "", /nonce/);
-  const jwt = `e30.${Buffer.from(JSON.stringify(good)).toString("base64url")}.sig`;
-  assert.deepEqual(decodeJwtPayload(jwt), good);
-  assert.equal(decodeJwtPayload("nope"), null);
+test("checkDiscoveryDocument: complete and for the configured issuer", () => {
+  const doc = {
+    issuer: "https://idp.example.com/",
+    authorization_endpoint: "https://idp.example.com/authorize",
+    token_endpoint: "https://idp.example.com/token",
+    jwks_uri: "https://idp.example.com/jwks",
+    token_endpoint_auth_methods_supported: ["client_secret_post"],
+  };
+  const ok = checkDiscoveryDocument(doc, "https://idp.example.com");
+  assert.ok(ok.ok);
+  // The issuer is kept exactly as the document states it, for the ID token check.
+  assert.equal(ok.ok && ok.doc.issuer, "https://idp.example.com/");
+  assert.match((checkDiscoveryDocument({ ...doc, jwks_uri: undefined }, "https://idp.example.com") as { error: string }).error, /jwks_uri/);
+  assert.match((checkDiscoveryDocument({ ...doc, issuer: "https://evil.example.com" }, "https://idp.example.com") as { error: string }).error, /not the configured issuer/);
+});
+
+test("tokenEndpointAuthMethod: Basic unless the issuer only takes the secret in the body", () => {
+  assert.equal(tokenEndpointAuthMethod(undefined, true), "client_secret_basic");
+  assert.equal(tokenEndpointAuthMethod(["client_secret_basic", "client_secret_post"], true), "client_secret_basic");
+  assert.equal(tokenEndpointAuthMethod(["client_secret_post"], true), "client_secret_post");
+  assert.equal(tokenEndpointAuthMethod(["private_key_jwt"], true), "client_secret_basic");
+  assert.equal(tokenEndpointAuthMethod(["client_secret_post"], false), "none");
+});
+
+test("oidcProfileFromClaims: configured claims and the verified-email switch", () => {
+  const claims = { sub: "s1", email: " Ada@Acme.com ", name: "Ada", user: { mail: "ada@corp.example", display: "Ada L" }, "https://acme.com/email": "a@acme.com" };
+  const p = oidcProfileFromClaims({ ...claims, email_verified: "true" }, {}, readClaim);
+  assert.deepEqual(p, { subject: "s1", email: "ada@acme.com", emailVerified: true, name: "Ada" });
+  // No email_verified: unverified unless the provider is trusted.
+  assert.equal(oidcProfileFromClaims(claims, {}, readClaim).emailVerified, false);
+  assert.equal(oidcProfileFromClaims(claims, { requireVerifiedEmail: false }, readClaim).emailVerified, true);
+  // A dotted path and a namespaced claim.
+  const nested = oidcProfileFromClaims(claims, { emailClaim: "user.mail", nameClaim: "user.display", requireVerifiedEmail: false }, readClaim);
+  assert.equal(nested.email, "ada@corp.example");
+  assert.equal(nested.name, "Ada L");
+  assert.equal(oidcProfileFromClaims(claims, { emailClaim: "https://acme.com/email" }, readClaim).email, "a@acme.com");
+  // Not an address: no email, and never verified.
+  const bad = oidcProfileFromClaims({ sub: "s1", email: "nope", email_verified: true }, {}, readClaim);
+  assert.equal(bad.email, "");
+  assert.equal(bad.emailVerified, false);
+});
+
+test("validateProviderInput: OIDC claims, verified-email switch and public clients", () => {
+  const pub = validateProviderInput({ type: "oidc", clientId: "id", issuer: "https://idp.example.com", emailClaim: "upn", nameClaim: "given_name", requireVerifiedEmail: false });
+  assert.ok(pub.ok);
+  if (pub.ok) {
+    assert.equal("clientSecret" in pub.data, false);
+    assert.equal(pub.data.emailClaim, "upn");
+    assert.equal(pub.data.nameClaim, "given_name");
+    assert.equal(pub.data.requireVerifiedEmail, false);
+  }
+  assert.match((validateProviderInput({ type: "oidc", clientId: "id", issuer: "https://idp.example.com", emailClaim: "bad claim!" }) as { error: string }).error, /email claim/);
+  // Only OpenID Connect providers keep claim settings.
+  const g = validateProviderInput({ type: "google", clientId: "id", clientSecret: "s", emailClaim: "upn", requireVerifiedEmail: false });
+  assert.ok(g.ok && g.data.emailClaim === null && g.data.requireVerifiedEmail === true);
+  assert.ok(validateProviderInput({ type: "oidc", clientId: "id", issuer: "http://keycloak.localhost:8080/realms/x" }).ok);
+  assert.ok(validateProviderInput({ type: "oidc", clientId: "id", issuer: "http://[::1]:8080" }).ok);
 });
 
 const profile = { subject: "sub-1", email: "ada@acme.com", emailVerified: true, name: "Ada" };

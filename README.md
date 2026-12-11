@@ -145,9 +145,11 @@ The same command resets the password if you ever get locked out. You can also ad
 
 The same sign-in options as ObiStack: email and password, passkeys, and **Google**, **GitHub** (including GitHub Enterprise Server) or any **OpenID Connect** provider (Okta, Microsoft Entra ID, Keycloak, Auth0, Authentik, …). Add one in **Settings → Security → Sign-in providers**:
 
-1. Choose the type and save it with the client ID and secret from the provider. OpenID Connect also needs the issuer URL, the address its `/.well-known/openid-configuration` lives under.
+1. Choose the type and save it with the client ID and secret from the provider. OpenID Connect also needs the issuer URL, the address its `/.well-known/openid-configuration` lives under; its secret is optional (leave it blank for a public client that signs in with PKCE alone).
 2. Register the **redirect URI** the form then shows (`https://<your host>/api/auth/providers/<id>/callback`) with the provider. For Google that's an OAuth client of type *Web application*; for GitHub, an OAuth App.
 3. Its button appears on `/login`. Signing in matches the account with the email address the provider has verified and connects it. People can also connect providers to their account in **Settings → Account → Connected sign-ins**.
+
+OpenID Connect sign-in works as ObiStack's does: the ID token's signature is checked against the issuer's published keys (JWKS), along with its issuer, audience, expiry and nonce, and the client secret is sent with HTTP Basic unless the issuer only accepts it in the form body. For a provider with a non-standard setup you can set the **Email claim** and **Name claim** (an exact claim name, a namespaced one such as `https://example.com/email`, or a dotted path such as `user.email`), and turn off **Require the provider to say the email address is verified** for one that never sends `email_verified` and whose addresses you trust. When the ID token has no email claim it's read from the provider's UserInfo endpoint.
 
 A provider doesn't create accounts unless you switch on **Create accounts on first sign-in**. Use **Allowed domains** (e.g. `example.com`) to limit who can sign in through it.
 

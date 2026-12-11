@@ -524,7 +524,7 @@ export const SETTINGS_INDEX: SettingsIndexEntry[] = [
     section: "Security",
     anchor: "sign-in-providers",
     description: "Let people sign in with Google, GitHub or any OpenID Connect provider (Okta, Microsoft Entra ID, Keycloak, …).",
-    keywords: ["google", "github", "sso", "oidc", "openid", "okta", "entra", "azure ad", "keycloak", "single sign-on", "oauth"],
+    keywords: ["google", "github", "sso", "oidc", "openid", "okta", "entra", "azure ad", "keycloak", "single sign-on", "oauth", "email claim", "email_verified", "pkce"],
   },
   {
     title: "Accounts",

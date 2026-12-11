@@ -13,6 +13,9 @@ export interface ProviderAdminView {
   scopes: string | null;
   allowSignUp: boolean;
   allowedDomains: string | null;
+  emailClaim: string | null;
+  nameClaim: string | null;
+  requireVerifiedEmail: boolean;
   isEnabled: boolean;
   createdAt: Date;
   identityCount: number;
@@ -34,6 +37,9 @@ export async function listProvidersForAdmin(): Promise<ProviderAdminView[]> {
     scopes: row.scopes,
     allowSignUp: row.allowSignUp,
     allowedDomains: row.allowedDomains,
+    emailClaim: row.emailClaim,
+    nameClaim: row.nameClaim,
+    requireVerifiedEmail: row.requireVerifiedEmail,
     isEnabled: row.isEnabled,
     createdAt: row.createdAt,
     identityCount: row._count.identities,
