@@ -13,7 +13,7 @@ import { createProvider } from "../lib/providers/index";
 import type { Provider, ExecutionResult, MessageFetcher, CancelChecker, TokenUpdateCallback } from "../lib/providers/index";
 import { cloneRepo, createAndCheckoutBranch, branchName, commitAll, pushBranch, generatePRSummary, safeEnv, openRepo, pullAndSyncWorkingRepo, rebaseOntoBase, syncWithBaseBranch, resolveRepoHadChanges, EMPTY_REPO_BASELINE, countCommitsAheadOfBase, resolveBaseBranch, verifyBranchPushed } from "../lib/git";
 import { loadGitCredentials, loadGitProviderSettings } from "../lib/git-auth";
-import { detectProvider, createGitHubPR, createGitLabMR, createGitHubPRComment, createGitLabMRComment, findOpenGitHubPR, findOpenGitLabMR } from "../lib/pr-creator";
+import { resolvePrHost, createPullRequest, findOpenPullRequest, commentOnPullRequest } from "../lib/pr-creator";
 import { syncTaskPRStatuses } from "../lib/pr-sync";
 import { parsePRUrls } from "../lib/git-urls";
 import { decidePrAction } from "../lib/pr-decision";
@@ -858,6 +858,8 @@ async function runTask(taskId: string) {
   // of this function) so a run that genuinely made no code changes isn't confused
   // with a PR-creation failure or a generic success.
   let noChangesOnly = false;
+  // Set when a read-only "Pull request review" run posted its review comment on the PR.
+  let reviewPostedReadOnly = false;
   let effectiveContext = task.context;
 
   // A resumed agent branch that couldn't be rebased cleanly onto the latest base branch
@@ -890,7 +892,7 @@ async function runTask(taskId: string) {
         const cloneBranch = workOnExistingBranch ? branch : repoBranch;
         if (isResume && fs.existsSync(path.join(repoDest, ".git"))) {
           await log(taskId, `Resuming with existing workspace for ${repo.alias}`, "system");
-          const git = await openRepo(repoDest, repo.url);
+          const git = await openRepo(repoDest, repo.url, taskId);
           // A resumed task may have been cloned long ago (retried, paused, or sent back to
           // the backlog), so for agent branches also rebase onto the *current* base branch
           // — otherwise the work lands on a stale base and the PR conflicts. Tasks working
@@ -1086,6 +1088,9 @@ async function runTask(taskId: string) {
   const isReviewPr = task.context?.includes(REVIEW_PR_MARKER);
   const promptTask = isRebaseOnly
     ? { ...task, context: effectiveContext, description: "Follow the instructions in the Context section exactly. Do nothing else." }
+    : isReviewPr && isReadOnly
+    // A "Pull request review" webhook task: someone else's PR, reviewed without changes.
+    ? { ...task, context: effectiveContext, description: "Review the pull request per the instructions in the Context section, without changing anything, and end with a PR review comment." }
     : isReviewPr
     ? { ...task, context: effectiveContext, description: "Review the pull request for this task per the instructions in the Context section, make any necessary changes, and end with a PR review comment." }
     : { ...task, context: effectiveContext };
@@ -1869,7 +1874,7 @@ async function runTask(taskId: string) {
         }
       }
     } else if (!isReadOnly && task.repos.length > 0) {
-      const gitCreds = await loadGitCredentials();
+      const gitCreds = await loadGitCredentials({ taskId });
       const commitShaMap: Record<string, string> = {};
       // Repo alias -> PR info, for every PR created below. A multi-repo task creates one
       // PR per repo, so this map (persisted to task.prUrls) is what PR-merge sync must
@@ -1987,13 +1992,9 @@ async function runTask(taskId: string) {
             // The branch carries work for review even if this particular run added no
             // new commits (see commitsAheadOfBase above) — it must not end as no_changes.
             anyRepoHadChanges = true;
-            const detectedProvider = detectProvider(repo.url);
-            const effectiveProvider = detectedProvider !== "other" ? detectedProvider : providerSettings.provider;
-            const baseUrl = providerSettings.baseUrl || "https://gitlab.com";
+            const prHost = resolvePrHost(repo.url, providerSettings);
             const token = gitCreds.token as string;
-            const findExisting = () => effectiveProvider === "github"
-              ? findOpenGitHubPR({ repoUrl: repo.url, branch, token })
-              : findOpenGitLabMR({ repoUrl: repo.url, branch, token, baseUrl });
+            const findExisting = () => findOpenPullRequest(prHost, { repoUrl: repo.url, branch, token });
             try {
               const prBody = [
                 `This PR was created automatically by Claude Task Manager.\n\nTask: ${task.title}\n\n${task.description}`,
@@ -2007,9 +2008,7 @@ async function runTask(taskId: string) {
               let adopted = !!pr;
               if (!pr) {
                 try {
-                  pr = effectiveProvider === "github"
-                    ? await createGitHubPR({ repoUrl: repo.url, branch, title: task.title, body: prBody, token, base: prBaseBranch })
-                    : await createGitLabMR({ repoUrl: repo.url, branch, title: task.title, body: prBody, token, baseUrl, base: prBaseBranch });
+                  pr = await createPullRequest(prHost, { repoUrl: repo.url, branch, title: task.title, body: prBody, token, base: prBaseBranch });
                 } catch (createErr) {
                   // Lost a race with another creator — fall back to whatever is open now.
                   pr = await findExisting().catch(() => null);
@@ -2058,10 +2057,13 @@ async function runTask(taskId: string) {
     // review its own PR (see src/app/api/tasks/[id]/review-pr/route.ts), and the prompt
     // asked the agent to end with a message written as a standalone review comment. Post
     // that final message to every PR this task is attached to so the round-trip lands
-    // back in GitHub/GitLab without the user copying anything manually.
-    if (!hasErrors && !isReadOnly && task.repos.length > 0 && isReviewPr && lastAIMessage) {
+    // back in GitHub/GitLab/Bitbucket without the user copying anything manually.
+    // Read-only review tasks (queued by a "Pull request review" webhook for someone else's
+    // PR) post the same way; once posted there's nothing left to review here, so they go
+    // straight to Done (which also keeps PR sync from tracking a PR that isn't ours).
+    if (!hasErrors && task.repos.length > 0 && isReviewPr && lastAIMessage) {
       try {
-        const gitCreds = await loadGitCredentials();
+        const gitCreds = await loadGitCredentials({ taskId });
         if (gitCreds.token) {
           const providerSettings = await loadGitProviderSettings();
           const prMap = parsePRUrls(task.prUrls);
@@ -2073,22 +2075,16 @@ async function runTask(taskId: string) {
             const repo = task.repos.find((r: { alias: string; url: string }) => r.alias === alias);
             if (!repo) continue;
             try {
-              const detectedProvider = detectProvider(repo.url);
-              const effectiveProvider = detectedProvider !== "other" ? detectedProvider : providerSettings.provider;
-              if (effectiveProvider === "github") {
-                await createGitHubPRComment({ repoUrl: repo.url, number: info.number, body: lastAIMessage, token: gitCreds.token });
-              } else {
-                const baseUrl = providerSettings.baseUrl || "https://gitlab.com";
-                await createGitLabMRComment({ repoUrl: repo.url, number: info.number, body: lastAIMessage, token: gitCreds.token, baseUrl });
-              }
+              await commentOnPullRequest(resolvePrHost(repo.url, providerSettings), { repoUrl: repo.url, number: info.number, body: lastAIMessage, token: gitCreds.token });
               await log(taskId, `Posted review comment on PR: ${info.url}`, "system");
+              if (isReadOnly) reviewPostedReadOnly = true;
             } catch (err: unknown) {
               const msg = err instanceof Error ? err.message : String(err);
               await log(taskId, `Failed to post review comment for ${alias}: ${msg}`, "error");
             }
           }
         } else {
-          await log(taskId, "Skipped posting review comment, no git access token configured.", "system");
+          await log(taskId, "Skipped posting review comment, no git access token configured (Settings → Git).", isReadOnly ? "error" : "system");
         }
       } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : String(err);
@@ -2185,6 +2181,13 @@ async function runTask(taskId: string) {
             : "Task finished with no code changes, nothing to commit or open a PR for.",
           "system",
         );
+      } else if (isReviewPr && isReadOnly) {
+        if (reviewPostedReadOnly) {
+          await prisma.task.update({ where: { id: taskId }, data: { reviewStatus: "done" } });
+          await log(taskId, "Pull request review finished and posted, moved to Done.", "system");
+        } else {
+          await log(taskId, "Pull request review finished, but it couldn't be posted on the pull request. The review is in this task's result.", "system");
+        }
       } else if (isReviewPr) {
         await log(taskId, "Changes requested: review made revisions and pushed them to the pull request.", "system");
       } else {

@@ -107,6 +107,8 @@ export function workloadColumns(v: ValidatedWorkloadTask) {
 }
 
 export interface CreateTaskInput extends WorkloadFieldsInput {
+  /** The account creating it (session, API key or webhook owner); its SSH keys clone the repos. */
+  createdByUserId?: string | null;
   title?: string;
   description?: string;
   context?: string;
@@ -236,6 +238,7 @@ export async function createTaskFromInput(input: CreateTaskInput): Promise<Actio
 
   const task = await prisma.task.create({
     data: {
+      createdByUserId: input.createdByUserId ?? null,
       title: (title?.trim() || description.trim().slice(0, 80)),
       description: description.trim(),
       context: context?.trim() || null,
@@ -294,6 +297,7 @@ async function createReviewOnlyTask(input: CreateTaskInput): Promise<ActionResul
   const task = await prisma.task.create({
     data: {
       ...plan.data,
+      createdByUserId: input.createdByUserId ?? null,
       position: (maxPos._max.position ?? -1) + 1,
       priority: normalizePriority(input.priority),
     },

@@ -261,12 +261,12 @@ export const SETTINGS_INDEX: SettingsIndexEntry[] = [
     keywords: ["committer", "identity", "name", "email", "author"],
   },
   {
-    title: "SSH Private Key",
+    title: "Shared SSH Key",
     href: "/settings/git",
     section: "Git",
     anchor: "ssh-private-key",
-    description: "SSH key used for Git operations over SSH.",
-    keywords: ["ssh", "private key", "key", "auth"],
+    description: "Optional SSH key offered after each account's own keys, and used for tasks with no owner.",
+    keywords: ["ssh", "private key", "key", "auth", "deploy key"],
   },
 
   // ---- Agent Tools ----
@@ -484,6 +484,22 @@ export const SETTINGS_INDEX: SettingsIndexEntry[] = [
     description: "See where you're signed in and sign other devices out.",
     keywords: ["sessions", "devices", "sign out", "logout"],
   },
+  {
+    title: "SSH keys",
+    href: "/settings/account",
+    section: "Account",
+    anchor: "ssh-keys",
+    description: "Your own SSH keys, used to clone and push private repos for the tasks you create.",
+    keywords: ["ssh", "ssh key", "deploy key", "private repo", "clone", "git"],
+  },
+  {
+    title: "Connected sign-ins",
+    href: "/settings/account",
+    section: "Account",
+    anchor: "connected-sign-ins",
+    description: "Link Google, GitHub or single sign-on accounts so you can sign in with them.",
+    keywords: ["google", "github", "sso", "oidc", "single sign-on", "link account"],
+  },
 
   // ---- Security ----
   {
@@ -501,6 +517,14 @@ export const SETTINGS_INDEX: SettingsIndexEntry[] = [
     anchor: "signups",
     description: "Allow or block creating new accounts at /signup.",
     keywords: ["signup", "register", "registration", "new users", "accounts"],
+  },
+  {
+    title: "Sign-in providers",
+    href: "/settings/security",
+    section: "Security",
+    anchor: "sign-in-providers",
+    description: "Let people sign in with Google, GitHub or any OpenID Connect provider (Okta, Microsoft Entra ID, Keycloak, …).",
+    keywords: ["google", "github", "sso", "oidc", "openid", "okta", "entra", "azure ad", "keycloak", "single sign-on", "oauth"],
   },
   {
     title: "Accounts",

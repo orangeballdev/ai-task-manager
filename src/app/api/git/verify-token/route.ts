@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
+import { bitbucketAuthHeader } from "@/lib/bitbucket";
 
 async function verifyGitHub(token: string) {
   const headers = {
@@ -66,6 +67,30 @@ async function verifyGitLab(token: string, baseUrl: string) {
   };
 }
 
+async function verifyBitbucket(token: string, baseUrl: string) {
+  const headers = { Authorization: bitbucketAuthHeader(token), Accept: "application/json" };
+  const cloud = !baseUrl || /^https?:\/\/(api\.)?bitbucket\.org/i.test(baseUrl);
+  if (cloud) {
+    const res = await fetch("https://api.bitbucket.org/2.0/user", { headers });
+    if (!res.ok) {
+      return {
+        ok: false,
+        error: token.includes(":")
+          ? `Bitbucket rejected the username and app password (${res.status})`
+          : `Bitbucket didn't accept this token for /2.0/user (${res.status}). Repository, project and workspace access tokens can't be checked this way, but still work for cloning and pull request comments.`,
+      };
+    }
+    const user = await res.json() as { username?: string; nickname?: string; display_name?: string };
+    const username = user.username ?? user.nickname ?? "";
+    return { ok: true, user: { username, name: user.display_name ?? username }, scopes: [], hasWriteRepo: true, expiresAt: null, isBot: false };
+  }
+  const res = await fetch(`${baseUrl}/plugins/servlet/applinks/whoami`, { headers });
+  if (!res.ok) return { ok: false, error: `Token rejected by Bitbucket (${res.status})` };
+  const username = (await res.text()).trim();
+  if (!username) return { ok: false, error: "Bitbucket didn't recognise this token" };
+  return { ok: true, user: { username, name: username }, scopes: [], hasWriteRepo: true, expiresAt: null, isBot: false };
+}
+
 export async function POST(req: NextRequest) {
   const { token: inlineToken, provider: inlineProvider, baseUrl: inlineBaseUrl } =
     await req.json() as { token?: string; provider?: string; baseUrl?: string };
@@ -84,6 +109,8 @@ export async function POST(req: NextRequest) {
   try {
     if (provider === "github") {
       return NextResponse.json(await verifyGitHub(token));
+    } else if (provider === "bitbucket") {
+      return NextResponse.json(await verifyBitbucket(token, baseUrl));
     } else {
       return NextResponse.json(await verifyGitLab(token, baseUrl));
     }

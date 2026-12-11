@@ -12,7 +12,7 @@ import fs from "fs/promises";
 import path from "path";
 import { simpleGit, type SimpleGit } from "simple-git";
 import { prisma } from "@/lib/db";
-import { loadGitCredentials, injectToken, type GitCredentials } from "@/lib/git-auth";
+import { loadGitCredentials, injectToken, isSshUrl, type GitCredentials } from "@/lib/git-auth";
 import { safeEnv } from "@/lib/git";
 import {
   SKILL_FILE_NAME,
@@ -129,14 +129,12 @@ export async function applySkillSync(
 // Git (pull-only)
 // ---------------------------------------------------------------------------
 
-const SSH_OPTS = "-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null";
 /** A push URL git can't use, so even a manual `git push` in the cache dir goes nowhere. */
 const NO_PUSH_URL = "no-push://skills-sync-is-pull-only";
 
 function gitFor(dir: string | undefined, url: string, creds: GitCredentials): SimpleGit {
-  if (url.startsWith("git@") || url.startsWith("ssh://")) {
-    const ssh = creds.sshKeyPath ? `ssh -i ${creds.sshKeyPath} ${SSH_OPTS}` : `ssh ${SSH_OPTS}`;
-    return simpleGit({ baseDir: dir, config: [`core.sshCommand=${ssh}`], unsafe: { allowUnsafeSshCommand: true } }).env(safeEnv());
+  if (isSshUrl(url)) {
+    return simpleGit({ baseDir: dir, config: [`core.sshCommand=${creds.sshCommand}`], unsafe: { allowUnsafeSshCommand: true } }).env(safeEnv());
   }
   return simpleGit({ baseDir: dir }).env(safeEnv());
 }
@@ -222,12 +220,11 @@ export async function syncSkillRepo(id: string, deps: SyncDeps = {}): Promise<Sy
   });
   if (claimed.count === 0) return { ok: false, status: "busy", message: "A sync of this repository is already running" };
 
-  let sshKeyPath: string | undefined;
   try {
     let checkout = deps.checkout;
     if (!checkout) {
+      // Skills repos are instance-wide, so they use the shared Settings → Git key.
       const creds = await loadGitCredentials();
-      sshKeyPath = creds.sshKeyPath;
       checkout = (r) => checkoutSkillRepo(r, creds);
     }
     const { dir, commitSha } = await checkout(repo);
@@ -248,8 +245,6 @@ export async function syncSkillRepo(id: string, deps: SyncDeps = {}): Promise<Sy
       data: { lastSyncedAt: now(), lastSyncStatus: "error", lastSyncError: message },
     }).catch(() => {});
     return { ok: false, status: "error", message };
-  } finally {
-    if (sshKeyPath) await fs.rm(sshKeyPath, { force: true }).catch(() => {});
   }
 }
 

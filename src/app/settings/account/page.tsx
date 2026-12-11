@@ -10,6 +10,7 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Badge } from "@/components/ui/badge";
 import { confirm } from "@/components/ui/confirm-dialog";
+import { SshKeysCard } from "../_components/SshKeysCard";
 import {
   createPasskey,
   describePasskeyError,
@@ -223,10 +224,6 @@ export default function AccountSettingsPage() {
     }
   }
 
-  if (!me) return <p className="text-sm text-muted-foreground">Loading…</p>;
-
-  const hasPasskeys = me.passkeys.length > 0;
-
   if (signedOut) {
     return (
       <Card>
@@ -236,11 +233,15 @@ export default function AccountSettingsPage() {
         <CardContent className="text-sm text-muted-foreground">
           Sign-in isn&apos;t required on this instance, and you&apos;re not signed in.{" "}
           <Link href="/login?next=/settings/account" className="underline underline-offset-4">Sign in</Link> to
-          manage your password, passkeys and sessions.
+          manage your password, passkeys, SSH keys and sessions.
         </CardContent>
       </Card>
     );
   }
+
+  if (!me) return <p className="text-sm text-muted-foreground">Loading…</p>;
+
+  const hasPasskeys = me.passkeys.length > 0;
 
   return (
     <div className="flex flex-col gap-4">
@@ -385,6 +386,8 @@ export default function AccountSettingsPage() {
           </div>
         </CardContent>
       </Card>
+
+      <SshKeysCard />
 
       <Card>
         <CardHeader>

@@ -12,6 +12,7 @@ import { resolveRepoBranches, resolveRepoDefaults } from "@/lib/repos";
 import { applyRepoTaskDefaults } from "@/lib/repo-task-defaults";
 import { existingTeamId } from "@/lib/teams";
 import { createTaskFromInput } from "@/lib/task-actions";
+import { getCurrentSession } from "@/lib/auth/session";
 import { reviewSearchClauses } from "@/lib/review-only";
 
 type TaskWithProvider = { aiProvider?: { isEnabled?: boolean } | null; [key: string]: unknown };
@@ -115,6 +116,8 @@ export async function POST(req: NextRequest) {
   if (!description) {
     return NextResponse.json({ error: "description is required" }, { status: 400 });
   }
+  // The signed-in account owns the task: its SSH keys clone and push the repos.
+  const createdByUserId = (await getCurrentSession())?.user.id ?? null;
 
   // Review-only ticket: straight into In Review, never run (src/lib/review-only.ts).
   // Shares createTaskFromInput() with the public API and MCP so validation matches.
@@ -124,6 +127,7 @@ export async function POST(req: NextRequest) {
       notes: typeof body.notes === "string" ? body.notes : undefined,
       reviewOnly: true,
       reviewMetadata: body.reviewMetadata,
+      createdByUserId,
     });
     if (!result.ok) return NextResponse.json({ error: result.message }, { status: result.status });
     return NextResponse.json(result.value, { status: 201 });
@@ -184,6 +188,7 @@ export async function POST(req: NextRequest) {
 
   const task = await prisma.task.create({
     data: {
+      createdByUserId,
       title: resolvedTitle,
       description,
       context: context ?? null,

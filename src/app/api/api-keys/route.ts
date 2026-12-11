@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { getCurrentSession } from "@/lib/auth/session";
 import { prisma } from "@/lib/db";
 import { generateApiKey } from "@/lib/api-keys";
 import { API_KEY_SELECT, readProviderChoice } from "@/lib/api-key-provider-input";
@@ -26,7 +27,8 @@ export async function POST(req: NextRequest) {
 
   const { key, keyHash, keyPrefix } = generateApiKey();
   const record = await prisma.apiKey.create({
-    data: { name, keyHash, keyPrefix, ...choice },
+    // Tasks created with the key use this account's SSH keys.
+    data: { name, keyHash, keyPrefix, ...choice, createdByUserId: (await getCurrentSession())?.user.id ?? null },
     select: API_KEY_SELECT,
   });
 
