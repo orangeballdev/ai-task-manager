@@ -11,6 +11,8 @@ import { Switch } from "@/components/ui/switch";
 import { Badge } from "@/components/ui/badge";
 import { confirm } from "@/components/ui/confirm-dialog";
 import { SshKeysCard } from "../_components/SshKeysCard";
+import { ConnectedSignInsCard, type IdentityRow } from "../_components/ConnectedSignInsCard";
+import type { PublicProvider } from "@/lib/auth/providers-store";
 import {
   createPasskey,
   describePasskeyError,
@@ -35,6 +37,8 @@ interface Me {
   passwordLoginDisabled: boolean;
   passwordLoginAllowed: boolean;
   passkeys: PasskeyRow[];
+  identities: IdentityRow[];
+  providers: PublicProvider[];
 }
 
 interface SessionRow {
@@ -386,6 +390,8 @@ export default function AccountSettingsPage() {
           </div>
         </CardContent>
       </Card>
+
+      <ConnectedSignInsCard identities={me.identities} providers={me.providers} onChange={load} />
 
       <SshKeysCard />
 

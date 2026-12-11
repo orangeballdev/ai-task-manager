@@ -5,8 +5,10 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { AuthCard } from "./AuthCard";
+import { ProviderButtons } from "./ProviderButtons";
+import type { PublicProvider } from "@/lib/auth/providers-store";
 
-export function SignupForm() {
+export function SignupForm({ providers = [] }: { providers?: PublicProvider[] }) {
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -44,6 +46,7 @@ export function SignupForm() {
 
   return (
     <AuthCard title="Create an account">
+      <ProviderButtons providers={providers} verb="Sign up" />
       <form onSubmit={submit} className="flex flex-col gap-3">
         <div className="flex flex-col gap-1.5">
           <Label htmlFor="name">Name (optional)</Label>

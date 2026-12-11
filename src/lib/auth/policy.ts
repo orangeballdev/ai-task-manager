@@ -62,9 +62,17 @@ const PUBLIC_PREFIXES = [
 
 const STATIC_ASSET = /\.(?:png|jpe?g|gif|svg|ico|webp|avif|woff2?|ttf|webmanifest)$/i;
 
+/**
+ * Starting and finishing a sign-in through Google / GitHub / OpenID Connect. Only these
+ * two: managing providers (/api/auth/sign-in-providers) needs a session. The callback
+ * is protected by the state + PKCE verifier tied to the browser's tm_oauth cookie.
+ */
+const PROVIDER_SIGN_IN = /^\/api\/auth\/providers\/[^/]+\/(?:start|callback)$/;
+
 export function isPublicPath(pathname: string): boolean {
   if (PUBLIC_EXACT.has(pathname)) return true;
   if (PUBLIC_PREFIXES.some((p) => pathname.startsWith(p))) return true;
+  if (PROVIDER_SIGN_IN.test(pathname)) return true;
   // Files served from /public (icons, svgs). Never applies under /api.
   if (!pathname.startsWith("/api/") && STATIC_ASSET.test(pathname)) return true;
   return false;
@@ -122,6 +130,8 @@ export interface PasswordLoginState {
   passwordHash: string | null;
   passwordLoginDisabled: boolean;
   passkeyCount: number;
+  /** Linked Google / GitHub / OpenID Connect sign-ins (UserIdentity rows). */
+  identityCount?: number;
 }
 
 /**
@@ -148,8 +158,16 @@ export function checkPasswordLoginToggle(u: PasswordLoginState, disable: boolean
 
 /** Returns an error message, or null when the passkey may be removed. */
 export function checkPasskeyRemoval(u: PasswordLoginState): string | null {
-  if (u.passkeyCount <= 1 && !u.passwordHash) {
+  if (u.passkeyCount <= 1 && !u.passwordHash && !u.identityCount) {
     return "This is your only way to sign in. Set a password before removing it.";
+  }
+  return null;
+}
+
+/** Returns an error message, or null when a linked provider sign-in may be disconnected. */
+export function checkIdentityRemoval(u: PasswordLoginState): string | null {
+  if ((u.identityCount ?? 0) <= 1 && !u.passwordHash && u.passkeyCount === 0) {
+    return "This is your only way to sign in. Set a password or add a passkey before disconnecting it.";
   }
   return null;
 }

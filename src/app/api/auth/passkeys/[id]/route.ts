@@ -30,13 +30,14 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
   if (!(await ownPasskey(auth.session.user.id, id))) return jsonError(404, "Passkey not found");
   const user = await prisma.user.findUnique({
     where: { id: auth.session.user.id },
-    include: { _count: { select: { passkeys: true } } },
+    include: { _count: { select: { passkeys: true, identities: true } } },
   });
   if (!user) return jsonError(401, "Not signed in");
   const state = {
     passwordHash: user.passwordHash,
     passwordLoginDisabled: user.passwordLoginDisabled,
     passkeyCount: user._count.passkeys,
+    identityCount: user._count.identities,
   };
   const err = checkPasskeyRemoval(state);
   if (err) return jsonError(400, err);

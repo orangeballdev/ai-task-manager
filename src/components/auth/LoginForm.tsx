@@ -6,6 +6,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { AuthCard } from "./AuthCard";
+import { ProviderButtons } from "./ProviderButtons";
+import type { PublicProvider } from "@/lib/auth/providers-store";
 import { describePasskeyError, getPasskey, usePasskeyUnsupportedReason } from "@/lib/auth/webauthn-client";
 
 async function postJson(url: string, body?: unknown) {
@@ -18,10 +20,22 @@ async function postJson(url: string, body?: unknown) {
   return { ok: res.ok, status: res.status, data };
 }
 
-export function LoginForm({ next, signupsEnabled }: { next: string; signupsEnabled: boolean }) {
+export function LoginForm({
+  next,
+  signupsEnabled,
+  providers = [],
+  initialError = null,
+}: {
+  next: string;
+  signupsEnabled: boolean;
+  /** Google / GitHub / OpenID Connect providers enabled in Settings → Security. */
+  providers?: PublicProvider[];
+  /** A provider sign-in that failed (the callback redirects back with ?error=…). */
+  initialError?: string | null;
+}) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(initialError);
   const [busy, setBusy] = useState<"password" | "passkey" | null>(null);
   const passkeyBlocked = usePasskeyUnsupportedReason();
 
@@ -62,6 +76,7 @@ export function LoginForm({ next, signupsEnabled }: { next: string; signupsEnabl
 
   return (
     <AuthCard title="Sign in">
+      <ProviderButtons providers={providers} next={next} />
       <Button
         type="button"
         variant="outline"
@@ -113,7 +128,7 @@ export function LoginForm({ next, signupsEnabled }: { next: string; signupsEnabl
         </Button>
       </form>
 
-      {signupsEnabled && (
+      {(signupsEnabled || providers.some((p) => p.allowSignUp)) && (
         <p className="text-sm text-muted-foreground text-center">
           No account?{" "}
           <Link href="/signup" className="underline underline-offset-4 text-foreground">

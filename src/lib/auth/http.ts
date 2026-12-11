@@ -35,6 +35,24 @@ export async function completeSignIn(
   return res;
 }
 
+/**
+ * completeSignIn() for browser navigations (the provider sign-in callback): starts the
+ * session and redirects instead of answering JSON.
+ */
+export async function completeSignInRedirect(
+  req: NextRequest,
+  user: { id: string; email: string },
+  method: AuthEventMethod,
+  to: URL,
+  audit: { method?: AuthEventMethod; reason?: string } = {},
+): Promise<NextResponse> {
+  const { token, expiresAt } = await createSession(user.id, method, req.headers);
+  const res = NextResponse.redirect(to, 303);
+  setSessionCookie(res, req, token, expiresAt);
+  await recordAuthEvent(req.headers, { method: audit.method ?? method, success: true, userId: user.id, email: user.email, reason: audit.reason });
+  return res;
+}
+
 export async function signupsEnabled(): Promise<boolean> {
   const row = await prisma.setting.findUnique({ where: { key: SIGNUPS_SETTING_KEY } });
   return parseSignupsEnabled(row?.value);

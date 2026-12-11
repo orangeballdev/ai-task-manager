@@ -9,6 +9,7 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Badge } from "@/components/ui/badge";
 import { confirm } from "@/components/ui/confirm-dialog";
+import { SignInProvidersCard } from "../_components/SignInProvidersCard";
 
 interface UserRow {
   id: string;
@@ -38,6 +39,7 @@ const METHOD_LABELS: Record<string, string> = {
   signup: "Sign-up",
   logout: "Sign-out",
   password_change: "Password change",
+  provider: "Google / GitHub / SSO",
 };
 
 const REASON_LABELS: Record<string, string> = {
@@ -51,6 +53,15 @@ const REASON_LABELS: Record<string, string> = {
   unknown_passkey: "Unknown passkey",
   challenge_expired: "Challenge expired",
   not_verified: "Passkey not verified",
+  state_mismatch: "Expired or different browser",
+  cancelled: "Cancelled at the provider",
+  provider_error: "Provider error",
+  no_account: "No account for that email",
+  no_email: "Provider shared no email",
+  email_unverified: "Email not verified by provider",
+  domain_not_allowed: "Email domain not allowed",
+  already_linked: "Linked to another account",
+  not_signed_in: "Not signed in",
 };
 
 async function api(url: string, method = "GET", body?: unknown) {
@@ -221,6 +232,8 @@ export default function SecuritySettingsPage() {
         </CardContent>
       </Card>
 
+      <SignInProvidersCard />
+
       <Card>
         <CardHeader>
           <CardTitle id="accounts" className="text-base scroll-mt-24">Accounts</CardTitle>
@@ -279,7 +292,7 @@ export default function SecuritySettingsPage() {
                     <td className="px-3 py-1.5 whitespace-nowrap">{METHOD_LABELS[e.method] ?? e.method}</td>
                     <td className="px-3 py-1.5 whitespace-nowrap">
                       {e.success ? (
-                        <span className="text-green-400">Success</span>
+                        <span className="text-green-400">Success{e.reason ? ` · ${e.reason}` : ""}</span>
                       ) : (
                         <span className="text-destructive" title={e.reason ?? undefined}>
                           {(e.reason && REASON_LABELS[e.reason]) ?? (e.reason?.split(":")[0] || "Failed")}

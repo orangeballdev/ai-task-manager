@@ -2,7 +2,7 @@
 import { prisma } from "@/lib/db";
 import { clientIp, clientUserAgent } from "./request-info";
 
-export type AuthEventMethod = "password" | "passkey" | "signup" | "logout" | "password_change";
+export type AuthEventMethod = "password" | "passkey" | "provider" | "signup" | "logout" | "password_change";
 
 export interface AuthEventInput {
   method: AuthEventMethod;
