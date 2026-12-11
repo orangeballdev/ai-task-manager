@@ -9,6 +9,15 @@ user-noticeable fixes. Each entry is a `## YYYY-MM-DD · Title` heading, a one-p
 summary (shown on the homepage and in the feed), then optional detail. Link docs pages
 as root paths, e.g. `/docs/teams`.
 
+## 2026-12-11 · Private, unguessable webhook URLs
+
+Every webhook now gets a randomly generated trigger URL instead of one based on its name, and belongs to the account that created it: only you see and manage your webhooks, and the tasks they create are yours. Existing webhooks keep working on their old URL until you switch.
+
+- Existing webhooks get a new URL straight away; the old name-based URL keeps working until you click **Retire old URL** on the Webhooks page, so repoint your integrations first.
+- Calls to an old URL get a `Deprecation: true` response header.
+- If a URL leaks, **New URL** in the webhook's settings replaces it at once.
+- Webhooks created before owners existed, or while signed out, show **no owner** and become yours when you next edit them.
+
 ## 2026-12-11 · Agent telemetry for every provider
 
 The agent telemetry setting (Settings → Observability, formerly "Claude Code Telemetry") now covers Codex as well as Claude Code. It shows what each of your providers reports and where its telemetry goes. User monitoring with ObiStack now also accepts every analytics key format, including the new one.

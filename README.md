@@ -113,7 +113,7 @@ Set a sender address your service allows, then use **Send test** to check it wor
 
 ### Pull request reviews
 
-On **Webhooks**, create a webhook and choose **Review pull requests**. Then add a webhook on the repository, pointing at its trigger URL with its secret token:
+On **Webhooks**, create a webhook and choose **Review pull requests**. Then add a webhook on the repository, pointing at its trigger URL with its secret token. Trigger URLs (`/api/webhooks/receive/<uuid>`) are generated when you save and can't be guessed; each webhook belongs to the account that created it, which is the only one that sees it and owns the tasks it creates. Webhooks from before UUID URLs keep accepting their old slug URL (with a `Deprecation: true` header) until you click **Retire old URL**:
 
 | Host | Where | Secret | Events |
 |---|---|---|---|

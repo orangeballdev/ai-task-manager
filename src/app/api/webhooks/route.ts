@@ -1,22 +1,16 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
-import { getCurrentSession } from "@/lib/auth/session";
 import { normalizeWebhookMode } from "@/lib/pr-webhook";
+import { newWebhookPublicId, webhookOwnerFilter } from "@/lib/webhook-ids";
+import { currentUserId, maskWebhook } from "@/lib/webhooks-store";
 
-function slugify(name: string): string {
-  return name
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-|-$/g, "");
-}
-
-function maskWebhook(webhook: { secretToken: string; [key: string]: unknown }) {
-  return { ...webhook, secretToken: "***" };
-}
-
+// Lists only the signed-in account's webhooks (plus unowned ones) — see src/lib/webhook-ids.ts.
 export async function GET() {
   try {
-    const webhooks = await prisma.webhook.findMany({ orderBy: { createdAt: "asc" } });
+    const webhooks = await prisma.webhook.findMany({
+      where: webhookOwnerFilter(await currentUserId()),
+      orderBy: { createdAt: "asc" },
+    });
     return NextResponse.json(webhooks.map(maskWebhook));
   } catch (e) {
     return NextResponse.json({ error: String(e) }, { status: 500 });
@@ -26,7 +20,7 @@ export async function GET() {
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
-    const { name, slug: rawSlug, secretToken, secretHeader, taskTitle, taskDescription, taskContext, repoUrl, repoAlias, repoBranch, reviewOnUpdate, isEnabled = true } = body;
+    const { name, secretToken, secretHeader, taskTitle, taskDescription, taskContext, repoUrl, repoAlias, repoBranch, reviewOnUpdate, isEnabled = true } = body;
     const mode = normalizeWebhookMode(body.mode);
 
     // A pull request review webhook builds its title and description from the PR when left blank.
@@ -37,17 +31,11 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const slug = rawSlug ? String(rawSlug).trim() : slugify(name);
-
-    const existing = await prisma.webhook.findUnique({ where: { slug } });
-    if (existing) {
-      return NextResponse.json({ error: "A webhook with that slug already exists" }, { status: 409 });
-    }
-
     const webhook = await prisma.webhook.create({
       data: {
         name,
-        slug,
+        // The trigger URL is always a generated UUID; a "slug" in the body is ignored.
+        publicId: newWebhookPublicId(),
         secretToken,
         secretHeader: secretHeader ?? "X-Webhook-Secret",
         taskTitle: taskTitle ?? "",
@@ -58,8 +46,8 @@ export async function POST(req: NextRequest) {
         repoBranch: repoBranch ?? null,
         mode,
         reviewOnUpdate: reviewOnUpdate !== false,
-        // Its tasks clone with this account's SSH keys.
-        createdByUserId: (await getCurrentSession())?.user.id ?? null,
+        // The owner: only it manages the webhook, and its tasks clone with this account's SSH keys.
+        createdByUserId: await currentUserId(),
         isEnabled,
       },
     });

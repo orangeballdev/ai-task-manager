@@ -14,9 +14,13 @@ import {
   type PullRequestInfo,
 } from "@/lib/pr-webhook";
 import { buildPrWebhookReviewContext } from "@/lib/review-pr";
+import { webhookLookup } from "@/lib/webhook-ids";
 
 // Public (isPublicPath): authenticated by the webhook's own secret — the configured
 // header, GitLab's X-Gitlab-Token, or an X-Hub-Signature(-256) HMAC (GitHub, Bitbucket).
+// <key> is the webhook's UUID publicId, or the pre-UUID slug of a webhook whose old URL
+// hasn't been retired yet (answered with a Deprecation header). Tasks it creates belong to
+// the webhook's owner (createdByUserId) — see src/lib/webhook-ids.ts.
 
 async function logEvent(webhookId: string, status: string, taskId?: string, errorMessage?: string, dedupeKey?: string) {
   try {
@@ -165,14 +169,23 @@ async function createReviewTask(webhook: WebhookRow, ctx: TemplateCtx, pr: PullR
   return { ok: true as const, taskId: task.id };
 }
 
-export async function POST(req: NextRequest, { params }: { params: Promise<{ slug: string }> }) {
-  const { slug } = await params;
+export async function POST(req: NextRequest, { params }: { params: Promise<{ key: string }> }) {
+  const { key } = await params;
 
-  const webhook = await prisma.webhook.findUnique({ where: { slug } });
+  const where = webhookLookup(key);
+  const webhook = where ? await prisma.webhook.findUnique({ where }) : null;
   if (!webhook || !webhook.isEnabled) {
     return NextResponse.json({ error: "Not found" }, { status: 404 });
   }
+  const res = await handleDelivery(req, webhook);
+  if (where && "legacySlug" in where) {
+    // Old slug URL: still served, but the provider should be repointed at the UUID URL.
+    res.headers.set("Deprecation", "true");
+  }
+  return res;
+}
 
+async function handleDelivery(req: NextRequest, webhook: WebhookRow): Promise<NextResponse> {
   // The raw body is needed for HMAC signatures, so read it as text and parse it here.
   const rawBody = await req.text();
   const headers: Record<string, string> = {};
