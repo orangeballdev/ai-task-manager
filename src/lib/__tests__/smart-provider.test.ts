@@ -12,7 +12,14 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 
-import { pickSmartProvider, getProvider, rankProvidersForSmartMode, type UsageLookup } from "../smart-provider.js";
+import {
+  pickSmartProvider,
+  getProvider,
+  rankProvidersForSmartMode,
+  findAlternateProvider,
+  findSoonestThrottledProvider,
+  type UsageLookup,
+} from "../smart-provider.js";
 import type { OAuthUsageMetrics } from "../health-check.js";
 
 // Never reach the real usage API (or ~/.claude) from tests: by default no figures are known.
@@ -63,7 +70,8 @@ function makePrismaStub(providers: FakeProvider[]) {
 }
 
 type FindFirstWhere = {
-  id?: { not?: string };
+  id?: { not?: string; notIn?: string[] };
+  excludeFromSmartPicker?: boolean;
   isEnabled?: boolean;
   isDefault?: boolean;
   type?: string;
@@ -78,6 +86,8 @@ type FindFirstWhere = {
 function makeGetProviderStub(providers: FakeProvider[], settings: Record<string, string> = {}) {
   const matches = (p: FakeProvider, where: FindFirstWhere = {}): boolean => {
     if (where.id?.not !== undefined && p.id === where.id.not) return false;
+    if (where.id?.notIn && where.id.notIn.includes(p.id)) return false;
+    if (where.excludeFromSmartPicker !== undefined && Boolean(p.excludeFromSmartPicker) !== where.excludeFromSmartPicker) return false;
     if (where.isEnabled !== undefined && p.isEnabled !== where.isEnabled) return false;
     if (where.isDefault !== undefined && Boolean(p.isDefault) !== where.isDefault) return false;
     if (where.type !== undefined && p.type !== where.type) return false;
@@ -419,21 +429,92 @@ describe("getProvider", () => {
     assert.equal(source, "smart");
   });
 
-  it("still uses a smart-picker-excluded provider explicitly or as the default", async () => {
+  it("never lands a smart-mode pick on an excluded default, but still uses it explicitly or outside smart mode", async () => {
+    const providers = [
+      { id: "excluded-default", name: "Excluded default", type: "cli", isEnabled: true, isDefault: true, excludeFromSmartPicker: true, createdAt: new Date(0) },
+    ];
+
+    // Global smart picker on: the default is an automatic pick, so the exclusion wins.
+    const globalSmart = await getProvider({ usageLookup: noUsage }, makeGetProviderStub(providers, { smart_provider_picker: "true" }));
+    assert.equal(globalSmart.provider, null);
+    assert.equal(globalSmart.smartMode, true);
+
+    // Same for a task that opted into smart picking.
+    const perTask = await getProvider({ usageLookup: noUsage, useSmartProvider: true }, makeGetProviderStub(providers));
+    assert.equal(perTask.provider, null);
+    assert.equal(perTask.throttledFallback, null);
+
+    // Outside smart mode it's still the default.
+    const plain = await getProvider({ usageLookup: noUsage }, makeGetProviderStub(providers));
+    assert.equal(plain.provider?.id, "excluded-default");
+    assert.equal(plain.source, "default");
+    assert.equal(plain.smartMode, false);
+
+    // And it's still selectable explicitly, even with the global smart picker on.
+    const viaExplicit = await getProvider(
+      { usageLookup: noUsage, explicitProviderId: "excluded-default" },
+      makeGetProviderStub(providers, { smart_provider_picker: "true" }),
+    );
+    assert.equal(viaExplicit.provider?.id, "excluded-default");
+    assert.equal(viaExplicit.source, "explicit");
+  });
+
+  it("skips an excluded default in smart mode in favour of another usable provider", async () => {
     const prisma = makeGetProviderStub(
-      [{ id: "excluded-default", name: "Excluded default", type: "cli", isEnabled: true, isDefault: true, excludeFromSmartPicker: true, createdAt: new Date(0) }],
+      [
+        { id: "excluded-default", name: "Excluded default", type: "cli", isEnabled: true, isDefault: true, excludeFromSmartPicker: true, createdAt: new Date(0) },
+        { id: "throttled", name: "Throttled", type: "cli", isEnabled: true, throttledUntil: soon(), createdAt: new Date(1) },
+      ],
       { smart_provider_picker: "true" },
     );
 
-    // Excluding a provider from the smart picker doesn't disable it — it's still the default.
-    const viaSmart = await getProvider({ usageLookup: noUsage }, prisma);
-    assert.equal(viaSmart.provider?.id, "excluded-default");
-    assert.equal(viaSmart.source, "default");
+    const { provider, throttledFallback } = await getProvider({ usageLookup: noUsage }, prisma);
+    assert.equal(provider, null);
+    assert.equal(throttledFallback?.id, "throttled");
+  });
 
-    // And it's still selectable explicitly.
-    const viaExplicit = await getProvider({ usageLookup: noUsage, explicitProviderId: "excluded-default" }, prisma);
-    assert.equal(viaExplicit.provider?.id, "excluded-default");
-    assert.equal(viaExplicit.source, "explicit");
+  it("doesn't fall back to a smart-picker-excluded provider when the smart pick comes up empty", async () => {
+    const prisma = makeGetProviderStub(
+      [
+        { id: "excluded", name: "Excluded", type: "cli", isEnabled: true, excludeFromSmartPicker: true, createdAt: new Date(0) },
+        { id: "throttled", name: "Throttled", type: "cli", isEnabled: true, throttledUntil: soon(), createdAt: new Date(1) },
+      ],
+    );
+
+    const { provider, throttledFallback } = await getProvider({ usageLookup: noUsage, useSmartProvider: true }, prisma);
+    assert.equal(provider, null);
+    assert.equal(throttledFallback?.id, "throttled");
+
+    // Outside smart mode the last-resort fallback may still use it.
+    const plain = await getProvider({ usageLookup: noUsage }, prisma);
+    assert.equal(plain.provider?.id, "excluded");
+    assert.equal(plain.source, "fallback");
+  });
+
+  it("doesn't park a smart task on a throttled smart-picker-excluded provider", async () => {
+    const prisma = makeGetProviderStub([
+      { id: "excluded", name: "Excluded", type: "cli", isEnabled: true, excludeFromSmartPicker: true, throttledUntil: soon(), createdAt: new Date(0) },
+    ]);
+
+    const { provider, throttledFallback } = await getProvider({ usageLookup: noUsage, useSmartProvider: true }, prisma);
+    assert.equal(provider, null);
+    assert.equal(throttledFallback, null);
+  });
+
+  it("re-picks for a smart task whose recorded provider is now excluded from smart picking", async () => {
+    const prisma = makeGetProviderStub([
+      { id: "excluded", name: "Excluded", type: "cli", isEnabled: true, excludeFromSmartPicker: true, createdAt: new Date(0) },
+      { id: "eligible", name: "Eligible", type: "cli", isEnabled: true, createdAt: new Date(1) },
+    ]);
+
+    const smart = await getProvider({ usageLookup: noUsage, useSmartProvider: true, explicitProviderId: "excluded" }, prisma);
+    assert.equal(smart.provider?.id, "eligible");
+    assert.equal(smart.source, "smart");
+
+    // A task pinned to it (not in smart mode) still uses it.
+    const pinned = await getProvider({ usageLookup: noUsage, explicitProviderId: "excluded" }, prisma);
+    assert.equal(pinned.provider?.id, "excluded");
+    assert.equal(pinned.source, "explicit");
   });
 
   it("reports the soonest-resetting provider when everything is throttled", async () => {
@@ -533,4 +614,30 @@ it("pickSmartProvider breaks a renewal tie by remaining percentage", async () =>
     usageLookup: usageById({ low: usageRenewingAt(renews, 70), high: usageRenewingAt(renews, 40) }),
   });
   assert.equal(picked, "high");
+});
+
+describe("hand-off helpers", () => {
+  const soon = (ms: number) => new Date(Date.now() + ms);
+
+  it("findAlternateProvider skips smart-picker-excluded providers only when asked to", async () => {
+    const prisma = makeGetProviderStub([
+      { id: "current", name: "Current", type: "cli", isEnabled: true, createdAt: new Date(0) },
+      { id: "excluded", name: "Excluded", type: "cli", isEnabled: true, excludeFromSmartPicker: true, createdAt: new Date(1) },
+      { id: "eligible", name: "Eligible", type: "cli", isEnabled: true, createdAt: new Date(2) },
+    ]);
+
+    assert.equal((await findAlternateProvider("current", prisma))?.id, "excluded");
+    assert.equal((await findAlternateProvider("current", prisma, new Date(), { smartPickableOnly: true }))?.id, "eligible");
+    assert.equal(await findAlternateProvider(["current", "eligible"], prisma, new Date(), { smartPickableOnly: true }), null);
+  });
+
+  it("findSoonestThrottledProvider skips smart-picker-excluded providers only when asked to", async () => {
+    const prisma = makeGetProviderStub([
+      { id: "excluded", name: "Excluded", type: "cli", isEnabled: true, excludeFromSmartPicker: true, throttledUntil: soon(60_000), createdAt: new Date(0) },
+      { id: "eligible", name: "Eligible", type: "cli", isEnabled: true, throttledUntil: soon(600_000), createdAt: new Date(1) },
+    ]);
+
+    assert.equal((await findSoonestThrottledProvider(prisma))?.id, "excluded");
+    assert.equal((await findSoonestThrottledProvider(prisma, undefined, { smartPickableOnly: true }))?.id, "eligible");
+  });
 });

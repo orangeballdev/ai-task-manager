@@ -6,6 +6,9 @@ import {
   FOLLOW_UP_HEADING,
   MAX_FOLLOW_UP_ITEMS,
   FOLLOW_UP_MAX_CHARS,
+  RESULT_LABEL,
+  RESULT_MAX_CHARS,
+  summarizeRunResult,
 } from "../follow-up-context";
 
 test("first follow-up keeps the context and lists the original request", () => {
@@ -45,4 +48,33 @@ test("unwraps the old nested Previous task / Previous context format", () => {
 
 test("context without history is left alone", () => {
   assert.deepEqual(parseFollowUpHistory("Just context"), { base: "Just context", requests: [], omitted: 0 });
+});
+
+test("each request keeps the result its run ended with, so later runs can refer back", () => {
+  let ctx = buildFollowUpContext("Write a haiku", null, "Autumn moonlight\na worm digs silently\ninto the chestnut.\n\n## Test Plan\n- read it");
+  ctx = buildFollowUpContext("Make it about spring", ctx, "Spring rain falls");
+  const h = parseFollowUpHistory(ctx);
+  assert.equal(h.requests.length, 2);
+  assert.ok(h.requests[0].startsWith("Write a haiku"));
+  assert.ok(h.requests[0].includes(`${RESULT_LABEL} Autumn moonlight\na worm digs silently`));
+  assert.ok(!h.requests[0].includes("Test Plan"), "the test plan section is dropped");
+  assert.equal(h.requests[1], `Make it about spring\n\n${RESULT_LABEL} Spring rain falls`);
+  // A third round trip leaves the earlier items untouched.
+  const next = parseFollowUpHistory(buildFollowUpContext("Now winter", ctx, "Snow"));
+  assert.deepEqual(next.requests.slice(0, 2), h.requests);
+});
+
+test("results are trimmed, and numbered lists inside them don't split the history", () => {
+  const ctx = buildFollowUpContext("Original", null, `Steps:\n1. one\n2. two\n_(3 earlier requests omitted)_\n${"y".repeat(5000)}`);
+  const h = parseFollowUpHistory(ctx);
+  assert.equal(h.requests.length, 1);
+  assert.equal(h.omitted, 0);
+  assert.ok(h.requests[0].length < RESULT_MAX_CHARS + 200);
+  assert.ok(h.requests[0].includes("[trimmed"));
+});
+
+test("summarizeRunResult drops the test plan and empty results", () => {
+  assert.equal(summarizeRunResult("Done.\n\n## Test Plan\n- x\n\n## Notes\nkeep"), "Done.\n\n## Notes\nkeep");
+  assert.equal(summarizeRunResult("  "), "");
+  assert.equal(summarizeRunResult(null), "");
 });

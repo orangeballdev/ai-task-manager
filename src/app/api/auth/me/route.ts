@@ -3,6 +3,7 @@ import { prisma } from "@/lib/db";
 import { requireSession } from "@/lib/auth/session";
 import { jsonError, readJson } from "@/lib/auth/http";
 import { passwordLoginAllowed } from "@/lib/auth/policy";
+import { listPublicProviders } from "@/lib/auth/providers-store";
 
 // The signed-in user's account: profile, passkeys and sign-in method state.
 export const dynamic = "force-dynamic";
@@ -16,6 +17,10 @@ export async function GET(req: NextRequest) {
       passkeys: {
         orderBy: { createdAt: "asc" },
         select: { id: true, name: true, deviceType: true, backedUp: true, createdAt: true, lastUsedAt: true },
+      },
+      identities: {
+        orderBy: { createdAt: "asc" },
+        select: { id: true, email: true, createdAt: true, lastUsedAt: true, provider: { select: { id: true, name: true, type: true } } },
       },
     },
   });
@@ -33,6 +38,11 @@ export async function GET(req: NextRequest) {
       passkeyCount: user.passkeys.length,
     }),
     passkeys: user.passkeys,
+    identities: (user.identities as Array<{
+      id: string; email: string | null; createdAt: Date; lastUsedAt: Date | null; provider: { id: string; name: string; type: string };
+    }>).map(({ provider, ...i }) => ({ ...i, providerId: provider.id, providerName: provider.name, providerType: provider.type })),
+    // Enabled providers this account can connect, for "Connected sign-ins".
+    providers: await listPublicProviders(),
     createdAt: user.createdAt,
   });
 }

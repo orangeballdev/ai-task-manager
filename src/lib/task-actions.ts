@@ -8,12 +8,13 @@
 // error envelope.
 import { recordTaskReview } from "./task-evaluation";
 import { buildFollowUpContext } from "./follow-up-context";
+import { latestRunStart } from "./run-history-runtime";
 import { prisma } from "@/lib/db";
 import { normalizePriority } from "@/lib/priority";
-import { normalizeEffortChoice } from "@/lib/effort";
 import { serializeToolAccess } from "@/lib/agent-tools";
 import { normalizeOutputType } from "@/lib/output-type";
-import { gitFieldsForMode, resolveRepoBranches, resolveRepoDefaults } from "@/lib/repos";
+import { resolveRepoBranches, resolveRepoDefaults } from "@/lib/repos";
+import { applyRepoTaskDefaults } from "@/lib/repo-task-defaults";
 import { existingTeamId } from "@/lib/teams";
 import { AWAITING_APPROVAL_STATUS, addressFollowUpToMember, approveStage, liveMessageBlocker, parseTeamProgress, requestStageRestartByName, requestStageRevision, serializeTeamProgress } from "@/lib/team-progress";
 import { applyFileReviews, fileChangesContext, parseFileReviews, resumeStageForChanges, type FileReviewInput } from "@/lib/file-review";
@@ -29,6 +30,9 @@ import { validateWorkloadTask, type ValidatedWorkloadTask } from "@/lib/workload
 import { loadWorkloadContext } from "@/lib/workload-settings";
 import { parseToolRequestState, type ToolRequestState } from "@/lib/agent-packages";
 import { approveToolRequest } from "@/lib/tool-request-approval";
+import { copyAttachmentsToWorkspace, describeMessageAttachments, mergeMessageAttachments, type MessageAttachment } from "@/lib/attachments";
+import { cleanWorkspacesInBackground, getWorkspacePath } from "@/lib/workspace";
+import { deleteOutputRows, planTaskOutputDeletion, releaseTaskResourcesInBackground, resourcesOfTasks } from "@/lib/task-cleanup-store";
 
 export type ActionResult<T> =
   | { ok: true; value: T }
@@ -103,6 +107,8 @@ export function workloadColumns(v: ValidatedWorkloadTask) {
 }
 
 export interface CreateTaskInput extends WorkloadFieldsInput {
+  /** The account creating it (session, API key or webhook owner); its SSH keys clone the repos. */
+  createdByUserId?: string | null;
   title?: string;
   description?: string;
   context?: string;
@@ -110,7 +116,7 @@ export interface CreateTaskInput extends WorkloadFieldsInput {
   outputType?: string;
   priority?: string;
   effort?: string;
-  model?: string;
+  model?: string | null;
   labels?: string[];
   pushToMain?: boolean;
   createPR?: boolean;
@@ -120,9 +126,12 @@ export interface CreateTaskInput extends WorkloadFieldsInput {
   autoStart?: boolean;
   toolAccess?: Record<string, boolean>;
   allowSubtasks?: boolean;
+  /** Spawn a follow-up validation task once this one completes. Omit for the repo default. */
+  createValidationTask?: boolean;
   /** Not on the public REST contract; used by MCP. */
   dependsOnTaskId?: string;
-  teamId?: string;
+  /** Omitted = the repo's default team; null/"" = no team. */
+  teamId?: string | null;
   scheduledFor?: Date;
   /** Pin a provider connection. Not on the public REST contract; used by MCP. */
   aiProviderId?: string | null;
@@ -149,14 +158,16 @@ export interface CreateTaskInput extends WorkloadFieldsInput {
 
 /**
  * Creates a task the way POST /api/v1/tasks does: validates, applies the saved-repo
- * defaults (branch per repo, "after task completes" mode when the caller chose none),
- * and appends it to the end of the queue.
+ * defaults to every field the caller left out (applyRepoTaskDefaults(): priority,
+ * effort, budgets, provider/model, labels, validation task, subtasks, team, "after task
+ * completes" mode; resolveRepoBranches(): branch per repo), and appends it to the end
+ * of the queue. Shared by POST /api/v1/tasks and MCP create_task.
  */
 export async function createTaskFromInput(input: CreateTaskInput): Promise<ActionResult<Task & { repos: TaskRepo[] }>> {
   const {
     title, description, context, repos = [], outputType, priority, effort, model, labels,
     pushToMain, createPR, targetBranch, tokenBudget, costBudget, autoStart = true,
-    toolAccess, allowSubtasks = false, dependsOnTaskId, teamId, scheduledFor,
+    toolAccess, allowSubtasks, createValidationTask, dependsOnTaskId, teamId, scheduledFor,
     aiProviderId, useSmartProvider, cronExpression, maxRuns, reviewOnly, reviewMetadata, notes,
   } = input;
   const recurring = Boolean(cronExpression?.trim());
@@ -173,7 +184,7 @@ export async function createTaskFromInput(input: CreateTaskInput): Promise<Actio
   }
 
   const cleanRepos = (Array.isArray(repos) ? repos : []).filter((r) => r?.url);
-  const earlyDefaults = await resolveRepoDefaults(cleanRepos.map((r) => r.url));
+  const repoDefaults = await resolveRepoDefaults(cleanRepos.map((r) => r.url));
   const wl = await resolveTaskWorkload({
     workload: input.workload,
     outputType: outputType === undefined || outputType === null || outputType === "" ? undefined : normalizeOutputType(outputType),
@@ -181,7 +192,7 @@ export async function createTaskFromInput(input: CreateTaskInput): Promise<Actio
     storageInputs: input.storageInputs,
     storageOutput: input.storageOutput,
     repoCount: cleanRepos.length,
-    repoDefaultWorkload: earlyDefaults.defaultWorkload,
+    repoDefaultWorkload: repoDefaults.defaultWorkload,
     teamId: teamId || null,
   });
   if (!wl.ok) {
@@ -208,53 +219,49 @@ export async function createTaskFromInput(input: CreateTaskInput): Promise<Actio
     return fail(400, "invalid_request", "A recurring task runs on its cron schedule; 'scheduledFor' can't be combined with it.");
   }
 
-  // Saved-repo git defaults (Repositories page): each repo without a branch is
-  // cloned at its default branch, and the default "after task completes" mode
-  // applies when the caller set none of pushToMain / createPR / targetBranch.
-  const repoDefaults = await resolveRepoDefaults(cleanRepos.map((r) => r.url));
-  const gitChosen = pushToMain !== undefined || createPR !== undefined || targetBranch !== undefined;
-  const gitFields = !gitChosen && repoDefaults.defaultGitMode
-    ? gitFieldsForMode(repoDefaults.defaultGitMode, repoDefaults.defaultTargetBranch)
-    : { pushToMain: Boolean(pushToMain), createPR: Boolean(createPR), targetBranch: targetBranch?.trim() || null };
+  // Saved-repo defaults (Repositories page) for every field the caller left out —
+  // the same applyRepoTaskDefaults() POST /api/tasks uses, so MCP create_task and
+  // POST /api/v1/tasks inherit priority, effort, budgets, provider/model, labels,
+  // validation task, subtasks, team and the "after task completes" mode. Each repo
+  // without a branch is cloned at its saved default branch.
+  const d = applyRepoTaskDefaults(
+    { priority, effort, model, labels, tokenBudget, costBudget, createValidationTask, allowSubtasks,
+      pushToMain, createPR, targetBranch, aiProviderId, useSmartProvider, teamId },
+    repoDefaults,
+  );
   const resolvedRepos = await resolveRepoBranches(cleanRepos.map((r) => ({ ...r, branch: r.branch?.trim() })));
-  // The repo's default team applies when the caller didn't pass `teamId` at all
-  // (null/"" = explicitly no team). A since-deleted default team is dropped.
-  const resolvedTeamId = teamId === undefined
-    ? await existingTeamId(repoDefaults.defaultTeamId)
-    : (teamId || null);
-  // Provider and Smart Provider are one choice: a caller that set either one made it,
-  // so the repo's default provider only applies when both were left out (as in POST /api/tasks).
-  const providerChosen = aiProviderId !== undefined || useSmartProvider !== undefined;
-  const resolvedSmart = Boolean(providerChosen ? useSmartProvider : repoDefaults.defaultUseSmartProvider);
-  const resolvedProviderId = resolvedSmart ? null : ((providerChosen ? aiProviderId : repoDefaults.defaultAiProviderId) || null);
+  // A default team deleted since it was saved is dropped (the task runs as a single agent).
+  const resolvedTeamId = d.teamFromDefault ? await existingTeamId(d.teamId) : d.teamId;
 
   const maxPos = await prisma.task.aggregate({ _max: { position: true } });
   const position = (maxPos._max.position ?? -1) + 1;
 
   const task = await prisma.task.create({
     data: {
+      createdByUserId: input.createdByUserId ?? null,
       title: (title?.trim() || description.trim().slice(0, 80)),
       description: description.trim(),
       context: context?.trim() || null,
       position,
-      priority: normalizePriority(priority),
-      effort: normalizeEffortChoice(effort),
+      priority: d.priority,
+      effort: d.effort,
       toolAccess: serializeToolAccess(toolAccess),
-      allowSubtasks: Boolean(allowSubtasks),
+      allowSubtasks: d.allowSubtasks,
+      createValidationTask: d.createValidationTask,
       ...workloadColumns(wl.value),
-      pushToMain: gitFields.pushToMain,
-      targetBranch: gitFields.targetBranch,
-      createPR: gitFields.createPR,
-      tokenBudget: tokenBudget ? Number(tokenBudget) : null,
-      costBudget: costBudget ? Number(costBudget) : null,
-      model: model?.trim() || null,
-      labels: Array.isArray(labels) && labels.length > 0 ? JSON.stringify(labels) : null,
+      pushToMain: d.pushToMain,
+      targetBranch: d.targetBranch,
+      createPR: d.createPR,
+      tokenBudget: d.tokenBudget,
+      costBudget: d.costBudget,
+      model: d.model,
+      labels: d.labels,
       notes: notes?.trim() ? notes : null,
       dependsOnTaskId: dependsOnTaskId || null,
       teamId: resolvedTeamId,
       scheduledFor: scheduledFor ?? null,
-      aiProviderId: resolvedProviderId,
-      useSmartProvider: resolvedSmart,
+      aiProviderId: d.aiProviderId,
+      useSmartProvider: d.useSmartProvider,
       // A recurring template never runs itself; the worker spawns an instance each
       // time the cron fires, so `autoStart` means "schedule active" for one.
       isRecurringTemplate: recurring,
@@ -290,6 +297,7 @@ async function createReviewOnlyTask(input: CreateTaskInput): Promise<ActionResul
   const task = await prisma.task.create({
     data: {
       ...plan.data,
+      createdByUserId: input.createdByUserId ?? null,
       position: (maxPos._max.position ?? -1) + 1,
       priority: normalizePriority(input.priority),
     },
@@ -347,6 +355,44 @@ export async function killTask(id: string, reason = "Task killed by user."): Pro
   return { ok: true, value: null };
 }
 
+export interface DeleteTaskOptions {
+  /** Also delete the task's output files in Files (protected ones are kept either way). */
+  deleteOutputs?: boolean;
+  /**
+   * Delete even while the agent is running. The UI's Delete button allows it; the public API
+   * and MCP refuse with 409 `task_running` so a script can't pull a task out from under the
+   * worker — cancel it first.
+   */
+  allowRunning?: boolean;
+}
+
+/**
+ * Same as the Delete button (DELETE /api/tasks/[id]): removes the task, its logs and its
+ * workspace, and the uploads/attachments no other task uses. Its output files in Files are
+ * kept (labelled "Task deleted") unless `deleteOutputs` is set. Recurring runs of a deleted
+ * template and tasks that depended on it are kept, just unlinked.
+ */
+export async function deleteTask(id: string, options: DeleteTaskOptions = {}): Promise<ActionResult<{ id: string; title: string }>> {
+  const task = await prisma.task.findUnique({ where: { id }, select: { id: true, title: true, status: true } });
+  if (!task) return fail(404, "not_found", `No task found with id '${id}'.`);
+  if (task.status === "running" && !options.allowRunning) {
+    return fail(409, "task_running", "Task is running. Cancel it first, then delete it.");
+  }
+
+  const resources = await resourcesOfTasks(prisma, { id });
+  if (options.deleteOutputs) await deleteOutputRows(prisma, await planTaskOutputDeletion(prisma, [id]));
+  // Explicitly null out self-referential FKs before deleting to avoid constraint
+  // issues with SQLite's foreign key handling in the better-sqlite3 adapter.
+  await prisma.task.updateMany({ where: { recurringTemplateId: id }, data: { recurringTemplateId: null } });
+  await prisma.task.updateMany({ where: { dependsOnTaskId: id }, data: { dependsOnTaskId: null } });
+  await prisma.task.delete({ where: { id } });
+  // Uploaded inputs and image attachments no other task uses.
+  releaseTaskResourcesInBackground(prisma, resources);
+  // Don't block on removing the on-disk clone — it can take minutes for big repos.
+  cleanWorkspacesInBackground([id]);
+  return { ok: true, value: { id: task.id, title: task.title } };
+}
+
 export type MessageOutcome =
   /** Injected into the running agent session. */
   | { mode: "sent"; messageId: string }
@@ -368,10 +414,11 @@ export type MessageOutcome =
 export async function sendTaskMessage(
   id: string,
   content: string,
-  options: { member?: string | null } = {},
+  options: { member?: string | null; attachments?: MessageAttachment[] } = {},
 ): Promise<ActionResult<MessageOutcome>> {
-  const text = content?.trim();
-  if (!text) return fail(400, "invalid_request", "content is required");
+  const files = options.attachments ?? [];
+  const typed = content?.trim() ?? "";
+  if (!typed && files.length === 0) return fail(400, "invalid_request", "content is required");
 
   const task = await prisma.task.findUnique({
     where: { id },
@@ -389,12 +436,35 @@ export async function sendTaskMessage(
       return fail(400, "invalid_request", `No member '${wanted}' on team "${task.team!.name}". Members: ${members.map((m) => m.name).join(", ")}.`);
     }
   }
+  // Files sent with the message join the task's attachments (the worker copies every
+  // attachment into the workspace when a run starts); the message itself names them so
+  // the agent knows which ones are new. A file-only message gets a stock prompt.
+  let text = typed || "See the attached file(s).";
+  let attachmentsData: { attachments: string } | Record<string, never> = {};
+  let addedFiles: MessageAttachment[] = [];
+  if (files.length > 0) {
+    const merged = mergeMessageAttachments(task.attachments, files);
+    addedFiles = merged.added;
+    if (addedFiles.length > 0) {
+      attachmentsData = { attachments: JSON.stringify(merged.all) };
+      text = `${text}\n\n${describeMessageAttachments(addedFiles, task.attachmentsFolder)}`;
+    }
+  }
   const logText = member ? `To ${member.name}: ${text}` : text;
 
   if (task.status === "running") {
     if (member) {
       const blocker = liveMessageBlocker(parseTeamProgress(task.teamProgress), members, member.id);
       if (blocker) return fail(409, "invalid_state", blocker);
+    }
+    if (addedFiles.length > 0) {
+      // The run already copied its attachments, so the new files go into the live
+      // workspace now (the app and worker share the workspaces volume).
+      await prisma.task.update({ where: { id }, data: attachmentsData });
+      const copied = copyAttachmentsToWorkspace(addedFiles, getWorkspacePath(id), task.attachmentsFolder);
+      for (const miss of copied.missing) {
+        await prisma.taskLog.create({ data: { taskId: id, content: `Attached file "${miss.name}" could not be copied into the workspace: ${miss.reason}.`, level: "error" } });
+      }
     }
     const message = await prisma.taskMessage.create({ data: { taskId: id, content: text, memberId: member?.id ?? null } });
     // Log immediately so the message shows up right away in the live log/chat
@@ -421,7 +491,7 @@ export async function sendTaskMessage(
         ? `### Additional instructions for the "${member.name}" member (added while task was ${task.status})\n${text}`
         : `### Additional instructions (added while task was ${task.status})\n${text}`,
     ].filter(Boolean).join("\n\n");
-    await prisma.task.update({ where: { id }, data: { context: updatedContext } });
+    await prisma.task.update({ where: { id }, data: { context: updatedContext, ...attachmentsData } });
     await prisma.taskLog.create({ data: { taskId: id, content: logText, level: "user" } });
     return { ok: true, value: { mode: "queued" } };
   }
@@ -444,14 +514,23 @@ export async function sendTaskMessage(
         teamData.teamProgress = null;
       }
     }
+    // What the run being followed up ended with (its last agent message), kept in the
+    // history beside the request so the next run can talk back through earlier results.
+    const runStart = await latestRunStart(prisma, id);
+    const previousResult = await prisma.taskLog.findFirst({
+      where: { taskId: id, level: "info", ...(runStart ? { createdAt: { gte: runStart } } : {}) },
+      orderBy: { createdAt: "desc" },
+      select: { content: true },
+    });
     // Compact history (original task + the last few requests, each trimmed) rather than
     // nesting the whole chain into the context on every round trip — see follow-up-context.ts.
     await prisma.task.update({
       where: { id },
       data: {
         ...teamData,
+        ...attachmentsData,
         description: text,
-        context: buildFollowUpContext(task.description, task.context),
+        context: buildFollowUpContext(task.description, task.context, previousResult?.content),
         agentSessionId: null,
         agentSessionDir: null,
         status: "pending",

@@ -71,6 +71,7 @@ export async function POST(req: NextRequest) {
     reviewOnly: reviewOnly === true, reviewMetadata, notes: typeof notes === "string" ? notes : undefined,
     // Omitted workload = today's behaviour (inferred from outputType + repos).
     workload, workloadOptions, storageInputs, storageOutput,
+    createdByUserId: auth.apiKey.createdByUserId,
   });
   if (!result.ok) return apiError(result.status, result.message, result.code);
 

@@ -1,4 +1,5 @@
 "use client";
+import Link from "next/link";
 import { useState, useEffect, useRef } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -35,11 +36,12 @@ interface VerifyResult {
   hasWriteRepo?: boolean;
 }
 
-type Provider = "github" | "gitlab";
+type Provider = "github" | "gitlab" | "bitbucket";
 
 const PROVIDER_LABELS: Record<Provider, string> = {
   github: "GitHub",
   gitlab: "GitLab",
+  bitbucket: "Bitbucket",
 };
 
 export default function GitSettingsPage() {
@@ -106,8 +108,10 @@ export default function GitSettingsPage() {
       .catch(() => {});
   }, []);
 
-  const needsBaseUrl = provider === "gitlab";
-  const verifyBaseUrl = provider === "github" ? "https://api.github.com" : (gitBaseUrl || "https://gitlab.com");
+  const needsBaseUrl = provider === "gitlab" || provider === "bitbucket";
+  const verifyBaseUrl = provider === "github"
+    ? "https://api.github.com"
+    : provider === "bitbucket" ? gitBaseUrl : (gitBaseUrl || "https://gitlab.com");
 
   async function handleVerifyToken() {
     setVerifying(true);
@@ -214,7 +218,7 @@ export default function GitSettingsPage() {
           <div>
             <Label>Provider</Label>
             <div className="flex gap-2 mt-1">
-              {(["github", "gitlab"] as Provider[]).map((p) => (
+              {(["github", "gitlab", "bitbucket"] as Provider[]).map((p) => (
                 <button
                   key={p}
                   type="button"
@@ -234,7 +238,7 @@ export default function GitSettingsPage() {
           {needsBaseUrl && (
             <div>
               <Label htmlFor="git-base-url" className="flex items-center gap-2">
-                GitLab URL
+                {provider === "bitbucket" ? "Bitbucket Data Center URL" : "GitLab URL"}
                 <SavedIndicator status={status.baseUrl ?? "idle"} />
               </Label>
               <Input
@@ -243,7 +247,9 @@ export default function GitSettingsPage() {
                 value={gitBaseUrl}
                 onChange={(e) => setGitBaseUrl(e.target.value)}
                 onBlur={handleBaseUrlBlur}
-                placeholder="https://gitlab.com (leave blank to use gitlab.com)"
+                placeholder={provider === "bitbucket"
+                  ? "https://bitbucket.example.com (leave blank for bitbucket.org)"
+                  : "https://gitlab.com (leave blank to use gitlab.com)"}
                 className="mt-1"
               />
             </div>
@@ -313,6 +319,8 @@ export default function GitSettingsPage() {
           <p className="text-sm text-muted-foreground">
             {provider === "github"
               ? <>Classic PAT with <code className="text-xs bg-muted px-1 py-0.5 rounded">repo</code> scope, or fine-grained token with read/write access to your repos.</>
+              : provider === "bitbucket"
+              ? <>Bitbucket Cloud: a repository, project or workspace access token with <code className="text-xs bg-muted px-1 py-0.5 rounded">pullrequest:write</code> and <code className="text-xs bg-muted px-1 py-0.5 rounded">repository:write</code>, or <code className="text-xs bg-muted px-1 py-0.5 rounded">username:app-password</code>. Data Center: an HTTP access token with repository write permission.</>
               : <>Personal access token (not a project token) with <code className="text-xs bg-muted px-1 py-0.5 rounded">write_repository</code> or <code className="text-xs bg-muted px-1 py-0.5 rounded">api</code> scope.</>
             }
           </p>
@@ -447,18 +455,32 @@ export default function GitSettingsPage() {
       <Card>
         <CardHeader>
           <CardTitle id="ssh-private-key" className="text-base flex items-center gap-2 scroll-mt-24">
-            SSH Private Key
+            Shared SSH Key
             <SavedIndicator status={status.sshKey ?? "idle"} />
           </CardTitle>
         </CardHeader>
         <CardContent className="flex flex-col gap-3">
           <p className="text-sm text-muted-foreground">
-            Used when cloning <code className="text-xs bg-muted px-1 py-0.5 rounded">git@</code> repositories. Paste the contents of <code className="text-xs bg-muted px-1 py-0.5 rounded">~/.ssh/id_rsa</code> or similar.
+            Each account manages its own SSH keys in{" "}
+            <Link href="/settings/account#ssh-keys" className="text-blue-400 hover:underline">Settings → Account → SSH keys</Link>,
+            and tasks clone and push with the keys of the account that created them. This optional shared key (a deploy key,
+            say) is offered after them, and is the only key for tasks with no owner: ones from Slack, email or MCP, and skills
+            repositories. The server&apos;s own <code className="text-xs bg-muted px-1 py-0.5 rounded">~/.ssh</code> keys are never used.
           </p>
           {sshKeyConfigured && !sshKeyEditing ? (
             <div className="flex items-center justify-between rounded-md border border-border bg-muted/30 px-3 py-2">
               <span className="text-sm text-muted-foreground font-mono tracking-widest">••••••••••••••••</span>
-              <Button variant="ghost" size="sm" onClick={() => setSshKeyEditing(true)}>Update</Button>
+              <div className="flex items-center gap-1">
+                <Button variant="ghost" size="sm" onClick={() => setSshKeyEditing(true)}>Update</Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="text-destructive hover:text-destructive"
+                  onClick={() => commit("sshKey", "git_ssh_key", "", () => setSshKeyConfigured(false))}
+                >
+                  Remove
+                </Button>
+              </div>
             </div>
           ) : (
             <div className="flex flex-col gap-2">

@@ -9,6 +9,75 @@ user-noticeable fixes. Each entry is a `## YYYY-MM-DD · Title` heading, a one-p
 summary (shown on the homepage and in the feed), then optional detail. Link docs pages
 as root paths, e.g. `/docs/teams`.
 
+## 2026-12-11 · Sign in with Google, GitHub or SSO, and your own SSH keys
+
+You can now sign in with Google, GitHub or any OpenID Connect provider such as Okta or Microsoft Entra ID. Each account also keeps its own SSH keys in the app, and tasks clone private repos with them instead of using the keys of the machine running Docker.
+
+- Add sign-in providers in Settings → Security. A provider signs in the account with the email address it has verified. You choose whether it can create new accounts, and you can limit it to your own email domains.
+- Generate or import SSH keys in Settings → Account → SSH keys. Your tasks, plus the webhooks and API keys you create, use them. An optional shared key in Settings → Git covers tasks from Slack, email or MCP.
+- **Action needed:** Docker no longer mounts `~/.ssh` into the worker. If your tasks use private repos over SSH, add your key in Settings → Account before you run the next one.
+
+## 2026-12-11 · Automatic pull request reviews for GitLab, Bitbucket and GitHub
+
+Point a GitLab, Bitbucket (Cloud or Data Center) or GitHub webhook at the task manager and every new pull request gets reviewed. The review is posted back as a comment on the pull request. You can also have it review again when new commits are pushed.
+
+- On Webhooks, create a webhook with **Review pull requests** selected. The form shows the setup steps for each host.
+- Deliveries signed by GitHub and Bitbucket, and GitLab's secret token, are accepted. Comments, merges, drafts and repeat deliveries are ignored.
+- Bitbucket is now a Git provider in Settings → Git, so the task manager can open pull requests, track them and comment on them there too.
+
+## 2026-12-10 · Build and edit agent teams from MCP and the API
+
+AI assistants and scripts can now create and edit agent teams without opening the Teams page: set up a whole pipeline — say Selects, Editor and Grader for video, with an approval gate after the first stage — in one request, then change a stage's instructions, reorder the stages or delete the team.
+
+- New MCP tools: `get_team`, `create_team`, `update_team`, `delete_team`, `add_team_member`, `update_team_member`, `remove_team_member` and `reorder_team_members`. `list_teams` now includes member ids.
+- New REST endpoints under `/api/v1/teams`, using your API key.
+- A team that queued or running tasks still use isn't deleted unless you insist, since those tasks would fall back to a single agent.
+- See [Teams](/docs/teams), the [MCP server guide](/docs/mcp) and the [API reference](/docs/api).
+
+## 2026-12-10 · MCP-created tasks use your repository defaults
+
+Tasks created by an AI assistant over MCP now pick up every default saved for the repository on the Repositories page — priority, effort, model, provider, labels, budgets, team, follow-up validation task, subtasks and what happens when the task completes — for anything the assistant didn't specify. Previously only the branch, team and "after task completes" choice carried over, so, for example, tasks on a repo saved as low priority were created as normal priority. The same fix applies to tasks created through the public REST API (`POST /api/v1/tasks`).
+
+- Anything the assistant does specify still wins. Passing an empty `teamId` runs the task as a single agent even when the repo has a default team.
+- See the [MCP server guide](/docs/mcp).
+
+## 2026-12-10 · Browse Files and check plugins from MCP
+
+AI assistants connected over MCP can now look through the whole Files section — task outputs, your own folders, Agent tools and the Library — find a file by name, read text files and download anything they find. They can also tell you whether a workload such as Video is ready to run and which tools it's still missing.
+
+- New read-only tools: `list_files`, `search_files`, `get_file_info`, `read_file`, `list_agent_tools` and `get_plugin_status`.
+- Library files show their description, the workloads they're offered to and who saved them.
+- See the [MCP server guide](/docs/mcp).
+
+## 2026-12-09 · Delete tasks from the API and MCP
+
+Scripts and AI assistants can now delete tasks: the REST API has `DELETE /api/v1/tasks/{id}` and the MCP server a `delete_task` tool, both working like the Delete button.
+
+- Output files are kept in Files unless you ask for them to be deleted too.
+- A running task has to be cancelled first.
+- See the [API reference](/docs/api) and the [MCP server guide](/docs/mcp).
+
+## 2026-12-09 · Earlier runs stay on the task
+
+Retrying a task or sending it a follow-up no longer wipes what the previous run said: the full activity log is kept, the Result tab lists what each earlier run ended with, and the agent is given those earlier results so you can talk back through them.
+
+- **Earlier runs** on the Result tab shows each previous run's request and result, newest first.
+- A retry carries on with the previous attempt's output in view, instead of starting blind.
+
+## 2026-12-07 · Attach files to a follow-up
+
+The message box on a task page ("Send a follow-up", "Guide the agent", "Add instructions") now takes files, just like the new-task form: click "Attach files", or paste or drop them onto the message. They're copied into the task's workspace and the message tells the agent which files came with it.
+
+- Any file type or size; screenshots pasted from the clipboard get a timestamped name.
+- Files sent to a running agent are copied into its workspace straight away.
+- You can send files with no text; the agent is asked to look at them.
+
+## 2026-12-07 · Tasks created by assistants wait for you to start them
+
+Tasks an assistant creates through the MCP server now start disabled in the backlog, so nothing runs until you've looked them over and started them. Ask the assistant to start a task straight away and it will queue it as before.
+
+- See the [MCP server guide](/docs/mcp).
+
 ## 2026-12-06 · Agents can drive a web browser
 
 The image now includes a headless browser and the Playwright MCP server, so agents can open websites, click through them, take screenshots and record demo videos with an animated cursor and chapter cards. Turn it on by adding it in Settings → MCP Servers.

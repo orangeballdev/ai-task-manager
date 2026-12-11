@@ -3,7 +3,8 @@ import { prisma } from "@/lib/db";
 import { checkProvider, withLastKnownUsage } from "@/lib/health-check";
 import { recordProviderAuthFailure } from "@/lib/provider-auth-otel";
 import { healthCheckAuthFailure } from "@/lib/provider-auth-telemetry";
-import { canAdoptDiskCredentials } from "@/lib/providers/cli-credentials";
+import { busyProviderIds, credentialDirKey, singleFlight, withCredentialDirLock } from "@/lib/health-check-locks";
+import { syncRefreshedCredentials } from "@/lib/provider-health-refresh";
 import type { HealthCheckCache, ProviderHealthStatus } from "@/lib/health-check";
 import { getNotificationSettings, sendLowUsageWarningNotification, getAppHost } from "@/lib/notifications";
 
@@ -66,30 +67,43 @@ async function runHealthChecks(model: string): Promise<HealthCheckCache> {
   // with the liveness probe we're about to spawn. Racing an OAuth refresh against the
   // task's own in-flight refresh can burn the rotated refresh token and produce a *real*
   // but misleading auth failure. Skip the probe for those providers — the running task is
-  // itself live proof the credentials work — and check again once they're free.
-  const busyProviderIds = new Set(
-    (
-      await prisma.task.findMany({
-        where: { status: "running", aiProviderId: { not: null } },
-        select: { aiProviderId: true },
-      })
-    ).map((t: { aiProviderId: string | null }) => t.aiProviderId!),
-  );
+  // itself live proof the credentials work — and check again once they're free. That goes for
+  // every connection sharing the running provider's config dir too: probing one of those would
+  // overwrite the task's login on disk with its own.
+  const runningProviderIds = (
+    await prisma.task.findMany({
+      where: { status: "running", aiProviderId: { not: null } },
+      select: { aiProviderId: true },
+    })
+  ).map((t: { aiProviderId: string | null }) => t.aiProviderId!);
+  const allProviders = (await prisma.aIProvider.findMany({
+    select: { id: true, type: true, configDir: true },
+  })) as { id: string; type: string; configDir: string | null }[];
+  const busy = busyProviderIds(allProviders, runningProviderIds);
 
   // The previous run's results, so a provider whose usage fetch is rate-limited this time keeps
   // showing its last known figures (see withLastKnownUsage) instead of an empty Usage section.
   const previousById = new Map((await getCachedResults())?.results.map((r) => [r.providerId, r]) ?? []);
 
+  // Providers sharing a credentials dir are checked one at a time (different dirs still run in
+  // parallel): each check writes its own login into the dir and the CLI may rotate the refresh
+  // token, so two at once overwrite each other and burn a token — which then surfaces as
+  // "Credentials have expired". The sync-back happens inside the same lock, before the next
+  // connection in that dir writes its login over the file.
   const checked: ProviderHealthStatus[] = await Promise.all(
     (providers as DBProviderRow[]).map((p) =>
-      checkProvider(p, model || undefined, {
-        busy: busyProviderIds.has(p.id),
-        // Two connections that leave configDir blank share one credentials file; knowing what
-        // the others' logins look like lets the write step tell "my CLI rotated this" from
-        // "this is someone else's account" instead of silently running as the wrong one.
-        otherProviderCredentials: (providers as DBProviderRow[])
-          .filter((other) => other.id !== p.id)
-          .map((other) => other.credentialsJson),
+      withCredentialDirLock(credentialDirKey(p), async () => {
+        const result = await checkProvider(p, model || undefined, {
+          busy: busy.has(p.id),
+          // Two connections that leave configDir blank share one credentials file; knowing what
+          // the others' logins look like lets the write step tell "my CLI rotated this" from
+          // "this is someone else's account" instead of silently running as the wrong one.
+          otherProviderCredentials: (providers as DBProviderRow[])
+            .filter((other) => other.id !== p.id)
+            .map((other) => other.credentialsJson),
+        });
+        await syncRefreshedCredentials(p);
+        return result;
       }),
     ),
   );
@@ -110,34 +124,6 @@ async function runHealthChecks(model: string): Promise<HealthCheckCache> {
         reason: authFailure,
       });
     }
-  }
-
-  // Sync any token refresh that happened during the CLI liveness check back to the DB.
-  // The liveness check writes DB creds to disk then runs claude, which may refresh the OAuth
-  // token. Without syncing back, the next write-to-disk overwrites the refreshed token with
-  // the stale DB copy and burns the rotated refresh token, causing auth failures.
-  // Codex refreshes its login the same way, into auth.json inside CODEX_HOME.
-  for (const p of providers as DBProviderRow[]) {
-    if (p.type !== "cli" && p.type !== "codex-cli") continue;
-    // Nothing was written or spawned for a disabled provider, so there is no refresh of ours
-    // to collect — and pulling here would copy whichever *enabled* connection shares the dir
-    // onto this row, quietly merging two accounts into one.
-    if (!p.isEnabled) continue;
-    try {
-      const { join } = await import("path");
-      const { homedir } = await import("os");
-      const { readFile: readFileAsync } = await import("fs/promises");
-      const isCodex = p.type === "codex-cli";
-      const dir = p.configDir?.trim() || join(homedir(), isCodex ? ".codex" : ".claude");
-      const credFile = join(dir, isCodex ? "auth.json" : ".credentials.json");
-      // Only adopt from a dir this provider owns: what's in a shared dir may be another
-      // connection's login, and copying it here is what makes an account swap permanent.
-      if (!canAdoptDiskCredentials(dir, p.id)) continue;
-      const freshCreds = (await readFileAsync(credFile, "utf8")).trim();
-      if (freshCreds && freshCreds !== (p.credentialsJson ?? "").trim()) {
-        await prisma.aIProvider.update({ where: { id: p.id }, data: { credentialsJson: freshCreds } });
-      }
-    } catch { /* non-fatal */ }
   }
 
   const cache: HealthCheckCache = {
@@ -227,6 +213,8 @@ export async function POST() {
     return NextResponse.json({ error: "Health checks are disabled" }, { status: 400 });
   }
 
-  const cache = await runHealthChecks(settings.model);
+  // Every open tab polls on its own timer and "Check now" can land mid-run; overlapping
+  // requests share the run in progress instead of probing every provider a second time.
+  const cache = await singleFlight("provider-health-checks", () => runHealthChecks(settings.model));
   return NextResponse.json(cache);
 }

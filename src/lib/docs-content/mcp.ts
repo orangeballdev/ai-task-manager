@@ -59,10 +59,12 @@ export const MCP_USE_CASES: { id: string; title: string; intro: string; prompts:
     id: "create",
     title: "Create tasks",
     intro:
-      "Needs a Read & write token. Repo defaults from the Repositories page (branch, PR vs. branch, priority, labels…) apply to anything you don't specify.",
+      "Needs a Read & write token. Repo defaults from the Repositories page (branch, what happens after the task completes, priority, effort, model, provider, labels, budgets, team…) apply to anything you don't specify; anything you do specify wins. " +
+      "Tasks created over MCP start disabled in the backlog, so nothing runs until you start them (start_task, or enable them on the board); " +
+      "ask for them to start right away and the assistant passes autoStart: true.",
     prompts: [
       "Create a task on https://github.com/acme/web.git to add rate limiting to the /login endpoint, and open a PR when it's done.",
-      "Create a high-priority task to upgrade Next.js in acme/web, but leave it in the backlog — I'll start it later.",
+      "Create a high-priority task to upgrade Next.js in acme/web and start it right away.",
       "Break \"migrate the billing service from REST to gRPC\" into 4–5 tasks that run one after another, and show me the plan before creating them.",
       "Schedule a task for tomorrow 9am UTC to regenerate the API client in acme/sdk.",
       "Look at the TODO comments in this file and create one task per TODO against our repo.",
@@ -129,6 +131,48 @@ export const MCP_USE_CASES: { id: string; title: string; intro: string; prompts:
     ],
   },
   {
+    id: "teams",
+    title: "Manage agent teams",
+    intro:
+      "Needs a Read & write token for changes. create_team makes a team and, in the same call, its whole pipeline: " +
+      "members run in the order you give them, each with its own instructions, and requiresApproval pauses the " +
+      "pipeline after that stage until you approve it. A team can be tagged with a workload (e.g. video) so it only " +
+      "runs those tasks. list_teams shows every team with its member ids; get_team returns one team's full, " +
+      "untruncated instructions, so the assistant reads them before editing with update_team_member. " +
+      "add_team_member, remove_team_member and reorder_team_members (every member id, in the new order) change the " +
+      "pipeline; update_team renames a team, changes its workload or makes it the default. delete_team refuses while " +
+      "unfinished tasks use the team, because they'd run as a single agent instead; the assistant tells you which, " +
+      "and only deletes anyway (force) if you say so.",
+    prompts: [
+      "Create a video team with three stages — Selects (needs my approval), Editor, Grader — with sensible instructions for each.",
+      "Show me the full instructions of the Editor stage in my video team, then tell it to keep cuts under three minutes.",
+      "Move the Tester before the Reviewer in the Coding team.",
+      "Make the Research team the default.",
+      "Delete the old Planner → Coder team if nothing queued is using it.",
+    ],
+  },
+  {
+    id: "files",
+    title: "Browse Files, the Library and plugin tools",
+    intro:
+      "Read-only tokens are enough. list_files lists a folder in Files (the top level by default: Agent tools, Task " +
+      "outputs and your own folders; 'Agent tools/Library' for the Library) with paging and an optional recursive " +
+      "walk, search_files finds a file by name anywhere, get_file_info shows one item's details (for a Library file, " +
+      "its description, the workloads it's offered to and who saved it) and read_file reads a text file. " +
+      "list_agent_tools lists the plugin downloads and approved packages with their status, and get_plugin_status " +
+      "says whether each workload plugin is ready, which tools it's still missing and what each worker reported. " +
+      "Any file they return can be downloaded with get_download_url's fileId. Nothing here changes anything: " +
+      "uploading, moving, deleting and protecting stay in the Files page.",
+    prompts: [
+      "What's in my Files? Show the top level.",
+      "List the Library and tell me what each file is for.",
+      "Find the file called take_2.m4a and give me a download link.",
+      "Read the notes.md in my Clients/Acme folder.",
+      "Is the Video plugin ready? If not, which tools are missing?",
+      "Which agent packages failed to install, and why?",
+    ],
+  },
+  {
     id: "docs",
     title: "Ask about the Task Manager itself",
     intro:
@@ -187,8 +231,8 @@ export const MCP_DOC = {
     "Go to [Settings → MCP](/settings/mcp), name the token after the client that will use it (e.g. \"Claude Code – " +
     "laptop\") and choose its access:",
   tokenAccess: [
-    ["Read only", "Only the read tools are visible: search and inspect tasks, logs, output files, repos, teams, stats and these docs. Perfect for asking questions — it can't change anything."],
-    ["Read & write", "Adds the tools that create, edit, start, cancel, message and review tasks, and that save, update and remove repositories."],
+    ["Read only", "Only the read tools are visible: search and inspect tasks, logs, output files, the Files section (including the Library and agent tools), plugin status, repos, teams (with their full member instructions), stats and these docs. Perfect for asking questions — it can't change anything."],
+    ["Read & write", "Adds the tools that create, edit, start, cancel, message, review and delete tasks, and that save, update and remove repositories."],
   ],
   tokenNote:
     "The token is shown once — copy it straight away. You can change a token's access or revoke it at any time; the " +
@@ -219,12 +263,12 @@ export const MCP_DOC = {
     "`/mcp__task-manager__review_task cmw123…`; other clients list them in their prompt/attachment menu.",
   toolsIntro: (reads: number, writes: number) =>
     `${reads} read tools available to every token, plus ${writes} write tools for Read & write tokens. Read-only ` +
-    "tokens don't see write tools at all. Deleting tasks and changing settings are deliberately not exposed.",
+    "tokens don't see write tools at all. Changing settings is deliberately not exposed.",
 
   security: [
     "Only a SHA-256 hash of each token is stored; the token itself is shown once, at creation.",
     "Use one token per client/device so you can revoke one without disconnecting the rest.",
-    "Prefer **Read only** unless you want the assistant to change tasks. Write tools that cancel or re-run work are " +
+    "Prefer **Read only** unless you want the assistant to change tasks. Write tools that cancel, delete or re-run work are " +
       "marked destructive, so well-behaved clients ask before calling them.",
     "Anything an agent run can do, a write token can trigger — tasks run with the Git, provider and tool access " +
       "configured in Settings. Treat write tokens like a password.",

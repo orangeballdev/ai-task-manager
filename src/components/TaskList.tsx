@@ -17,6 +17,7 @@ import { TaskCard } from "./TaskCard";
 import { TaskTable } from "./TaskTable";
 import { Button } from "@/components/ui/button";
 import type { Task } from "@/lib/types";
+import { isHiddenOnBoard } from "@/lib/kanban-column";
 import { toast } from "sonner";
 import { confirm, confirmWithOption } from "@/components/ui/confirm-dialog";
 import { deleteOutputsOption } from "@/components/delete-outputs-option";
@@ -40,6 +41,8 @@ const SORT_LABELS: Record<SortMode, string> = {
 interface TaskListFilters {
   hiddenStatuses: string[];
   hideDisabled: boolean;
+  // Hide To Do tasks the user hid on the board (Task.hiddenOnBoard, "not now" work).
+  hideHiddenTasks: boolean;
   sortMode: SortMode;
   repoFilter: string | null;
   labelFilter: string | null;
@@ -48,6 +51,7 @@ interface TaskListFilters {
 const DEFAULT_TASK_LIST_FILTERS: TaskListFilters = {
   hiddenStatuses: ["completed", "no_changes", "failed", "killed", "timedout"],
   hideDisabled: true,
+  hideHiddenTasks: true,
   sortMode: "default",
   repoFilter: null,
   labelFilter: null,
@@ -93,6 +97,7 @@ export function TaskList({ initialTasks, viewMode = "list" }: { initialTasks: Ta
   useEffect(() => { setTasks(initialTasks); }, [initialTasks]);
   const [hiddenStatuses, setHiddenStatuses] = useState<Set<string>>(new Set(["completed", "no_changes", "failed", "killed", "timedout"]));
   const [hideDisabled, setHideDisabled] = useState(true);
+  const [hideHiddenTasks, setHideHiddenTasks] = useState(true);
   const [clearMenuOpen, setClearMenuOpen] = useState(false);
   const [clearing, setClearing] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -123,6 +128,7 @@ export function TaskList({ initialTasks, viewMode = "list" }: { initialTasks: Ta
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setHiddenStatuses(new Set(saved.hiddenStatuses));
     setHideDisabled(saved.hideDisabled);
+    setHideHiddenTasks(saved.hideHiddenTasks);
     setSortMode(saved.sortMode);
     setRepoFilter(saved.repoFilter);
     setLabelFilter(saved.labelFilter);
@@ -133,11 +139,12 @@ export function TaskList({ initialTasks, viewMode = "list" }: { initialTasks: Ta
     saveTaskListFilters({
       hiddenStatuses: Array.from(hiddenStatuses),
       hideDisabled,
+      hideHiddenTasks,
       sortMode,
       repoFilter,
       labelFilter,
     });
-  }, [hiddenStatuses, hideDisabled, sortMode, repoFilter, labelFilter]);
+  }, [hiddenStatuses, hideDisabled, hideHiddenTasks, sortMode, repoFilter, labelFilter]);
 
   // Close the clear menu when clicking outside of it
   useEffect(() => {
@@ -545,6 +552,7 @@ export function TaskList({ initialTasks, viewMode = "list" }: { initialTasks: Ta
   const visibleTasks = tasks
     .filter((t) => !hiddenStatuses.has(t.status))
     .filter((t) => !hideDisabled || t.isEnabled)
+    .filter((t) => !hideHiddenTasks || !isHiddenOnBoard(t))
     .filter((t) => {
       if (!repoFilter) return true;
       return t.repos.some((r) => r.alias === repoFilter);
@@ -580,6 +588,7 @@ export function TaskList({ initialTasks, viewMode = "list" }: { initialTasks: Ta
     FILTERABLE_STATUSES.map((s) => [s, tasks.filter((t) => t.status === s).length])
   );
   const disabledCount = tasks.filter((t) => !t.isEnabled).length;
+  const hiddenTaskCount = tasks.filter(isHiddenOnBoard).length;
 
   const statCounts = ["pending", "paused", "completed", "no_changes", "failed", "killed", "timedout"].map((s) => ({
     status: s,
@@ -798,7 +807,7 @@ export function TaskList({ initialTasks, viewMode = "list" }: { initialTasks: Ta
     </div>
   );
 
-  const hasFilters = FILTERABLE_STATUSES.some((s) => counts[s] > 0) || disabledCount > 0;
+  const hasFilters = FILTERABLE_STATUSES.some((s) => counts[s] > 0) || disabledCount > 0 || hiddenTaskCount > 0;
   const filterBar = hasFilters && (
     <div className="flex gap-2 mb-3 flex-wrap">
       {FILTERABLE_STATUSES.map((status) => {
@@ -828,6 +837,19 @@ export function TaskList({ initialTasks, viewMode = "list" }: { initialTasks: Ta
           }`}
         >
           {hideDisabled ? "Show" : "Hide"} backlog ({disabledCount})
+        </button>
+      )}
+      {hiddenTaskCount > 0 && (
+        <button
+          onClick={() => setHideHiddenTasks((h) => !h)}
+          title="To Do tasks hidden from the board"
+          className={`text-xs px-3 py-1 rounded-full border transition-colors ${
+            hideHiddenTasks
+              ? "border-zinc-700 text-zinc-500 bg-transparent"
+              : "border-zinc-500 text-zinc-300 bg-zinc-800"
+          }`}
+        >
+          {hideHiddenTasks ? "Show" : "Hide"} hidden ({hiddenTaskCount})
         </button>
       )}
     </div>

@@ -14,6 +14,8 @@ export interface AuthedApiKey {
   /** The key's LLM gateway provider choice (see ApiKeyProviderChoice). */
   aiProviderId: string | null;
   useSmartProvider: boolean;
+  /** The account that created the key; tasks created with it use that account's SSH keys. */
+  createdByUserId: string | null;
 }
 
 export type ApiAuthResult =
@@ -39,6 +41,7 @@ export async function findApiKey(token: string): Promise<AuthedApiKey | null> {
     name: apiKey.name,
     aiProviderId: apiKey.aiProviderId,
     useSmartProvider: apiKey.useSmartProvider,
+    createdByUserId: apiKey.createdByUserId,
   };
 }
 

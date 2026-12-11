@@ -40,7 +40,6 @@ import { getModelsForProviderType } from "@/lib/models";
 import { modelFitsProvider } from "@/lib/slack-provider";
 import { columnFor } from "@/lib/kanban-column";
 import type { Task as AppTask } from "@/lib/types";
-import { listTeams } from "@/lib/teams";
 import { hasReviewMetadata, planReviewDecision, readReviewMetadata, reviewSearchClauses } from "@/lib/review-only";
 import { listWorkspaceFiles, readWorkspaceFile, MAX_API_FILE_SIZE } from "@/lib/api-v1-files";
 import { downloadOffer, shellQuote } from "@/lib/download-links";
@@ -57,6 +56,7 @@ import {
   checkProviderUsable,
   createTaskFromInput,
   killTask,
+  deleteTask,
   decideTeamApproval,
   decideToolRequest,
   requestTaskChanges,
@@ -81,6 +81,8 @@ import {
 } from "./protocol";
 import { SKILL_TOOLS } from "./skill-tools";
 import { REPO_TOOLS } from "./repo-tools";
+import { TEAM_TOOLS } from "./team-tools";
+import { FILES_TOOLS } from "./files-tools";
 
 /** Per-request context handed to every tool handler. */
 export interface McpToolContext {
@@ -736,7 +738,8 @@ const getDownloadUrl: Tool = {
     "ready-to-run curl command. Give a task id and a path: an output path from get_task's outputFiles (relative to " +
     "output/), or a workspace path from list_task_files. It looks in the Files section (the newest saved run), then " +
     "remote storage (a presigned S3 URL), then the task's workspace; 'source' picks one. Or give fileId for any " +
-    "file in the Files section. MCP can't carry file bytes, so run the curl command in a shell on the user's " +
+    "file in the Files section — an id from list_files, search_files or get_file_info, including Library files and " +
+    "downloaded files in Agent tools. MCP can't carry file bytes, so run the curl command in a shell on the user's " +
     "machine. Only do this when the user wants the file: ask first.",
   inputSchema: {
     type: "object",
@@ -745,7 +748,7 @@ const getDownloadUrl: Tool = {
       path: { type: "string", description: "File path, e.g. 'final.mp4', 'output/report.md' or 'my-repo/README.md'." },
       paths: { type: "array", items: { type: "string" }, maxItems: 50, description: "Several paths at once (instead of path)." },
       source: { type: "string", enum: ["files", "remote", "workspace"], description: "Only look here (default: files, then remote, then workspace)." },
-      fileId: { type: "string", description: "A Files-section file id, instead of id + path." },
+      fileId: { type: "string", description: "A Files-section file id (from list_files / search_files / get_file_info), instead of id + path." },
     },
     additionalProperties: false,
   },
@@ -900,32 +903,19 @@ const createUploadTool: Tool = {
   },
 };
 
-const listTeamsTool: Tool = {
-  name: "list_teams",
-  title: "List agent teams",
-  access: "read",
-  description: "Agent teams (ordered pipelines like Planner → Coder → Tester) that a task can be assigned to via teamId. A team tagged with a workload (e.g. video) only runs tasks of that workload; untagged teams run any.",
-  inputSchema: { type: "object", properties: {}, additionalProperties: false },
-  async handler() {
-    const teams = await listTeams();
-    return {
-      teams: teams.map((t) => ({
-        id: t.id,
-        name: t.name,
-        isDefault: t.isDefault,
-        workload: (t as { workload?: string | null }).workload ?? null,
-        members: t.members.map((m) => ({
-          name: m.name, position: m.position, instructions: truncate(m.instructions, 500),
-          ...(m.requiresApproval && { requiresApproval: true }),
-        })),
-      })),
-    };
-  },
-};
-
 // ---------------------------------------------------------------------------
 // Write tools
 // ---------------------------------------------------------------------------
+
+/**
+ * A string argument where `""`/`null` means "explicitly none" (beats the repo default)
+ * and omitted means "use the repo default" — argString() can't tell the two apart.
+ */
+function clearableArg(args: Record<string, unknown>, key: string): string | null | undefined {
+  const v = args[key];
+  if (v === null || (typeof v === "string" && !v.trim())) return null;
+  return argString(args, key);
+}
 
 const createTask: Tool = {
   name: "create_task",
@@ -933,10 +923,13 @@ const createTask: Tool = {
   access: "write",
   annotations: { destructiveHint: false, idempotentHint: false },
   description:
-    "Queue a new task for an AI agent to run against one or more Git repositories (or produce files). The worker " +
-    "picks it up within seconds unless autoStart is false or it's scheduled. Repos saved on the Repositories page " +
-    "supply defaults (branch, after-completion mode, priority, …) for anything you leave out — call " +
-    "list_repositories to see them. Write the description as instructions to the agent. " +
+    "Create a new task for an AI agent to run against one or more Git repositories (or produce files). By default " +
+    "it's created disabled in the backlog and doesn't run until it's started (start_task, or enabled in the UI); pass " +
+    "autoStart: true to queue it right away (the worker then picks it up within seconds unless it's scheduled). Repos saved on the Repositories page " +
+    "supply defaults for every argument you leave out — branch per repo, afterCompletion/targetBranch, priority, effort, " +
+    "model, provider, labels, budgets, team, workload, allowSubtasks, createValidationTask — and their default context is " +
+    "added to the prompt at run time; an argument you pass always wins. Call list_repositories to see them. " +
+    "Write the description as instructions to the agent. " +
     "reviewOnly: true instead creates a review-only ticket — a reminder to review work done elsewhere (a hand-pushed " +
     "commit, another session): it goes straight to In Review, never runs an agent and spends no tokens. Its description " +
     "says what to review and why (e.g. the commit message); attach the repo/branch/commits/PR in reviewMetadata. Run " +
@@ -946,7 +939,7 @@ const createTask: Tool = {
     properties: {
       description: { type: "string", description: "What the agent should do — or, for reviewOnly, what to review and why. Required." },
       title: { type: "string", description: "Short title (defaults to the first 80 chars of the description)." },
-      context: { type: "string", description: "Extra background/instructions for the agent." },
+      context: { type: "string", description: "Extra background/instructions for the agent. The repo's saved default context is added to the prompt at run time either way." },
       repos: {
         type: "array",
         description: "Repositories to work in. Each item is a URL string or { url, alias?, branch? }. Required for coding tasks with outputType 'repository'; optional read-only reference for design and file/result output; not used by general and video tasks.",
@@ -975,25 +968,26 @@ const createTask: Tool = {
         enum: [...REPO_GIT_MODES],
         description: "What happens to the work: 'branch' (push a new branch), 'pr' (open a pull request), 'main' (push to the default branch), 'target' (push to targetBranch). Omit to use the repo's default.",
       },
-      targetBranch: { type: "string", description: "Branch to push to when afterCompletion is 'target'." },
-      priority: { type: "string", enum: [...PRIORITY_LEVELS] },
-      effort: { type: "string", enum: [...EFFORT_LEVELS, SMART_CHOICE], description: "Thinking effort for the agent. 'smart' = picked per task by size when it runs." },
-      model: { type: "string", description: "Model id override, e.g. claude-opus-5-5, or 'smart' to pick one per task by size when it runs." },
-      labels: { type: "array", items: { type: "string" } },
-      autoStart: { type: "boolean", description: "false = create it in the backlog without running (start later with start_task). Default true." },
+      targetBranch: { type: "string", description: "Branch to push to when afterCompletion is 'target' (passing it alone implies 'target'). Omit both to use the repo's default." },
+      priority: { type: "string", enum: [...PRIORITY_LEVELS], description: "Queue priority. Omit to use the repo's default (defaultPriority), else 'normal'." },
+      effort: { type: "string", enum: [...EFFORT_LEVELS, SMART_CHOICE], description: "Thinking effort for the agent. 'smart' = picked per task by size when it runs. Omit to use the repo's default." },
+      model: { type: "string", description: "Model id override, e.g. claude-opus-5-5, or 'smart' to pick one per task by size when it runs. Omit to use the repo's default; \"\" = the provider's default model." },
+      labels: { type: "array", items: { type: "string" }, description: "Labels. Omit to use the repo's default labels; a list you pass replaces them." },
+      autoStart: { type: "boolean", description: "true = queue it to run right away (or at scheduledFor / on its cron schedule). Default false: the task is created disabled in the backlog — start it later with start_task." },
       scheduledFor: { type: "string", description: "ISO-8601 time to run it at instead of now." },
       dependsOnTaskId: { type: "string", description: "Don't run until this task has finished." },
-      teamId: { type: "string", description: "Run through an agent team (see list_teams) instead of a single agent. Omit to use the repo's default team (defaultTeamId in list_repositories), if it has one." },
-      allowSubtasks: { type: "boolean", description: "Let the agent queue follow-up subtasks of its own." },
-      tokenBudget: { type: "integer", minimum: 1 },
-      costBudget: { type: "number", description: "Max spend in USD." },
+      teamId: { type: "string", description: "Run through an agent team (see list_teams) instead of a single agent. Omit to use the repo's default team (defaultTeamId in list_repositories), if it has one; \"\" = run as a single agent anyway." },
+      allowSubtasks: { type: "boolean", description: "Let the agent queue follow-up subtasks of its own. Omit to use the repo's default." },
+      createValidationTask: { type: "boolean", description: "Spawn a follow-up validation task once this one completes. Omit to use the repo's default." },
+      tokenBudget: { type: "integer", minimum: 1, description: "Max total tokens. Omit to use the repo's default." },
+      costBudget: { type: "number", description: "Max spend in USD. Omit to use the repo's default." },
       provider: {
         type: "string",
         description: `AI provider connection id from list_providers, "${SMART_PROVIDER}" for the Smart Provider Picker, or "" for the default. Omit to use the repo's default.`,
       },
       cronExpression: {
         type: "string",
-        description: "Make it a recurring task: a cron schedule (minute hour day-of-month month day-of-week, server time zone), e.g. \"0 9 * * 1-5\". Each time it fires the worker spawns a new run. autoStart false creates the schedule paused.",
+        description: "Make it a recurring task: a cron schedule (minute hour day-of-month month day-of-week, server time zone), e.g. \"0 9 * * 1-5\". Each time it fires the worker spawns a new run. Created paused unless autoStart is true.",
       },
       maxRuns: { type: "integer", minimum: 1, description: "With cronExpression: stop after this many runs. Default unlimited." },
       reviewOnly: {
@@ -1046,8 +1040,12 @@ const createTask: Tool = {
       throw new McpToolError("Each repo must be a URL string or an object with a 'url'.");
     });
 
-    const mode = argEnum(args, "afterCompletion", REPO_GIT_MODES) as RepoGitMode | undefined;
+    // "After task completes": only sent when the caller chose it (afterCompletion, or a
+    // targetBranch on its own, which means 'target'). Left out, createTaskFromInput()
+    // applies the repo's defaultGitMode/defaultTargetBranch — so never fill a mode in here.
     const targetBranch = argString(args, "targetBranch");
+    const mode = (argEnum(args, "afterCompletion", REPO_GIT_MODES) as RepoGitMode | undefined)
+      ?? (targetBranch ? "target" : undefined);
     if (mode === "target" && !targetBranch) throw new McpToolError("'targetBranch' is required when afterCompletion is 'target'.");
     const git = mode ? gitFieldsForMode(mode, targetBranch) : undefined;
 
@@ -1070,14 +1068,16 @@ const createTask: Tool = {
       storageOutput: args.storageOutput,
       priority: argEnum(args, "priority", PRIORITY_LEVELS),
       effort: argEnum(args, "effort", [...EFFORT_LEVELS, SMART_CHOICE]),
-      model: argString(args, "model"),
+      model: clearableArg(args, "model"),
       labels: argStringList(args, "labels"),
       ...(git && { pushToMain: git.pushToMain, createPR: git.createPR, targetBranch: git.targetBranch ?? undefined }),
-      autoStart: argBoolean(args, "autoStart"),
+      // MCP-created tasks start disabled unless the caller explicitly opts in.
+      autoStart: argBoolean(args, "autoStart") ?? false,
       scheduledFor: parseDate(argString(args, "scheduledFor"), "scheduledFor"),
       dependsOnTaskId: argString(args, "dependsOnTaskId"),
-      teamId: argString(args, "teamId"),
+      teamId: clearableArg(args, "teamId"),
       allowSubtasks: argBoolean(args, "allowSubtasks"),
+      createValidationTask: argBoolean(args, "createValidationTask"),
       tokenBudget: argNumber(args, "tokenBudget", { min: 1, integer: true }),
       costBudget: argNumber(args, "costBudget", { min: 0 }),
       ...(provider && { aiProviderId: provider.aiProviderId, useSmartProvider: provider.useSmartProvider }),
@@ -1101,7 +1101,9 @@ const createTask: Tool = {
       created: true,
       message: task.isEnabled
         ? (task.scheduledFor ? `Task scheduled for ${task.scheduledFor.toISOString()}.` : "Task queued — the worker will pick it up shortly.")
-        : "Task created in the backlog; call start_task to run it.",
+        : (task.scheduledFor
+          ? `Task created disabled in the backlog; enable it with update_task enabled: true to keep its schedule (${task.scheduledFor.toISOString()}), or start_task to run it now.`
+          : "Task created disabled in the backlog; call start_task to run it."),
       task: summarizeTask(task),
     };
   },
@@ -1325,6 +1327,34 @@ const cancelTask: Tool = {
     const reason = argString(args, "reason");
     unwrap(await killTask(id, `Task cancelled via MCP (${ctx.tokenName})${reason ? `: ${reason}` : "."}`));
     return { cancelled: true, id };
+  },
+};
+
+const deleteTaskTool: Tool = {
+  name: "delete_task",
+  title: "Delete a task",
+  access: "write",
+  annotations: { destructiveHint: true, idempotentHint: false },
+  description:
+    "Permanently delete a task (same as the Delete button): its run log, workspace, and uploads/attachments no other " +
+    "task uses. Its output files in Files are kept unless deleteOutputs is true (protected files are always kept). " +
+    "Deleting a recurring template keeps its past runs. A running task is refused — cancel_task it first. " +
+    "Can't be undone: always confirm with the user before calling this.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      id: { type: "string", description: "Task id." },
+      deleteOutputs: { type: "boolean", description: "Also delete the task's output files in Files. Default false." },
+    },
+    required: ["id"],
+    additionalProperties: false,
+  },
+  async handler(args, ctx) {
+    const id = argString(args, "id", { required: true });
+    const deleteOutputs = argBoolean(args, "deleteOutputs") ?? false;
+    const deleted = unwrap(await deleteTask(id, { deleteOutputs }));
+    console.log(`[mcp] task ${deleted.id} deleted via MCP (${ctx.tokenName})`);
+    return { deleted: true, id: deleted.id, title: deleted.title, outputsDeleted: deleteOutputs };
   },
 };
 
@@ -1559,9 +1589,14 @@ export const MCP_TOOLS: Tool[] = [
   listTaskFiles,
   readTaskFile,
   getDownloadUrl,
+  // The Files section and plugin tools (all read): list_files, search_files, get_file_info, read_file,
+  // list_agent_tools, get_plugin_status.
+  ...FILES_TOOLS,
   // Saved repositories: list_repositories (read); add_repository, update_repository, remove_repository (write).
   ...REPO_TOOLS,
-  listTeamsTool,
+  // Agent teams: list_teams, get_team (read); create_team, update_team, delete_team, add_team_member,
+  // update_team_member, remove_team_member, reorder_team_members (write).
+  ...TEAM_TOOLS,
   listStorageConnections,
   listProviders,
   getDocs,
@@ -1570,6 +1605,7 @@ export const MCP_TOOLS: Tool[] = [
   createUploadTool,
   startTaskTool,
   cancelTask,
+  deleteTaskTool,
   approveTeamStage,
   decideToolRequestTool,
   sendMessage,
@@ -1649,6 +1685,12 @@ export const MCP_INSTRUCTIONS = [
     "On the board, tasks sit in To Do, In Progress, In Review (finished, awaiting a human) or Done.",
   "To answer questions, use list_tasks (search/filter), get_task (full details + recent logs), get_task_logs, " +
     "get_task_stats, and list_task_files/read_task_file for file outputs. Cite task ids and titles in answers.",
+  "To see what's in Files — task outputs, the user's own files, Agent tools and the Library — use list_files " +
+    "(top level by default; path 'Agent tools/Library' for the Library) and search_files to find a file by name; " +
+    "get_file_info gives one item's details (a Library file's description, workloads and who saved it) and read_file " +
+    "reads a text file. list_agent_tools shows the plugin downloads and approved packages; to check whether a " +
+    "workload (e.g. video) is ready to run tasks and which tools it's missing, use get_plugin_status. Any file these " +
+    "return can be downloaded with get_download_url's fileId (ask the user first).",
   "When a task produced output files, get_task returns them (outputFiles) with a downloadOffer: ask the user whether " +
     "they want them downloaded, and only if they say yes, call get_download_url and run the curl command it returns.",
   "Recurring tasks are templates that spawn a run each time their cron schedule fires: list them with list_tasks " +
@@ -1660,10 +1702,14 @@ export const MCP_INSTRUCTIONS = [
   "Repositories saved on the Repositories page carry per-repo task defaults (branch, after-completion mode, " +
     "priority, team, …): list_repositories reads them, and add_repository, update_repository and remove_repository " +
     "manage them. Removing a repository only removes the saved entry, never task history.",
+  "Agent teams are ordered pipelines of agents (e.g. Planner → Coder → Tester) a task can run through (teamId): " +
+    "list_teams/get_team read them, and create_team (optionally with its members, in order), update_team, " +
+    "delete_team, add_team_member, update_team_member, remove_team_member and reorder_team_members create and edit " +
+    "them. A member with requiresApproval pauses the pipeline after its stage until approved (approve_team_stage).",
   "The Skills Library holds reusable agent instructions: list_skills/get_skill read them, and create_skill, " +
     "update_skill and delete_skill manage manual ones. Skills synced from a Git repository are read-only.",
-  "To change things: create_task, update_task, start_task, cancel_task, approve_team_stage, send_task_message, review_task. " +
-    "Confirm with the user before cancelling tasks or creating more than a couple of tasks at once.",
+  "To change things: create_task, update_task, start_task, cancel_task, delete_task, approve_team_stage, send_task_message, review_task. " +
+    "Confirm with the user before cancelling or deleting tasks or teams, or creating more than a couple of tasks at once.",
 ].join("\n\n");
 
 export function mcpServerConfig(): McpServerConfig<McpToolContext> {

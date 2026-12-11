@@ -87,3 +87,94 @@ export function copyAttachmentsToWorkspace(
   }
   return result;
 }
+
+// ── Files sent with a task message (the task page's "Send a follow-up" / "Guide the agent"
+// box). The browser uploads them first (chunks → POST /api/tasks/attachments { uploadIds }),
+// then sends the resulting records along with the message; sendTaskMessage() adds them to
+// the task's attachments so the worker copies them into the workspace on the next run.
+
+export interface MessageAttachment {
+  id: string;
+  name: string;
+  path: string;
+  mimeType: string;
+  size: number;
+}
+
+/**
+ * The attachment records a client sent with a message, keeping only ones that point at an
+ * existing file inside the attachments directory (so a message can't make the worker copy
+ * an arbitrary host file into a workspace). The display name is reduced to a base name.
+ */
+export function validateMessageAttachments(raw: unknown, dir: string = getAttachmentsDir()): MessageAttachment[] {
+  if (!Array.isArray(raw)) return [];
+  const root = path.resolve(dir);
+  const out: MessageAttachment[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const a = item as Record<string, unknown>;
+    if (typeof a.path !== "string" || typeof a.name !== "string") continue;
+    const resolved = path.resolve(a.path);
+    if (!resolved.startsWith(root + path.sep) || !fs.existsSync(resolved)) continue;
+    const name = path.basename(a.name.trim());
+    if (!name || name === "." || name === "..") continue;
+    out.push({
+      id: typeof a.id === "string" && a.id ? a.id : path.basename(resolved).split(".")[0],
+      name,
+      path: resolved,
+      mimeType: typeof a.mimeType === "string" ? a.mimeType : "application/octet-stream",
+      size: typeof a.size === "number" && Number.isFinite(a.size) ? a.size : 0,
+    });
+  }
+  return out;
+}
+
+/** "shot.png" → "shot (2).png" until the name isn't in `taken`. */
+function freeName(name: string, taken: Set<string>): string {
+  if (!taken.has(name)) return name;
+  const dot = name.lastIndexOf(".");
+  const stem = dot > 0 ? name.slice(0, dot) : name;
+  const ext = dot > 0 ? name.slice(dot) : "";
+  for (let i = 2; ; i++) {
+    const candidate = `${stem} (${i})${ext}`;
+    if (!taken.has(candidate)) return candidate;
+  }
+}
+
+/**
+ * Appends a message's attachments to the task's stored list (the `Task.attachments` JSON).
+ * Names already used by the task's files are suffixed so a new file never overwrites an
+ * older one in the workspace; an attachment already on the task (same path) isn't added twice.
+ */
+export function mergeMessageAttachments(
+  existingJson: string | null | undefined,
+  added: MessageAttachment[],
+): { all: MessageAttachment[]; added: MessageAttachment[] } {
+  let existing: MessageAttachment[] = [];
+  if (existingJson) {
+    try {
+      const parsed = JSON.parse(existingJson);
+      if (Array.isArray(parsed)) existing = parsed;
+    } catch { /* malformed: start over */ }
+  }
+  const taken = new Set(existing.map((a) => a.name));
+  const paths = new Set(existing.map((a) => a.path));
+  const fresh: MessageAttachment[] = [];
+  for (const att of added) {
+    if (paths.has(att.path)) continue;
+    const name = freeName(att.name, taken);
+    taken.add(name);
+    paths.add(att.path);
+    fresh.push({ ...att, name });
+  }
+  return { all: [...existing, ...fresh], added: fresh };
+}
+
+/** The note appended to a message so the agent knows which files came with it and where they are. */
+export function describeMessageAttachments(added: Pick<MessageAttachment, "name">[], folder?: string | null): string {
+  if (added.length === 0) return "";
+  const cleanFolder = (folder ?? "").trim().replace(/^\/+|\/+$/g, "");
+  const where = cleanFolder ? `\`${cleanFolder}/\`` : "the workspace root";
+  const lines = added.map((a) => `- ${cleanFolder ? `${cleanFolder}/${a.name}` : a.name}`);
+  return `Attached file${added.length === 1 ? "" : "s"} (copied into ${where}):\n${lines.join("\n")}`;
+}

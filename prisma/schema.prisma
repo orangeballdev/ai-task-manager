@@ -265,6 +265,12 @@ model Task {
   reviewCommits         String?
   reviewPrUrl           String?
   parentTaskId          String?
+  // The signed-in account that created the task (UI, an API key or webhook that account
+  // created). Null for tasks from Slack, email, MCP or an anonymous session. The worker
+  // clones and pushes with this account's SSH keys (resolveTaskOwnerId() walks subtask,
+  // recurring-template and follow-up links up to a task that has one). Plain id, no FK,
+  // so deleting the account only drops its keys.
+  createdByUserId       String?
   parentTask            Task?       @relation("Subtasks", fields: [parentTaskId], references: [id], onDelete: SetNull)
   subtasks              Task[]      @relation("Subtasks")
   recurringTemplate     Task?       @relation("RecurringInstances", fields: [recurringTemplateId], references: [id], onDelete: SetNull)
@@ -395,6 +401,8 @@ model ApiKey {
   // just falls through to smart pick → default → any enabled, as getProvider() does.
   aiProviderId     String?
   useSmartProvider Boolean   @default(false)
+  // The account that created the key; tasks created with it use that account's SSH keys.
+  createdByUserId  String?
   lastUsedAt DateTime?
   createdAt  DateTime  @default(now())
 }
@@ -506,6 +514,18 @@ model Webhook {
   taskContext     String?
   repoUrl         String?
   repoAlias       String?
+  // Branch to clone (template). Empty = the repo's default branch.
+  repoBranch      String?
+  // "task" (default): every authenticated delivery creates a task from the templates.
+  // "pr_review": GitHub / GitLab / Bitbucket pull request events are parsed
+  // (src/lib/pr-webhook.ts); opened/updated PRs queue a read-only review task on the
+  // PR's source branch whose final message is posted back as a PR comment. Other events
+  // are acknowledged and ignored.
+  mode            String         @default("task")
+  // pr_review only: also review when new commits are pushed to an open PR.
+  reviewOnUpdate  Boolean        @default(true)
+  // The account that created the webhook; its tasks use that account's SSH keys.
+  createdByUserId String?
   isEnabled       Boolean        @default(true)
   createdAt       DateTime       @default(now())
   updatedAt       DateTime       @updatedAt
@@ -516,10 +536,15 @@ model WebhookEvent {
   id           String   @id @default(cuid())
   webhookId    String
   webhook      Webhook  @relation(fields: [webhookId], references: [id], onDelete: Cascade)
-  status       String
+  status       String   // "success" | "unauthorized" | "error" | "ignored"
   taskId       String?
   errorMessage String?
+  // pr_review: "<pr url>@<head sha>", so a redelivery or an edit that pushed no new
+  // commits doesn't queue a second review of the same commit.
+  dedupeKey    String?
   createdAt    DateTime @default(now())
+
+  @@index([webhookId, dedupeKey])
 }
 
 model SlackConversation {
@@ -580,6 +605,72 @@ model User {
   passkeys     Passkey[]
   sessions     Session[]
   signInEvents SignInEvent[]
+  identities   UserIdentity[]
+  sshKeys      UserSshKey[]
+}
+
+// A sign-in provider (Settings → Security → Sign-in providers): Google, GitHub or any
+// OpenID Connect issuer, like ObiStack's. See src/lib/auth/oauth-providers.ts.
+model AuthProvider {
+  id             String   @id @default(cuid())
+  type           String   // "google" | "github" | "oidc"
+  name           String   // button label, e.g. "Google" or "Okta"
+  clientId       String
+  clientSecret   String   // never returned by the API; "" = a public OIDC client (PKCE alone)
+  // OIDC issuer URL (discovery at <issuer>/.well-known/openid-configuration). Fixed for
+  // Google; unused for GitHub (plain OAuth 2.0); for GitHub Enterprise Server set it to
+  // the server's base URL.
+  issuer         String?
+  scopes         String?  // space-separated extra scopes; empty = the type's defaults
+  // Whether a first sign-in with an email that has no account creates one.
+  allowSignUp    Boolean  @default(false)
+  // Comma-separated email domains allowed to sign in through this provider; empty = any.
+  allowedDomains String?
+  // OpenID Connect only. The ID token / UserInfo claim holding the email address (blank =
+  // "email") and the name (blank = "name"); an exact key, or a dotted path such as
+  // user.email. requireVerifiedEmail off trusts addresses from a provider that never
+  // sends email_verified (some Entra ID setups).
+  emailClaim           String?
+  nameClaim            String?
+  requireVerifiedEmail Boolean  @default(true)
+  isEnabled      Boolean  @default(true)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  identities     UserIdentity[]
+}
+
+// An account at a sign-in provider linked to a user.
+model UserIdentity {
+  id         String       @id @default(cuid())
+  userId     String
+  user       User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  providerId String
+  provider   AuthProvider @relation(fields: [providerId], references: [id], onDelete: Cascade)
+  subject    String       // the provider's stable user id ("sub", or GitHub's numeric id)
+  email      String?      // what the provider reported at the last sign-in
+  createdAt  DateTime     @default(now())
+  lastUsedAt DateTime?
+
+  @@unique([providerId, subject])
+  @@index([userId])
+}
+
+// An SSH key belonging to one account, used to clone and push that account's tasks'
+// repos (src/lib/ssh-keys.ts, src/lib/ssh-keys-store.ts). The private key never leaves
+// the server: the API returns only the public half.
+model UserSshKey {
+  id          String    @id @default(cuid())
+  userId      String
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name        String
+  keyType     String    // "ssh-ed25519", "ssh-rsa", "ecdsa-sha2-nistp256", …
+  publicKey   String    // OpenSSH one-line form, to paste into GitHub/GitLab/Bitbucket
+  fingerprint String    // "SHA256:…", as `ssh-keygen -lf` prints it
+  privateKey  String    // OpenSSH or PEM, unencrypted
+  createdAt   DateTime  @default(now())
+  lastUsedAt  DateTime?
+
+  @@index([userId])
 }
 
 // A WebAuthn credential registered to a user.

@@ -225,7 +225,7 @@ export async function findAgentToolEntry(prisma: PrismaLike, id: string): Promis
 }
 
 /** Where an Agent tools file's bytes are, or null when it isn't a single file. */
-async function agentToolDiskFile(prisma: PrismaLike, id: string): Promise<{ name: string; path: string } | null> {
+export async function agentToolDiskFile(prisma: PrismaLike, id: string): Promise<{ name: string; path: string } | null> {
   const ref = parseAgentToolEntryId(id);
   if (!ref) return null;
   if (ref.kind === "library") {

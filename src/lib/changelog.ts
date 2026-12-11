@@ -92,3 +92,25 @@ export function changelogPlainText(markdown: string): string {
     .replace(/\s+/g, " ")
     .trim();
 }
+
+/** How many entries each page of the site's "What's new" list (changelog/) shows. */
+export const CHANGELOG_PAGE_SIZE = 10;
+
+/** Root-relative path of page `page` (1-based) of the "What's new" list: "changelog/", "changelog/page/2/". */
+export function changelogPagePath(page: number): string {
+  return page <= 1 ? "changelog/" : `changelog/page/${page}/`;
+}
+
+/** Splits the entries (newest first) into pages of `pageSize`; always at least one page, possibly empty. */
+export function paginateChangelog<T>(entries: T[], pageSize = CHANGELOG_PAGE_SIZE): T[][] {
+  if (!Number.isInteger(pageSize) || pageSize < 1) throw new Error(`Invalid changelog page size: ${pageSize}`);
+  const pages: T[][] = [];
+  for (let i = 0; i < entries.length; i += pageSize) pages.push(entries.slice(i, i + pageSize));
+  return pages.length ? pages : [[]];
+}
+
+/** Root-relative link to an entry on whichever page of the list holds it, "changelog/page/2/#2026-…". */
+export function changelogEntryPath(entries: { id: string }[], id: string, pageSize = CHANGELOG_PAGE_SIZE): string {
+  const i = entries.findIndex((e) => e.id === id);
+  return `${changelogPagePath(i < 0 ? 1 : Math.floor(i / pageSize) + 1)}#${id}`;
+}

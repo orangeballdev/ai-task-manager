@@ -50,9 +50,10 @@ password `changeme` and change it right away.
   for task workspaces, `~/.claude` for the CLI login). Workspaces grow with
   the repos you clone, so size `persistence.size` for that. The PVC is kept on
   `helm uninstall`.
-- **Private repos over SSH:** create a secret with `id_ed25519` and
-  `known_hosts`, then set `ssh.existingSecret`. A Git token (Settings → Git)
-  needs neither.
+- **Private repos over SSH:** each account adds its own SSH keys in the app
+  (Settings → Account → SSH keys); tasks clone and push with the keys of the
+  account that created them. Keys in the container's `~/.ssh` are never used,
+  so there's no secret to mount. A Git token (Settings → Git) works for HTTPS.
 - **No Slack or inbound email?** Set `integrations.enabled=false` to save
   about 128Mi.
 - The pod gets no service account token, because agents run arbitrary

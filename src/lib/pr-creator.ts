@@ -1,4 +1,11 @@
-export type GitProvider = "github" | "gitlab" | "other";
+import {
+  createBitbucketPR,
+  createBitbucketPRComment,
+  findOpenBitbucketPR,
+  getBitbucketPRStatus,
+} from "./bitbucket";
+
+export type GitProvider = "github" | "gitlab" | "bitbucket" | "other";
 
 export interface PRResult {
   url: string;
@@ -10,6 +17,7 @@ export function detectProvider(repoUrl: string): GitProvider {
   const url = repoUrl.toLowerCase();
   if (url.includes("github.com")) return "github";
   if (url.includes("gitlab.")) return "gitlab";
+  if (url.includes("bitbucket.")) return "bitbucket";
   return "other";
 }
 
@@ -119,9 +127,9 @@ export async function findOpenGitHubPR(opts: { repoUrl: string; branch: string; 
   return data.length > 0 ? { url: data[0].html_url, number: data[0].number } : null;
 }
 
-/** Extract the PR/MR number from a GitHub or GitLab web URL. */
+/** Extract the PR/MR number from a GitHub, GitLab or Bitbucket web URL. */
 export function parsePRNumber(prUrl: string): number | null {
-  const match = prUrl.match(/\/(?:pull|merge_requests)\/(\d+)/);
+  const match = prUrl.match(/\/(?:pull|merge_requests|pull-requests)\/(\d+)/);
   return match ? parseInt(match[1], 10) : null;
 }
 
@@ -368,4 +376,82 @@ export async function findOpenGitLabMR(opts: { repoUrl: string; branch: string; 
   }
   const data = await res.json() as Array<{ web_url: string; iid: number }>;
   return data.length > 0 ? { url: data[0].web_url, number: data[0].iid } : null;
+}
+
+// ---- Provider dispatch ------------------------------------------------------------
+// One place that picks GitHub / GitLab / Bitbucket for a repo, so the worker and PR
+// sync don't each hard-code "GitHub, else GitLab".
+
+export type PrHostProvider = "github" | "gitlab" | "bitbucket";
+
+export interface PrHost {
+  provider: PrHostProvider;
+  /** API base for self-hosted GitLab / Bitbucket Data Center ("" = derived from the repo URL). */
+  baseUrl: string;
+}
+
+function repoOrigin(repoUrl: string): string | null {
+  const scp = repoUrl.match(/^[\w.-]+@([^:/\s]+):/);
+  if (scp && !repoUrl.includes("://")) return `https://${scp[1]}`;
+  try {
+    const u = new URL(repoUrl);
+    return `https://${u.hostname}`;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The provider for a repo — from its host when recognisable, else Settings → Git — and
+ * the API base to use. The Settings base URL only applies when the setting names the
+ * same provider; otherwise a self-hosted GitLab is reached at https://<repo host>.
+ */
+export function resolvePrHost(repoUrl: string, settings: { provider: string; baseUrl: string }): PrHost {
+  const detected = detectProvider(repoUrl);
+  const configured: PrHostProvider =
+    settings.provider === "github" || settings.provider === "bitbucket" ? settings.provider : "gitlab";
+  const provider: PrHostProvider = detected !== "other" ? detected : configured;
+  const settingsBase = provider === configured ? settings.baseUrl.trim() : "";
+  if (provider === "gitlab") {
+    const derived = detected === "gitlab" ? repoOrigin(repoUrl) : null;
+    return { provider, baseUrl: settingsBase || derived || "https://gitlab.com" };
+  }
+  return { provider, baseUrl: settingsBase };
+}
+
+export function prHostLabel(provider: PrHostProvider): string {
+  return provider === "github" ? "GitHub" : provider === "gitlab" ? "GitLab" : "Bitbucket";
+}
+
+export async function createPullRequest(host: PrHost, opts: {
+  repoUrl: string; branch: string; title: string; body: string; token: string; base?: string;
+}): Promise<PRResult> {
+  if (host.provider === "github") return createGitHubPR(opts);
+  if (host.provider === "bitbucket") return createBitbucketPR({ ...opts, baseUrl: host.baseUrl });
+  return createGitLabMR({ ...opts, baseUrl: host.baseUrl });
+}
+
+export async function findOpenPullRequest(host: PrHost, opts: { repoUrl: string; branch: string; token: string }): Promise<PRResult | null> {
+  if (host.provider === "github") return findOpenGitHubPR(opts);
+  if (host.provider === "bitbucket") return findOpenBitbucketPR({ ...opts, baseUrl: host.baseUrl });
+  return findOpenGitLabMR({ ...opts, baseUrl: host.baseUrl });
+}
+
+export async function commentOnPullRequest(host: PrHost, opts: { repoUrl: string; number: number; body: string; token: string }): Promise<void> {
+  if (host.provider === "github") return createGitHubPRComment(opts);
+  if (host.provider === "bitbucket") return createBitbucketPRComment({ ...opts, baseUrl: host.baseUrl });
+  return createGitLabMRComment({ ...opts, baseUrl: host.baseUrl });
+}
+
+export async function getPullRequestStatus(host: PrHost, opts: { repoUrl: string; number: number; token: string }): Promise<{ merged: boolean; state: string; noChanges: boolean }> {
+  if (host.provider === "github") return getGitHubPRStatus(opts);
+  if (host.provider === "bitbucket") return getBitbucketPRStatus({ ...opts, baseUrl: host.baseUrl });
+  return getGitLabMRStatus({ ...opts, baseUrl: host.baseUrl });
+}
+
+/** Bitbucket isn't checked: null = "indeterminate", so a known state is never overwritten. */
+export async function getPullRequestMergeability(host: PrHost, opts: { repoUrl: string; number: number; token: string }): Promise<{ mergeableState: MergeableState | null; ciStatus: CiStatus }> {
+  if (host.provider === "github") return getGitHubMergeability(opts);
+  if (host.provider === "bitbucket") return { mergeableState: null, ciStatus: "none" };
+  return getGitLabMergeability({ ...opts, baseUrl: host.baseUrl });
 }

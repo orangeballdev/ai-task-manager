@@ -16,6 +16,8 @@ Agents are organised into **workload plugins**: Coding and General are always on
 - **Scheduling.** Run a task once at a set time, or on a cron schedule (e.g. `0 9 * * 1` for every Monday at 9am).
 - **Teams.** Chain several agents (e.g. Planner → Coder → Reviewer), with optional approval gates between them.
 - **Triggers from anywhere.** Webhooks, a REST API (`/api/v1`), an MCP server for Claude Code/Cursor/VS Code, Slack and inbound email.
+- **Pull request reviews.** Point a GitHub, GitLab or Bitbucket (Cloud or Data Center) webhook at a "Pull request review" webhook and every new or updated PR gets reviewed, with the review posted back as a PR comment — see [Pull request reviews](#pull-request-reviews).
+- **Sign-in.** Optional login with email and password, passkeys, Google, GitHub or any OpenID Connect provider.
 - **Per-repo defaults.** Set the branch, git mode, model, team and concurrency limit for each saved repo.
 - **Docs.** Guides and the API, MCP and LLM-gateway reference are on the [website](https://aitaskmanager.orangeball.dev/docs/), and in the app at `/docs`.
 
@@ -51,7 +53,13 @@ Then open **http://localhost:3000** and continue with [Getting started](#getting
 
 ### Private repos over SSH
 
-The `worker` container mounts `~/.ssh` read-only, so it clones and pushes with your SSH keys. Make sure your key works for GitHub on the host first (`ssh -T git@github.com`). If you use HTTPS remotes instead, add a Git personal access token in **Settings → Git**.
+SSH keys are managed in the app, per account: open **Settings → Account → SSH keys** and either **Generate a key** (an ed25519 key made on the server) or **Import an existing key** (OpenSSH or PEM, without a passphrase). Copy the key's public half into GitHub, GitLab or Bitbucket, as a deploy key on one repository or under your account's SSH keys.
+
+Tasks clone and push with the keys of the account that created them. That includes tasks from webhooks and API keys you created, and the subtasks, recurring runs and follow-ups of your tasks. The worker never uses the SSH keys of the machine running Docker: nothing is mounted from `~/.ssh`, and git is told to offer only the account's keys, never `~/.ssh/id_*` or an SSH agent. Tasks with no owner (from Slack, email or MCP) use the optional **shared SSH key** in **Settings → Git**, which is also offered after an account's own keys.
+
+If you use HTTPS remotes instead, add a Git access token in **Settings → Git**.
+
+> Upgrading from a version that mounted `~/.ssh`: add your key in **Settings → Account → SSH keys** (or as the shared key in **Settings → Git**) before your next private-repo task, or it will fail with "Permission denied (publickey)".
 
 ### Useful Docker commands
 
@@ -74,7 +82,7 @@ Once the app is running:
    - **Claude CLI (subscription)**: click **Sign in with Claude**, open the link it shows, log in, then paste the code back. Works the same in Docker and locally.
    - **Codex CLI (ChatGPT)**: run `codex login` on any machine, then paste the contents of `~/.codex/auth.json` into the form.
    - **Anthropic API** / **OpenAI**: paste an API key (a custom Base URL is optional).
-2. **Set up Git.** In **Settings → Git**, set the commit name and email. Add a GitHub token if you want the agent to open pull requests or you use HTTPS remotes. SSH keys handle cloning and pushing on their own.
+2. **Set up Git.** In **Settings → Git**, pick GitHub, GitLab or Bitbucket and set the commit name and email. Add an access token if you want the agent to open pull requests or you use HTTPS remotes. For private repos over SSH, add your SSH key in **Settings → Account → SSH keys** (see [Private repos over SSH](#private-repos-over-ssh)).
 3. **Run the Setup Guide** (optional). Open http://localhost:3000/setup (also linked from the About dialog). It checks each step and can queue a small test task for you.
 4. **Save a repo (optional but handy).** On **Repositories**, add your repo URL and its default branch. It then shows up as a one-click choice on the new-task form, and you can set per-repo defaults there.
 5. **Create your first task.** Click **New Task**, pick the repo, describe what you want done, and choose what happens afterwards (new branch, open a PR, push to a branch…). The task appears on the board, and once the worker picks it up (within ~5 seconds) you can open it to watch the live log.
@@ -103,6 +111,21 @@ Email is off until you set it up in **Settings → Notifications → Email deliv
 
 Set a sender address your service allows, then use **Send test** to check it works. Passwords and secret keys are stored in the app's database and never shown again in the UI.
 
+### Pull request reviews
+
+On **Webhooks**, create a webhook and choose **Review pull requests**. Then add a webhook on the repository, pointing at its trigger URL with its secret token:
+
+| Host | Where | Secret | Events |
+|---|---|---|---|
+| GitLab | Project → Settings → Webhooks | Secret token | Merge request events |
+| Bitbucket Cloud | Repository settings → Webhooks | Secret | Pull Request: Created, Updated |
+| Bitbucket Data Center | Repository settings → Webhooks | Secret | Pull request: Opened, Source branch updated |
+| GitHub | Repository → Settings → Webhooks (JSON) | Secret | Pull requests |
+
+Each new pull request (and, unless you turn it off, each push of new commits to one) queues a read-only review task on the PR's source branch. When it finishes, the review is posted as a comment on the pull request using the access token in **Settings → Git**, and the task moves to Done. Comments, merges, edits that don't add commits, draft PRs and redeliveries of an already-reviewed commit are acknowledged and ignored; the webhook's event log shows why. The repo is cloned over SSH with the keys of whoever created the webhook, or over HTTPS with the token.
+
+The token needs to be able to comment: a GitHub token with `repo`, a GitLab token with `api`, a Bitbucket Cloud repository/workspace access token with `pullrequest:write` (or `username:app-password`), or a Bitbucket Data Center HTTP access token. For Bitbucket Data Center, choose **Bitbucket** in **Settings → Git** and set its URL.
+
 ### Signing in
 
 Out of the box the web UI has **no login**. That's fine on your own machine or a private network. **Before you expose it to the internet**, turn sign-in on:
@@ -118,7 +141,19 @@ Out of the box the web UI has **no login**. That's fine on your own machine or a
 
 The same command resets the password if you ever get locked out. You can also add a passkey in **Settings → Account**. Sign-ups are off by default, and every account can see and change everything (it's a single-team tool).
 
-Behind a reverse proxy, forward `Host`/`X-Forwarded-Host`, `X-Forwarded-Proto` and `X-Forwarded-For`. Passkeys need HTTPS (or `http://localhost`).
+#### Google, GitHub and single sign-on
+
+The same sign-in options as ObiStack: email and password, passkeys, and **Google**, **GitHub** (including GitHub Enterprise Server) or any **OpenID Connect** provider (Okta, Microsoft Entra ID, Keycloak, Auth0, Authentik, …). Add one in **Settings → Security → Sign-in providers**:
+
+1. Choose the type and save it with the client ID and secret from the provider. OpenID Connect also needs the issuer URL, the address its `/.well-known/openid-configuration` lives under; its secret is optional (leave it blank for a public client that signs in with PKCE alone).
+2. Register the **redirect URI** the form then shows (`https://<your host>/api/auth/providers/<id>/callback`) with the provider. For Google that's an OAuth client of type *Web application*; for GitHub, an OAuth App.
+3. Its button appears on `/login`. Signing in matches the account with the email address the provider has verified and connects it. People can also connect providers to their account in **Settings → Account → Connected sign-ins**.
+
+OpenID Connect sign-in works as ObiStack's does: the ID token's signature is checked against the issuer's published keys (JWKS), along with its issuer, audience, expiry and nonce, and the client secret is sent with HTTP Basic unless the issuer only accepts it in the form body. For a provider with a non-standard setup you can set the **Email claim** and **Name claim** (an exact claim name, a namespaced one such as `https://example.com/email`, or a dotted path such as `user.email`), and turn off **Require the provider to say the email address is verified** for one that never sends `email_verified` and whose addresses you trust. When the ID token has no email claim it's read from the provider's UserInfo endpoint.
+
+A provider doesn't create accounts unless you switch on **Create accounts on first sign-in**. Use **Allowed domains** (e.g. `example.com`) to limit who can sign in through it.
+
+Behind a reverse proxy, forward `Host`/`X-Forwarded-Host`, `X-Forwarded-Proto` and `X-Forwarded-For`. Passkeys need HTTPS (or `http://localhost`), and the provider redirect URI uses the forwarded host and protocol.
 
 ---
 
@@ -229,7 +264,7 @@ For a deeper tour of the codebase, see [CLAUDE.md](CLAUDE.md).
 - **Tasks stay in "pending".** The worker isn't running. Locally, use `npm run dev` (not `next dev`). In Docker, check `docker compose logs worker`.
 - **"Claude CLI not found" / "Codex CLI not found".** The binary isn't on the worker's `PATH`. Set `CLAUDE_PATH` / `CODEX_PATH`. The Docker image already includes both.
 - **Claude login expired.** **Settings → AI** shows a **Sign in** button on the affected connection. The health indicator in the nav shows the status of each provider.
-- **Clone or push fails with "Permission denied (publickey)".** Your SSH key isn't available to the worker, or doesn't have access to the repo. Check `ssh -T git@github.com` on the host.
+- **Clone or push fails with "Permission denied (publickey)".** The task's account has no SSH key with access to the repo. Add one in **Settings → Account → SSH keys** and put its public key on the repo (or your Git account). Tasks from Slack, email or MCP have no account and use the shared key in **Settings → Git**.
 - **The PR wasn't created.** Add a GitHub token in **Settings → Git**. The task's log says why.
 
 ---

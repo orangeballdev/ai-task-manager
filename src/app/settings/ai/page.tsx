@@ -142,7 +142,7 @@ function TypeBadge({ type }: { type: AIProviderType }) {
     "claude-pki": "bg-amber-500/15 text-amber-400",
   };
   return (
-    <span className={`text-xs px-2 py-0.5 rounded-full font-medium ${colors[type]}`}>
+    <span className={`text-xs px-2 py-0.5 rounded-full font-medium whitespace-nowrap ${colors[type]}`}>
       {TYPE_LABELS[type]}
     </span>
   );
@@ -702,7 +702,7 @@ function SmartProviderSettings({ onEnabledChange }: { onEnabledChange?: (enabled
           <li>Prefers CLI providers with credentials expiring soonest (but still valid)</li>
           <li>Falls back to API / OpenAI providers when no CLI provider is suitable</li>
           <li>Skips any provider currently throttled or with expired credentials</li>
-          <li>Skips any provider marked &quot;excluded from smart pick&quot; below, even if it would otherwise score best</li>
+          <li>Never uses a provider marked &quot;excluded from smart pick&quot; below — not even as the default or a fallback — unless a task is pinned to it explicitly</li>
         </ul>
         <div className="flex items-center gap-3">
           <button
@@ -1722,10 +1722,10 @@ export default function AISettingsPage() {
                 </div>
               ) : (
                 <div className={`rounded-lg border px-3 py-2.5 ${p.isDefault ? "border-primary/50 bg-primary/5" : "border-border"}`}>
-                  <div className="flex items-start justify-between gap-2">
+                  <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
                     <div className="flex flex-col gap-1 min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="text-sm font-medium">{p.name}</span>
+                        <span className="text-sm font-medium break-all">{p.name}</span>
                         <TypeBadge type={p.type} />
                         {p.isDefault && (
                           <span className="text-xs px-1.5 py-0.5 rounded bg-primary/20 text-primary font-medium">default</span>
@@ -1752,11 +1752,11 @@ export default function AISettingsPage() {
                         )}
                       </div>
                       {p.model && (
-                        <span className="text-xs text-muted-foreground font-mono">{p.model}</span>
+                        <span className="text-xs text-muted-foreground font-mono break-all">{p.model}</span>
                       )}
                     </div>
-                    {/* Actions - stack on small screens */}
-                    <div className="flex flex-wrap items-center gap-1 shrink-0 justify-end">
+                    {/* Actions - own row below the details on small screens, right-aligned beside them from sm up */}
+                    <div className="flex flex-wrap items-center gap-1 -mx-2 sm:mx-0 sm:shrink-0 sm:justify-end sm:max-w-[50%]">
                       {p.type === "cli" && health.get(p.id) && health.get(p.id)!.authStatus !== "ok" && signInFor !== p.id && (
                         <Button variant="outline" size="sm" onClick={() => setSignInFor(p.id)} className="text-xs h-7 px-2">
                           Sign in

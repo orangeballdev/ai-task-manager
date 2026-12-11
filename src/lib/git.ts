@@ -3,7 +3,7 @@ import { isGuardedEnvKey } from "@simple-git/argv-parser";
 import fs from "fs/promises";
 import { getRepoDest, ensureWorkspace } from "./workspace";
 import { buildChangesSummary } from "./changes-summary";
-import { loadGitCredentials, injectToken, type GitCredentials } from "./git-auth";
+import { loadGitCredentials, injectToken, isSshUrl, type GitCredentials } from "./git-auth";
 
 export function branchName(taskId: string, slug: string): string {
   return `agent/${taskId.slice(0, 8)}-${slug}`;
@@ -47,18 +47,16 @@ export async function cloneRepo(
   // Remove stale destination from a previous attempt before re-cloning
   await fs.rm(dest, { recursive: true, force: true });
 
-  const creds = await loadGitCredentials();
+  // SSH keys of the task's owner (Settings → Account → SSH keys), never the host's.
+  const creds = await loadGitCredentials({ taskId });
   const branchArgs = branch ? ["--depth", "1", "--branch", branch] : ["--depth", "1"];
   const defaultArgs = ["--depth", "1"];
 
   async function doClone(args: string[]) {
     if (url.startsWith("https://") && creds.token) {
       await simpleGit().env(safeEnv()).clone(injectToken(url, creds.token), dest, args);
-    } else if (url.startsWith("git@")) {
-      const sshCommand = creds.sshKeyPath
-        ? `ssh -i ${creds.sshKeyPath} -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null`
-        : `ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null`;
-      const sshGit = simpleGit({ config: [`core.sshCommand=${sshCommand}`], unsafe: { allowUnsafeSshCommand: true } });
+    } else if (isSshUrl(url)) {
+      const sshGit = simpleGit({ config: [`core.sshCommand=${creds.sshCommand}`], unsafe: { allowUnsafeSshCommand: true } });
       await sshGit.env(safeEnv()).clone(url, dest, args);
     } else {
       await simpleGit().env(safeEnv()).clone(url, dest, args);
@@ -102,11 +100,8 @@ export async function cloneRepo(
   // Persist the SSH host-key bypass into this repo's local .git/config so that any
   // git command run later in this workspace (e.g. by the spawned `claude` CLI's own
   // Bash tool calls) also uses it, not just the worker's own simple-git calls.
-  if (url.startsWith("git@")) {
-    const sshCommand = creds.sshKeyPath
-      ? `ssh -i ${creds.sshKeyPath} -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null`
-      : `ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null`;
-    await git.addConfig("core.sshCommand", sshCommand);
+  if (isSshUrl(url)) {
+    await git.addConfig("core.sshCommand", creds.sshCommand);
   }
 
   if (branchCreated && branch) {
@@ -243,11 +238,8 @@ export async function countCommitsAheadOfBase(git: SimpleGit, baseBranch: string
  * only on the worker's disk. Throws with a descriptive message on mismatch.
  */
 export async function verifyBranchPushed(repoPath: string, branch: string, creds?: GitCredentials): Promise<string> {
-  const sshCmd = creds?.sshKeyPath
-    ? `ssh -i ${creds.sshKeyPath} -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null`
-    : undefined;
-  const git = sshCmd
-    ? simpleGit(repoPath, SSH_COMMAND_ENV).env(safeEnv({ GIT_SSH_COMMAND: sshCmd }))
+  const git = creds
+    ? simpleGit(repoPath, SSH_COMMAND_ENV).env(safeEnv({ GIT_SSH_COMMAND: creds.sshCommand }))
     : simpleGit(repoPath).env(safeEnv());
   const localSha = (await git.revparse(["HEAD"])).trim();
   const remote = await git.raw(["ls-remote", "--heads", "origin", branch]);
@@ -268,11 +260,8 @@ export async function verifyBranchPushed(repoPath: string, branch: string, creds
 }
 
 export async function pushBranch(repoPath: string, branch: string, creds?: GitCredentials, noForce = false): Promise<void> {
-  const sshCmd = creds?.sshKeyPath
-    ? `ssh -i ${creds.sshKeyPath} -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null`
-    : undefined;
-  const git = sshCmd
-    ? simpleGit(repoPath, SSH_COMMAND_ENV).env(safeEnv({ GIT_SSH_COMMAND: sshCmd }))
+  const git = creds
+    ? simpleGit(repoPath, SSH_COMMAND_ENV).env(safeEnv({ GIT_SSH_COMMAND: creds.sshCommand }))
     : simpleGit(repoPath).env(safeEnv());
   if (noForce) {
     // Only pull if the branch already exists on the remote; skip pull for new branches
@@ -302,13 +291,15 @@ export async function pushBranch(repoPath: string, branch: string, creds?: GitCr
   }
 }
 
-export async function openRepo(repoDest: string, url?: string): Promise<SimpleGit> {
-  const creds = await loadGitCredentials();
+export async function openRepo(repoDest: string, url?: string, taskId?: string): Promise<SimpleGit> {
+  const creds = await loadGitCredentials({ taskId });
   let git: SimpleGit;
-  if (url?.startsWith("git@") && creds.sshKeyPath) {
-    const sshCommand = `ssh -i ${creds.sshKeyPath} -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null`;
+  if (url && isSshUrl(url)) {
     git = simpleGit(repoDest, { ...SSH_COMMAND_ENV, ...WORKSPACE_CONFIG })
-      .env(safeEnv({ GIT_SSH_COMMAND: sshCommand }));
+      .env(safeEnv({ GIT_SSH_COMMAND: creds.sshCommand }));
+    // Keep the workspace's own core.sshCommand on the current keys (a key may have been
+    // added or removed since the clone) for git commands the agent runs itself.
+    await git.addConfig("core.sshCommand", creds.sshCommand).catch(() => {});
   } else {
     git = simpleGit(repoDest, WORKSPACE_CONFIG).env(safeEnv());
   }

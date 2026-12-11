@@ -23,9 +23,14 @@ interface Webhook {
   taskContext: string | null;
   repoUrl: string | null;
   repoAlias: string | null;
+  repoBranch: string | null;
+  mode: WebhookMode;
+  reviewOnUpdate: boolean;
   isEnabled: boolean;
   createdAt: string;
 }
+
+type WebhookMode = "task" | "pr_review";
 
 interface FormState {
   name: string;
@@ -36,6 +41,9 @@ interface FormState {
   taskDescription: string;
   taskContext: string;
   repoUrl: string;
+  repoBranch: string;
+  mode: WebhookMode;
+  reviewOnUpdate: boolean;
   isEnabled: boolean;
 }
 
@@ -45,80 +53,62 @@ interface Template {
   secretHeader?: string;
 }
 
+// Pull request review presets. The receiver parses GitHub, GitLab and Bitbucket PR events
+// itself (src/lib/pr-webhook.ts) and posts the review back on the PR, so these only pick
+// the mode and clear the templates (blank = built from the PR).
 const TEMPLATES: Template[] = [
   {
-    label: "Bitbucket: PR Review",
-    secretHeader: "X-Webhook-Secret",
-    fields: {
-      taskTitle: "Review PR: {{body.pullrequest.title}}",
-      taskDescription:
-        "Review the pull request and post your feedback as a comment via the Bitbucket REST API.\n\n" +
-        "PR #{{body.pullrequest.id}}: {{body.pullrequest.title}}\n" +
-        "Author: {{body.pullrequest.author.display_name}}\n" +
-        "Branch: {{body.pullrequest.source.branch.name}} → {{body.pullrequest.destination.branch.name}}\n\n" +
-        "PR description:\n{{body.pullrequest.description}}\n\n" +
-        "IMPORTANT: Only review the changed code. Run the following to see what changed:\n" +
-        "  git fetch origin\n" +
-        "  git diff origin/{{body.pullrequest.destination.branch.name}}...origin/{{body.pullrequest.source.branch.name}}\n" +
-        "Review only the files and lines shown in that diff. Do not review the entire codebase.\n\n" +
-        "When done, post a summary comment to:\n" +
-        "{{body.pullrequest.links.self.href}}/comments\n" +
-        "Use the git access token from your environment for authentication.",
-      taskContext:
-        "PR URL: {{body.pullrequest.links.html.href}}\n" +
-        "Comments API: {{body.pullrequest.links.self.href}}/comments\n" +
-        "Base branch: {{body.pullrequest.destination.branch.name}}\n" +
-        "Head branch: {{body.pullrequest.source.branch.name}}",
-      repoUrl: "{{body.repository.links.clone.0.href}}",
-    },
+    label: "Pull request review (GitHub, GitLab, Bitbucket)",
+    fields: { mode: "pr_review", taskTitle: "", taskDescription: "", taskContext: "", repoUrl: "", repoBranch: "" },
   },
   {
-    label: "GitHub: PR Review",
-    secretHeader: "X-Hub-Signature-256",
+    label: "Pull request review + team guidelines",
     fields: {
-      taskTitle: "Review PR: {{body.pull_request.title}}",
-      taskDescription:
-        "Review the pull request and post your feedback as a review comment via the GitHub REST API.\n\n" +
-        "PR #{{body.number}}: {{body.pull_request.title}}\n" +
-        "Author: {{body.pull_request.user.login}}\n" +
-        "Branch: {{body.pull_request.head.ref}} → {{body.pull_request.base.ref}}\n\n" +
-        "PR body:\n{{body.pull_request.body}}\n\n" +
-        "IMPORTANT: Only review the changed code. Run the following to see what changed:\n" +
-        "  git fetch origin\n" +
-        "  git diff origin/{{body.pull_request.base.ref}}...origin/{{body.pull_request.head.ref}}\n" +
-        "Review only the files and lines shown in that diff. Do not review the entire codebase.\n\n" +
-        "Post a review to: {{body.pull_request.url}}/reviews",
+      mode: "pr_review",
+      taskTitle: "",
+      taskDescription: "",
       taskContext:
-        "PR URL: {{body.pull_request.html_url}}\n" +
-        "Reviews API: {{body.pull_request.url}}/reviews\n" +
-        "Base branch: {{body.pull_request.base.ref}}\n" +
-        "Head branch: {{body.pull_request.head.ref}}",
-      repoUrl: "{{body.repository.clone_url}}",
+        "Review guidelines:\n" +
+        "- Focus on correctness, security and missing tests; skip style nits a linter would catch.\n" +
+        "- Say clearly whether the PR is ready to merge.",
+      repoUrl: "",
+      repoBranch: "",
     },
   },
+];
+
+const PROVIDER_SETUP: { name: string; steps: string[] }[] = [
   {
-    label: "GitLab: MR Review",
-    secretHeader: "X-Gitlab-Token",
-    fields: {
-      taskTitle: "Review MR: {{body.object_attributes.title}}",
-      taskDescription:
-        "Review the merge request and post your feedback as a note via the GitLab REST API.\n\n" +
-        "MR #{{body.object_attributes.iid}}: {{body.object_attributes.title}}\n" +
-        "Author: {{body.user.name}}\n" +
-        "Branch: {{body.object_attributes.source_branch}} → {{body.object_attributes.target_branch}}\n\n" +
-        "MR description:\n{{body.object_attributes.description}}\n\n" +
-        "IMPORTANT: Only review the changed code. Run the following to see what changed:\n" +
-        "  git fetch origin\n" +
-        "  git diff origin/{{body.object_attributes.target_branch}}...origin/{{body.object_attributes.source_branch}}\n" +
-        "Review only the files and lines shown in that diff. Do not review the entire codebase.\n\n" +
-        "When done, post a note to the MR using the GitLab API. Use the git access token from your environment (PRIVATE-TOKEN header).",
-      taskContext:
-        "MR URL: {{body.object_attributes.url}}\n" +
-        "Notes API: {{body.project.web_url}}/api/v4/projects/{{body.project.id}}/merge_requests/{{body.object_attributes.iid}}/notes\n" +
-        "Base branch: {{body.object_attributes.target_branch}}\n" +
-        "Head branch: {{body.object_attributes.source_branch}}",
-      repoUrl: "{{body.project.git_http_url}}",
-    },
+    name: "GitLab",
+    steps: [
+      "Project → Settings → Webhooks → Add new webhook.",
+      "URL: the trigger URL below. Secret token: this webhook's secret token.",
+      "Trigger: Merge request events.",
+    ],
+  },
+  {
+    name: "Bitbucket Cloud",
+    steps: [
+      "Repository settings → Webhooks → Add webhook.",
+      "URL: the trigger URL below. Secret: this webhook's secret token (Bitbucket signs each delivery with it).",
+      "Triggers: Pull Request → Created and Updated.",
+    ],
+  },
+  {
+    name: "Bitbucket Data Center",
+    steps: [
+      "Repository settings → Webhooks → Create webhook.",
+      "URL: the trigger URL below. Secret: this webhook's secret token.",
+      "Events: Pull request → Opened and Source branch updated.",
+    ],
+  },
+  {
+    name: "GitHub",
+    steps: [
+      "Repository → Settings → Webhooks → Add webhook, content type application/json.",
+      "Payload URL: the trigger URL below. Secret: this webhook's secret token.",
+      "Events: Let me select individual events → Pull requests.",
+    ],
   },
 ];
 
@@ -131,6 +121,9 @@ const emptyForm = (): FormState => ({
   taskDescription: "",
   taskContext: "",
   repoUrl: "",
+  repoBranch: "",
+  mode: "task",
+  reviewOnUpdate: true,
   isEnabled: true,
 });
 
@@ -175,6 +168,7 @@ const statusColors: Record<string, string> = {
   success: "text-green-500",
   unauthorized: "text-yellow-500",
   error: "text-red-500",
+  ignored: "text-muted-foreground",
 };
 
 function WebhookRow({
@@ -223,10 +217,18 @@ function WebhookRow({
               <Badge variant={webhook.isEnabled ? "default" : "secondary"} className="text-xs">
                 {webhook.isEnabled ? "enabled" : "disabled"}
               </Badge>
-              <span className="text-xs text-muted-foreground font-mono">{webhook.secretHeader}</span>
+              {webhook.mode === "pr_review" ? (
+                <Badge variant="outline" className="text-xs">PR review</Badge>
+              ) : (
+                <span className="text-xs text-muted-foreground font-mono">{webhook.secretHeader}</span>
+              )}
             </div>
             <TriggerUrl slug={webhook.slug} />
-            <p className="text-xs text-muted-foreground truncate">{webhook.taskTitle}</p>
+            <p className="text-xs text-muted-foreground truncate">
+              {webhook.mode === "pr_review"
+                ? webhook.taskTitle || "Reviews opened and updated pull requests, posts the review as a PR comment"
+                : webhook.taskTitle}
+            </p>
           </div>
           <div className="flex items-center gap-1 shrink-0">
             <button
@@ -282,7 +284,7 @@ function WebhookRow({
                       {event.status}
                     </span>
                     {event.taskId ? (
-                      <Link href={`/tasks/${event.taskId}`} className="text-blue-400 hover:underline truncate">
+                      <Link href={`/tasks/${event.taskId}`} className="text-blue-400 hover:underline truncate" title={event.errorMessage ?? undefined}>
                         task/{event.taskId.slice(0, 8)}
                       </Link>
                     ) : event.errorMessage ? (
@@ -348,6 +350,9 @@ export default function WebhooksPage() {
       taskDescription: webhook.taskDescription,
       taskContext: webhook.taskContext ?? "",
       repoUrl: webhook.repoUrl ?? "",
+      repoBranch: webhook.repoBranch ?? "",
+      mode: webhook.mode === "pr_review" ? "pr_review" : "task",
+      reviewOnUpdate: webhook.reviewOnUpdate !== false,
       isEnabled: webhook.isEnabled,
     });
     setShowForm(true);
@@ -379,8 +384,12 @@ export default function WebhooksPage() {
   }
 
   async function handleSave() {
-    if (!form.name.trim() || !form.taskTitle.trim() || !form.taskDescription.trim()) {
-      toast.error("Name, Task Title, and Task Description are required");
+    if (!form.name.trim()) {
+      toast.error("Name is required");
+      return;
+    }
+    if (form.mode === "task" && (!form.taskTitle.trim() || !form.taskDescription.trim())) {
+      toast.error("Task Title and Task Description are required");
       return;
     }
     if (!editingId && !form.secretToken.trim()) {
@@ -398,6 +407,9 @@ export default function WebhooksPage() {
         taskDescription: form.taskDescription.trim(),
         taskContext: form.taskContext.trim() || null,
         repoUrl: form.repoUrl.trim() || null,
+        repoBranch: form.repoBranch.trim() || null,
+        mode: form.mode,
+        reviewOnUpdate: form.reviewOnUpdate,
         isEnabled: form.isEnabled,
       };
       if (!editingId) payload.secretToken = form.secretToken.trim();
@@ -483,7 +495,7 @@ export default function WebhooksPage() {
                     <ChevronDown className={`size-3.5 ml-1 transition-transform ${templateOpen ? "rotate-180" : ""}`} />
                   </Button>
                   {templateOpen && (
-                    <div className="absolute right-0 top-full mt-1 z-10 w-52 rounded-md border border-border bg-background shadow-md">
+                    <div className="absolute right-0 top-full mt-1 z-10 w-72 rounded-md border border-border bg-background shadow-md">
                       {TEMPLATES.map((t) => (
                         <button
                           key={t.label}
@@ -513,6 +525,64 @@ export default function WebhooksPage() {
               </div>
             </div>
 
+            <div className="flex flex-col gap-2">
+              <Label>What it does</Label>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {([
+                  { value: "task", title: "Create a task", hint: "Every call creates a task from the templates below." },
+                  { value: "pr_review", title: "Review pull requests", hint: "GitHub, GitLab and Bitbucket PR events queue a review that's posted back on the PR." },
+                ] as const).map((opt) => (
+                  <label
+                    key={opt.value}
+                    className={`flex items-start gap-2 rounded-md border p-3 cursor-pointer transition-colors ${form.mode === opt.value ? "border-primary bg-primary/5" : "border-border hover:bg-muted/50"}`}
+                  >
+                    <input
+                      type="radio"
+                      name="wh-mode"
+                      className="mt-0.5 accent-primary"
+                      checked={form.mode === opt.value}
+                      onChange={() => setForm((f) => ({ ...f, mode: opt.value }))}
+                    />
+                    <span className="flex flex-col gap-0.5">
+                      <span className="text-sm font-medium">{opt.title}</span>
+                      <span className="text-xs text-muted-foreground">{opt.hint}</span>
+                    </span>
+                  </label>
+                ))}
+              </div>
+            </div>
+
+            {form.mode === "pr_review" && (
+              <div className="rounded-md border border-border bg-muted/30 p-3 flex flex-col gap-3 text-xs text-muted-foreground">
+                <p>
+                  New pull requests, and new commits pushed to them, queue a read-only review task on the PR&apos;s branch. When it
+                  finishes, the review is posted as a comment on the pull request using the access token in{" "}
+                  <Link href="/settings/git" className="text-blue-400 hover:underline">Settings → Git</Link>. Comments, merges,
+                  edits and drafts are ignored. Private repos are cloned with the SSH keys of whoever created this webhook
+                  (Settings → Account → SSH keys), or the token.
+                </p>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  {PROVIDER_SETUP.map((p) => (
+                    <div key={p.name}>
+                      <p className="font-medium text-foreground mb-1">{p.name}</p>
+                      <ol className="list-decimal pl-4 space-y-0.5">
+                        {p.steps.map((step) => <li key={step}>{step}</li>)}
+                      </ol>
+                    </div>
+                  ))}
+                </div>
+                <label className="flex items-center gap-2 cursor-pointer text-foreground">
+                  <input
+                    type="checkbox"
+                    checked={form.reviewOnUpdate}
+                    onChange={(e) => setForm((f) => ({ ...f, reviewOnUpdate: e.target.checked }))}
+                    className="size-4 rounded border-2 border-muted-foreground accent-primary"
+                  />
+                  <span className="text-sm">Review again when new commits are pushed to an open pull request</span>
+                </label>
+              </div>
+            )}
+
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <Label htmlFor="wh-secret-header">Secret Header</Label>
@@ -523,7 +593,10 @@ export default function WebhooksPage() {
                   placeholder="X-Webhook-Secret"
                   className="mt-1 font-mono text-sm"
                 />
-                <p className="text-xs text-muted-foreground mt-1">Header the caller sends the token in.</p>
+                <p className="text-xs text-muted-foreground mt-1">
+                  Header the caller sends the token in. GitLab&apos;s X-Gitlab-Token and signed deliveries
+                  (X-Hub-Signature from GitHub and Bitbucket) are accepted too.
+                </p>
               </div>
               <div>
                 <Label htmlFor="wh-secret">Secret Token {editingId && <span className="text-muted-foreground font-normal">(blank = keep current)</span>}</Label>
@@ -561,14 +634,20 @@ export default function WebhooksPage() {
             <div className="border-t border-border pt-4">
               <p className="text-xs text-muted-foreground mb-3">
                 Task template: use <code className="bg-muted px-1 py-0.5 rounded">{"{{body.field.path}}"}</code> or <code className="bg-muted px-1 py-0.5 rounded">{"{{headers.header-name}}"}</code> to inject values from the incoming payload.
+                {form.mode === "pr_review" && (
+                  <>
+                    {" "}For pull requests, <code className="bg-muted px-1 py-0.5 rounded">{"{{pr.number}}"}</code>, <code className="bg-muted px-1 py-0.5 rounded">{"{{pr.title}}"}</code>, <code className="bg-muted px-1 py-0.5 rounded">{"{{pr.url}}"}</code>, <code className="bg-muted px-1 py-0.5 rounded">{"{{pr.author}}"}</code>, <code className="bg-muted px-1 py-0.5 rounded">{"{{pr.sourceBranch}}"}</code> and <code className="bg-muted px-1 py-0.5 rounded">{"{{pr.targetBranch}}"}</code> work in every field.
+                    Leave the title and description blank to build them from the pull request; the context is added to the review instructions.
+                  </>
+                )}
               </p>
               <div className="flex flex-col gap-3">
                 <div>
-                  <Label htmlFor="wh-title">Task Title</Label>
+                  <Label htmlFor="wh-title">Task Title {form.mode === "pr_review" && <span className="text-muted-foreground font-normal">(optional)</span>}</Label>
                   <Input id="wh-title" value={form.taskTitle} onChange={(e) => setForm((f) => ({ ...f, taskTitle: e.target.value }))} placeholder="Task title (supports template variables)" className="mt-1" />
                 </div>
                 <div>
-                  <Label htmlFor="wh-desc">Task Description</Label>
+                  <Label htmlFor="wh-desc">Task Description {form.mode === "pr_review" && <span className="text-muted-foreground font-normal">(optional)</span>}</Label>
                   <Textarea id="wh-desc" rows={5} value={form.taskDescription} onChange={(e) => setForm((f) => ({ ...f, taskDescription: e.target.value }))} placeholder="Describe what Claude should do. Use {{body.field}} to include payload values." className="mt-1 text-sm" />
                 </div>
                 <div>
@@ -579,10 +658,20 @@ export default function WebhooksPage() {
             </div>
 
             <div className="border-t border-border pt-4">
-              <p className="text-xs text-muted-foreground mb-3">Repo to clone (optional). Leave blank if the task doesn&apos;t need a repo. The alias is derived automatically from the URL.</p>
-              <div>
-                <Label htmlFor="wh-repo-url">Repo URL</Label>
-                <Input id="wh-repo-url" value={form.repoUrl} onChange={(e) => setForm((f) => ({ ...f, repoUrl: e.target.value }))} placeholder="https://... or {{body.repository.clone_url}}" className="mt-1 font-mono text-xs" />
+              <p className="text-xs text-muted-foreground mb-3">
+                {form.mode === "pr_review"
+                  ? "Repo to clone (optional). Blank = the pull request's repository on its source branch: over SSH when there are SSH keys to use, else HTTPS."
+                  : "Repo to clone (optional). Leave blank if the task doesn't need a repo. The alias is derived automatically from the URL."}
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="sm:col-span-2">
+                  <Label htmlFor="wh-repo-url">Repo URL</Label>
+                  <Input id="wh-repo-url" value={form.repoUrl} onChange={(e) => setForm((f) => ({ ...f, repoUrl: e.target.value }))} placeholder={form.mode === "pr_review" ? "Blank = from the pull request" : "https://... or {{body.repository.clone_url}}"} className="mt-1 font-mono text-xs" />
+                </div>
+                <div>
+                  <Label htmlFor="wh-repo-branch">Branch <span className="text-muted-foreground font-normal">(optional)</span></Label>
+                  <Input id="wh-repo-branch" value={form.repoBranch} onChange={(e) => setForm((f) => ({ ...f, repoBranch: e.target.value }))} placeholder={form.mode === "pr_review" ? "Blank = PR source branch" : "Blank = repo default"} className="mt-1 font-mono text-xs" />
+                </div>
               </div>
             </div>
 

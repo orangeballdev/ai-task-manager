@@ -1,6 +1,8 @@
 type TemplateContext = {
   body: unknown;
   headers: Record<string, string>;
+  /** "Pull request review" webhooks: the parsed pull request ({{pr.number}}, {{pr.title}}, …). */
+  pr?: unknown;
 };
 
 function getByPath(obj: unknown, path: string): unknown {
@@ -26,6 +28,8 @@ export function resolveTemplate(template: string, context: TemplateContext): str
     let value: unknown;
     if (path.startsWith("headers.")) {
       value = getByPath(context.headers, path.slice("headers.".length));
+    } else if (path.startsWith("pr.")) {
+      value = getByPath(context.pr, path.slice("pr.".length));
     } else if (path.startsWith("body.")) {
       value = getByPath(context.body, path.slice("body.".length));
     } else {

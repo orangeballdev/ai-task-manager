@@ -1,11 +1,9 @@
 import { loadGitCredentials, loadGitProviderSettings } from "./git-auth";
 import {
-  detectProvider,
   parsePRNumber,
-  getGitHubPRStatus,
-  getGitLabMRStatus,
-  getGitHubMergeability,
-  getGitLabMergeability,
+  resolvePrHost,
+  getPullRequestStatus,
+  getPullRequestMergeability,
   type MergeableState,
   type CiStatus,
 } from "./pr-creator";
@@ -108,13 +106,8 @@ export async function syncTaskPRStatuses(
         // mergeability-check failure) must not prevent us from recording another repo's
         // PR as merged, nor abort evaluating the rest of this task's repos.
         try {
-          const detectedProvider = detectProvider(repo.url);
-          const effectiveProvider = detectedProvider !== "other" ? detectedProvider : providerSettings.provider;
-          const baseUrl = providerSettings.baseUrl || "https://gitlab.com";
-
-          const { merged, noChanges } = effectiveProvider === "github"
-            ? await getGitHubPRStatus({ repoUrl: repo.url, number: entry.number, token: gitCreds.token })
-            : await getGitLabMRStatus({ repoUrl: repo.url, number: entry.number, token: gitCreds.token, baseUrl });
+          const prHost = resolvePrHost(repo.url, providerSettings);
+          const { merged, noChanges } = await getPullRequestStatus(prHost, { repoUrl: repo.url, number: entry.number, token: gitCreds.token });
 
           if (merged) {
             entry.merged = true;
@@ -124,9 +117,7 @@ export async function syncTaskPRStatuses(
           }
           allMerged = false;
 
-          const { mergeableState, ciStatus } = effectiveProvider === "github"
-            ? await getGitHubMergeability({ repoUrl: repo.url, number: entry.number, token: gitCreds.token })
-            : await getGitLabMergeability({ repoUrl: repo.url, number: entry.number, token: gitCreds.token, baseUrl });
+          const { mergeableState, ciStatus } = await getPullRequestMergeability(prHost, { repoUrl: repo.url, number: entry.number, token: gitCreds.token });
 
           if (mergeableState !== null) {
             if (mergeableState === "conflicting") worstMergeable = "conflicting";

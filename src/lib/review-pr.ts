@@ -18,3 +18,35 @@ This is a review pass over your own prior work, continuing on the existing branc
 2. If you find real issues, fix them directly — make the necessary code changes and commit them as you normally would.
 3. End your final message with a concise, well-formatted PR review comment (Markdown) summarizing what you reviewed, any issues found, and any changes you made in response. Write it exactly as it should appear as a standalone PR comment — no extra preamble like "Here's my review". This final message will be posted automatically as a comment on the pull request.`;
 }
+
+/** What buildPrWebhookReviewContext() needs to know about the pull request. */
+export interface PrReviewTarget {
+  url: string;
+  number: number;
+  title: string;
+  author: string;
+  sourceBranch: string;
+  targetBranch: string;
+  /** Set for fork PRs: the command that checks out the PR's code in the clone. */
+  forkFetch?: string | null;
+  action: "opened" | "updated";
+}
+
+/**
+ * Context for a review of someone else's pull request, queued by a "Pull request review"
+ * webhook (src/app/api/webhooks/receive/[slug]/route.ts). The task is read-only (nothing
+ * is committed or pushed); it carries REVIEW_PR_MARKER so the worker posts the agent's
+ * final message as a comment on the PR.
+ */
+export function buildPrWebhookReviewContext(pr: PrReviewTarget): string {
+  const checkout = pr.forkFetch
+    ? `The pull request comes from a fork, so the workspace holds the target repository. Check out the PR's code first:\n\n\`\`\`\n${pr.forkFetch}\n\`\`\`\n\n`
+    : `The repository is checked out on the PR's source branch \`${pr.sourceBranch}\`.\n\n`;
+  return `${REVIEW_PR_MARKER}
+Review pull request #${pr.number}${pr.title ? ` "${pr.title}"` : ""}${pr.author ? ` by ${pr.author}` : ""}: ${pr.url}
+${pr.action === "updated" ? "\nNew commits were pushed to this pull request since it was opened. Review the pull request as it stands now.\n" : ""}
+${checkout}1. Look at what the pull request changes against \`${pr.targetBranch}\`: \`git fetch origin ${pr.targetBranch}\` then \`git diff FETCH_HEAD...HEAD\` and \`git log FETCH_HEAD..HEAD\`.
+2. Review it for correctness, bugs, security problems, missed edge cases, tests and readability. Read the surrounding code where you need to, and run the tests if that's quick.
+3. Don't change, commit or push anything: this is a review only, and nothing you change is kept.
+4. End your final message with the review, written in Markdown exactly as it should appear as a comment on the pull request: a one-line verdict, then the specific findings with file and line references, most important first. No preamble like "Here's my review". This final message is posted automatically as a comment on the pull request.`;
+}

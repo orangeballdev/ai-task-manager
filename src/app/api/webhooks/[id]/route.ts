@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
+import { getCurrentSession } from "@/lib/auth/session";
+import { normalizeWebhookMode } from "@/lib/pr-webhook";
 
 function maskWebhook(webhook: { secretToken: string; [key: string]: unknown }) {
   return { ...webhook, secretToken: "***" };
@@ -20,7 +22,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   try {
     const { id } = await params;
     const body = await req.json();
-    const { name, slug, secretToken, secretHeader, taskTitle, taskDescription, taskContext, repoUrl, repoAlias, isEnabled } = body;
+    const { name, slug, secretToken, secretHeader, taskTitle, taskDescription, taskContext, repoUrl, repoAlias, repoBranch, reviewOnUpdate, isEnabled } = body;
 
     const existing = await prisma.webhook.findUnique({ where: { id } });
     if (!existing) return NextResponse.json({ error: "Not found" }, { status: 404 });
@@ -42,6 +44,11 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
         ...(taskContext !== undefined && { taskContext }),
         ...(repoUrl !== undefined && { repoUrl }),
         ...(repoAlias !== undefined && { repoAlias }),
+        ...(repoBranch !== undefined && { repoBranch }),
+        ...(body.mode !== undefined && { mode: normalizeWebhookMode(body.mode) }),
+        ...(typeof reviewOnUpdate === "boolean" && { reviewOnUpdate }),
+        // A webhook created before tasks had owners is adopted by whoever edits it next.
+        ...(!existing.createdByUserId && { createdByUserId: (await getCurrentSession())?.user.id ?? null }),
         ...(isEnabled !== undefined && { isEnabled }),
       },
     });

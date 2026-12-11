@@ -2,7 +2,7 @@
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import Link from "next/link";
-import { ArrowUpToLine, Bot, CircleDollarSign, Copy, GitBranch, GitFork, Pause, Pencil, Play, PlayCircle, RotateCcw, Star, Tag, Trash2 } from "lucide-react";
+import { ArrowUpToLine, Bot, EyeOff, CircleDollarSign, Copy, GitBranch, GitFork, Pause, Pencil, Play, PlayCircle, RotateCcw, Star, Tag, Trash2 } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Tooltip } from "@/components/ui/tooltip";
@@ -11,6 +11,7 @@ import type { Task } from "@/lib/types";
 import { getDisplayStatus } from "@/lib/types";
 import { workloadBadge } from "@/lib/workloads";
 import { waitingBadge } from "@/lib/capabilities";
+import { isHiddenOnBoard } from "@/lib/kanban-column";
 
 // Small pill naming a task's non-default workload (video/design/general); nothing for coding.
 function WorkloadBadge({ workload }: { workload?: string | null }) {
@@ -19,6 +20,20 @@ function WorkloadBadge({ workload }: { workload?: string | null }) {
   return (
     <span className="inline-flex items-center gap-1 text-xs bg-violet-500/10 text-violet-400 px-1.5 py-0.5 rounded-full border border-violet-500/20 shrink-0">
       {label}
+    </span>
+  );
+}
+
+// Marks a To Do task the user hid from the board, so it stands out when the list shows hidden tasks.
+function HiddenBadge({ task }: { task: Task }) {
+  if (!isHiddenOnBoard(task)) return null;
+  return (
+    <span
+      title="Hidden from the board's To Do column"
+      className="inline-flex items-center gap-1 text-xs bg-muted text-muted-foreground px-1.5 py-0.5 rounded-full border border-border shrink-0"
+    >
+      <EyeOff className="size-3" />
+      Hidden
     </span>
   );
 }
@@ -246,6 +261,7 @@ export function TaskCard({ task, onDelete, onRetry, onResume, onRunNow, onToggle
                 </span>
                 <StatusBadge status={getDisplayStatus(task)} />
                 <WorkloadBadge workload={task.workload} />
+                <HiddenBadge task={task} />
                 {!task.reviewOnly && <WaitingReasonBadge reason={task.waitingReason} />}
                 {task.estimatedCost != null && task.estimatedCost > 0 && isFinished && (
                   <span className="inline-flex items-center gap-1 text-xs bg-emerald-500/10 text-emerald-400/90 px-1.5 py-0.5 rounded shrink-0 font-mono">
@@ -311,6 +327,7 @@ export function TaskCard({ task, onDelete, onRetry, onResume, onRunNow, onToggle
                 </span>
                 <StatusBadge status={getDisplayStatus(task)} />
                 <WorkloadBadge workload={task.workload} />
+                <HiddenBadge task={task} />
                 {!task.reviewOnly && <WaitingReasonBadge reason={task.waitingReason} />}
                 {isFinished && (
                   <span className="text-xs text-muted-foreground shrink-0" suppressHydrationWarning>

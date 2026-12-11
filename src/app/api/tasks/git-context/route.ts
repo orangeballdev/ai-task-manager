@@ -3,7 +3,8 @@ import { simpleGit } from "simple-git";
 import fs from "fs/promises";
 import path from "path";
 import os from "os";
-import { loadGitCredentials, injectToken } from "@/lib/git-auth";
+import { loadGitCredentials, injectToken, isSshUrl } from "@/lib/git-auth";
+import { getCurrentSession } from "@/lib/auth/session";
 import { safeEnv } from "@/lib/git";
 
 const MAX_README_CHARS = 3000;
@@ -150,16 +151,14 @@ export async function POST(req: NextRequest) {
   const repoDir = path.join(baseDir, "repo");
 
   try {
-    const creds = await loadGitCredentials();
+    // The signed-in user's SSH keys (plus the shared one), as their tasks would use.
+    const creds = await loadGitCredentials({ userId: (await getCurrentSession())?.user.id });
 
     try {
       if (trimmedUrl.startsWith("https://") && creds.token) {
         await simpleGit().env(safeEnv()).clone(injectToken(trimmedUrl, creds.token), repoDir, ["--depth", "1"]);
-      } else if (trimmedUrl.startsWith("git@")) {
-        const sshCommand = creds.sshKeyPath
-          ? `ssh -i ${creds.sshKeyPath} -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null`
-          : `ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null`;
-        const sshGit = simpleGit({ config: [`core.sshCommand=${sshCommand}`], unsafe: { allowUnsafeSshCommand: true } });
+      } else if (isSshUrl(trimmedUrl)) {
+        const sshGit = simpleGit({ config: [`core.sshCommand=${creds.sshCommand}`], unsafe: { allowUnsafeSshCommand: true } });
         await sshGit.env(safeEnv()).clone(trimmedUrl, repoDir, ["--depth", "1"]);
       } else {
         await simpleGit().env(safeEnv()).clone(trimmedUrl, repoDir, ["--depth", "1"]);
