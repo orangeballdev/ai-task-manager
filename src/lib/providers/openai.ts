@@ -3,6 +3,7 @@ import fs from "fs";
 import type { CancelChecker, ExecutionResult, MessageFetcher, Provider } from "./index";
 import { executeTool } from "./tools";
 import { CostMeter, fromOpenAIUsage } from "../token-cost";
+import type { CustomPricing } from "../custom-pricing";
 import type { AgentEnvOverlay } from "../agent-tools";
 import { resolveAttachmentPath } from "../attachments";
 import { formatLiveUserMessage, LIVE_MESSAGE_DELIVERED } from "../live-message";
@@ -74,6 +75,7 @@ const TOOLS: OpenAI.ChatCompletionTool[] = [
 
 export class OpenAIProvider implements Provider {
   agentEnv?: AgentEnvOverlay;
+  customPricing?: CustomPricing | null;
   private apiKey: string;
   private model: string;
   private baseURL?: string;
@@ -128,7 +130,7 @@ export class OpenAIProvider implements Provider {
     let timedOut = false;
     // Usage and cost, priced per request (GPT-5.x has a long-context tier above 272K).
     // `prompt_tokens` includes the cached part; fromOpenAIUsage() splits it out.
-    const meter = new CostMeter();
+    const meter = new CostMeter(this.customPricing);
     let responseModel: string | undefined;
     const stopReasons = new Set<string>();
     const usage = () => ({

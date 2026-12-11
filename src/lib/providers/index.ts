@@ -79,6 +79,11 @@ export interface Provider {
    * CLI-based providers (`cli`, `codex-cli`) read it. See src/lib/mcp-servers.ts.
    */
   mcp?: AgentMcpConfig;
+  /**
+   * The connection's custom per-model prices (`AIProvider.customPricing`), which beat the
+   * built-in table wherever the provider prices its usage. See src/lib/custom-pricing.ts.
+   */
+  customPricing?: CustomPricing | null;
   execute(
     taskId: string,
     prompt: PromptContent,
@@ -92,6 +97,7 @@ export interface Provider {
 
 import type { AgentEnvOverlay } from "../agent-tools";
 import type { AgentMcpConfig } from "../mcp-servers";
+import type { CustomPricing } from "../custom-pricing";
 import { CliProvider } from "./cli";
 import { ApiProvider } from "./api";
 import { OpenAIProvider } from "./openai";
@@ -124,11 +130,14 @@ export function createProvider(
     agentEnv?: AgentEnvOverlay;
     /** External MCP servers for the agent (see src/lib/mcp-servers-runtime.ts). */
     mcp?: AgentMcpConfig;
+    /** Custom per-model prices for this connection (see src/lib/custom-pricing.ts). */
+    customPricing?: CustomPricing | null;
   },
 ): Provider {
   const provider = createProviderInstance(type, options);
   if (options?.agentEnv) provider.agentEnv = options.agentEnv;
   if (options?.mcp) provider.mcp = options.mcp;
+  if (options?.customPricing) provider.customPricing = options.customPricing;
   return provider;
 }
 

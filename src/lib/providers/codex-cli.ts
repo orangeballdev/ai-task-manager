@@ -3,6 +3,7 @@ import type { AgentMcpConfig } from "../mcp-servers";
 import { spawn } from "child_process";
 import type { CancelChecker, ExecutionResult, MessageFetcher, PromptContent, Provider, TokenUpdateCallback } from "./index";
 import { addUsage, usageCost, ZERO_USAGE, type TokenUsage } from "../token-cost";
+import type { CustomPricing } from "../custom-pricing";
 import { DEFAULT_CODEX_MODEL } from "../models";
 import {
   CODEX_MAX_ATTEMPTS,
@@ -57,6 +58,7 @@ const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 export class CodexCliProvider implements Provider {
   agentEnv?: AgentEnvOverlay;
   mcp?: AgentMcpConfig;
+  customPricing?: CustomPricing | null;
   constructor(
     private timeoutMs = 3600000,
     private configDir?: string,
@@ -124,7 +126,7 @@ export class CodexCliProvider implements Provider {
         onTokenUpdate: (u) => {
           attemptUsage = u;
           const total = runTotal();
-          return onTokenUpdate?.({ ...total, costUsd: usageCost(pricedModel, total) });
+          return onTokenUpdate?.({ ...total, costUsd: usageCost(pricedModel, total, this.customPricing) });
         },
         timeoutMs: deadline ? remaining : 0,
       });
@@ -170,7 +172,7 @@ export class CodexCliProvider implements Provider {
       error: last.error,
       retryAfter: last.retryAfter,
       ...earlier,
-      costUsd: usageCost(pricedModel, earlier),
+      costUsd: usageCost(pricedModel, earlier, this.customPricing),
     };
   }
 

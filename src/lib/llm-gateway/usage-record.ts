@@ -6,12 +6,14 @@
  */
 import { prisma } from "@/lib/db";
 import { calculateCost, fromOpenAIUsage, requestCost, isSubscriptionProvider, type TokenUsage } from "@/lib/token-cost";
+import { parseCustomPricing } from "@/lib/custom-pricing";
 import type { GenAiUsage } from "@/lib/gen-ai-telemetry";
 
 export interface GatewayUsageRecord {
   apiKey: { id: string; name: string };
   format: string;
-  provider: { id: string; name: string; type: string };
+  /** `customPricing`: the provider's stored custom prices (JSON), which beat the built-in table. */
+  provider: { id: string; name: string; type: string; customPricing?: string | null };
   model?: string;
   usage: GenAiUsage;
   errorType?: string;
@@ -41,9 +43,10 @@ export function recordGatewayUsage(r: GatewayUsageRecord): void {
   const model = r.usage.responseModel ?? r.model ?? null;
   // Same rule as tasks: subscription CLIs have no per-token billing (calculateCost → null).
   // A metered request is one model call, so it is priced per request (long-context tiers).
+  const custom = parseCustomPricing(r.provider.customPricing);
   const estimatedCost = model && !isSubscriptionProvider(r.provider.type)
-    ? requestCost(model, usage)
-    : model ? calculateCost(model, r.provider.type, usage) : null;
+    ? requestCost(model, usage, custom)
+    : model ? calculateCost(model, r.provider.type, usage, custom) : null;
   prisma.llmGatewayUsage
     .create({
       data: {

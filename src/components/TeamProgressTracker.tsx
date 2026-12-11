@@ -11,6 +11,7 @@ import { MarkdownContent } from "@/components/MarkdownContent";
 import { FileViewer } from "@/components/FileBrowser";
 import type { StageFile } from "@/lib/stage-files";
 import { estimateRunCost, formatCost, formatTokens } from "@/lib/token-cost";
+import type { CustomPricing } from "@/lib/custom-pricing";
 import {
   buildTeamProgressView,
   type TeamProgress,
@@ -56,6 +57,7 @@ export function TeamProgressTracker({
   initialRoster,
   model = null,
   providerType = null,
+  customPricing = null,
 }: {
   taskId: string;
   initialStatus: string;
@@ -64,6 +66,8 @@ export function TeamProgressTracker({
   /** Model and provider type the task runs on, used to price each stage's tokens. */
   model?: string | null;
   providerType?: string | null;
+  /** The provider's custom per-model prices, which beat the built-in table. */
+  customPricing?: CustomPricing | null;
 }) {
   const router = useRouter();
   const [status, setStatus] = useState(initialStatus);
@@ -176,7 +180,7 @@ export function TeamProgressTracker({
           const cacheRead = stage.cacheReadTokens ?? 0;
           const cacheWrite = stage.cacheCreationTokens ?? 0;
           const stageCost = hasTokens
-            ? estimateRunCost(model, providerType, { inputTokens: inTokens, outputTokens: outTokens, cacheReadTokens: cacheRead, cacheCreationTokens: cacheWrite }, stage.costUsd)
+            ? estimateRunCost(model, providerType, { inputTokens: inTokens, outputTokens: outTokens, cacheReadTokens: cacheRead, cacheCreationTokens: cacheWrite }, stage.costUsd, customPricing)
             : null;
           const tokenTitle = [
             `${inTokens.toLocaleString()} input · ${outTokens.toLocaleString()} output tokens`,

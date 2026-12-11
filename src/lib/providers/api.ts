@@ -5,6 +5,7 @@ import { resolveAttachmentPath } from "../attachments";
 import type { CancelChecker, ExecutionResult, PromptContent, Provider } from "./index";
 import { executeTool } from "./tools";
 import { CostMeter } from "../token-cost";
+import type { CustomPricing } from "../custom-pricing";
 import { DEFAULT_ASSISTANT_MODEL, modelSupportsEffort } from "@/lib/models";
 import type { AgentEnvOverlay } from "../agent-tools";
 import { formatLiveUserMessage, LIVE_MESSAGE_DELIVERED } from "../live-message";
@@ -81,6 +82,7 @@ function truncateToolResult(result: string): string {
 
 export class ApiProvider implements Provider {
   agentEnv?: AgentEnvOverlay;
+  customPricing?: CustomPricing | null;
   protected apiKey: string;
   protected model: string;
   protected baseURL?: string;
@@ -170,7 +172,7 @@ export class ApiProvider implements Provider {
     let iterations = 0;
     let timedOut = false;
     // Usage and cost, priced per request (so long-context tiers apply where they should).
-    const meter = new CostMeter();
+    const meter = new CostMeter(this.customPricing);
     let responseModel: string | undefined;
     const stopReasons = new Set<string>();
     const usage = () => ({

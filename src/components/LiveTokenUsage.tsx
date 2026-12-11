@@ -4,6 +4,7 @@ import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react
 import { Card, CardContent } from "@/components/ui/card";
 import { LocalDateTime } from "@/components/LocalDateTime";
 import { findPricing, formatCost, formatTokens, isSubscriptionProvider, usageCost } from "@/lib/token-cost";
+import type { CustomPricing } from "@/lib/custom-pricing";
 
 interface TokenData {
   /** Uncached input tokens; cache reads/writes are separate. */
@@ -27,6 +28,8 @@ interface LiveTokenUsageProps extends TokenData {
   /** "Review PR" self-review re-run count — shown as "Revision requested", not "Retry". */
   reviewIterationCount?: number;
   nextRetryAt?: string | null;
+  /** The task's provider's custom per-model prices, which beat the built-in table. */
+  customPricing?: CustomPricing | null;
 }
 
 const subscribeToNothing = () => () => {};
@@ -76,6 +79,7 @@ export function LiveTokenUsage({
   retryCount,
   reviewIterationCount,
   nextRetryAt,
+  customPricing,
 }: LiveTokenUsageProps) {
   const [inputTokens, setInputTokens] = useState(initialInput);
   const [outputTokens, setOutputTokens] = useState(initialOutput);
@@ -146,9 +150,9 @@ export function LiveTokenUsage({
         outputTokens: outputTokens ?? 0,
         cacheReadTokens: cacheReadTokens ?? 0,
         cacheCreationTokens: cacheCreationTokens ?? 0,
-      })
+      }, customPricing)
     : null;
-  const cliModelKnown = subscription && model != null && findPricing(model) != null;
+  const cliModelKnown = subscription && model != null && findPricing(model, customPricing) != null;
 
   return (
     <Card>

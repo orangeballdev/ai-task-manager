@@ -1,4 +1,5 @@
 import { notFound } from "next/navigation";
+import { parseCustomPricing } from "@/lib/custom-pricing";
 import { displayChangesSummary } from "@/lib/changes-summary";
 import Link from "next/link";
 import type { Metadata } from "next";
@@ -159,7 +160,7 @@ export default async function TaskDetailPage({ params, searchParams }: { params:
   const reviewPrState = reviewOnly ? await fetchReviewPrState(reviewMeta.prUrl) : null;
 
   type AnyTask = typeof task & {
-    aiProvider?: { id: string; name: string; type: string; model: string | null; isEnabled: boolean; throttledUntil?: Date | null } | null;
+    aiProvider?: { id: string; name: string; type: string; model: string | null; isEnabled: boolean; throttledUntil?: Date | null; customPricing?: string | null } | null;
     team?: { id: string; name: string; members: { id: string; name: string; requiresApproval: boolean }[] } | null;
     dependsOn?: { id: string; title: string; status: string } | null;
     dependents?: Array<{ id: string; title: string; status: string }>;
@@ -504,6 +505,7 @@ export default async function TaskDetailPage({ params, searchParams }: { params:
           initialRoster={team!.members}
           model={modelLabel}
           providerType={displayProvider?.type ?? task.provider ?? null}
+          customPricing={parseCustomPricing(displayProvider?.customPricing)}
         />
       ),
     });
@@ -863,6 +865,7 @@ export default async function TaskDetailPage({ params, searchParams }: { params:
               status={task.status}
               provider={task.provider}
               model={task.model ?? null}
+              customPricing={parseCustomPricing(aiProvider?.customPricing)}
               costBudget={typedTask.costBudget ?? null}
               tokenBudget={typedTask.tokenBudget ?? null}
               startedAt={taskStartedAt}

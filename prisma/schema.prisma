@@ -34,6 +34,10 @@ model AIProvider {
   pkiCertFilename   String?  // original filename, for display only
   pkiCertPassphrase String?  // passphrase to unlock the .p12 bundle
   proxyUrl          String?  // optional HTTP(S) proxy the request is tunneled through
+  // Per-model prices that override the built-in table (src/lib/token-cost.ts) for usage on this
+  // provider. JSON: { "<model id>": { input, output, cacheRead?, cacheWrite? } } in USD per
+  // million tokens. Parsed and validated by src/lib/custom-pricing.ts. Null = built-in prices only.
+  customPricing     String?
   throttledUntil          DateTime?
   authFailureNotifiedAt   DateTime?
   createdAt DateTime @default(now())

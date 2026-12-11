@@ -12,6 +12,12 @@
 // *uncached* part of the prompt, and cache reads/writes are counted separately. OpenAI
 // reports `prompt_tokens` with the cached part included; the OpenAI-side code subtracts
 // it before usage gets here (see `fromOpenAIUsage()`).
+//
+// A provider can override any model's price (`AIProvider.customPricing`, see
+// custom-pricing.ts). Every pricing function here takes that map as an optional last
+// argument; a custom price beats the table, and a model without one is priced as before.
+
+import { findCustomPrice, type CustomModelPrice, type CustomPricing } from "./custom-pricing";
 
 /** Per-MTok rates for one pricing tier. */
 export interface PriceRates {
@@ -80,8 +86,20 @@ const MODEL_PRICING: Record<string, ModelPricing> = {
   "gpt-5.3-codex": openai(1.75, 0.175, 14),
 };
 
-export function findPricing(model: string | null | undefined): ModelPricing | null {
+/** A custom price as table-shaped rates: flat (no long-context tier), cache rates default to input. */
+function customRates(p: CustomModelPrice): ModelPricing {
+  const write = p.cacheWrite ?? p.input;
+  return { input: p.input, output: p.output, cacheRead: p.cacheRead ?? p.input, cacheWrite5m: write, cacheWrite1h: write };
+}
+
+/**
+ * The price for a model: the provider's custom price when `custom` has one, else the
+ * built-in table. Null when neither knows the model.
+ */
+export function findPricing(model: string | null | undefined, custom?: CustomPricing | null): ModelPricing | null {
   if (!model) return null;
+  const own = findCustomPrice(custom, model);
+  if (own) return customRates(own);
   // "claude-opus-5-5[1m]" (Claude Code's context-window suffix) prices like the base ID.
   const normalized = model.toLowerCase().replace(/\[[^\]]*\]$/, "").trim();
   if (MODEL_PRICING[normalized]) return MODEL_PRICING[normalized];
@@ -116,8 +134,8 @@ function priceWith(rates: PriceRates, u: TokenUsage): number {
  * Cost of ONE model request at API prices, using the long-context tier when this
  * request's prompt is over the model's threshold. Null when the model has no price.
  */
-export function requestCost(model: string | null | undefined, u: TokenUsage): number | null {
-  const pricing = findPricing(model);
+export function requestCost(model: string | null | undefined, u: TokenUsage, custom?: CustomPricing | null): number | null {
+  const pricing = findPricing(model, custom);
   if (!pricing) return null;
   const tier = pricing.longContext && promptTokens(u) > pricing.longContext.abovePromptTokens
     ? pricing.longContext
@@ -130,8 +148,8 @@ export function requestCost(model: string | null | undefined, u: TokenUsage): nu
  * told apart in a sum, so this uses the base rates; prefer `requestCost()` per request
  * (or a `CostMeter`) wherever per-request usage is available.
  */
-export function usageCost(model: string | null | undefined, u: TokenUsage): number | null {
-  const pricing = findPricing(model);
+export function usageCost(model: string | null | undefined, u: TokenUsage, custom?: CustomPricing | null): number | null {
+  const pricing = findPricing(model, custom);
   return pricing ? priceWith(pricing, u) : null;
 }
 
@@ -144,9 +162,9 @@ export function isSubscriptionProvider(providerType: string | null | undefined):
  * What a metered provider actually bills for this usage (summed, base tier). Null for
  * subscription CLIs — any price there would be fiction — and for unpriced models.
  */
-export function calculateCost(model: string, provider: string, u: TokenUsage): number | null {
+export function calculateCost(model: string, provider: string, u: TokenUsage, custom?: CustomPricing | null): number | null {
   if (isSubscriptionProvider(provider)) return null;
-  return usageCost(model, u);
+  return usageCost(model, u, custom);
 }
 
 /**
@@ -160,9 +178,10 @@ export function estimateRunCost(
   providerType: string | null,
   u: TokenUsage,
   knownCost?: number | null,
+  custom?: CustomPricing | null,
 ): { cost: number; atApiPricing: boolean } | null {
   if (!providerType) return null;
-  const cost = knownCost ?? usageCost(model, u);
+  const cost = knownCost ?? usageCost(model, u, custom);
   return cost == null ? null : { cost, atApiPricing: isSubscriptionProvider(providerType) };
 }
 
@@ -200,9 +219,12 @@ export class CostMeter {
   private costSum = 0;
   private unpriced = false;
 
+  /** `custom`: the provider's custom prices, which beat the built-in table. */
+  constructor(private readonly custom?: CustomPricing | null) {}
+
   add(model: string | null | undefined, u: TokenUsage): void {
     this.total = addUsage(this.total, u);
-    const c = requestCost(model, u);
+    const c = requestCost(model, u, this.custom);
     if (c == null) {
       if (u.inputTokens || u.outputTokens || u.cacheReadTokens || u.cacheCreationTokens) this.unpriced = true;
     } else {

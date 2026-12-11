@@ -40,14 +40,14 @@ export class GatewayCall {
   private readonly providerName: string;
   private readonly requestModel?: string;
   private readonly format: GatewayFormat;
-  private readonly provider: Pick<GatewayProvider, "id" | "name" | "type">;
+  private readonly provider: Pick<GatewayProvider, "id" | "name" | "type" | "customPricing">;
   private readonly apiKey: Pick<AuthedApiKey, "id" | "name">;
   private ended = false;
 
   constructor(format: GatewayFormat, provider: GatewayProvider, body: RequestLike, apiKey: Pick<AuthedApiKey, "id" | "name">) {
     this.providerName = genAiProviderName(provider.type);
     this.format = format;
-    this.provider = { id: provider.id, name: provider.name, type: provider.type };
+    this.provider = { id: provider.id, name: provider.name, type: provider.type, customPricing: provider.customPricing };
     this.apiKey = { id: apiKey.id, name: apiKey.name };
     // The model this request will actually ask for: the client's id when the provider can run
     // it, else the connection's configured model (unknown for a CLI with none configured).

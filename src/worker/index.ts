@@ -23,6 +23,7 @@ import { isFileBasedOutput, isReadOnlyOutput } from "../lib/output-type";
 import { getRepoDest, getWorkspacePath, ensureWorkspace } from "../lib/workspace";
 import { runCleanup } from "../lib/cleanup";
 import { addUsage, findPricing, isSubscriptionProvider, usageCost, ZERO_USAGE, type TokenUsage } from "../lib/token-cost";
+import { parseCustomPricing, type CustomPricing } from "../lib/custom-pricing";
 import { recordProviderAuthFailure } from "../lib/provider-auth-otel";
 import { getNotificationSettings, sendTaskNotification, sendProviderAuthFailureNotification, sendEmailTaskResultReply, getAppHost } from "../lib/notifications";
 import { extractOAuthAccessToken, fetchOAuthUsage, extractExpiresAt, isUsageExhausted, describeUsageExhaustion, detectUsageLimit, usageResetTime, readCliExtraUsage, creditGateMayBeStale, isOverUsageCap, withLastKnownUsage } from "../lib/health-check";
@@ -368,7 +369,7 @@ async function runTeamPipeline(
     const baseUsage = runUsage;
     const baseCost = runCost;
     const stageOnTokenUpdate: TokenUpdateCallback = (u) =>
-      onTokenUpdate({ ...addUsage(baseUsage, u), costUsd: addCost(baseCost, runCostOf(u, pricedModel)) });
+      onTokenUpdate({ ...addUsage(baseUsage, u), costUsd: addCost(baseCost, runCostOf(u, pricedModel, stageRunner.customPricing)) });
 
     // gen_ai semantic conventions: each stage is its own `invoke_agent {agent name}` span — a
     // sub-agent of the task's `invoke_agent` span — and carries that stage's usage (the
@@ -382,7 +383,7 @@ async function runTeamPipeline(
     }, () => stageRunner.execute(taskId, prompt, stageOnOutput, () => getNextMessage(member.id), cwd, isCancelled, stageOnTokenUpdate));
 
     const stageUsage = usageOf(result);
-    const stageCost = runCostOf(result, result.model ?? pricedModel);
+    const stageCost = runCostOf(result, result.model ?? pricedModel, stageRunner.customPricing);
     runUsage = addUsage(runUsage, stageUsage);
     runCost = addCost(runCost, stageCost);
     const stageDetails = {
@@ -458,10 +459,11 @@ function usageOf(r: Partial<TokenUsage>): TokenUsage {
 
 /**
  * A run's cost at API prices: the provider's own per-request figure when it worked one out,
- * else the summed usage priced at the model's base rates. Null when the model has no price.
+ * else the summed usage priced at the model's base rates (or the provider's custom price for
+ * it). Null when the model has no price.
  */
-function runCostOf(r: Partial<TokenUsage> & { costUsd?: number | null }, model: string | null | undefined): number | null {
-  return r.costUsd !== undefined ? r.costUsd : usageCost(model, usageOf(r));
+function runCostOf(r: Partial<TokenUsage> & { costUsd?: number | null }, model: string | null | undefined, custom?: CustomPricing | null): number | null {
+  return r.costUsd !== undefined ? r.costUsd : usageCost(model, usageOf(r), custom);
 }
 
 /** Adds two costs; unknown (null) stays unknown, since a partial sum would read as the whole. */
@@ -1188,6 +1190,8 @@ async function runTask(taskId: string) {
   const apiKey = resolvedAIProvider.apiKey || undefined;
   const baseURL = resolvedAIProvider.baseUrl || undefined;
   const settingsModel = resolvedAIProvider.model || undefined;
+  // The connection's own per-model prices, which beat the built-in table (src/lib/custom-pricing.ts).
+  const customPricing = parseCustomPricing(resolvedAIProvider.customPricing);
   const configDir = resolvedAIProvider.configDir || undefined;
   const providerName = resolvedAIProvider.name;
   // The task's model was chosen against whichever provider was pinned when it was created,
@@ -1306,7 +1310,7 @@ async function runTask(taskId: string) {
   // Convert cost budget to token budget if provided
   let maxTokens: number | undefined = task.tokenBudget ?? undefined;
   if (task.costBudget && !maxTokens) {
-    const pricing = findPricing(liveEffectiveModel);
+    const pricing = findPricing(liveEffectiveModel, customPricing);
     if (pricing) {
       // Use output token price (more expensive per token) for a conservative estimate
       const pricePerToken = pricing.output / 1_000_000;
@@ -1425,6 +1429,7 @@ async function runTask(taskId: string) {
     pkiPassphrase,
     proxyUrl,
     effort,
+    customPricing,
   });
   const provider = makeProvider(runModel, runEffort);
   // A run interrupted by a usage limit or a login hand-off re-opens its own Claude session
@@ -1521,10 +1526,10 @@ async function runTask(taskId: string) {
   const priorHasUsage = priorUsage.inputTokens + priorUsage.outputTokens + (priorUsage.cacheReadTokens ?? 0) + (priorUsage.cacheCreationTokens ?? 0) > 0;
   // A task that ran before costs were stored (or on an unpriced model) is re-priced from its
   // stored tokens where possible, so the total doesn't stay unknown forever.
-  const priorCost: number | null = task.estimatedCost ?? (priorHasUsage ? usageCost(liveEffectiveModel, priorUsage) : 0);
+  const priorCost: number | null = task.estimatedCost ?? (priorHasUsage ? usageCost(liveEffectiveModel, priorUsage, customPricing) : 0);
   const usageColumns = (run: Partial<TokenUsage> & { costUsd?: number | null }, model: string | null | undefined) => {
     const total = addUsage(priorUsage, usageOf(run));
-    const cost = addCost(priorCost, runCostOf(run, model || liveEffectiveModel));
+    const cost = addCost(priorCost, runCostOf(run, model || liveEffectiveModel, customPricing));
     return {
       data: {
         inputTokens: total.inputTokens,
@@ -1676,7 +1681,7 @@ async function runTask(taskId: string) {
   }
 
   // This run's cost (for the budget message below) and the task's running totals.
-  const thisRunCost = runCostOf(result, result.model || liveEffectiveModel);
+  const thisRunCost = runCostOf(result, result.model || liveEffectiveModel, customPricing);
   const saveUsage = async () => {
     const run = usageOf(result);
     const hasRunUsage = run.inputTokens + run.outputTokens + (run.cacheReadTokens ?? 0) + (run.cacheCreationTokens ?? 0) > 0;

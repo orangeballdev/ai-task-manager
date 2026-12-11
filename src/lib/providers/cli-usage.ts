@@ -14,6 +14,7 @@
  * - Claude Code writes its prompt cache with the 1-hour TTL (2x input, not 1.25x).
  */
 import { CostMeter, addUsage, findPricing, usageCost, ZERO_USAGE, type TokenUsage } from "../token-cost";
+import { findCustomPrice, type CustomPricing } from "../custom-pricing";
 
 export interface CliApiUsage {
   input_tokens?: number;
@@ -64,14 +65,20 @@ export function cliModelUsageByModel(modelUsage: Record<string, CliModelUsage>):
  * table, except where only the CLI can price it right: a model with a long-context tier
  * (decided per request, which a per-model sum can't show) or one we have no row for —
  * there the CLI's own `costUSD` is used. Null cost when neither can price a model.
+ * A provider's custom price (`custom`) always wins, since it is what the user says they pay.
  */
-export function modelUsageTotals(modelUsage: Record<string, CliModelUsage>): { usage: TokenUsage; costUsd: number | null } {
+export function modelUsageTotals(modelUsage: Record<string, CliModelUsage>, custom?: CustomPricing | null): { usage: TokenUsage; costUsd: number | null } {
   let usage: TokenUsage = { ...ZERO_USAGE };
   let cost: number | null = 0;
   for (const [model, m] of Object.entries(modelUsage)) {
     if (!m) continue;
     const u = fromModelUsage(m);
     usage = addUsage(usage, u);
+    if (findCustomPrice(custom, model)) {
+      const own = usageCost(model, u, custom);
+      cost = cost == null || own == null ? null : cost + own;
+      continue;
+    }
     const pricing = findPricing(model);
     const cliCost = typeof m.costUSD === "number" && Number.isFinite(m.costUSD) ? m.costUSD : null;
     const ours = pricing && !pricing.longContext ? usageCost(model, u) : null;
@@ -88,7 +95,7 @@ export class CliUsageTracker {
   private anonymous = 0;
   private final: { usage: TokenUsage; costUsd: number | null } | null = null;
 
-  constructor(private readonly fallbackModel?: string) {}
+  constructor(private readonly fallbackModel?: string, private readonly custom?: CustomPricing | null) {}
 
   /** Records an `assistant` event. Returns true when it changed the totals. */
   assistant(id: string | undefined, model: string | undefined, raw: CliApiUsage | undefined): boolean {
@@ -115,16 +122,16 @@ export class CliUsageTracker {
   /** Records the final `result` event. */
   result(usage: CliApiUsage | undefined, modelUsage: Record<string, CliModelUsage> | undefined, model?: string): void {
     if (modelUsage && Object.keys(modelUsage).length > 0) {
-      this.final = modelUsageTotals(modelUsage);
+      this.final = modelUsageTotals(modelUsage, this.custom);
     } else if (usage) {
       // No per-model breakdown (older CLI): the main conversation's totals, priced as a sum.
       const u = fromCliApiUsage(usage);
-      this.final = { usage: u, costUsd: usageCost(model ?? this.fallbackModel, u) };
+      this.final = { usage: u, costUsd: usageCost(model ?? this.fallbackModel, u, this.custom) };
     }
   }
 
   private streamed(): { usage: TokenUsage; costUsd: number | null } {
-    const meter = new CostMeter();
+    const meter = new CostMeter(this.custom);
     for (const r of this.responses.values()) meter.add(r.model ?? this.fallbackModel, r.usage);
     return { usage: meter.usage, costUsd: meter.cost };
   }

@@ -23,6 +23,8 @@ export interface AIProvider {
   pkiCertConfigured?: boolean;
   pkiCertFilename?: string | null;
   proxyUrl?: string | null;
+  /** Per-model prices (USD / MTok) that beat the built-in table; see src/lib/custom-pricing.ts. */
+  customPricing?: import("./custom-pricing").CustomPricing | null;
   createdAt: string;
   updatedAt: string;
 }

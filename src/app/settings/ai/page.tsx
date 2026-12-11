@@ -14,6 +14,9 @@ import { ANTHROPIC_MODELS, OPENAI_MODELS, CODEX_MODELS, DEFAULT_ASSISTANT_MODEL 
 import { EFFORT_LEVELS, EFFORT_LABELS, normalizeEffort, type TaskEffort } from "@/lib/effort";
 import type { ProviderHealthStatus } from "@/lib/health-check";
 import { ClaudeLoginPanel } from "@/components/ClaudeLoginPanel";
+import { ProviderConnectionTest } from "@/components/ProviderConnectionTest";
+import { ProviderCustomPricing } from "@/components/ProviderCustomPricing";
+import { pricingToRows, rowsToPricing, type CustomPriceRow } from "@/lib/custom-pricing";
 import { SMART_MODEL_PICKER_SETTING, parseSmartModelSettings } from "@/lib/smart-model";
 import { AUTOCOMPACT_SETTING_KEY, DEFAULT_AUTOCOMPACT_WINDOW, MAX_AUTOCOMPACT_WINDOW, MIN_AUTOCOMPACT_WINDOW, formatCompactWindow, resolveAutoCompactWindow } from "@/lib/auto-compact";
 
@@ -75,6 +78,8 @@ interface ProviderFormState {
   pkiPassphrase: string;
   // Usage cap (subscription CLIs): share of each plan window tasks may use, as typed.
   maxUsagePercent: string;
+  // Per-model custom prices (src/lib/custom-pricing.ts), rates as typed.
+  customPrices: CustomPriceRow[];
 }
 
 function emptyForm(type: AIProviderType = "cli"): ProviderFormState {
@@ -97,6 +102,7 @@ function emptyForm(type: AIProviderType = "cli"): ProviderFormState {
     pkiCertEditing: false,
     pkiPassphrase: "",
     maxUsagePercent: "100",
+    customPrices: [],
   };
 }
 
@@ -122,6 +128,7 @@ function providerToForm(p: AIProvider): ProviderFormState {
     pkiCertEditing: false,
     pkiPassphrase: "",
     maxUsagePercent: String(p.maxUsagePercent ?? 100),
+    customPrices: pricingToRows(p.customPricing),
   };
 }
 
@@ -580,8 +587,22 @@ function ProviderForm({
             />
             <p className="text-xs text-muted-foreground">Optional. Override for custom endpoints.</p>
           </div>
+
+          <ProviderConnectionTest
+            type={form.type}
+            baseUrl={form.baseUrl}
+            apiKey={form.apiKeyConfigured && !form.apiKeyEditing ? "***" : form.apiKey}
+            model={form.model}
+            providerId={providerId}
+          />
         </>
       )}
+
+      <ProviderCustomPricing
+        rows={form.customPrices}
+        onChange={(customPrices) => onChange({ customPrices })}
+        suggestedModel={form.model}
+      />
 
       <div className="flex gap-2 pt-2">
         <Button onClick={handleSaveAll} disabled={busy || !form.name.trim()}>
@@ -1587,6 +1608,11 @@ export default function AISettingsPage() {
       toast.error("Max usage must be a whole number from 1 to 100");
       return;
     }
+    const customPricing = rowsToPricing(form.customPrices);
+    if (!customPricing.ok) {
+      toast.error(customPricing.error);
+      return;
+    }
     setSaving(true);
     try {
       const payload = {
@@ -1600,6 +1626,7 @@ export default function AISettingsPage() {
         proxyUrl: form.type === "claude-pki" ? (form.proxyUrl.trim() || null) : null,
         // Only subscription CLIs report usage, so the cap is only editable (and sent) for them.
         ...(isSubscriptionForm ? { maxUsagePercent: maxUsage } : {}),
+        customPricing: customPricing.pricing,
       };
 
       if (editingId === "new") {

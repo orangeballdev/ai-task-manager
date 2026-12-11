@@ -9,6 +9,13 @@ user-noticeable fixes. Each entry is a `## YYYY-MM-DD · Title` heading, a one-p
 summary (shown on the homepage and in the feed), then optional detail. Link docs pages
 as root paths, e.g. `/docs/teams`.
 
+## 2026-12-11 · Test a provider's connection and set your own model prices
+
+You can now check that an OpenAI-compatible or Anthropic API provider works before you save it: Test connection uses the URL and API key you typed and tells you clearly whether it connected, or why it didn't. You can also give any provider your own price per model, and every cost figure for that provider uses it instead of the built-in price.
+
+- Test connection lists the endpoint's models, so it uses no tokens. It also warns you if your default model isn't in that list.
+- Custom prices are in USD per million tokens, for input, output and, if you want, cache reads and writes. Models without a custom price keep the built-in one.
+
 ## 2026-12-11 · Ready to go out of the box: no login and a default Coder team
 
 New installs now open straight into the app with no username or password. They also come with a default Coder team, and repositories you save run their tasks with that team unless you choose otherwise. Existing installs keep their settings and teams.
