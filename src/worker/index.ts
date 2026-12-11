@@ -60,7 +60,8 @@ import { prepareMcpServers, type PreparedMcpServers } from "../lib/mcp-servers-r
 import { initTelemetry } from "../lib/otel";
 import { registerDbSizeGauges, withDbTelemetry } from "../lib/db-telemetry";
 import { agentRunErrorType } from "../lib/gen-ai-telemetry";
-import { AUTOCOMPACT_SETTING_KEY, autoCompactEnv } from "@/lib/auto-compact";
+import { AUTOCOMPACT_SETTING_KEY, autoCompactEnv, resolveAutoCompactWindow } from "@/lib/auto-compact";
+import { describeCompactionPlan } from "@/lib/context-compaction";
 import { emitTaskLog, genAiProviderName, registerWorkerGauges, traceTaskRun, markSpanFailed, recordTaskMessagePrompt, withAgentSpan, withTaskSpan, type AgentSpanInfo } from "./telemetry";
 import { AWAITING_APPROVAL_STATUS, MAX_STAGE_OUTPUT_CHARS, markStageAwaitingApproval, markStageCompleted, markStageEnded, markStageRunning, memberLogPrefix, parseTeamProgress, planTeamResume, serializeTeamProgress, stageNeedsApproval, startTeamProgress, type TeamProgress } from "../lib/team-progress";
 import { SUBTASKS_FILE, SUBTASKS_PROCESSED_FILE, buildSubtaskContext, buildSubtasksPromptSection, parseSubtaskRequests } from "../lib/subtasks";
@@ -1340,9 +1341,13 @@ async function runTask(taskId: string) {
     return;
   }
   // Cap the window the agent's conversation is compacted at (default 400k tokens), so long runs
-  // on 1M-context models don't keep paying for stale tool output — see src/lib/auto-compact.ts.
+  // on 1M-context models don't keep paying for stale tool output. The Claude CLI takes it as an
+  // env var (src/lib/auto-compact.ts); every other provider gets it via createProvider() and
+  // applies it against its own model's context window (src/lib/context-compaction.ts).
   const autoCompactSetting = await prisma.setting.findUnique({ where: { key: AUTOCOMPACT_SETTING_KEY } });
+  const autoCompactWindow = resolveAutoCompactWindow(autoCompactSetting?.value);
   Object.assign(agentTools.env.set, autoCompactEnv(autoCompactSetting?.value));
+  await log(taskId, describeCompactionPlan(providerMode, autoCompactWindow, liveEffectiveModel), "system");
   if (agentTools.summary.length > 0) await log(taskId, `Tool access — ${agentTools.summary.join(" | ")}`, "system");
   if (agentTools.promptSection) prompt.system = `${prompt.system}\n\n${agentTools.promptSection}`;
 
@@ -1430,6 +1435,7 @@ async function runTask(taskId: string) {
     proxyUrl,
     effort,
     customPricing,
+    autoCompactWindow,
   });
   const provider = makeProvider(runModel, runEffort);
   // A run interrupted by a usage limit or a login hand-off re-opens its own Claude session

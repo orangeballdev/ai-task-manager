@@ -5,6 +5,8 @@ import type { CancelChecker, ExecutionResult, MessageFetcher, PromptContent, Pro
 import { addUsage, usageCost, ZERO_USAGE, type TokenUsage } from "../token-cost";
 import type { CustomPricing } from "../custom-pricing";
 import { DEFAULT_CODEX_MODEL } from "../models";
+import { codexCompactArgs } from "../context-compaction";
+import { DEFAULT_AUTOCOMPACT_WINDOW } from "../auto-compact";
 import { codexTelemetryOverrides, currentOtelConfig } from "../otel-config";
 import {
   CODEX_MAX_ATTEMPTS,
@@ -60,6 +62,7 @@ export class CodexCliProvider implements Provider {
   agentEnv?: AgentEnvOverlay;
   mcp?: AgentMcpConfig;
   customPricing?: CustomPricing | null;
+  autoCompactWindow?: number | null;
   constructor(
     private timeoutMs = 3600000,
     private configDir?: string,
@@ -216,6 +219,11 @@ export class CodexCliProvider implements Provider {
         ...codexExecArgs({ cd: cwd, model: this.model, effort: this.effort, fullAccess: true }),
         // Settings → MCP Servers, as `--config mcp_servers.<name>.…` overrides.
         ...(this.mcp?.codexArgs ?? []),
+        // Settings → AI → Context compaction, capped below the model's own window.
+        ...codexCompactArgs(
+          this.autoCompactWindow === undefined ? DEFAULT_AUTOCOMPACT_WINDOW : this.autoCompactWindow,
+          this.model || DEFAULT_CODEX_MODEL,
+        ),
         ...telemetry.args,
         prompt,
       ];

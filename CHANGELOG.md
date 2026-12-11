@@ -9,6 +9,14 @@ user-noticeable fixes. Each entry is a `## YYYY-MM-DD · Title` heading, a one-p
 summary (shown on the homepage and in the feed), then optional detail. Link docs pages
 as root paths, e.g. `/docs/teams`.
 
+## 2026-12-11 · Context compaction for every AI provider
+
+The "Context compaction" setting now applies to every provider, not just Claude Code. Long runs on the Anthropic API, OpenAI-compatible servers and Codex summarise their conversation once it nears your limit or the model's own context window, so later turns stop paying for stale tool output and long runs no longer fail on a full context.
+
+- Each run's Activity log says when its conversation will be compacted, based on that model's context window.
+- Models the task manager doesn't recognise, such as a self-hosted model, are treated as having a 128k-token window.
+- Claude Code runs work exactly as before.
+
 ## 2026-12-11 · Private, unguessable webhook URLs
 
 Every webhook now gets a randomly generated trigger URL instead of one based on its name, and belongs to the account that created it: only you see and manage your webhooks, and the tasks they create are yours. Existing webhooks keep working on their old URL until you switch.

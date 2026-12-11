@@ -875,8 +875,8 @@ function ContextCompactionSettings() {
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
         <p className="text-sm text-muted-foreground">
-          Every turn of an agent run re-sends the whole conversation so far. Claude Code summarises (&quot;compacts&quot;) it once it
-          nears this many tokens, so long runs and follow-up back-and-forths stop paying for stale tool output on every turn.
+          Every turn of an agent run re-sends the whole conversation so far. The agent summarises (&quot;compacts&quot;) it once it
+          nears this many tokens (or the model&apos;s own context window, if that is smaller), so long runs and follow-up back-and-forths stop paying for stale tool output on every turn.
           Lower = cheaper turns, but the agent keeps less verbatim detail. Without a limit, models with a 1M-token context only
           compact near the top of that window.
         </p>
@@ -911,7 +911,7 @@ function ContextCompactionSettings() {
               }}
             />
             <p className="text-xs text-muted-foreground">
-              {formatCompactWindow(MIN_AUTOCOMPACT_WINDOW)}–{formatCompactWindow(MAX_AUTOCOMPACT_WINDOW)}, e.g. 300k. Default {defaultShown}. Applies to Claude CLI providers from the next run.
+              {formatCompactWindow(MIN_AUTOCOMPACT_WINDOW)}–{formatCompactWindow(MAX_AUTOCOMPACT_WINDOW)}, e.g. 300k. Default {defaultShown}. Applies to every provider from the next run.
             </p>
           </div>
         )}

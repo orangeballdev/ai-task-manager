@@ -12,6 +12,10 @@
 //
 // Stored in the `agent_autocompact_window` Setting as a token count; missing =
 // DEFAULT_AUTOCOMPACT_WINDOW, "off" = leave it to the CLI. Pure, unit-tested.
+//
+// This file is the Claude CLI half. The same window applies to every other provider type
+// (Codex, the Anthropic API, OpenAI-compatible) against each model's own context window —
+// see src/lib/context-compaction.ts.
 
 export const AUTOCOMPACT_SETTING_KEY = "agent_autocompact_window";
 export const AUTOCOMPACT_ENV = "CLAUDE_CODE_AUTO_COMPACT_WINDOW";

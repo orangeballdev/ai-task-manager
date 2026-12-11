@@ -84,6 +84,14 @@ export interface Provider {
    * built-in table wherever the provider prices its usage. See src/lib/custom-pricing.ts.
    */
   customPricing?: CustomPricing | null;
+  /**
+   * Context compaction window in tokens (Settings → AI → "Context compaction", resolved by
+   * resolveAutoCompactWindow()); null = "off" (only the model's own limit). Undefined = the
+   * default. Read by the providers that run their own loop or flags (`api`, `claude-pki`,
+   * `openai`, `codex-cli`); the Claude CLI gets it as an env var instead. See
+   * src/lib/context-compaction.ts.
+   */
+  autoCompactWindow?: number | null;
   execute(
     taskId: string,
     prompt: PromptContent,
@@ -132,12 +140,15 @@ export function createProvider(
     mcp?: AgentMcpConfig;
     /** Custom per-model prices for this connection (see src/lib/custom-pricing.ts). */
     customPricing?: CustomPricing | null;
+    /** Context compaction window (see Provider.autoCompactWindow). */
+    autoCompactWindow?: number | null;
   },
 ): Provider {
   const provider = createProviderInstance(type, options);
   if (options?.agentEnv) provider.agentEnv = options.agentEnv;
   if (options?.mcp) provider.mcp = options.mcp;
   if (options?.customPricing) provider.customPricing = options.customPricing;
+  if (options && options.autoCompactWindow !== undefined) provider.autoCompactWindow = options.autoCompactWindow;
   return provider;
 }
 
