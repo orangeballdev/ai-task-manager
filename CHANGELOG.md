@@ -9,6 +9,13 @@ user-noticeable fixes. Each entry is a `## YYYY-MM-DD · Title` heading, a one-p
 summary (shown on the homepage and in the feed), then optional detail. Link docs pages
 as root paths, e.g. `/docs/teams`.
 
+## 2026-12-11 · Ready to go out of the box: no login and a default Coder team
+
+New installs now open straight into the app with no username or password. They also come with a default Coder team, and repositories you save run their tasks with that team unless you choose otherwise. Existing installs keep their settings and teams.
+
+- Turn sign-in on in Settings → Security before you expose the app to the internet.
+- To save a repository without a team, untick "Run tasks with a team by default" on the Repositories page. See [Teams](/docs/teams).
+
 ## 2026-12-11 · Sign in with Google, GitHub or SSO, and your own SSH keys
 
 You can now sign in with Google, GitHub or any OpenID Connect provider such as Okta or Microsoft Entra ID. Each account also keeps its own SSH keys in the app, and tasks clone private repos with them instead of using the keys of the machine running Docker.

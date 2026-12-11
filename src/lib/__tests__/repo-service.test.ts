@@ -85,6 +85,25 @@ describe("repo-service", () => {
     for (const key of REPO_SETTING_KEYS) assert.ok(key in r.value, key);
   });
 
+  it("gives a new repo the seeded default Coder team unless the caller chose otherwise", async () => {
+    const coder = await prisma.team.findUnique({ where: { id: "default_coder_team" }, include: { members: true } });
+    assert.ok(coder, "fresh installs seed a Coder team");
+    assert.equal(coder.isDefault, true);
+    assert.deepEqual(coder.members.map((m: { name: string }) => m.name), ["Coder"]);
+
+    const plain = await service.addRepository({ url: "https://github.com/acme/plain.git" });
+    assert.ok(plain.ok);
+    assert.equal(plain.value.defaultTeamId, "default_coder_team");
+
+    const optedOut = await service.addRepository({ url: "https://github.com/acme/solo.git", defaultTeamId: null });
+    assert.ok(optedOut.ok);
+    assert.equal(optedOut.value.defaultTeamId, null);
+
+    const video = await service.addRepository({ url: "https://github.com/acme/clips.git", defaultWorkload: "video" });
+    assert.ok(video.ok);
+    assert.equal(video.value.defaultTeamId, null, "the coding team isn't applied to another workload");
+  });
+
   it("rejects the same repo in SSH vs HTTPS form as a duplicate", async () => {
     assert.ok((await service.addRepository({ url: "https://github.com/acme/api.git" })).ok);
     const dup = await service.addRepository({ url: "git@github.com:acme/api.git" });

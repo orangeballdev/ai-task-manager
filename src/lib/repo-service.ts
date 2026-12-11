@@ -25,6 +25,8 @@ import {
   type SavedRepo,
 } from "./repos";
 import { isKnownWorkload } from "../plugins/registry";
+import { prisma } from "./db";
+import { defaultTeamForNewRepo } from "./repo-new-defaults";
 
 export type RepoServiceErrorCode = "invalid_request" | "repo_exists" | "repo_not_found";
 
@@ -159,8 +161,22 @@ export async function addRepository(body: AddRepoInput): Promise<RepoServiceResu
   const existing = findSavedRepo(await getSavedRepos(), url);
   if (existing) return fail(409, "repo_exists", duplicateMessage(existing));
 
+  // Repository defaults are on by default: a repo saved without choosing a team runs
+  // its tasks with the platform's default team (the seeded "Coder" team on fresh
+  // installs). An explicit `defaultTeamId` — including null/"" for "no team" — wins.
+  const defaultTeamId = defaultTeamForNewRepo(
+    settings.value.defaultTeamId,
+    settings.value.defaultWorkload,
+    await prisma.team.findMany({ where: { isDefault: true }, select: { id: true, isDefault: true, workload: true } }),
+  );
+
   // upsertSavedRepo derives the alias from the URL when none is given.
-  const repos = await upsertSavedRepo({ url, alias: alias.value, ...settings.value });
+  const repos = await upsertSavedRepo({
+    url,
+    alias: alias.value,
+    ...settings.value,
+    ...(defaultTeamId && { defaultTeamId }),
+  });
   const saved = repos.find((r) => r.url === url);
   return { ok: true, value: serializeSavedRepo(saved!) };
 }
