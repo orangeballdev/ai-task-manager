@@ -9,6 +9,13 @@ user-noticeable fixes. Each entry is a `## YYYY-MM-DD · Title` heading, a one-p
 summary (shown on the homepage and in the feed), then optional detail. Link docs pages
 as root paths, e.g. `/docs/teams`.
 
+## 2026-12-11 · Agent telemetry for every provider
+
+The agent telemetry setting (Settings → Observability, formerly "Claude Code Telemetry") now covers Codex as well as Claude Code. It shows what each of your providers reports and where its telemetry goes. Turning on monitoring in ObiStack also accepts every analytics key format now.
+
+- Codex sends its own events (API requests, tool calls, token usage) to your collector, tagged with the task. Claude Code keeps sending its metrics and events as before.
+- The Anthropic API and OpenAI-compatible providers were already fully traced by the task manager itself. They are now listed as covered.
+
 ## 2026-12-11 · Test a provider's connection and set your own model prices
 
 You can now check that an OpenAI-compatible or Anthropic API provider works before you save it: Test connection uses the URL and API key you typed and tells you clearly whether it connected, or why it didn't. You can also give any provider your own price per model, and every cost figure for that provider uses it instead of the built-in price.

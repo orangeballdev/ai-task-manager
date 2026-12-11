@@ -8,6 +8,7 @@ import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { confirm } from "@/components/ui/confirm-dialog";
 import {
+  AGENT_TELEMETRY_SUPPORT,
   DEFAULT_METRIC_INTERVAL_SECONDS,
   DEFAULT_OTEL_SERVICE_NAME,
   MASKED_HEADERS as MASK,
@@ -399,13 +400,25 @@ export default function ObservabilitySettingsPage() {
     if (ok) void commitDestinations(destinations.filter((d) => d.id !== dest.id), "Destination removed");
   }
 
-  // Mirrors agentDestination() in otel-config.ts, so the page shows which one the CLI really gets.
+  // Mirrors agentDestination() in otel-config.ts, so the page shows which one each CLI really gets.
+  const agentDestinationFor = (signals: OtelSignal[]) => {
+    const usable = destinations.filter((d) => d.enabled && signals.some((s) => globalSignals[s] && d[s]));
+    return usable.find((d) => d.id === settings[K.agentDestination]) ?? usable[0];
+  };
+  // Any destination some agent CLI can use (the union of what they export).
   const agentCandidates = destinations.filter(
     (d) => d.enabled && ((globalSignals.metrics && d.metrics) || (globalSignals.logs && d.logs)),
   );
-  const agentDest = agentCandidates.find((d) => d.id === settings[K.agentDestination]) ?? agentCandidates[0];
+  const agentDest = agentDestinationFor(["metrics", "logs"]);
   const labelOf = (d: StoredOtelDestination) =>
     d.name.trim() || d.endpoint.trim() || `Destination ${destinations.indexOf(d) + 1}`;
+  // What each provider family will actually export with the current settings.
+  const agentCoverage = AGENT_TELEMETRY_SUPPORT.map((support) => {
+    if (support.signals.length === 0) return { support, dest: undefined, signals: [] as OtelSignal[] };
+    const dest = agentDestinationFor(support.signals);
+    const signals = dest ? support.signals.filter((sig) => globalSignals[sig] && dest[sig]) : [];
+    return { support, dest, signals };
+  });
 
   if (loading) {
     return <div className="h-48 bg-muted rounded animate-pulse" />;
@@ -600,13 +613,13 @@ export default function ObservabilitySettingsPage() {
 
       <Card>
         <CardHeader>
-          <CardTitle id="otel-agent" className="text-base scroll-mt-24">Claude Code Telemetry</CardTitle>
+          <CardTitle id="otel-agent" className="text-base scroll-mt-24">Agent Telemetry</CardTitle>
         </CardHeader>
         <CardContent className="flex flex-col gap-4">
           <ToggleRow
             id="otel-forward-agent"
-            label="Forward to Claude Code"
-            description="Pass a destination's settings to the Claude CLI when it runs a task, so it exports its own metrics and events (API requests, tool use, token usage) tagged with ctm.task.id. Applies to CLI-based Claude providers; takes effect on the next task."
+            label="Forward to agent CLIs"
+            description="Pass a destination's settings to the agent CLI that runs a task (Claude Code, Codex), so it exports its own telemetry tagged with ctm.task.id. Each provider exports what it supports; API-based providers are already fully covered by the task manager's own traces. Takes effect on the next task."
             checked={on(K.forwardToAgent)}
             onChange={() => toggle(K.forwardToAgent)}
           />
@@ -635,13 +648,38 @@ export default function ObservabilitySettingsPage() {
                     </SelectContent>
                   </Select>
                   <p className="text-xs text-muted-foreground">
-                    The Claude CLI can export to only one endpoint. If this destination is switched
-                    off or removed, the first remaining one is used.
+                    Agent CLIs can export to only one endpoint. If this destination is switched off,
+                    removed, or doesn&apos;t take a signal a provider exports, the first one that does is used.
                   </p>
                 </>
               )}
             </div>
           )}
+          <div className="flex flex-col gap-2">
+            <Label>What each provider reports</Label>
+            <ul className="flex flex-col gap-2">
+              {agentCoverage.map(({ support, dest, signals }) => {
+                const inProcess = support.signals.length === 0;
+                const status = inProcess
+                  ? "Captured by the task manager"
+                  : !on(K.forwardToAgent)
+                    ? "Not forwarded"
+                    : signals.length === 0
+                      ? `Nothing to send: needs a destination receiving ${support.signals.map((sig) => SIGNAL_LABELS[sig].toLowerCase()).join(" or ")}`
+                      : `${signals.map((sig) => SIGNAL_LABELS[sig]).join(" + ")} → ${dest ? labelOf(dest) : ""}`;
+                const ok = inProcess || (on(K.forwardToAgent) && signals.length > 0);
+                return (
+                  <li key={support.label} className="rounded-md border border-border px-3 py-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-sm font-medium">{support.label}</span>
+                      <span className={`text-xs ${ok ? "text-emerald-400" : "text-muted-foreground"}`}>{status}</span>
+                    </div>
+                    <p className="text-xs text-muted-foreground mt-0.5">{support.detail}</p>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
         </CardContent>
       </Card>
 

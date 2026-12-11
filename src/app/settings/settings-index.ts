@@ -357,12 +357,12 @@ export const SETTINGS_INDEX: SettingsIndexEntry[] = [
     keywords: ["traces", "spans", "metrics", "logs", "console", "interval", "database", "db", "prisma", "sql", "query", "slow query"],
   },
   {
-    title: "Claude Code Telemetry",
+    title: "Agent Telemetry",
     href: "/settings/observability",
     section: "Observability",
     anchor: "otel-agent",
-    description: "Forward a destination's settings to the Claude CLI so it exports its own telemetry.",
-    keywords: ["claude code", "cli", "agent", "forward", "CLAUDE_CODE_ENABLE_TELEMETRY"],
+    description: "Forward a destination's settings to the agent CLIs (Claude Code, Codex) so they export their own telemetry, and see what each provider reports.",
+    keywords: ["agent", "cli", "forward", "provider", "claude code", "codex", "openai", "anthropic", "CLAUDE_CODE_ENABLE_TELEMETRY"],
   },
   // ---- API ----
   {
