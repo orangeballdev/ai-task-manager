@@ -11,7 +11,7 @@ as root paths, e.g. `/docs/teams`.
 
 ## 2026-12-11 · Agent telemetry for every provider
 
-The agent telemetry setting (Settings → Observability, formerly "Claude Code Telemetry") now covers Codex as well as Claude Code. It shows what each of your providers reports and where its telemetry goes. Turning on monitoring in ObiStack also accepts every analytics key format now.
+The agent telemetry setting (Settings → Observability, formerly "Claude Code Telemetry") now covers Codex as well as Claude Code. It shows what each of your providers reports and where its telemetry goes. User monitoring with ObiStack now also accepts every analytics key format, including the new one.
 
 - Codex sends its own events (API requests, tool calls, token usage) to your collector, tagged with the task. Claude Code keeps sending its metrics and events as before.
 - The Anthropic API and OpenAI-compatible providers were already fully traced by the task manager itself. They are now listed as covered.
