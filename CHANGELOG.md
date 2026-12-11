@@ -57,10 +57,13 @@ You can now sign in with Google, GitHub or any OpenID Connect provider such as O
 
 ## 2026-12-11 · Automatic pull request reviews for GitLab, Bitbucket and GitHub
 
-Point a GitLab, Bitbucket (Cloud or Data Center) or GitHub webhook at the task manager and every new pull request gets reviewed. The review is posted back as a comment on the pull request. You can also have it review again when new commits are pushed.
+Turn on the new GitHub, GitLab or Bitbucket integration, list the repositories to watch, and the task manager reviews their open pull requests on a schedule, with no webhooks to set up. Each review is posted on the pull request as a summary comment plus inline comments on the lines it's about.
 
-- On Webhooks, create a webhook with **Review pull requests** selected. The form shows the setup steps for each host.
-- Deliveries signed by GitHub and Bitbucket, and GitLab's secret token, are accepted. Comments, merges, drafts and repeat deliveries are ignored.
+- Settings → Integrations now has GitHub, GitLab and Bitbucket (Cloud or Data Center), with pull request review as their first capability. Choose how often to check, whether to skip drafts, and add your own review instructions.
+- Only changes nobody has reviewed get reviewed: when new commits are pushed, the next review covers just what changed, the same commit is never reviewed twice, and merged pull requests are no longer tracked.
+- Line comments that fall outside the pull request's diff are added to the summary instead. Each integration lists the pull requests it tracks and when each was last reviewed.
+- Each integration can use its own access token, or the one in Settings → Git.
+- Prefer webhooks? On Webhooks, create one with **Review pull requests** selected and every new pull request gets a review comment. Deliveries signed by GitHub and Bitbucket, and GitLab's secret token, are accepted.
 - Bitbucket is now a Git provider in Settings → Git, so the task manager can open pull requests, track them and comment on them there too.
 
 ## 2026-12-10 · Build and edit agent teams from MCP and the API

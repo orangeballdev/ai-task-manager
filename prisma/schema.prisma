@@ -574,12 +574,43 @@ model SlackConversation {
 }
 
 model Integration {
-  id        String   @id  // e.g. "slack"
+  id        String   @id  // e.g. "slack", "github", "gitlab", "bitbucket"
   name      String
   isEnabled Boolean  @default(false)
   config    String?  // JSON: integration-specific config (may include sensitive tokens)
+  // Git host integrations (github/gitlab/bitbucket): when the scheduled PR poll last ran
+  // (claimed atomically, so several workers never poll the same host twice) and what failed.
+  lastPolledAt  DateTime?
+  lastPollError String?
+  prReviews     PrReviewTrack[]
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+}
+
+// One pull request watched by a Git host integration's scheduled review
+// (src/lib/pr-review-runtime.ts): which commit was reviewed last, which review task is in
+// flight, and whether the PR is still open. Merged PRs are no longer tracked for review.
+model PrReviewTrack {
+  id              String      @id @default(cuid())
+  integrationId   String
+  integration     Integration @relation(fields: [integrationId], references: [id], onDelete: Cascade)
+  repoUrl         String
+  prNumber        Int
+  prUrl           String      @default("")
+  title           String      @default("")
+  status          String      @default("open") // "open" | "merged" | "closed"
+  headSha         String?     // head commit seen on the last poll
+  lastReviewedSha String?     // head commit of the last posted review
+  lastReviewedAt  DateTime?
+  pendingSha      String?     // head commit the in-flight review task is reviewing
+  pendingTaskId   String?
+  failedSha       String?     // a review of this commit failed; a new push retries
+  lastTaskId      String?
+  createdAt       DateTime    @default(now())
+  updatedAt       DateTime    @updatedAt
+
+  @@unique([integrationId, repoUrl, prNumber])
+  @@index([pendingTaskId])
 }
 
 model KnowledgeEntry {

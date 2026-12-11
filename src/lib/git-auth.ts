@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/db";
 import { buildSshCommand } from "./ssh-keys";
+import { integrationTokenForTask } from "./pr-review-store";
 import { materializeSharedSshKey, materializeUserSshKeys, resolveTaskOwnerId } from "./ssh-keys-store";
 
 export interface GitCredentials {
@@ -41,6 +42,10 @@ export async function loadGitCredentials(owner: GitCredentialOwner = {}): Promis
 
   const creds: GitCredentials = { sshKeyPaths, sshCommand: buildSshCommand(sshKeyPaths) };
   if (map.git_access_token) creds.token = map.git_access_token;
+  // A review queued by a Git host integration (Settings → Integrations) uses that
+  // integration's own token when it has one.
+  const integrationToken = owner.taskId ? await integrationTokenForTask(owner.taskId) : null;
+  if (integrationToken) creds.token = integrationToken;
   if (map.git_user_name) creds.userName = map.git_user_name;
   if (map.git_user_email) creds.userEmail = map.git_user_email;
   return creds;

@@ -18,6 +18,7 @@ import { syncTaskPRStatuses } from "../lib/pr-sync";
 import { parsePRUrls } from "../lib/git-urls";
 import { decidePrAction } from "../lib/pr-decision";
 import { REVIEW_PR_MARKER } from "../lib/review-pr";
+import { pollPrReviewIntegrations, postPolledReview } from "../lib/pr-review-runtime";
 import { buildPrompt, extractTestPlan } from "../lib/prompt-builder";
 import { isFileBasedOutput, isReadOnlyOutput } from "../lib/output-type";
 import { getRepoDest, getWorkspacePath, ensureWorkspace } from "../lib/workspace";
@@ -2072,7 +2073,26 @@ async function runTask(taskId: string) {
     // Read-only review tasks (queued by a "Pull request review" webhook for someone else's
     // PR) post the same way; once posted there's nothing left to review here, so they go
     // straight to Done (which also keeps PR sync from tracking a PR that isn't ours).
-    if (!hasErrors && task.repos.length > 0 && isReviewPr && lastAIMessage) {
+    // A review queued by a Git host integration's scheduled poll (Settings → Integrations):
+    // post the agent's .pr-review.json as inline comments plus a summary comment, and record
+    // the commit as reviewed (src/lib/pr-review-runtime.ts). Other review tasks fall through.
+    let polledReviewHandled = false;
+    if (!hasErrors && isReviewPr && isReadOnly) {
+      const polled = await postPolledReview({ taskId, lastAIMessage });
+      if (polled.kind === "posted") {
+        polledReviewHandled = true;
+        reviewPostedReadOnly = true;
+        await log(
+          taskId,
+          `Posted review on PR: ${polled.url}${polled.inline ? ` (${polled.inline} inline comment${polled.inline === 1 ? "" : "s"})` : ""}${polled.folded ? `, ${polled.folded} line comment${polled.folded === 1 ? "" : "s"} outside the diff added to the summary` : ""}`,
+          "system",
+        );
+      } else if (polled.kind === "failed") {
+        polledReviewHandled = true;
+        await log(taskId, `Failed to post the review on the pull request: ${polled.error}`, "error");
+      }
+    }
+    if (!polledReviewHandled && !hasErrors && task.repos.length > 0 && isReviewPr && lastAIMessage) {
       try {
         const gitCreds = await loadGitCredentials({ taskId });
         if (gitCreds.token) {
@@ -3027,6 +3047,9 @@ async function main() {
   // Skills Library: watched Git repos are pulled on their own interval (default 5 min);
   // the poll only checks which are due. One pass at a time.
   let skillSyncRunning = false;
+  let prReviewPollRunning = false;
+  let lastPrReviewPollAt = 0;
+  const PR_REVIEW_POLL_TICK_MS = 30 * 1000;
   const RESTART_WARN_INTERVAL_MS = 60 * 1000;
 
   while (true) {
@@ -3084,6 +3107,16 @@ async function main() {
     if (Date.now() - lastPRSyncAt >= PR_SYNC_INTERVAL_MS) {
       lastPRSyncAt = Date.now();
       syncPRStatuses().catch((err) => console.error("PR status sync error:", err));
+    }
+
+    // Git host integrations' scheduled PR reviews: each integration is only polled once its
+    // own interval has passed, so this tick just checks which are due.
+    if (!prReviewPollRunning && Date.now() - lastPrReviewPollAt >= PR_REVIEW_POLL_TICK_MS) {
+      lastPrReviewPollAt = Date.now();
+      prReviewPollRunning = true;
+      pollPrReviewIntegrations()
+        .catch((err) => console.error("PR review poll error:", err))
+        .finally(() => { prReviewPollRunning = false; });
     }
 
     if (!skillSyncRunning) {
