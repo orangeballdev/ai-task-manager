@@ -37,11 +37,9 @@ plugins: ""
 existingSecret: ""
 secretEnv: {}
 
-# Optional SSH key for cloning private repos over SSH. Name a secret holding
-# e.g. `id_ed25519` and `known_hosts`; it is copied into ~/.ssh with the
-# 0600 permissions ssh insists on. Not needed if repos use a Git token.
-ssh:
-  existingSecret: ""
+# SSH keys for private repos are managed in the app, per account (Settings →
+# Account → SSH keys), plus an optional shared key in Settings → Git. Keys in
+# the container's ~/.ssh are never used, so there is nothing to mount here.
 
 # One volume holds everything (SQLite DB + attachments, cloned task
 # workspaces, the Claude CLI login), as subPaths. ReadWriteOnce is enough

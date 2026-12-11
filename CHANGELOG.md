@@ -9,6 +9,22 @@ user-noticeable fixes. Each entry is a `## YYYY-MM-DD · Title` heading, a one-p
 summary (shown on the homepage and in the feed), then optional detail. Link docs pages
 as root paths, e.g. `/docs/teams`.
 
+## 2026-12-11 · Sign in with Google, GitHub or SSO, and your own SSH keys
+
+You can now sign in with Google, GitHub or any OpenID Connect provider such as Okta or Microsoft Entra ID, the same options as ObiStack. Each account also keeps its own SSH keys in the app, and tasks clone private repos with them instead of using the keys of the machine running Docker.
+
+- Add sign-in providers in Settings → Security. A provider signs in the account with the email address it has verified. You choose whether it can create new accounts, and you can limit it to your own email domains.
+- Generate or import SSH keys in Settings → Account → SSH keys. Your tasks, plus the webhooks and API keys you create, use them. An optional shared key in Settings → Git covers tasks from Slack, email or MCP.
+- **Action needed:** Docker no longer mounts `~/.ssh` into the worker. If your tasks use private repos over SSH, add your key in Settings → Account before you run the next one.
+
+## 2026-12-11 · Automatic pull request reviews for GitLab, Bitbucket and GitHub
+
+Point a GitLab, Bitbucket (Cloud or Data Center) or GitHub webhook at the task manager and every new pull request gets reviewed. The review is posted back as a comment on the pull request. You can also have it review again when new commits are pushed.
+
+- On Webhooks, create a webhook with **Review pull requests** selected. The form shows the setup steps for each host.
+- Deliveries signed by GitHub and Bitbucket, and GitLab's secret token, are accepted. Comments, merges, drafts and repeat deliveries are ignored.
+- Bitbucket is now a Git provider in Settings → Git, so the task manager can open pull requests, track them and comment on them there too.
+
 ## 2026-12-10 · Build and edit agent teams from MCP and the API
 
 AI assistants and scripts can now create and edit agent teams without opening the Teams page: set up a whole pipeline — say Selects, Editor and Grader for video, with an approval gate after the first stage — in one request, then change a stage's instructions, reorder the stages or delete the team.

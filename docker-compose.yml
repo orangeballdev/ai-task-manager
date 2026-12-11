@@ -91,8 +91,8 @@ services:
       - workspaces:/workspaces
       - db_data:/data
       - claude_home:/home/appuser/.claude
-      # Mount SSH keys so the worker can clone private repos
-      - ~/.ssh:/home/appuser/.ssh:ro
+      # No ~/.ssh mount: SSH keys for private repos are managed per account in the
+      # app (Settings → Account → SSH keys), never taken from this machine.
     depends_on:
       migrate:
         condition: service_completed_successfully

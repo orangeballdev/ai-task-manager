@@ -84,7 +84,7 @@ When you change behaviour an area's notes describe, update those notes in the sa
 
 ### Database
 
-SQLite at `prisma/dev.db`. Schema: `Task` (with self-referential relation for recurring templates), `TaskRepo`, `TaskLog`, `TaskMessage`, `Setting`, `Team`/`TeamMember`, `ApiKey`, `McpToken`, `OAuthClient`/`OAuthAuthCode`, `McpServer`, `LlmGatewayUsage`, `StorageConnection`, `WorkerHeartbeat`, `LibraryFile`, `Skill`/`SkillRepo`, `User`/`Passkey`/`Session`/`SignInEvent`/`AuthChallenge`. Prisma client is generated into `src/generated/prisma/` — run `db:generate` after any schema change.
+SQLite at `prisma/dev.db`. Schema: `Task` (with self-referential relation for recurring templates), `TaskRepo`, `TaskLog`, `TaskMessage`, `Setting`, `Team`/`TeamMember`, `ApiKey`, `McpToken`, `OAuthClient`/`OAuthAuthCode`, `McpServer`, `LlmGatewayUsage`, `StorageConnection`, `WorkerHeartbeat`, `LibraryFile`, `Skill`/`SkillRepo`, `User`/`Passkey`/`Session`/`SignInEvent`/`AuthChallenge`, `AuthProvider`/`UserIdentity` (Google/GitHub/OIDC sign-in), `UserSshKey` (per-account SSH keys). Prisma client is generated into `src/generated/prisma/` — run `db:generate` after any schema change.
 
 Settings are stored as key/value rows: `provider_mode`, `anthropic_api_key`, `anthropic_base_url`, `anthropic_model`.
 

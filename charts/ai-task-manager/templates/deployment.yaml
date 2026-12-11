@@ -69,23 +69,6 @@ spec:
           env: {{- include "atm.env" . | nindent 12 }}
           volumeMounts: {{- include "atm.mounts" . | nindent 12 }}
           resources: {{- toYaml .Values.migrate.resources | nindent 12 }}
-        {{- if .Values.ssh.existingSecret }}
-        # Secret volumes come out group-readable under fsGroup, which ssh
-        # rejects; copy the keys into ~/.ssh with 0600 instead.
-        - name: ssh-keys
-          image: {{ include "atm.image" . }}
-          imagePullPolicy: {{ .Values.image.pullPolicy }}
-          command: ["sh", "-c", "cp -L /ssh-src/* /ssh/ && chown -R 1001:1001 /ssh && chmod 700 /ssh && chmod 600 /ssh/*"]
-          securityContext:
-            runAsUser: 0
-            runAsGroup: 0
-          volumeMounts:
-            - { name: ssh-src, mountPath: /ssh-src, readOnly: true }
-            - { name: ssh, mountPath: /ssh }
-          resources:
-            requests: { cpu: 10m, memory: 16Mi }
-            limits: { memory: 64Mi }
-        {{- end }}
       # worker and integrations run TypeScript through `node --import tsx`, not
       # `npx tsx`: that is one Node process instead of npm exec + the tsx
       # launcher + Node (~130Mi less per container, enough to OOM-kill
@@ -137,9 +120,6 @@ spec:
           {{- include "atm.envFrom" . | nindent 10 }}
           volumeMounts:
             {{- include "atm.mounts" . | nindent 12 }}
-            {{- if .Values.ssh.existingSecret }}
-            - { name: ssh, mountPath: /home/appuser/.ssh }
-            {{- end }}
           resources:
             {{- if include "atm.mediaWorker" . }}
             {{- toYaml .Values.worker.mediaResources | nindent 12 }}
@@ -165,15 +145,6 @@ spec:
         - name: data
           persistentVolumeClaim:
             claimName: {{ .Values.persistence.existingClaim | default (printf "%s-data" (include "atm.fullname" .)) }}
-        {{- if .Values.ssh.existingSecret }}
-        - name: ssh-src
-          secret:
-            secretName: {{ .Values.ssh.existingSecret }}
-        - name: ssh
-          emptyDir:
-            medium: Memory
-            sizeLimit: 1Mi
-        {{- end }}
       {{- with .Values.nodeSelector }}
       nodeSelector: {{- toYaml . | nindent 8 }}
       {{- end }}
