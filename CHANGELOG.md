@@ -11,7 +11,7 @@ as root paths, e.g. `/docs/teams`.
 
 ## 2026-12-11 · Sign in with Google, GitHub or SSO, and your own SSH keys
 
-You can now sign in with Google, GitHub or any OpenID Connect provider such as Okta or Microsoft Entra ID, the same options as ObiStack. Each account also keeps its own SSH keys in the app, and tasks clone private repos with them instead of using the keys of the machine running Docker.
+You can now sign in with Google, GitHub or any OpenID Connect provider such as Okta or Microsoft Entra ID. Each account also keeps its own SSH keys in the app, and tasks clone private repos with them instead of using the keys of the machine running Docker.
 
 - Add sign-in providers in Settings → Security. A provider signs in the account with the email address it has verified. You choose whether it can create new accounts, and you can limit it to your own email domains.
 - Generate or import SSH keys in Settings → Account → SSH keys. Your tasks, plus the webhooks and API keys you create, use them. An optional shared key in Settings → Git covers tasks from Slack, email or MCP.
