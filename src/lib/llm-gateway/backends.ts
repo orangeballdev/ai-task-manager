@@ -64,6 +64,8 @@ export interface GatewayProvider {
   pkiCertData: Uint8Array | null;
   pkiCertPassphrase: string | null;
   proxyUrl: string | null;
+  /** Custom per-model prices (JSON, see src/lib/custom-pricing.ts); priced into the usage record. */
+  customPricing?: string | null;
 }
 
 export interface GatewayOptions {

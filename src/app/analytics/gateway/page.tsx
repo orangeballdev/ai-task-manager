@@ -3,6 +3,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { GatewayPauseControl } from "@/components/GatewayPauseControl";
 import { prisma } from "@/lib/db";
 import { buildGatewayAnalytics, gatewayRowCost, type GatewayUsageRow } from "@/lib/gateway-analytics";
+import { parseCustomPricing, type CustomPricing } from "@/lib/custom-pricing";
 import { AnalyticsTabs } from "../AnalyticsTabs";
 import { GatewayCostChart, GatewayTokensChart } from "./GatewayCharts";
 
@@ -24,7 +25,7 @@ const RANGE_OPTIONS: { key: RangeKey; label: string; ms: number | null }[] = [
 const PAGE_SIZE = 20;
 
 const USAGE_SELECT = {
-  createdAt: true, apiKeyId: true, apiKeyName: true, format: true, providerName: true, providerType: true,
+  createdAt: true, apiKeyId: true, apiKeyName: true, format: true, providerId: true, providerName: true, providerType: true,
   model: true, inputTokens: true, outputTokens: true, cacheReadTokens: true, cacheCreationTokens: true,
   estimatedCost: true, errorType: true, durationMs: true,
 } as const;
@@ -96,8 +97,15 @@ export default async function GatewayAnalyticsPage({ searchParams }: { searchPar
         select: USAGE_SELECT,
       })) as GatewayUsageRow[]);
 
-  const a = buildGatewayAnalytics(rows, now);
-  const last24h = buildGatewayAnalytics(last24Rows, now).last24h;
+  // Connections' custom per-model prices, for the subscription-CLI estimates.
+  const pricingByProvider = new Map<string, CustomPricing>();
+  for (const p of await prisma.aIProvider.findMany({ where: { customPricing: { not: null } }, select: { id: true, customPricing: true } })) {
+    const pricing = parseCustomPricing(p.customPricing);
+    if (pricing) pricingByProvider.set(p.id, pricing);
+  }
+
+  const a = buildGatewayAnalytics(rows, now, pricingByProvider);
+  const last24h = buildGatewayAnalytics(last24Rows, now, pricingByProvider).last24h;
   const t = a.totals;
 
   const total = rows.length;
@@ -307,7 +315,7 @@ export default async function GatewayAnalyticsPage({ searchParams }: { searchPar
               </thead>
               <tbody>
                 {recent.map((r) => {
-                  const c = gatewayRowCost(r);
+                  const c = gatewayRowCost(r, r.providerId ? pricingByProvider.get(r.providerId) : null);
                   return (
                     <tr key={r.id} className="border-b border-border/50 hover:bg-muted/30">
                       <td className="px-4 pl-6 py-2.5 whitespace-nowrap text-muted-foreground tabular-nums">

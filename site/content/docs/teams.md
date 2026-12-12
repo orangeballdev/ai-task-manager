@@ -22,6 +22,8 @@ Open **Teams** and click **New Team**. Add members in the order they should run,
 
 Drag members to reorder them. Mark one team as the default so it's preselected on the new-task form.
 
+A new install comes with a **Coder** team already set up as the default: a single Coder member for coding tasks. Rename it, add stages such as a Planner or Reviewer, or delete it. It's only added to a new install, so it won't reappear on an install where you've deleted it.
+
 ## Manage teams from an assistant or the API
 
 You don't have to use the Teams page. An AI assistant connected over [MCP](/docs/mcp) can create a team with its whole pipeline in one go (`create_team`), read every member's full instructions (`get_team`), edit, add, remove and reorder members, change the team's workload or default flag, and delete it. Just ask, for example: "Create a video team with Selects (needs my approval), Editor and Grader stages."
@@ -32,7 +34,7 @@ A team that unfinished tasks (queued, running, paused or waiting for approval) s
 
 ## Run a task with a team
 
-On the new-task form, switch on **Use a team** and pick one. A saved repository can also have a default team, so every task on that repo uses it unless you switch it off. Tasks created through the REST API, MCP, Slack, webhooks or email inherit it too.
+On the new-task form, switch on **Use a team** and pick one. A saved repository can also have a default team, so every task on that repo uses it unless you switch it off. A newly saved repository gets the default team automatically, as long as the team suits the repository's workload. To save a repository without one, untick **Run tasks with a team by default** on the Repositories page. Tasks created through the REST API, MCP, Slack, webhooks or email inherit it too.
 
 The task page's **Team** tab shows a progress tracker: who has finished, who is working, how long each stage took and how many tokens it used. Every line in the activity log is tagged with the member that wrote it, and you can filter the log to one member.
 

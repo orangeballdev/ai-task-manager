@@ -74,15 +74,15 @@ export function bitbucketAuthHeader(token: string): string {
   return token.indexOf(":") > 0 ? `Basic ${Buffer.from(token).toString("base64")}` : `Bearer ${token}`;
 }
 
-function cloudApi(ref: { workspace: string; slug: string }): string {
+export function cloudApi(ref: { workspace: string; slug: string }): string {
   return `https://api.bitbucket.org/2.0/repositories/${encodeURIComponent(ref.workspace)}/${encodeURIComponent(ref.slug)}`;
 }
 
-function serverApi(ref: { apiBase: string; project: string; slug: string }): string {
+export function serverApi(ref: { apiBase: string; project: string; slug: string }): string {
   return `${ref.apiBase}/rest/api/1.0/projects/${encodeURIComponent(ref.project)}/repos/${encodeURIComponent(ref.slug)}`;
 }
 
-async function call(url: string, token: string, what: string, init: { method?: string; body?: unknown } = {}): Promise<unknown> {
+export async function bitbucketRequest(url: string, token: string, what: string, init: { method?: string; body?: unknown } = {}): Promise<unknown> {
   const res = await fetch(url, {
     method: init.method ?? "GET",
     headers: {
@@ -118,7 +118,7 @@ export async function createBitbucketPR(opts: {
   const ref = parseBitbucketRepo(opts.repoUrl, opts.baseUrl);
   const base = opts.base ?? "main";
   if (ref.kind === "cloud") {
-    const data = (await call(`${cloudApi(ref)}/pullrequests`, opts.token, "PR creation", {
+    const data = (await bitbucketRequest(`${cloudApi(ref)}/pullrequests`, opts.token, "PR creation", {
       method: "POST",
       body: {
         title: opts.title,
@@ -129,7 +129,7 @@ export async function createBitbucketPR(opts: {
     })) as { id: number; links: { html: { href: string } } };
     return { url: data.links.html.href, number: data.id };
   }
-  const data = (await call(`${serverApi(ref)}/pull-requests`, opts.token, "PR creation", {
+  const data = (await bitbucketRequest(`${serverApi(ref)}/pull-requests`, opts.token, "PR creation", {
     method: "POST",
     body: {
       title: opts.title,
@@ -146,13 +146,13 @@ export async function findOpenBitbucketPR(opts: { repoUrl: string; branch: strin
   const ref = parseBitbucketRepo(opts.repoUrl, opts.baseUrl);
   if (ref.kind === "cloud") {
     const q = encodeURIComponent(`source.branch.name="${opts.branch.replace(/"/g, '\\"')}" AND state="OPEN"`);
-    const data = (await call(`${cloudApi(ref)}/pullrequests?q=${q}`, opts.token, "PR lookup")) as {
+    const data = (await bitbucketRequest(`${cloudApi(ref)}/pullrequests?q=${q}`, opts.token, "PR lookup")) as {
       values: Array<{ id: number; links: { html: { href: string } } }>;
     };
     const pr = data.values?.[0];
     return pr ? { url: pr.links.html.href, number: pr.id } : null;
   }
-  const data = (await call(
+  const data = (await bitbucketRequest(
     `${serverApi(ref)}/pull-requests?state=OPEN&direction=OUTGOING&at=${encodeURIComponent(`refs/heads/${opts.branch}`)}`,
     opts.token,
     "PR lookup",
@@ -171,13 +171,13 @@ export async function createBitbucketPRComment(opts: {
 }): Promise<void> {
   const ref = parseBitbucketRepo(opts.repoUrl, opts.baseUrl);
   if (ref.kind === "cloud") {
-    await call(`${cloudApi(ref)}/pullrequests/${opts.number}/comments`, opts.token, "PR comment", {
+    await bitbucketRequest(`${cloudApi(ref)}/pullrequests/${opts.number}/comments`, opts.token, "PR comment", {
       method: "POST",
       body: { content: { raw: opts.body } },
     });
     return;
   }
-  await call(`${serverApi(ref)}/pull-requests/${opts.number}/comments`, opts.token, "PR comment", {
+  await bitbucketRequest(`${serverApi(ref)}/pull-requests/${opts.number}/comments`, opts.token, "PR comment", {
     method: "POST",
     body: { text: opts.body },
   });
@@ -192,7 +192,7 @@ export async function getBitbucketPRStatus(opts: {
 }): Promise<{ merged: boolean; state: string; noChanges: boolean }> {
   const ref = parseBitbucketRepo(opts.repoUrl, opts.baseUrl);
   const url = ref.kind === "cloud" ? `${cloudApi(ref)}/pullrequests/${opts.number}` : `${serverApi(ref)}/pull-requests/${opts.number}`;
-  const data = (await call(url, opts.token, "PR status check")) as { state: string };
+  const data = (await bitbucketRequest(url, opts.token, "PR status check")) as { state: string };
   const state = String(data.state ?? "").toUpperCase();
   return { merged: state === "MERGED", state: state.toLowerCase(), noChanges: false };
 }

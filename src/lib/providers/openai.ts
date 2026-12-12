@@ -3,12 +3,16 @@ import fs from "fs";
 import type { CancelChecker, ExecutionResult, MessageFetcher, Provider } from "./index";
 import { executeTool } from "./tools";
 import { CostMeter, fromOpenAIUsage } from "../token-cost";
+import type { CustomPricing } from "../custom-pricing";
 import type { AgentEnvOverlay } from "../agent-tools";
 import { resolveAttachmentPath } from "../attachments";
 import { formatLiveUserMessage, LIVE_MESSAGE_DELIVERED } from "../live-message";
+import { DEFAULT_AUTOCOMPACT_WINDOW } from "../auto-compact";
+import { COMPACTION_REQUEST, compactionThreshold, describeCompaction, formatCompactedContext, shouldCompact } from "../context-compaction";
 
 const TASK_COMPLETE_MARKER = "---TASK_COMPLETE---";
 const MAX_ITERATIONS = 200;
+const MAX_OUTPUT_TOKENS = 8096;
 
 const TOOLS: OpenAI.ChatCompletionTool[] = [
   {
@@ -74,6 +78,8 @@ const TOOLS: OpenAI.ChatCompletionTool[] = [
 
 export class OpenAIProvider implements Provider {
   agentEnv?: AgentEnvOverlay;
+  customPricing?: CustomPricing | null;
+  autoCompactWindow?: number | null;
   private apiKey: string;
   private model: string;
   private baseURL?: string;
@@ -122,13 +128,24 @@ export class OpenAIProvider implements Provider {
       { role: "user", content: userContent },
     ];
 
+    // Context compaction (src/lib/context-compaction.ts), sized to this model's own window
+    // (unknown models — e.g. a self-hosted server — get the default window).
+    const compactThreshold = compactionThreshold({
+      window: this.autoCompactWindow === undefined ? DEFAULT_AUTOCOMPACT_WINDOW : this.autoCompactWindow,
+      model: this.model,
+      outputReserve: MAX_OUTPUT_TOKENS,
+    });
+    let contextTokens = 0;
+    let turnsSinceCompaction = 0;
+    let compactions = 0;
+
     const workspaceCwd = cwd ?? process.cwd();
     let completed = false;
     let iterations = 0;
     let timedOut = false;
     // Usage and cost, priced per request (GPT-5.x has a long-context tier above 272K).
     // `prompt_tokens` includes the cached part; fromOpenAIUsage() splits it out.
-    const meter = new CostMeter();
+    const meter = new CostMeter(this.customPricing);
     let responseModel: string | undefined;
     const stopReasons = new Set<string>();
     const usage = () => ({
@@ -156,6 +173,32 @@ export class OpenAIProvider implements Provider {
           return { success: false, shouldRetry: false, error: "Task killed", ...usage() };
         }
 
+        turnsSinceCompaction++;
+        if (shouldCompact({ promptTokens: contextTokens, threshold: compactThreshold, turnsSinceCompaction })) {
+          onOutput(describeCompaction(contextTokens, compactThreshold), "system");
+          turnsSinceCompaction = 0;
+          try {
+            const summary = await this.summarizeConversation(client, messages, controller.signal, (model, u) => {
+              responseModel = model || responseModel;
+              meter.add(model || this.model, fromOpenAIUsage(
+                u.prompt_tokens ?? 0,
+                u.prompt_tokens_details?.cached_tokens ?? 0,
+                u.completion_tokens ?? 0,
+              ));
+            });
+            compactions++;
+            messages.splice(0, messages.length,
+              { role: "system", content: prompt.system },
+              { role: "user", content: userContent },
+              { role: "user", content: formatCompactedContext(summary, compactions) },
+            );
+            contextTokens = 0;
+          } catch (err) {
+            if (timedOut || controller.signal.aborted) throw err;
+            onOutput(`Context compaction failed, continuing with the full conversation: ${err instanceof Error ? err.message : String(err)}`, "system");
+          }
+        }
+
         // Messages the user sent while the task runs ("Guide the agent"). The user's own
         // TaskLog entry was written when it was sent, so only note the delivery here.
         if (getNextMessage && iterations > 1) {
@@ -168,7 +211,7 @@ export class OpenAIProvider implements Provider {
 
         const stream = await client.chat.completions.create({
           model: this.model,
-          max_tokens: 8096,
+          max_tokens: MAX_OUTPUT_TOKENS,
           tools: TOOLS,
           tool_choice: "auto",
           messages,
@@ -183,6 +226,7 @@ export class OpenAIProvider implements Provider {
         for await (const chunk of stream) {
           if (chunk.model) responseModel = chunk.model;
           if (chunk.usage) {
+            contextTokens = (chunk.usage.prompt_tokens ?? 0) + (chunk.usage.completion_tokens ?? 0);
             meter.add(chunk.model || responseModel || this.model, fromOpenAIUsage(
               chunk.usage.prompt_tokens ?? 0,
               chunk.usage.prompt_tokens_details?.cached_tokens ?? 0,
@@ -285,5 +329,24 @@ export class OpenAIProvider implements Provider {
     } finally {
       if (timer) clearTimeout(timer);
     }
+  }
+
+  /** Asks the model for a progress summary of the conversation so far, with tools disabled. */
+  private async summarizeConversation(
+    client: OpenAI,
+    messages: OpenAI.ChatCompletionMessageParam[],
+    signal: AbortSignal,
+    onUsage: (model: string, usage: NonNullable<OpenAI.ChatCompletion["usage"]>) => void,
+  ): Promise<string> {
+    const response = await client.chat.completions.create({
+      model: this.model,
+      max_tokens: MAX_OUTPUT_TOKENS,
+      // The history holds tool calls, so the tools stay declared; "none" stops new ones.
+      tools: TOOLS,
+      tool_choice: "none",
+      messages: [...messages, { role: "user", content: COMPACTION_REQUEST }],
+    }, { signal });
+    if (response.usage) onUsage(response.model, response.usage);
+    return (response.choices[0]?.message?.content ?? "").replace(TASK_COMPLETE_MARKER, "");
   }
 }

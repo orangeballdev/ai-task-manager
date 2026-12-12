@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { parseMaxUsagePercentInput as parseMaxUsagePercent } from "@/lib/usage-cap";
+import { parseCustomPricing, serializeCustomPricing, validateCustomPricing } from "@/lib/custom-pricing";
 import { revalidateProviderThrottle } from "@/lib/provider-throttle";
 
 const PROVIDER_TYPES = ["cli", "api", "openai", "claude-pki", "codex-cli"];
@@ -15,6 +16,7 @@ function sanitizeProvider(provider: { apiKey: string | null; pkiCertData?: unkno
     ...rest,
     apiKey: provider.apiKey ? "***" : null,
     pkiCertConfigured: !!provider.pkiCertData,
+    customPricing: parseCustomPricing(typeof provider.customPricing === "string" ? provider.customPricing : null),
   };
 }
 
@@ -32,6 +34,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     baseUrl?: string | null;
     model?: string | null;
     proxyUrl?: string | null;
+    customPricing?: unknown;
   };
 
   const existing = await prisma.aIProvider.findUnique({ where: { id } });
@@ -44,6 +47,11 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   const maxUsagePercent = parseMaxUsagePercent(body.maxUsagePercent);
   if (maxUsagePercent === null) {
     return NextResponse.json({ error: "maxUsagePercent must be a whole number from 1 to 100" }, { status: 400 });
+  }
+
+  const customPricing = "customPricing" in body ? validateCustomPricing(body.customPricing) : null;
+  if (customPricing && !customPricing.ok) {
+    return NextResponse.json({ error: customPricing.error }, { status: 400 });
   }
 
   // When setting a new default, unset the old one
@@ -77,6 +85,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       ...(body.baseUrl !== undefined && { baseUrl: body.baseUrl?.trim() || null }),
       ...(body.model !== undefined && { model: body.model?.trim() || null }),
       ...(body.proxyUrl !== undefined && { proxyUrl: body.proxyUrl?.trim() || null }),
+      ...(customPricing?.ok && { customPricing: serializeCustomPricing(customPricing.pricing) }),
     },
   });
 

@@ -9,6 +9,44 @@ user-noticeable fixes. Each entry is a `## YYYY-MM-DD · Title` heading, a one-p
 summary (shown on the homepage and in the feed), then optional detail. Link docs pages
 as root paths, e.g. `/docs/teams`.
 
+## 2026-12-11 · Context compaction for every AI provider
+
+The "Context compaction" setting now applies to every provider, not just Claude Code. Long runs on the Anthropic API, OpenAI-compatible servers and Codex summarise their conversation once it nears your limit or the model's own context window, so later turns stop paying for stale tool output and long runs no longer fail on a full context.
+
+- Each run's Activity log says when its conversation will be compacted, based on that model's context window.
+- Models the task manager doesn't recognise, such as a self-hosted model, are treated as having a 128k-token window.
+- Claude Code runs work exactly as before.
+
+## 2026-12-11 · Private, unguessable webhook URLs
+
+Every webhook now gets a randomly generated trigger URL instead of one based on its name, and belongs to the account that created it: only you see and manage your webhooks, and the tasks they create are yours. Existing webhooks keep working on their old URL until you switch.
+
+- Existing webhooks get a new URL straight away; the old name-based URL keeps working until you click **Retire old URL** on the Webhooks page, so repoint your integrations first.
+- Calls to an old URL get a `Deprecation: true` response header.
+- If a URL leaks, **New URL** in the webhook's settings replaces it at once.
+- Webhooks created before owners existed, or while signed out, show **no owner** and become yours when you next edit them.
+
+## 2026-12-11 · Agent telemetry for every provider
+
+The agent telemetry setting (Settings → Observability, formerly "Claude Code Telemetry") now covers Codex as well as Claude Code. It shows what each of your providers reports and where its telemetry goes. User monitoring with ObiStack now also accepts every analytics key format, including the new one.
+
+- Codex sends its own events (API requests, tool calls, token usage) to your collector, tagged with the task. Claude Code keeps sending its metrics and events as before.
+- The Anthropic API and OpenAI-compatible providers were already fully traced by the task manager itself. They are now listed as covered.
+
+## 2026-12-11 · Test a provider's connection and set your own model prices
+
+You can now check that an OpenAI-compatible or Anthropic API provider works before you save it: Test connection uses the URL and API key you typed and tells you clearly whether it connected, or why it didn't. You can also give any provider your own price per model, and every cost figure for that provider uses it instead of the built-in price.
+
+- Test connection lists the endpoint's models, so it uses no tokens. It also warns you if your default model isn't in that list.
+- Custom prices are in USD per million tokens, for input, output and, if you want, cache reads and writes. Models without a custom price keep the built-in one.
+
+## 2026-12-11 · Ready to go out of the box: no login and a default Coder team
+
+New installs now open straight into the app with no username or password. They also come with a default Coder team, and repositories you save run their tasks with that team unless you choose otherwise. Existing installs keep their settings and teams.
+
+- Turn sign-in on in Settings → Security before you expose the app to the internet.
+- To save a repository without a team, untick "Run tasks with a team by default" on the Repositories page. See [Teams](/docs/teams).
+
 ## 2026-12-11 · Sign in with Google, GitHub or SSO, and your own SSH keys
 
 You can now sign in with Google, GitHub or any OpenID Connect provider such as Okta or Microsoft Entra ID. Each account also keeps its own SSH keys in the app, and tasks clone private repos with them instead of using the keys of the machine running Docker.
@@ -19,10 +57,13 @@ You can now sign in with Google, GitHub or any OpenID Connect provider such as O
 
 ## 2026-12-11 · Automatic pull request reviews for GitLab, Bitbucket and GitHub
 
-Point a GitLab, Bitbucket (Cloud or Data Center) or GitHub webhook at the task manager and every new pull request gets reviewed. The review is posted back as a comment on the pull request. You can also have it review again when new commits are pushed.
+Turn on the new GitHub, GitLab or Bitbucket integration, list the repositories to watch, and the task manager reviews their open pull requests on a schedule, with no webhooks to set up. Each review is posted on the pull request as a summary comment plus inline comments on the lines it's about.
 
-- On Webhooks, create a webhook with **Review pull requests** selected. The form shows the setup steps for each host.
-- Deliveries signed by GitHub and Bitbucket, and GitLab's secret token, are accepted. Comments, merges, drafts and repeat deliveries are ignored.
+- Settings → Integrations now has GitHub, GitLab and Bitbucket (Cloud or Data Center), with pull request review as their first capability. Choose how often to check, whether to skip drafts, and add your own review instructions.
+- Only changes nobody has reviewed get reviewed: when new commits are pushed, the next review covers just what changed, the same commit is never reviewed twice, and merged pull requests are no longer tracked.
+- Line comments that fall outside the pull request's diff are added to the summary instead. Each integration lists the pull requests it tracks and when each was last reviewed.
+- Each integration can use its own access token, or the one in Settings → Git.
+- Prefer webhooks? On Webhooks, create one with **Review pull requests** selected and every new pull request gets a review comment. Deliveries signed by GitHub and Bitbucket, and GitLab's secret token, are accepted.
 - Bitbucket is now a Git provider in Settings → Git, so the task manager can open pull requests, track them and comment on them there too.
 
 ## 2026-12-10 · Build and edit agent teams from MCP and the API

@@ -18,11 +18,13 @@ import { syncTaskPRStatuses } from "../lib/pr-sync";
 import { parsePRUrls } from "../lib/git-urls";
 import { decidePrAction } from "../lib/pr-decision";
 import { REVIEW_PR_MARKER } from "../lib/review-pr";
+import { pollPrReviewIntegrations, postPolledReview } from "../lib/pr-review-runtime";
 import { buildPrompt, extractTestPlan } from "../lib/prompt-builder";
 import { isFileBasedOutput, isReadOnlyOutput } from "../lib/output-type";
 import { getRepoDest, getWorkspacePath, ensureWorkspace } from "../lib/workspace";
 import { runCleanup } from "../lib/cleanup";
 import { addUsage, findPricing, isSubscriptionProvider, usageCost, ZERO_USAGE, type TokenUsage } from "../lib/token-cost";
+import { parseCustomPricing, type CustomPricing } from "../lib/custom-pricing";
 import { recordProviderAuthFailure } from "../lib/provider-auth-otel";
 import { getNotificationSettings, sendTaskNotification, sendProviderAuthFailureNotification, sendEmailTaskResultReply, getAppHost } from "../lib/notifications";
 import { extractOAuthAccessToken, fetchOAuthUsage, extractExpiresAt, isUsageExhausted, describeUsageExhaustion, detectUsageLimit, usageResetTime, readCliExtraUsage, creditGateMayBeStale, isOverUsageCap, withLastKnownUsage } from "../lib/health-check";
@@ -59,7 +61,8 @@ import { prepareMcpServers, type PreparedMcpServers } from "../lib/mcp-servers-r
 import { initTelemetry } from "../lib/otel";
 import { registerDbSizeGauges, withDbTelemetry } from "../lib/db-telemetry";
 import { agentRunErrorType } from "../lib/gen-ai-telemetry";
-import { AUTOCOMPACT_SETTING_KEY, autoCompactEnv } from "@/lib/auto-compact";
+import { AUTOCOMPACT_SETTING_KEY, autoCompactEnv, resolveAutoCompactWindow } from "@/lib/auto-compact";
+import { describeCompactionPlan } from "@/lib/context-compaction";
 import { emitTaskLog, genAiProviderName, registerWorkerGauges, traceTaskRun, markSpanFailed, recordTaskMessagePrompt, withAgentSpan, withTaskSpan, type AgentSpanInfo } from "./telemetry";
 import { AWAITING_APPROVAL_STATUS, MAX_STAGE_OUTPUT_CHARS, markStageAwaitingApproval, markStageCompleted, markStageEnded, markStageRunning, memberLogPrefix, parseTeamProgress, planTeamResume, serializeTeamProgress, stageNeedsApproval, startTeamProgress, type TeamProgress } from "../lib/team-progress";
 import { SUBTASKS_FILE, SUBTASKS_PROCESSED_FILE, buildSubtaskContext, buildSubtasksPromptSection, parseSubtaskRequests } from "../lib/subtasks";
@@ -368,7 +371,7 @@ async function runTeamPipeline(
     const baseUsage = runUsage;
     const baseCost = runCost;
     const stageOnTokenUpdate: TokenUpdateCallback = (u) =>
-      onTokenUpdate({ ...addUsage(baseUsage, u), costUsd: addCost(baseCost, runCostOf(u, pricedModel)) });
+      onTokenUpdate({ ...addUsage(baseUsage, u), costUsd: addCost(baseCost, runCostOf(u, pricedModel, stageRunner.customPricing)) });
 
     // gen_ai semantic conventions: each stage is its own `invoke_agent {agent name}` span — a
     // sub-agent of the task's `invoke_agent` span — and carries that stage's usage (the
@@ -382,7 +385,7 @@ async function runTeamPipeline(
     }, () => stageRunner.execute(taskId, prompt, stageOnOutput, () => getNextMessage(member.id), cwd, isCancelled, stageOnTokenUpdate));
 
     const stageUsage = usageOf(result);
-    const stageCost = runCostOf(result, result.model ?? pricedModel);
+    const stageCost = runCostOf(result, result.model ?? pricedModel, stageRunner.customPricing);
     runUsage = addUsage(runUsage, stageUsage);
     runCost = addCost(runCost, stageCost);
     const stageDetails = {
@@ -458,10 +461,11 @@ function usageOf(r: Partial<TokenUsage>): TokenUsage {
 
 /**
  * A run's cost at API prices: the provider's own per-request figure when it worked one out,
- * else the summed usage priced at the model's base rates. Null when the model has no price.
+ * else the summed usage priced at the model's base rates (or the provider's custom price for
+ * it). Null when the model has no price.
  */
-function runCostOf(r: Partial<TokenUsage> & { costUsd?: number | null }, model: string | null | undefined): number | null {
-  return r.costUsd !== undefined ? r.costUsd : usageCost(model, usageOf(r));
+function runCostOf(r: Partial<TokenUsage> & { costUsd?: number | null }, model: string | null | undefined, custom?: CustomPricing | null): number | null {
+  return r.costUsd !== undefined ? r.costUsd : usageCost(model, usageOf(r), custom);
 }
 
 /** Adds two costs; unknown (null) stays unknown, since a partial sum would read as the whole. */
@@ -1188,6 +1192,8 @@ async function runTask(taskId: string) {
   const apiKey = resolvedAIProvider.apiKey || undefined;
   const baseURL = resolvedAIProvider.baseUrl || undefined;
   const settingsModel = resolvedAIProvider.model || undefined;
+  // The connection's own per-model prices, which beat the built-in table (src/lib/custom-pricing.ts).
+  const customPricing = parseCustomPricing(resolvedAIProvider.customPricing);
   const configDir = resolvedAIProvider.configDir || undefined;
   const providerName = resolvedAIProvider.name;
   // The task's model was chosen against whichever provider was pinned when it was created,
@@ -1306,7 +1312,7 @@ async function runTask(taskId: string) {
   // Convert cost budget to token budget if provided
   let maxTokens: number | undefined = task.tokenBudget ?? undefined;
   if (task.costBudget && !maxTokens) {
-    const pricing = findPricing(liveEffectiveModel);
+    const pricing = findPricing(liveEffectiveModel, customPricing);
     if (pricing) {
       // Use output token price (more expensive per token) for a conservative estimate
       const pricePerToken = pricing.output / 1_000_000;
@@ -1336,9 +1342,13 @@ async function runTask(taskId: string) {
     return;
   }
   // Cap the window the agent's conversation is compacted at (default 400k tokens), so long runs
-  // on 1M-context models don't keep paying for stale tool output — see src/lib/auto-compact.ts.
+  // on 1M-context models don't keep paying for stale tool output. The Claude CLI takes it as an
+  // env var (src/lib/auto-compact.ts); every other provider gets it via createProvider() and
+  // applies it against its own model's context window (src/lib/context-compaction.ts).
   const autoCompactSetting = await prisma.setting.findUnique({ where: { key: AUTOCOMPACT_SETTING_KEY } });
+  const autoCompactWindow = resolveAutoCompactWindow(autoCompactSetting?.value);
   Object.assign(agentTools.env.set, autoCompactEnv(autoCompactSetting?.value));
+  await log(taskId, describeCompactionPlan(providerMode, autoCompactWindow, liveEffectiveModel), "system");
   if (agentTools.summary.length > 0) await log(taskId, `Tool access — ${agentTools.summary.join(" | ")}`, "system");
   if (agentTools.promptSection) prompt.system = `${prompt.system}\n\n${agentTools.promptSection}`;
 
@@ -1425,6 +1435,8 @@ async function runTask(taskId: string) {
     pkiPassphrase,
     proxyUrl,
     effort,
+    customPricing,
+    autoCompactWindow,
   });
   const provider = makeProvider(runModel, runEffort);
   // A run interrupted by a usage limit or a login hand-off re-opens its own Claude session
@@ -1521,10 +1533,10 @@ async function runTask(taskId: string) {
   const priorHasUsage = priorUsage.inputTokens + priorUsage.outputTokens + (priorUsage.cacheReadTokens ?? 0) + (priorUsage.cacheCreationTokens ?? 0) > 0;
   // A task that ran before costs were stored (or on an unpriced model) is re-priced from its
   // stored tokens where possible, so the total doesn't stay unknown forever.
-  const priorCost: number | null = task.estimatedCost ?? (priorHasUsage ? usageCost(liveEffectiveModel, priorUsage) : 0);
+  const priorCost: number | null = task.estimatedCost ?? (priorHasUsage ? usageCost(liveEffectiveModel, priorUsage, customPricing) : 0);
   const usageColumns = (run: Partial<TokenUsage> & { costUsd?: number | null }, model: string | null | undefined) => {
     const total = addUsage(priorUsage, usageOf(run));
-    const cost = addCost(priorCost, runCostOf(run, model || liveEffectiveModel));
+    const cost = addCost(priorCost, runCostOf(run, model || liveEffectiveModel, customPricing));
     return {
       data: {
         inputTokens: total.inputTokens,
@@ -1676,7 +1688,7 @@ async function runTask(taskId: string) {
   }
 
   // This run's cost (for the budget message below) and the task's running totals.
-  const thisRunCost = runCostOf(result, result.model || liveEffectiveModel);
+  const thisRunCost = runCostOf(result, result.model || liveEffectiveModel, customPricing);
   const saveUsage = async () => {
     const run = usageOf(result);
     const hasRunUsage = run.inputTokens + run.outputTokens + (run.cacheReadTokens ?? 0) + (run.cacheCreationTokens ?? 0) > 0;
@@ -2061,7 +2073,26 @@ async function runTask(taskId: string) {
     // Read-only review tasks (queued by a "Pull request review" webhook for someone else's
     // PR) post the same way; once posted there's nothing left to review here, so they go
     // straight to Done (which also keeps PR sync from tracking a PR that isn't ours).
-    if (!hasErrors && task.repos.length > 0 && isReviewPr && lastAIMessage) {
+    // A review queued by a Git host integration's scheduled poll (Settings → Integrations):
+    // post the agent's .pr-review.json as inline comments plus a summary comment, and record
+    // the commit as reviewed (src/lib/pr-review-runtime.ts). Other review tasks fall through.
+    let polledReviewHandled = false;
+    if (!hasErrors && isReviewPr && isReadOnly) {
+      const polled = await postPolledReview({ taskId, lastAIMessage });
+      if (polled.kind === "posted") {
+        polledReviewHandled = true;
+        reviewPostedReadOnly = true;
+        await log(
+          taskId,
+          `Posted review on PR: ${polled.url}${polled.inline ? ` (${polled.inline} inline comment${polled.inline === 1 ? "" : "s"})` : ""}${polled.folded ? `, ${polled.folded} line comment${polled.folded === 1 ? "" : "s"} outside the diff added to the summary` : ""}`,
+          "system",
+        );
+      } else if (polled.kind === "failed") {
+        polledReviewHandled = true;
+        await log(taskId, `Failed to post the review on the pull request: ${polled.error}`, "error");
+      }
+    }
+    if (!polledReviewHandled && !hasErrors && task.repos.length > 0 && isReviewPr && lastAIMessage) {
       try {
         const gitCreds = await loadGitCredentials({ taskId });
         if (gitCreds.token) {
@@ -3016,6 +3047,9 @@ async function main() {
   // Skills Library: watched Git repos are pulled on their own interval (default 5 min);
   // the poll only checks which are due. One pass at a time.
   let skillSyncRunning = false;
+  let prReviewPollRunning = false;
+  let lastPrReviewPollAt = 0;
+  const PR_REVIEW_POLL_TICK_MS = 30 * 1000;
   const RESTART_WARN_INTERVAL_MS = 60 * 1000;
 
   while (true) {
@@ -3073,6 +3107,16 @@ async function main() {
     if (Date.now() - lastPRSyncAt >= PR_SYNC_INTERVAL_MS) {
       lastPRSyncAt = Date.now();
       syncPRStatuses().catch((err) => console.error("PR status sync error:", err));
+    }
+
+    // Git host integrations' scheduled PR reviews: each integration is only polled once its
+    // own interval has passed, so this tick just checks which are due.
+    if (!prReviewPollRunning && Date.now() - lastPrReviewPollAt >= PR_REVIEW_POLL_TICK_MS) {
+      lastPrReviewPollAt = Date.now();
+      prReviewPollRunning = true;
+      pollPrReviewIntegrations()
+        .catch((err) => console.error("PR review poll error:", err))
+        .finally(() => { prReviewPollRunning = false; });
     }
 
     if (!skillSyncRunning) {

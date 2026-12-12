@@ -42,7 +42,9 @@ test("switching it off wins over a saved key", () => {
 test("key validation", () => {
   assert.equal(validateUserMonitoringKey("lsk_abc123"), null);
   assert.match(validateUserMonitoringKey("")!, /Enter/);
-  assert.match(validateUserMonitoringKey("sk-abc")!, /lsk_/);
+  // Any key syntax is accepted (ObiStack has changed key formats), only blanks/spaces are rejected.
+  assert.equal(validateUserMonitoringKey("sk-abc"), null);
+  assert.equal(validateUserMonitoringKey("obs_pub_9f2c"), null);
   assert.match(validateUserMonitoringKey("lsk_a b")!, /spaces/);
 });
 

@@ -314,6 +314,30 @@ export const SETTINGS_INDEX: SettingsIndexEntry[] = [
     description: "Create and manage tasks from Slack.",
     keywords: ["slack", "bot", "integration", "chat"],
   },
+  {
+    title: "GitHub",
+    href: "/settings/integrations",
+    section: "Integrations",
+    anchor: "github-integration",
+    description: "Review open GitHub pull requests on a schedule and post the review with inline comments.",
+    keywords: ["github", "pull request", "pr review", "code review", "integration", "inline comments"],
+  },
+  {
+    title: "GitLab",
+    href: "/settings/integrations",
+    section: "Integrations",
+    anchor: "gitlab-integration",
+    description: "Review open GitLab merge requests on a schedule and post the review with inline comments.",
+    keywords: ["gitlab", "merge request", "mr review", "pr review", "code review", "integration"],
+  },
+  {
+    title: "Bitbucket",
+    href: "/settings/integrations",
+    section: "Integrations",
+    anchor: "bitbucket-integration",
+    description: "Review open Bitbucket Cloud or Data Center pull requests on a schedule and post the review with inline comments.",
+    keywords: ["bitbucket", "pull request", "pr review", "code review", "integration", "data center"],
+  },
 
   // ---- Observability ----
   {
@@ -357,12 +381,12 @@ export const SETTINGS_INDEX: SettingsIndexEntry[] = [
     keywords: ["traces", "spans", "metrics", "logs", "console", "interval", "database", "db", "prisma", "sql", "query", "slow query"],
   },
   {
-    title: "Claude Code Telemetry",
+    title: "Agent Telemetry",
     href: "/settings/observability",
     section: "Observability",
     anchor: "otel-agent",
-    description: "Forward a destination's settings to the Claude CLI so it exports its own telemetry.",
-    keywords: ["claude code", "cli", "agent", "forward", "CLAUDE_CODE_ENABLE_TELEMETRY"],
+    description: "Forward a destination's settings to the agent CLIs (Claude Code, Codex) so they export their own telemetry, and see what each provider reports.",
+    keywords: ["agent", "cli", "forward", "provider", "claude code", "codex", "openai", "anthropic", "CLAUDE_CODE_ENABLE_TELEMETRY"],
   },
   // ---- API ----
   {

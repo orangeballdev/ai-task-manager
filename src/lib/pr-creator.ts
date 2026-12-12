@@ -21,7 +21,7 @@ export function detectProvider(repoUrl: string): GitProvider {
   return "other";
 }
 
-function parseRepoPath(repoUrl: string): string {
+export function parseRepoPath(repoUrl: string): string {
   const https = repoUrl.match(/https?:\/\/[^/]+\/(.+?)(?:\.git)?$/);
   if (https) return https[1];
   const ssh = repoUrl.match(/git@[^:]+:(.+?)(?:\.git)?$/);
@@ -29,7 +29,7 @@ function parseRepoPath(repoUrl: string): string {
   throw new Error(`Cannot parse repo path from URL: ${repoUrl}`);
 }
 
-function githubHeaders(token: string) {
+export function githubHeaders(token: string) {
   return {
     Authorization: `Bearer ${token}`,
     Accept: "application/vnd.github+json",

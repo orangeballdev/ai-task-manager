@@ -1,11 +1,19 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { INTEGRATIONS_OFF_MESSAGE, integrationsServiceEnabled } from "@/lib/deployment";
+import { currentUserId } from "@/lib/webhooks-store";
+import {
+  GIT_HOST_INTEGRATIONS,
+  clampPollMinutes,
+  hostForRepo,
+  isGitHostIntegrationId,
+  parseRepoList,
+} from "@/lib/pr-review-integrations";
 
 // Third-party credentials that should never be echoed back in full. `inboundToken`
 // is deliberately excluded — it's a token *we* generate solely to build the
 // copy/pasteable inbound webhook URL, so the UI needs the real value on every load.
-const SENSITIVE_KEYS = ["botToken", "appToken"];
+const SENSITIVE_KEYS = ["botToken", "appToken", "token"];
 const MASK_VALUE = "***";
 
 function maskConfig(config: Record<string, unknown>): Record<string, unknown> {
@@ -47,7 +55,27 @@ export async function PATCH(
     }
   }
 
-  const displayName = id.charAt(0).toUpperCase() + id.slice(1);
+  // Git host integrations (scheduled PR reviews): tidy the repo list and interval, check
+  // every repo belongs to this host, and record who set it up (review tasks belong to them).
+  const gitHost = isGitHostIntegrationId(id) ? GIT_HOST_INTEGRATIONS.find((i) => i.id === id) : undefined;
+  if (gitHost) {
+    delete mergedConfig.ownerUserId;
+    if (existingConfig.ownerUserId) mergedConfig.ownerUserId = existingConfig.ownerUserId;
+    const repos = parseRepoList(mergedConfig.repos);
+    const baseUrl = typeof mergedConfig.baseUrl === "string" ? mergedConfig.baseUrl.trim().replace(/\/+$/, "") : "";
+    for (const repoUrl of repos) {
+      const resolved = hostForRepo(gitHost.provider, repoUrl, baseUrl);
+      if (!resolved.ok) return NextResponse.json({ error: resolved.error }, { status: 400 });
+    }
+    mergedConfig.repos = repos;
+    if (mergedConfig.pollMinutes !== undefined) mergedConfig.pollMinutes = clampPollMinutes(mergedConfig.pollMinutes);
+    if (!mergedConfig.ownerUserId) {
+      const userId = await currentUserId();
+      if (userId) mergedConfig.ownerUserId = userId;
+    }
+  }
+
+  const displayName = gitHost?.name ?? id.charAt(0).toUpperCase() + id.slice(1);
 
   const integration = await prisma.integration.upsert({
     where: { id },
@@ -62,6 +90,8 @@ export async function PATCH(
       ...(typeof body.isEnabled === "boolean" ? { isEnabled: body.isEnabled } : {}),
       config: JSON.stringify(mergedConfig),
       updatedAt: new Date(),
+      // New settings take effect on the worker's next tick rather than after a full interval.
+      ...(gitHost ? { lastPolledAt: null } : {}),
     },
   });
 
@@ -74,5 +104,7 @@ export async function PATCH(
     name: integration.name,
     isEnabled: integration.isEnabled,
     config: maskConfig(returnConfig),
+    lastPolledAt: integration.lastPolledAt ?? null,
+    lastPollError: integration.lastPollError ?? null,
   });
 }

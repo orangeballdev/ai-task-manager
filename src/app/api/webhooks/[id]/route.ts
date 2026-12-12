@@ -1,16 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
-import { getCurrentSession } from "@/lib/auth/session";
 import { normalizeWebhookMode } from "@/lib/pr-webhook";
+import { newWebhookPublicId } from "@/lib/webhook-ids";
+import { currentUserId, findManageableWebhook, maskWebhook } from "@/lib/webhooks-store";
 
-function maskWebhook(webhook: { secretToken: string; [key: string]: unknown }) {
-  return { ...webhook, secretToken: "***" };
-}
+// Another account's webhook answers 404, exactly like a missing one.
 
 export async function GET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
     const { id } = await params;
-    const webhook = await prisma.webhook.findUnique({ where: { id } });
+    const webhook = await findManageableWebhook(id, await currentUserId());
     if (!webhook) return NextResponse.json({ error: "Not found" }, { status: 404 });
     return NextResponse.json(maskWebhook(webhook));
   } catch (e) {
@@ -22,21 +21,16 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   try {
     const { id } = await params;
     const body = await req.json();
-    const { name, slug, secretToken, secretHeader, taskTitle, taskDescription, taskContext, repoUrl, repoAlias, repoBranch, reviewOnUpdate, isEnabled } = body;
+    const { name, secretToken, secretHeader, taskTitle, taskDescription, taskContext, repoUrl, repoAlias, repoBranch, reviewOnUpdate, isEnabled } = body;
 
-    const existing = await prisma.webhook.findUnique({ where: { id } });
+    const userId = await currentUserId();
+    const existing = await findManageableWebhook(id, userId);
     if (!existing) return NextResponse.json({ error: "Not found" }, { status: 404 });
-
-    if (slug && slug !== existing.slug) {
-      const conflict = await prisma.webhook.findUnique({ where: { slug } });
-      if (conflict) return NextResponse.json({ error: "A webhook with that slug already exists" }, { status: 409 });
-    }
 
     const updated = await prisma.webhook.update({
       where: { id },
       data: {
         ...(name !== undefined && { name }),
-        ...(slug !== undefined && { slug }),
         ...(secretToken !== undefined && { secretToken }),
         ...(secretHeader !== undefined && { secretHeader }),
         ...(taskTitle !== undefined && { taskTitle }),
@@ -47,8 +41,12 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
         ...(repoBranch !== undefined && { repoBranch }),
         ...(body.mode !== undefined && { mode: normalizeWebhookMode(body.mode) }),
         ...(typeof reviewOnUpdate === "boolean" && { reviewOnUpdate }),
-        // A webhook created before tasks had owners is adopted by whoever edits it next.
-        ...(!existing.createdByUserId && { createdByUserId: (await getCurrentSession())?.user.id ?? null }),
+        // Stops accepting the pre-UUID slug URL (see the webhook_uuid_owner migration).
+        ...(body.retireLegacySlug === true && { legacySlug: null }),
+        // A new trigger URL, e.g. after the old one leaked; the old one stops working at once.
+        ...(body.regeneratePublicId === true && { publicId: newWebhookPublicId() }),
+        // An unowned webhook is adopted by whoever edits it next.
+        ...(!existing.createdByUserId && !!userId && { createdByUserId: userId }),
         ...(isEnabled !== undefined && { isEnabled }),
       },
     });
@@ -62,7 +60,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
 export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
     const { id } = await params;
-    const existing = await prisma.webhook.findUnique({ where: { id } });
+    const existing = await findManageableWebhook(id, await currentUserId());
     if (!existing) return NextResponse.json({ error: "Not found" }, { status: 404 });
     await prisma.webhook.delete({ where: { id } });
     return NextResponse.json({ ok: true });

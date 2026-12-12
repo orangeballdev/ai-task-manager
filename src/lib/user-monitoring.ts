@@ -29,7 +29,6 @@ export function resolveUserMonitoring(settings: Record<string, string | undefine
 export function validateUserMonitoringKey(raw: string): string | null {
   const key = raw.trim();
   if (!key) return "Enter your ObiStack analytics key";
-  if (!key.startsWith("lsk_")) return "ObiStack analytics keys start with lsk_";
   if (/\s/.test(key)) return "The key can't contain spaces";
   return null;
 }

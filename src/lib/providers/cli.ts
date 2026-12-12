@@ -7,6 +7,7 @@ import type { CancelChecker, ExecutionResult, Provider, TokenUpdateCallback } fr
 import { applyEnvOverlay, type AgentEnvOverlay } from "../agent-tools";
 import type { AgentMcpConfig } from "../mcp-servers";
 import { ToolSpanTracker } from "./tool-spans";
+import type { CustomPricing } from "../custom-pricing";
 import { CliUsageTracker, cliModelUsageByModel, fromCliApiUsage, type CliApiUsage, type CliModelUsage } from "./cli-usage";
 import {
   describeModelFallback,
@@ -141,6 +142,7 @@ function processStreamEvent(
 export class CliProvider implements Provider {
   agentEnv?: AgentEnvOverlay;
   mcp?: AgentMcpConfig;
+  customPricing?: CustomPricing | null;
   /**
    * Re-open an interrupted run's own session (`--resume`) and send `message` instead of the
    * prompt's user text — see src/lib/providers/cli-session.ts. If the CLI can't find the
@@ -221,7 +223,7 @@ export class CliProvider implements Provider {
       let killProcess: (() => void) | null = null;
       // Token usage and cost: deduplicated per response while streaming, then the result
       // event's per-model totals (which include background and subagent calls).
-      const usageTracker = new CliUsageTracker(this.model);
+      const usageTracker = new CliUsageTracker(this.model, this.customPricing);
       let responseModel: string | undefined;
       let finalStopReason: string | undefined;
       let sessionId: string | undefined;

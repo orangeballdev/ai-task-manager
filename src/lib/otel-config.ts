@@ -111,9 +111,12 @@ export interface OtelConfig {
   recordPrompts: boolean;
   /** Also export each process's console output as log records. */
   captureConsole: boolean;
-  /** Pass the collector settings to the spawned Claude Code CLI (its own telemetry). */
+  /**
+   * Pass the collector settings to the spawned agent CLIs (Claude Code, Codex) so they export
+   * their own telemetry. Stored as `otel_forward_to_agent` (name kept from when only Claude did).
+   */
   forwardToAgent: boolean;
-  /** Which destination the CLI gets; see agentDestination() for the fallback. */
+  /** Which destination the CLIs get; see agentDestination() for the fallback. */
   agentDestinationId: string;
   metricIntervalMs: number;
 }
@@ -370,15 +373,70 @@ export function otelConfigFingerprint(config: OtelConfig): string {
 }
 
 /**
- * The destination the Claude CLI exports to. It takes a single OTLP endpoint,
- * so with several destinations one has to be chosen: the configured one when
- * it is enabled and takes metrics or logs, otherwise the first that does.
+ * The destination an agent CLI exports to. The CLIs take a single OTLP endpoint,
+ * so with several destinations one has to be chosen: the configured one when it
+ * is enabled and takes one of `signals`, otherwise the first that does.
+ * `signals` defaults to what the Claude CLI exports (metrics and logs); pass the
+ * agent's own set (e.g. Codex: logs only) so it never gets one it can't use.
  */
-export function agentDestination(config: OtelConfig): OtelDestination | null {
+export function agentDestination(
+  config: OtelConfig,
+  signals: OtelSignal[] = ["metrics", "logs"],
+): OtelDestination | null {
   const usable = config.destinations.filter(
-    (d) => d.enabled && ((config.metrics && d.metrics) || (config.logs && d.logs)),
+    (d) => d.enabled && signals.some((s) => config[s] && d[s]),
   );
   return usable.find((d) => d.id === config.agentDestinationId) ?? usable[0] ?? null;
+}
+
+/** How much of its own telemetry an agent CLI can export, shown in Settings → Observability. */
+export interface AgentTelemetrySupport {
+  /** Display name of the provider family. */
+  label: string;
+  /** Provider types (AIProviderType) it covers. */
+  providerTypes: string[];
+  /** Signals the agent itself exports when forwarding is on; empty when it exports none. */
+  signals: OtelSignal[];
+  /** One line on what is captured, for the UI. */
+  detail: string;
+}
+
+/**
+ * Every provider family and what its runs report. The task manager's own spans
+ * (`invoke_agent`, `chat`, `execute_tool`, usage — see gen-ai-telemetry.ts) cover
+ * every provider; this is only the *extra* telemetry an agent CLI emits itself.
+ * Providers that expose less degrade to fewer signals, never to an error.
+ */
+export const AGENT_TELEMETRY_SUPPORT: AgentTelemetrySupport[] = [
+  {
+    label: "Claude Code (CLI subscription)",
+    providerTypes: ["cli"],
+    signals: ["metrics", "logs"],
+    detail: "Exports its own metrics and events: API requests, tool decisions, token usage, cost and latency.",
+  },
+  {
+    label: "Codex CLI",
+    providerTypes: ["codex-cli"],
+    signals: ["logs"],
+    detail: "Exports its own events as logs (API requests, tool calls and approvals, token usage). No metrics.",
+  },
+  {
+    label: "Anthropic API, Claude PKI and OpenAI-compatible",
+    providerTypes: ["api", "claude-pki", "openai"],
+    signals: [],
+    detail: "Run inside the task manager, so every model call and tool call is already in its own traces, with token usage. Nothing to forward.",
+  },
+];
+
+/** The support entry for a provider type (unknown types export nothing of their own). */
+export function agentTelemetrySupport(providerType: string): AgentTelemetrySupport | null {
+  return AGENT_TELEMETRY_SUPPORT.find((s) => s.providerTypes.includes(providerType)) ?? null;
+}
+
+function otlpBaseEndpoint(dest: OtelDestination): string {
+  return dest.protocol === "grpc"
+    ? dest.endpoint
+    : dest.endpoint.trim().replace(/\/v1\/(traces|metrics|logs)\/?$/, "").replace(/\/+$/, "");
 }
 
 /**
@@ -399,9 +457,7 @@ export function agentTelemetryEnv(
     OTEL_LOGS_EXPORTER: config.logs && dest.logs ? "otlp" : "none",
     OTEL_EXPORTER_OTLP_PROTOCOL: dest.protocol,
     // The base endpoint: the CLI appends /v1/<signal> itself for OTLP/HTTP.
-    OTEL_EXPORTER_OTLP_ENDPOINT: dest.protocol === "grpc"
-      ? dest.endpoint
-      : dest.endpoint.trim().replace(/\/v1\/(traces|metrics|logs)\/?$/, "").replace(/\/+$/, ""),
+    OTEL_EXPORTER_OTLP_ENDPOINT: otlpBaseEndpoint(dest),
     OTEL_METRIC_EXPORT_INTERVAL: String(config.metricIntervalMs),
     OTEL_RESOURCE_ATTRIBUTES: formatKeyValueList({ ...config.resourceAttributes, ...extraResourceAttributes }),
   };
@@ -409,6 +465,42 @@ export function agentTelemetryEnv(
     env.OTEL_EXPORTER_OTLP_HEADERS = formatKeyValueList(dest.headers);
   }
   return env;
+}
+
+/** A TOML basic string. JSON's escaping (\", \\, \n, \uXXXX) is valid TOML. */
+function tomlString(value: string): string {
+  return JSON.stringify(value);
+}
+
+/**
+ * `codex exec` overrides (`--config otel.…`) plus environment so the Codex CLI exports
+ * its own events to agentDestination(). Codex only exports logs (OTLP log records), so
+ * a destination without logs — or logs switched off — means nothing is forwarded.
+ * `log_user_prompt` follows "Record prompts". Empty unless forwarding is on.
+ */
+export function codexTelemetryOverrides(
+  config: OtelConfig,
+  extraResourceAttributes: Record<string, string> = {},
+): { args: string[]; env: Record<string, string> } {
+  const none = { args: [], env: {} };
+  if (!isOtelActive(config) || !config.forwardToAgent || !config.logs) return none;
+  const dest = agentDestination(config, ["logs"]);
+  if (!dest || !dest.logs) return none;
+  const headers = Object.entries(dest.headers)
+    .map(([k, v]) => `${tomlString(k)}=${tomlString(v)}`)
+    .join(",");
+  const exporter = dest.protocol === "grpc"
+    ? `{"otlp-grpc"={endpoint=${tomlString(dest.endpoint.trim())},headers={${headers}}}}`
+    // Codex posts to the endpoint as given, so it needs the full logs URL.
+    : `{"otlp-http"={endpoint=${tomlString(`${otlpBaseEndpoint(dest)}/v1/logs`)},protocol=${tomlString(dest.protocol === "http/json" ? "json" : "binary")},headers={${headers}}}}`;
+  const attrs = { ...config.resourceAttributes, ...extraResourceAttributes };
+  const environment = attrs["deployment.environment.name"] ?? attrs["deployment.environment"];
+  const args = [
+    "--config", `otel.exporter=${exporter}`,
+    "--config", `otel.log_user_prompt=${config.recordPrompts ? "true" : "false"}`,
+  ];
+  if (environment) args.push("--config", `otel.environment=${tomlString(environment)}`);
+  return { args, env: { OTEL_RESOURCE_ATTRIBUTES: formatKeyValueList(attrs) } };
 }
 
 /**

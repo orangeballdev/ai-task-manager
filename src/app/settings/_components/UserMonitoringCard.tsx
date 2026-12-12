@@ -150,7 +150,7 @@ export function UserMonitoringCard() {
                 <Input
                   id="user-monitoring-key"
                   value={keyDraft}
-                  placeholder="lsk_…"
+                  placeholder="Paste your analytics key"
                   autoFocus={askingForKey}
                   autoComplete="off"
                   spellCheck={false}
@@ -171,7 +171,7 @@ export function UserMonitoringCard() {
                 <p className="text-xs text-red-400">{keyError}</p>
               ) : (
                 <p className="text-xs text-muted-foreground">
-                  The website analytics key from your ObiStack workspace. It starts with <code>lsk_</code> and is write-only.
+                  The website analytics key from your ObiStack workspace. It is write-only.
                 </p>
               )}
               {askingForKey && (

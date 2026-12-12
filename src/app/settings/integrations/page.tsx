@@ -24,6 +24,8 @@ let _cachedOpenaiModels: { id: string; label: string }[] | null = null;
 import type { AIProvider } from "@/lib/types";
 import { ChevronDown, ChevronRight, MessageSquare, Mail, PowerOff } from "lucide-react";
 import { useIntegrationsServiceEnabled } from "./availability";
+import { GitHostIntegrationCard } from "./GitHostIntegrationCard";
+import { GIT_HOST_INTEGRATIONS } from "@/lib/pr-review-integrations";
 
 interface IntegrationConfig {
   botToken?: string;
@@ -812,6 +814,9 @@ export default function IntegrationsSettingsPage() {
 
       <SlackBotCard />
       <EmailIntegrationCard />
+      {GIT_HOST_INTEGRATIONS.map((i) => (
+        <GitHostIntegrationCard key={i.id} id={i.id} name={i.name} provider={i.provider} />
+      ))}
     </div>
   );
 }

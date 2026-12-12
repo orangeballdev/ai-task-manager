@@ -50,3 +50,62 @@ ${checkout}1. Look at what the pull request changes against \`${pr.targetBranch}
 3. Don't change, commit or push anything: this is a review only, and nothing you change is kept.
 4. End your final message with the review, written in Markdown exactly as it should appear as a comment on the pull request: a one-line verdict, then the specific findings with file and line references, most important first. No preamble like "Here's my review". This final message is posted automatically as a comment on the pull request.`;
 }
+
+/** What buildPolledReviewContext() needs to know about the pull request. */
+export interface PolledReviewTarget {
+  url: string;
+  number: number;
+  title: string;
+  author: string;
+  sourceBranch: string;
+  targetBranch: string;
+  headSha: string;
+  /** Set for fork PRs: the command that checks out the PR's code in the clone. */
+  forkFetch?: string | null;
+  /** The commit reviewed last time; null for a first review. */
+  previousSha: string | null;
+  /** The integration's extra review instructions. */
+  instructions?: string;
+  /** File the agent writes its summary and line comments to, at the workspace root. */
+  outputFile: string;
+}
+
+/**
+ * Context for a review queued by a Git host integration's scheduled poll (Settings →
+ * Integrations → GitHub / GitLab / Bitbucket, src/lib/pr-review-runtime.ts). Read-only like
+ * the webhook review; it carries REVIEW_PR_MARKER, and the agent also writes a JSON file
+ * with line comments that the worker posts inline (see postPolledReview()).
+ */
+export function buildPolledReviewContext(pr: PolledReviewTarget): string {
+  const checkout = pr.forkFetch
+    ? `The pull request comes from a fork, so the workspace holds the target repository. Check out the PR's code first:\n\n\`\`\`\n${pr.forkFetch}\n\`\`\`\n\n`
+    : `The repository is checked out on the PR's source branch \`${pr.sourceBranch}\`.\n\n`;
+  const scope = pr.previousSha
+    ? `This pull request was already reviewed at commit \`${pr.previousSha}\`. Review only what changed since then: \`git diff ${pr.previousSha}..HEAD\` (and \`git log ${pr.previousSha}..HEAD\`). Use the full diff against \`${pr.targetBranch}\` only for context. If that commit is no longer in the branch's history (the branch was force-pushed or rebased), review the whole pull request instead.`
+    : `Review everything the pull request changes against \`${pr.targetBranch}\`.`;
+  return `${REVIEW_PR_MARKER}
+Review pull request #${pr.number}${pr.title ? ` "${pr.title}"` : ""}${pr.author ? ` by ${pr.author}` : ""}: ${pr.url} (head commit \`${pr.headSha}\`)
+
+${checkout}The clone is shallow, so fetch history first: \`git fetch --unshallow origin\` (ignore the error if it's already complete), then \`git fetch origin ${pr.targetBranch}\`. The PR's changes are \`git diff FETCH_HEAD...HEAD\`.
+
+1. ${scope}
+2. Review it for correctness, bugs, security problems, missed edge cases, tests and readability. Read the surrounding code where you need to, and run the tests if that's quick.
+3. Don't change, commit or push anything: this is a review only, and nothing you change is kept.${pr.instructions ? `\n4. The repository owner's review instructions:\n\n${pr.instructions}\n` : ""}
+
+When you're done, write your review to \`${pr.outputFile}\` in the workspace root (the folder that contains the repository folder, not inside the repository) as JSON:
+
+\`\`\`json
+{
+  "summary": "Markdown: a one-line verdict, then the overall findings, most important first.",
+  "comments": [
+    { "path": "src/example.ts", "line": 42, "body": "Markdown comment about this line." }
+  ]
+}
+\`\`\`
+
+- \`path\` is relative to the repository root; \`line\` is the line number in the new version of the file and must be a line the pull request adds or that is shown in its diff. For a comment on a removed line, add \`"side": "old"\` and use the old line number.
+- Add a line comment only for a specific, actionable finding on that line; put general points in the summary. Leave \`comments\` empty when there's nothing line-specific.
+- The summary is posted as a comment on the pull request and each line comment as an inline comment, automatically. Comments on lines outside the diff are added to the summary instead.
+
+End your final message with the same summary, in Markdown, with no preamble like "Here's my review".`;
+}

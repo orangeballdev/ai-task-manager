@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { parseMaxUsagePercentInput as parseMaxUsagePercent } from "@/lib/usage-cap";
+import { parseCustomPricing, serializeCustomPricing, validateCustomPricing } from "@/lib/custom-pricing";
 import { homedir } from "os";
 import { join } from "path";
 import { randomBytes } from "crypto";
@@ -17,6 +18,7 @@ function sanitizeProvider(provider: { apiKey: string | null; pkiCertData?: unkno
     ...rest,
     apiKey: provider.apiKey ? "***" : null,
     pkiCertConfigured: !!provider.pkiCertData,
+    customPricing: parseCustomPricing(typeof provider.customPricing === "string" ? provider.customPricing : null),
   };
 }
 
@@ -37,6 +39,7 @@ export async function POST(req: NextRequest) {
     baseUrl?: string;
     model?: string;
     proxyUrl?: string;
+    customPricing?: unknown;
   };
 
   const { name, type, isEnabled = true, excludeFromSmartPicker = false, configDir, apiKey, baseUrl, model, proxyUrl } = body;
@@ -45,6 +48,8 @@ export async function POST(req: NextRequest) {
   if (!PROVIDER_TYPES.includes(type)) return NextResponse.json({ error: `type must be one of: ${PROVIDER_TYPES.join(", ")}` }, { status: 400 });
   const maxUsagePercent = parseMaxUsagePercent(body.maxUsagePercent);
   if (maxUsagePercent === null) return NextResponse.json({ error: "maxUsagePercent must be a whole number from 1 to 100" }, { status: 400 });
+  const customPricing = validateCustomPricing(body.customPricing);
+  if (!customPricing.ok) return NextResponse.json({ error: customPricing.error }, { status: 400 });
 
   const existingCount = await prisma.aIProvider.count();
 
@@ -72,6 +77,7 @@ export async function POST(req: NextRequest) {
       baseUrl: baseUrl?.trim() || null,
       model: model?.trim() || null,
       proxyUrl: type === "claude-pki" ? (proxyUrl?.trim() || null) : null,
+      customPricing: serializeCustomPricing(customPricing.pricing),
     },
   });
 

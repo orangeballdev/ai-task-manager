@@ -3,6 +3,9 @@ import assert from "node:assert/strict";
 import {
   agentDestination,
   agentTelemetryEnv,
+  agentTelemetrySupport,
+  AGENT_TELEMETRY_SUPPORT,
+  codexTelemetryOverrides,
   exportTargets,
   isOtelActive,
   maskDestinations,
@@ -250,4 +253,75 @@ test("agentTelemetryEnv forwards the chosen destination only", () => {
   assert.equal(env.OTEL_EXPORTER_OTLP_HEADERS, "k=b");
   assert.equal(env.OTEL_METRICS_EXPORTER, "otlp");
   assert.equal(env.OTEL_LOGS_EXPORTER, "none");
+});
+
+test("agentDestination can be narrowed to the signals an agent exports", () => {
+  const list = dests(
+    { id: "m", endpoint: "http://m", logs: false },
+    { id: "l", endpoint: "http://l", metrics: false },
+  );
+  const config = parseOtelSettings({ otel_enabled: "true", otel_destinations: list, otel_agent_destination: "m" });
+  assert.equal(agentDestination(config)?.id, "m");
+  assert.equal(agentDestination(config, ["logs"])?.id, "l");
+});
+
+test("every provider type has telemetry support listed; only the CLIs forward", () => {
+  for (const type of ["cli", "api", "openai", "claude-pki", "codex-cli"]) {
+    assert.ok(agentTelemetrySupport(type), type);
+  }
+  assert.deepEqual(agentTelemetrySupport("cli")?.signals, ["metrics", "logs"]);
+  assert.deepEqual(agentTelemetrySupport("codex-cli")?.signals, ["logs"]);
+  assert.deepEqual(agentTelemetrySupport("openai")?.signals, []);
+  assert.equal(agentTelemetrySupport("nope"), null);
+  assert.equal(new Set(AGENT_TELEMETRY_SUPPORT.flatMap((s) => s.providerTypes)).size, 5);
+});
+
+test("codexTelemetryOverrides is empty unless forwarding is on with a logs destination", () => {
+  const empty = { args: [], env: {} };
+  assert.deepEqual(codexTelemetryOverrides(parseOtelSettings({})), empty);
+  assert.deepEqual(codexTelemetryOverrides(parseOtelSettings({ otel_enabled: "true", otel_endpoint: "http://c:4318" })), empty);
+  assert.deepEqual(codexTelemetryOverrides(parseOtelSettings({
+    otel_enabled: "true", otel_forward_to_agent: "true", otel_endpoint: "http://c:4318", otel_logs_enabled: "false",
+  })), empty);
+  assert.deepEqual(codexTelemetryOverrides(parseOtelSettings({
+    otel_enabled: "true", otel_forward_to_agent: "true",
+    otel_destinations: dests({ id: "a", endpoint: "http://a:4318", logs: false }),
+  })), empty);
+});
+
+test("codexTelemetryOverrides exports logs over OTLP/HTTP with headers and the task id", () => {
+  const { args, env } = codexTelemetryOverrides(parseOtelSettings({
+    otel_enabled: "true",
+    otel_forward_to_agent: "true",
+    otel_endpoint: "https://collector:4318/v1/traces",
+    otel_headers: 'Authorization=Bearer abc',
+    otel_resource_attributes: "deployment.environment=prod",
+    otel_prompts: "false",
+  }), { "ctm.task.id": "t1" });
+  assert.deepEqual(args, [
+    "--config", 'otel.exporter={"otlp-http"={endpoint="https://collector:4318/v1/logs",protocol="binary",headers={"Authorization"="Bearer abc"}}}',
+    "--config", "otel.log_user_prompt=false",
+    "--config", 'otel.environment="prod"',
+  ]);
+  assert.deepEqual(parseKeyValueList(env.OTEL_RESOURCE_ATTRIBUTES), { "deployment.environment": "prod", "ctm.task.id": "t1" });
+});
+
+test("codexTelemetryOverrides supports gRPC and JSON and falls back to a logs destination", () => {
+  const grpc = codexTelemetryOverrides(parseOtelSettings({
+    otel_enabled: "true",
+    otel_forward_to_agent: "true",
+    otel_agent_destination: "m",
+    otel_destinations: dests(
+      { id: "m", endpoint: "http://m:4318", logs: false },
+      { id: "g", endpoint: "http://g:4317", protocol: "grpc", headers: 'k=a "q"' },
+    ),
+  }));
+  assert.equal(grpc.args[1], 'otel.exporter={"otlp-grpc"={endpoint="http://g:4317",headers={"k"="a \\"q\\""}}}');
+  assert.equal(grpc.args[3], "otel.log_user_prompt=true");
+  const json = codexTelemetryOverrides(parseOtelSettings({
+    otel_enabled: "true",
+    otel_forward_to_agent: "true",
+    otel_destinations: dests({ id: "j", endpoint: "http://j:4318/", protocol: "http/json" }),
+  }));
+  assert.equal(json.args[1], 'otel.exporter={"otlp-http"={endpoint="http://j:4318/v1/logs",protocol="json",headers={}}}');
 });

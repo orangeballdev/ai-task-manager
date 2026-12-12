@@ -5,9 +5,12 @@ import { resolveAttachmentPath } from "../attachments";
 import type { CancelChecker, ExecutionResult, PromptContent, Provider } from "./index";
 import { executeTool } from "./tools";
 import { CostMeter } from "../token-cost";
+import type { CustomPricing } from "../custom-pricing";
 import { DEFAULT_ASSISTANT_MODEL, modelSupportsEffort } from "@/lib/models";
 import type { AgentEnvOverlay } from "../agent-tools";
 import { formatLiveUserMessage, LIVE_MESSAGE_DELIVERED } from "../live-message";
+import { DEFAULT_AUTOCOMPACT_WINDOW } from "../auto-compact";
+import { COMPACTION_REQUEST, compactionThreshold, describeCompaction, formatCompactedContext, shouldCompact } from "../context-compaction";
 
 const TASK_COMPLETE_MARKER = "---TASK_COMPLETE---";
 const MAX_ITERATIONS = 200;
@@ -17,6 +20,8 @@ const MAX_TOOL_RESULT_CHARS = 20000;
 // thinking counts against max_tokens — the old 8096 cap regularly cut a turn off
 // mid-thought or mid-tool-call. Requests are streamed, so a large cap is safe.
 const MAX_OUTPUT_TOKENS = 64000;
+// Output cap for the summary request when the conversation is compacted.
+const COMPACTION_OUTPUT_TOKENS = 16000;
 
 const TOOLS: Anthropic.Tool[] = [
   {
@@ -81,6 +86,8 @@ function truncateToolResult(result: string): string {
 
 export class ApiProvider implements Provider {
   agentEnv?: AgentEnvOverlay;
+  customPricing?: CustomPricing | null;
+  autoCompactWindow?: number | null;
   protected apiKey: string;
   protected model: string;
   protected baseURL?: string;
@@ -165,12 +172,23 @@ export class ApiProvider implements Provider {
       onOutput(`Model ${this.model} does not support the "${this.effort}" effort setting; running with the model's default.`, "system");
     }
 
+    // Context compaction (src/lib/context-compaction.ts): once a request's prompt reaches the
+    // threshold, the history is replaced by the original prompt + a model-written summary.
+    const compactThreshold = compactionThreshold({
+      window: this.autoCompactWindow === undefined ? DEFAULT_AUTOCOMPACT_WINDOW : this.autoCompactWindow,
+      model: this.model,
+      outputReserve: MAX_OUTPUT_TOKENS,
+    });
+    let contextTokens = 0;
+    let turnsSinceCompaction = 0;
+    let compactions = 0;
+
     const workspaceCwd = cwd ?? process.cwd();
     let completed = false;
     let iterations = 0;
     let timedOut = false;
     // Usage and cost, priced per request (so long-context tiers apply where they should).
-    const meter = new CostMeter();
+    const meter = new CostMeter(this.customPricing);
     let responseModel: string | undefined;
     const stopReasons = new Set<string>();
     const usage = () => ({
@@ -196,6 +214,32 @@ export class ApiProvider implements Provider {
 
         if (isCancelled && await isCancelled()) {
           return { success: false, shouldRetry: false, error: "Task killed", ...usage() };
+        }
+
+        turnsSinceCompaction++;
+        if (shouldCompact({ promptTokens: contextTokens, threshold: compactThreshold, turnsSinceCompaction })) {
+          onOutput(describeCompaction(contextTokens, compactThreshold), "system");
+          turnsSinceCompaction = 0;
+          try {
+            const summary = await this.summarizeConversation(client, systemWithCache, messages, controller.signal, (message) => {
+              meter.add(message.model || this.model, {
+                inputTokens: message.usage?.input_tokens ?? 0,
+                outputTokens: message.usage?.output_tokens ?? 0,
+                cacheReadTokens: message.usage?.cache_read_input_tokens ?? 0,
+                cacheCreationTokens: message.usage?.cache_creation_input_tokens ?? 0,
+                cacheCreation1hTokens: message.usage?.cache_creation?.ephemeral_1h_input_tokens ?? 0,
+              });
+            });
+            compactions++;
+            messages.splice(0, messages.length, {
+              role: "user",
+              content: [...initialContent, { type: "text", text: formatCompactedContext(summary, compactions) }],
+            });
+            contextTokens = 0;
+          } catch (err) {
+            if (timedOut || controller.signal.aborted) throw err;
+            onOutput(`Context compaction failed, continuing with the full conversation: ${err instanceof Error ? err.message : String(err)}`, "system");
+          }
         }
 
         // Messages the user sent while the task runs ("Guide the agent"). The user's own
@@ -245,6 +289,10 @@ export class ApiProvider implements Provider {
           cacheCreation1hTokens: message.usage?.cache_creation?.ephemeral_1h_input_tokens ?? 0,
         });
         if (message.stop_reason) stopReasons.add(message.stop_reason);
+        contextTokens = (message.usage?.input_tokens ?? 0)
+          + (message.usage?.cache_read_input_tokens ?? 0)
+          + (message.usage?.cache_creation_input_tokens ?? 0)
+          + (message.usage?.output_tokens ?? 0);
 
         if (onTokenUpdate) {
           void onTokenUpdate({ ...meter.usage, costUsd: meter.cost });
@@ -352,5 +400,46 @@ export class ApiProvider implements Provider {
     } finally {
       if (timer) clearTimeout(timer);
     }
+  }
+
+  /**
+   * Asks the model for a progress summary of the conversation so far (no tools run). The
+   * history isn't edited: the request is the full history plus the summary request appended to
+   * the last (user) turn, and the caller then starts a fresh history from the summary.
+   */
+  private async summarizeConversation(
+    client: Anthropic,
+    system: Anthropic.TextBlockParam[],
+    messages: Anthropic.MessageParam[],
+    signal: AbortSignal,
+    onUsage: (message: Anthropic.Message) => void,
+  ): Promise<string> {
+    const request: Anthropic.MessageParam[] = [...messages];
+    const last = request[request.length - 1];
+    const ask: Anthropic.TextBlockParam = { type: "text", text: COMPACTION_REQUEST };
+    if (last?.role === "user") {
+      const content: Anthropic.ContentBlockParam[] = typeof last.content === "string"
+        ? [{ type: "text", text: last.content }]
+        : [...last.content];
+      request[request.length - 1] = { role: "user", content: [...content, ask] };
+    } else {
+      request.push({ role: "user", content: [ask] });
+    }
+    const message = await client.messages.stream({
+      model: this.model,
+      max_tokens: COMPACTION_OUTPUT_TOKENS,
+      system,
+      // The history holds tool_use blocks, so the tools must be declared; "none" keeps the
+      // model from calling one.
+      tools: CACHED_TOOLS,
+      tool_choice: { type: "none" },
+      messages: request,
+    }, { signal }).finalMessage();
+    onUsage(message);
+    return message.content
+      .filter((b): b is Anthropic.TextBlock => b.type === "text")
+      .map((b) => b.text)
+      .join("\n")
+      .replace(TASK_COMPLETE_MARKER, "");
   }
 }

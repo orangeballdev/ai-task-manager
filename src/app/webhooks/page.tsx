@@ -11,11 +11,17 @@ import { Badge } from "@/components/ui/badge";
 import { toast } from "sonner";
 import { Copy, Pencil, Trash2, Plus, X, RefreshCw, ChevronDown, Activity } from "lucide-react";
 import Link from "next/link";
+import { webhookTriggerPath } from "@/lib/webhook-ids";
 
 interface Webhook {
   id: string;
   name: string;
-  slug: string;
+  // Trigger URL id (a generated UUID) and, for webhooks created before UUIDs, the old slug
+  // that still works until it's retired.
+  publicId: string;
+  legacySlug: string | null;
+  // The owning account; null = unowned (visible to everyone, adopted on the next edit).
+  createdByUserId: string | null;
   secretToken: string;
   secretHeader: string;
   taskTitle: string;
@@ -34,7 +40,6 @@ type WebhookMode = "task" | "pr_review";
 
 interface FormState {
   name: string;
-  slug: string;
   secretToken: string;
   secretHeader: string;
   taskTitle: string;
@@ -49,7 +54,7 @@ interface FormState {
 
 interface Template {
   label: string;
-  fields: Partial<Omit<FormState, "name" | "slug" | "secretToken" | "isEnabled" | "secretHeader">>;
+  fields: Partial<Omit<FormState, "name" | "secretToken" | "isEnabled" | "secretHeader">>;
   secretHeader?: string;
 }
 
@@ -114,7 +119,6 @@ const PROVIDER_SETUP: { name: string; steps: string[] }[] = [
 
 const emptyForm = (): FormState => ({
   name: "",
-  slug: "",
   secretToken: globalThis.crypto?.randomUUID?.() ?? Math.random().toString(36).slice(2) + Date.now().toString(36),
   secretHeader: "X-Webhook-Secret",
   taskTitle: "",
@@ -127,13 +131,6 @@ const emptyForm = (): FormState => ({
   isEnabled: true,
 });
 
-function slugify(name: string): string {
-  return name
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-|-$/g, "");
-}
-
 interface WebhookEvent {
   id: string;
   status: string;
@@ -145,13 +142,13 @@ interface WebhookEvent {
 // window.location.origin never changes for the lifetime of the page.
 const subscribeToNothing = () => () => {};
 
-function TriggerUrl({ slug }: { slug: string }) {
+function TriggerUrl({ id, legacy = false }: { id: string; legacy?: boolean }) {
   // "" during SSR/hydration, the real origin once on the client.
   const origin = useSyncExternalStore(subscribeToNothing, () => window.location.origin, () => "");
-  const url = `${origin}/api/webhooks/receive/${slug}`;
+  const url = `${origin}${webhookTriggerPath(id)}`;
   return (
     <div className="flex items-center gap-1.5 min-w-0">
-      <code className="text-xs text-muted-foreground truncate flex-1">{url}</code>
+      <code className={`text-xs truncate flex-1 ${legacy ? "text-yellow-600 dark:text-yellow-500 line-through decoration-yellow-500/40" : "text-muted-foreground"}`}>{url}</code>
       <button
         type="button"
         onClick={() => copyToClipboard(url).then(() => toast.success("URL copied"), () => toast.error("Failed to copy to clipboard"))}
@@ -176,12 +173,14 @@ function WebhookRow({
   onEdit,
   onDelete,
   onToggle,
+  onRetireLegacy,
   deletingId,
 }: {
   webhook: Webhook;
   onEdit: (w: Webhook) => void;
   onDelete: (id: string) => void;
   onToggle: (w: Webhook) => void;
+  onRetireLegacy: (w: Webhook) => void;
   deletingId: string | null;
 }) {
   const [eventsOpen, setEventsOpen] = useState(false);
@@ -222,8 +221,26 @@ function WebhookRow({
               ) : (
                 <span className="text-xs text-muted-foreground font-mono">{webhook.secretHeader}</span>
               )}
+              {!webhook.createdByUserId && (
+                <Badge variant="outline" className="text-xs" title="Created before webhooks had owners, or while signed out. Anyone can see and edit it; the next signed-in account to edit it becomes its owner.">
+                  no owner
+                </Badge>
+              )}
             </div>
-            <TriggerUrl slug={webhook.slug} />
+            <TriggerUrl id={webhook.publicId} />
+            {webhook.legacySlug && (
+              <div className="flex flex-col gap-1 rounded-md border border-yellow-500/30 bg-yellow-500/5 px-2 py-1.5">
+                <p className="text-xs text-yellow-700 dark:text-yellow-400">
+                  Old URL still accepted. Point your integration at the URL above, then retire the old one — it can be guessed from the webhook&apos;s name.
+                </p>
+                <div className="flex items-center gap-2">
+                  <div className="min-w-0 flex-1"><TriggerUrl id={webhook.legacySlug} legacy /></div>
+                  <Button variant="outline" size="sm" className="text-xs h-6 px-2 shrink-0" onClick={() => onRetireLegacy(webhook)}>
+                    Retire old URL
+                  </Button>
+                </div>
+              </div>
+            )}
             <p className="text-xs text-muted-foreground truncate">
               {webhook.mode === "pr_review"
                 ? webhook.taskTitle || "Reviews opened and updated pull requests, posts the review as a PR comment"
@@ -312,6 +329,8 @@ export default function WebhooksPage() {
   const [saving, setSaving] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [templateOpen, setTemplateOpen] = useState(false);
+  // Read from the list so a regenerated URL shows up after the reload.
+  const editingPublicId = editingId ? webhooks.find((w) => w.id === editingId)?.publicId : undefined;
 
   const load = useCallback(async () => {
     try {
@@ -343,7 +362,6 @@ export default function WebhooksPage() {
     setEditingId(webhook.id);
     setForm({
       name: webhook.name,
-      slug: webhook.slug,
       secretToken: "",
       secretHeader: webhook.secretHeader,
       taskTitle: webhook.taskTitle,
@@ -375,12 +393,35 @@ export default function WebhooksPage() {
     toast.success(`Template "${template.label}" applied`);
   }
 
-  function handleNameChange(name: string) {
-    setForm((f) => ({
-      ...f,
-      name,
-      slug: editingId ? f.slug : slugify(name),
-    }));
+  async function patchWebhook(id: string, body: Record<string, unknown>): Promise<Webhook | null> {
+    const res = await fetch(`/api/webhooks/${id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({})) as { error?: string };
+      toast.error(err.error ?? "Failed to update");
+      return null;
+    }
+    return res.json() as Promise<Webhook>;
+  }
+
+  async function handleRetireLegacy(webhook: Webhook) {
+    if (!confirm(`Stop accepting the old URL ending in /${webhook.legacySlug}? Integrations still calling it will get 404.`)) return;
+    if (await patchWebhook(webhook.id, { retireLegacySlug: true })) {
+      toast.success("Old URL retired");
+      await load();
+    }
+  }
+
+  async function handleRegenerateUrl() {
+    if (!editingId) return;
+    if (!confirm("Generate a new trigger URL? The current URL stops working immediately.")) return;
+    if (await patchWebhook(editingId, { regeneratePublicId: true })) {
+      toast.success("New trigger URL generated");
+      await load();
+    }
   }
 
   async function handleSave() {
@@ -401,7 +442,6 @@ export default function WebhooksPage() {
     try {
       const payload: Record<string, unknown> = {
         name: form.name.trim(),
-        slug: form.slug.trim() || slugify(form.name),
         secretHeader: form.secretHeader.trim() || "X-Webhook-Secret",
         taskTitle: form.taskTitle.trim(),
         taskDescription: form.taskDescription.trim(),
@@ -451,13 +491,7 @@ export default function WebhooksPage() {
   }
 
   async function handleToggle(webhook: Webhook) {
-    const res = await fetch(`/api/webhooks/${webhook.id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ isEnabled: !webhook.isEnabled }),
-    });
-    if (!res.ok) { toast.error("Failed to update"); return; }
-    await load();
+    if (await patchWebhook(webhook.id, { isEnabled: !webhook.isEnabled })) await load();
   }
 
   return (
@@ -517,11 +551,23 @@ export default function WebhooksPage() {
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <Label htmlFor="wh-name">Name</Label>
-                <Input id="wh-name" value={form.name} onChange={(e) => handleNameChange(e.target.value)} placeholder="My Webhook" className="mt-1" />
+                <Input id="wh-name" value={form.name} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} placeholder="My Webhook" className="mt-1" />
               </div>
-              <div>
-                <Label htmlFor="wh-slug">Slug</Label>
-                <Input id="wh-slug" value={form.slug} onChange={(e) => setForm((f) => ({ ...f, slug: e.target.value }))} placeholder="my-webhook" className="mt-1 font-mono text-sm" />
+              <div className="min-w-0">
+                <Label>Trigger URL</Label>
+                {editingPublicId ? (
+                  <div className="mt-1 flex items-center gap-2 min-h-9">
+                    <div className="min-w-0 flex-1"><TriggerUrl id={editingPublicId} /></div>
+                    <Button type="button" variant="outline" size="sm" className="text-xs h-7 px-2 shrink-0" onClick={handleRegenerateUrl} title="Replace the URL, e.g. if it leaked">
+                      <RefreshCw className="size-3 mr-1" />
+                      New URL
+                    </Button>
+                  </div>
+                ) : (
+                  <p className="mt-1 text-xs text-muted-foreground min-h-9 flex items-center">
+                    A unique, unguessable URL is generated when you save.
+                  </p>
+                )}
               </div>
             </div>
 
@@ -712,6 +758,7 @@ export default function WebhooksPage() {
                 onEdit={openEdit}
                 onDelete={handleDelete}
                 onToggle={handleToggle}
+                onRetireLegacy={handleRetireLegacy}
                 deletingId={deletingId}
               />
             ))}

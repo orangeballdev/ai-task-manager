@@ -15,12 +15,15 @@
  * Buckets use the server's local time, like the rest of /analytics.
  */
 import { usageCost } from "@/lib/token-cost";
+import type { CustomPricing } from "@/lib/custom-pricing";
 
 export interface GatewayUsageRow {
   createdAt: Date;
   apiKeyId: string;
   apiKeyName: string;
   format: string;
+  /** The connection that served it (absent on rows from callers that don't select it). */
+  providerId?: string | null;
   providerName: string | null;
   providerType: string | null;
   model: string | null;
@@ -119,6 +122,8 @@ const pad = (n: number) => n.toString().padStart(2, "0");
 export function gatewayRowCost(
   row: Pick<GatewayUsageRow, "estimatedCost" | "providerType" | "model" | "inputTokens" | "outputTokens"> &
     Partial<Pick<GatewayUsageRow, "cacheReadTokens" | "cacheCreationTokens">>,
+  /** The serving provider's custom per-model prices (see src/lib/custom-pricing.ts). */
+  custom?: CustomPricing | null,
 ): RowCost {
   if (row.estimatedCost != null) {
     return { billed: row.estimatedCost, estimated: row.estimatedCost, atApiPricing: false };
@@ -130,7 +135,7 @@ export function gatewayRowCost(
       outputTokens: row.outputTokens,
       cacheReadTokens: row.cacheReadTokens ?? 0,
       cacheCreationTokens: row.cacheCreationTokens ?? 0,
-    });
+    }, custom);
     if (estimate != null) return { billed: 0, estimated: estimate, atApiPricing: true };
   }
   return { billed: 0, estimated: null, atApiPricing: false };
@@ -155,7 +160,15 @@ function hourStart(d: Date): Date {
   return h;
 }
 
-export function buildGatewayAnalytics(rows: GatewayUsageRow[], now: Date = new Date()): GatewayAnalytics {
+/**
+ * `pricingByProvider`: custom per-model prices by provider id, used for the subscription-CLI
+ * estimates (metered rows already stored a cost priced with them).
+ */
+export function buildGatewayAnalytics(
+  rows: GatewayUsageRow[],
+  now: Date = new Date(),
+  pricingByProvider?: ReadonlyMap<string, CustomPricing>,
+): GatewayAnalytics {
   const totals: GatewayTotals = {
     requests: 0, errors: 0, inputTokens: 0, outputTokens: 0, tokens: 0, cacheReadTokens: 0, cacheCreationTokens: 0,
     billedCost: 0, estimatedCost: 0, subscriptionEquivalentCost: 0, unpricedRequests: 0,
@@ -182,7 +195,7 @@ export function buildGatewayAnalytics(rows: GatewayUsageRow[], now: Date = new D
 
   for (const r of rows) {
     const created = new Date(r.createdAt);
-    const c = gatewayRowCost(r);
+    const c = gatewayRowCost(r, r.providerId ? pricingByProvider?.get(r.providerId) : null);
     const cost = c.estimated ?? 0;
 
     totals.requests += 1;

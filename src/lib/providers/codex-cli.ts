@@ -3,7 +3,11 @@ import type { AgentMcpConfig } from "../mcp-servers";
 import { spawn } from "child_process";
 import type { CancelChecker, ExecutionResult, MessageFetcher, PromptContent, Provider, TokenUpdateCallback } from "./index";
 import { addUsage, usageCost, ZERO_USAGE, type TokenUsage } from "../token-cost";
+import type { CustomPricing } from "../custom-pricing";
 import { DEFAULT_CODEX_MODEL } from "../models";
+import { codexCompactArgs } from "../context-compaction";
+import { DEFAULT_AUTOCOMPACT_WINDOW } from "../auto-compact";
+import { codexTelemetryOverrides, currentOtelConfig } from "../otel-config";
 import {
   CODEX_MAX_ATTEMPTS,
   CODEX_NOT_FOUND_MESSAGE,
@@ -57,6 +61,8 @@ const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 export class CodexCliProvider implements Provider {
   agentEnv?: AgentEnvOverlay;
   mcp?: AgentMcpConfig;
+  customPricing?: CustomPricing | null;
+  autoCompactWindow?: number | null;
   constructor(
     private timeoutMs = 3600000,
     private configDir?: string,
@@ -65,7 +71,7 @@ export class CodexCliProvider implements Provider {
   ) {}
 
   async execute(
-    _taskId: string,
+    taskId: string,
     prompt: PromptContent,
     onOutput: OutputFn,
     getNextMessage?: MessageFetcher,
@@ -115,6 +121,7 @@ export class CodexCliProvider implements Provider {
           : `${codexResumeNotice(attempt - 1, last.error ?? "connection lost")}\n\n${basePrompt}`;
 
       last = await this.runOnce({
+        taskId,
         prompt: attemptPrompt,
         onOutput,
         getNextMessage,
@@ -124,7 +131,7 @@ export class CodexCliProvider implements Provider {
         onTokenUpdate: (u) => {
           attemptUsage = u;
           const total = runTotal();
-          return onTokenUpdate?.({ ...total, costUsd: usageCost(pricedModel, total) });
+          return onTokenUpdate?.({ ...total, costUsd: usageCost(pricedModel, total, this.customPricing) });
         },
         timeoutMs: deadline ? remaining : 0,
       });
@@ -170,12 +177,13 @@ export class CodexCliProvider implements Provider {
       error: last.error,
       retryAfter: last.retryAfter,
       ...earlier,
-      costUsd: usageCost(pricedModel, earlier),
+      costUsd: usageCost(pricedModel, earlier, this.customPricing),
     };
   }
 
   /** One `codex exec` spawn. Never retries — the caller owns the retry policy. */
   private runOnce(opts: {
+    taskId: string;
     prompt: string;
     onOutput: OutputFn;
     getNextMessage?: MessageFetcher;
@@ -184,7 +192,7 @@ export class CodexCliProvider implements Provider {
     onTokenUpdate: TokenUpdateCallback;
     timeoutMs: number;
   }): Promise<AttemptResult> {
-    const { prompt, onOutput, getNextMessage, cwd, isCancelled, onTokenUpdate, timeoutMs } = opts;
+    const { taskId, prompt, onOutput, getNextMessage, cwd, isCancelled, onTokenUpdate, timeoutMs } = opts;
 
     return new Promise((resolve) => {
       let done = false;
@@ -200,10 +208,23 @@ export class CodexCliProvider implements Provider {
 
       onOutput(`Spawning Codex CLI${cwd ? ` in: ${cwd}` : ""}`, "system");
 
+      // Opt-in (Settings → Observability → Agent telemetry): Codex exports its own events
+      // (logs only) to our collector, tagged with the task id. Read per spawn.
+      const otelConfig = currentOtelConfig();
+      const telemetry = otelConfig
+        ? codexTelemetryOverrides(otelConfig, { "ctm.task.id": taskId })
+        : { args: [], env: {} };
+
       const args = [
         ...codexExecArgs({ cd: cwd, model: this.model, effort: this.effort, fullAccess: true }),
         // Settings → MCP Servers, as `--config mcp_servers.<name>.…` overrides.
         ...(this.mcp?.codexArgs ?? []),
+        // Settings → AI → Context compaction, capped below the model's own window.
+        ...codexCompactArgs(
+          this.autoCompactWindow === undefined ? DEFAULT_AUTOCOMPACT_WINDOW : this.autoCompactWindow,
+          this.model || DEFAULT_CODEX_MODEL,
+        ),
+        ...telemetry.args,
         prompt,
       ];
 
@@ -215,7 +236,7 @@ export class CodexCliProvider implements Provider {
         child = spawn(codexCommand(), args, {
           stdio: ["ignore", "pipe", "pipe"],
           cwd,
-          env: applyEnvOverlay(codexEnv(this.configDir), this.agentEnv),
+          env: applyEnvOverlay({ ...codexEnv(this.configDir), ...telemetry.env }, this.agentEnv),
           // Task runs bypass the sandbox, so Codex shells out to installs, builds and test
           // suites. Giving it its own process group is what makes it possible to kill those
           // too on a timeout or a cancelled task instead of leaking them (see `stop()`).
