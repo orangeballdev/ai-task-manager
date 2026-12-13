@@ -19,10 +19,15 @@ import {
 import { claudeEntrypointEnv } from "@/lib/claude-entrypoint";
 import { cliUserMessageLine, formatLiveUserMessage, LIVE_MESSAGE_DELIVERED } from "../live-message";
 import { isMissingSessionError, isValidSessionId } from "./cli-session";
+import { BackgroundTaskTracker, backgroundFinishedMessage, describeWaitingForBackground, type CliTaskEvent } from "./cli-background";
+
+/** How long a finished background task may sit unanswered before the agent is prompted
+ * to carry on (the CLI normally starts that turn by itself, within a second or two). */
+const BACKGROUND_NUDGE_MS = 20_000;
 
 const TASK_COMPLETE_MARKER = "---TASK_COMPLETE---";
 
-interface StreamEvent {
+interface StreamEvent extends CliTaskEvent {
   type: string;
   subtype?: string;
   message?: {
@@ -237,10 +242,26 @@ export class CliProvider implements Provider {
       };
 
       const bashTracker: BashTracker = { pending: new Map(), workspacePath: cwd };
+      // Background work the agent started (see cli-background.ts): a turn that ends while
+      // some is still running must not close stdin, or the CLI exits and kills it.
+      const background = new BackgroundTaskTracker();
+      let turnActive = true;
+      let waitingForBackground = false;
+      let backgroundNudge: ReturnType<typeof setTimeout> | null = null;
+      const clearBackgroundNudge = () => {
+        if (backgroundNudge) { clearTimeout(backgroundNudge); backgroundNudge = null; }
+      };
 
       const handleEvent = (event: StreamEvent) => {
         if (isValidSessionId(event.session_id)) sessionId = event.session_id;
-        if (event.type === "assistant") sawAssistant = true;
+        if (event.type === "assistant") {
+          sawAssistant = true;
+          turnActive = true;
+          clearBackgroundNudge();
+        }
+        if (background.handle(event) && waitingForBackground && !turnActive && !background.hasPending) {
+          onBackgroundDone();
+        }
         // One `chat <model>` span per model call, carrying that call's usage (tool-spans.ts).
         if (event.type === "assistant" && event.message?.usage) {
           toolSpans.modelTurn(event.message.id, event.message.model, fromCliApiUsage(event.message.usage), { thread: event.parent_tool_use_id, stopReason: event.message.stop_reason });
@@ -353,6 +374,7 @@ export class CliProvider implements Provider {
         if (!inputOpen) return;
         inputOpen = false;
         if (messagePoller) { clearInterval(messagePoller); messagePoller = null; }
+        clearBackgroundNudge();
         try { child.stdin?.end(); } catch { /* already gone */ }
       };
       /** Delivers the oldest unsent message, if any. Returns whether one was delivered. */
@@ -371,11 +393,39 @@ export class CliProvider implements Provider {
       // left to say, close stdin so the CLI exits. An error result (rate limit, refused
       // model, …) ends the run outright.
       const onTurnResult = (isError: boolean) => {
+        turnActive = false;
         enqueueInput(async () => {
           if (!inputOpen) return;
           if (!isError && await deliverNextMessage()) return;
+          // Background work still running: keep the session open so the CLI can hand the
+          // agent its completion as a new turn (the message poller keeps running meanwhile).
+          if (!isError && background.hasPending) {
+            // What ended during the turn the agent has already seen.
+            background.takeFinished();
+            if (!waitingForBackground) onOutput(describeWaitingForBackground(background.pending), "system");
+            waitingForBackground = true;
+            return;
+          }
+          waitingForBackground = false;
           closeInput();
         });
+      };
+      // Everything the agent was waiting on has ended. The CLI normally starts a turn for
+      // the notification by itself; if it hasn't after a while, prompt the agent to carry on.
+      const onBackgroundDone = () => {
+        clearBackgroundNudge();
+        backgroundNudge = setTimeout(() => {
+          backgroundNudge = null;
+          enqueueInput(async () => {
+            if (!inputOpen || turnActive || background.hasPending) return;
+            const finished = background.takeFinished();
+            if (writeInput(backgroundFinishedMessage(finished))) {
+              onOutput("Background work finished — prompting the agent to carry on.", "system");
+            } else {
+              closeInput();
+            }
+          });
+        }, BACKGROUND_NUDGE_MS);
       };
 
       child.stdin?.on("error", () => { /* EPIPE once the CLI has exited — nothing to do */ });
