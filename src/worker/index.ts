@@ -94,7 +94,7 @@ import { stageStorageInputs, uploadStorageOutputs, saveOutputDirToFiles } from "
 import { teamStageFilesNote } from "../lib/stage-files";
 import { collectStageFiles } from "../lib/stage-files-runtime";
 import { syncDueSkillRepos } from "../lib/skills-sync";
-import { stageSkillsForTask } from "../lib/skills-runtime";
+import { applyRequestedSkillUpdates, stageSkillsForTask } from "../lib/skills-runtime";
 import {
   classifyTask,
   describeSmartPick,
@@ -1382,7 +1382,9 @@ async function runTask(taskId: string) {
   // project skills) and listed in the prompt for every provider. See src/lib/skills-runtime.ts.
   let skillsPrompt = "";
   try {
-    const staged = await stageSkillsForTask(getWorkspacePath(taskId));
+    // Every run but rebase/PR-review can also change the library (.skill-updates.json, applied
+    // after the run by applyRequestedSkillUpdates()).
+    const staged = await stageSkillsForTask(getWorkspacePath(taskId), { allowUpdates: !isRebaseOnly && !isReviewPr });
     skillsPrompt = staged.promptSection;
     if (staged.skills.length > 0) await log(taskId, `Skills: ${staged.skills.map((s) => s.name).join(", ")}`, "system");
   } catch (err) {
@@ -2230,9 +2232,10 @@ async function runTask(taskId: string) {
         await createRequestedSubtasks(task);
       }
 
-      // Keep any files the agent asked to save for later tasks.
+      // Keep any files the agent asked to save for later tasks, and its Skills Library changes.
       if (!isRebaseOnly && !isReviewPr) {
         await saveRequestedLibraryFiles(taskId);
+        await applyRequestedSkillUpdates(getWorkspacePath(taskId), (m) => log(taskId, m, "system"));
       }
 
       // Spawn a follow-up validation task if requested

@@ -20,6 +20,9 @@ import {
   agentSkillSlug,
   buildSkillsPrompt,
   planAgentSkills,
+  parseSkillUpdateRequests,
+  skillFieldsFromAgentFile,
+  SKILL_UPDATES_FILE,
 } from "../skills";
 
 describe("parseSkillFile", () => {
@@ -314,5 +317,50 @@ describe("skills for task agents", () => {
     const prompt = buildSkillsPrompt(skills, (s) => `/ws/.claude/skills/${s.dir}/SKILL.md`);
     assert.match(prompt, /^## Skills Library/);
     assert.match(prompt, /- \*\*Lint\*\* — x+… \(`\/ws\/\.claude\/skills\/lint\/SKILL\.md`\)/);
+  });
+});
+
+describe("buildSkillsPrompt with allowUpdates", () => {
+  it("explains .skill-updates.json, even when the library is empty", () => {
+    const empty = buildSkillsPrompt([], () => "", { allowUpdates: true });
+    assert.match(empty, /is empty/);
+    assert.ok(empty.includes(SKILL_UPDATES_FILE));
+    const skills = planAgentSkills([{ name: "Lint", description: "d", content: "" }]);
+    assert.ok(!buildSkillsPrompt(skills, () => "p").includes(SKILL_UPDATES_FILE));
+    assert.ok(buildSkillsPrompt(skills, () => "p", { allowUpdates: true }).includes(SKILL_UPDATES_FILE));
+  });
+});
+
+describe("parseSkillUpdateRequests", () => {
+  it("keeps valid entries and explains the bad ones", () => {
+    const { requests, warnings } = parseSkillUpdateRequests(JSON.stringify([
+      { skill: "obistack-demo-video", path: "./work/skills/obistack/SKILL.md" },
+      { skill: "", path: "a.md" },
+      { skill: "x", path: "../outside.md" },
+      { skill: "y", path: "/etc/passwd" },
+      { skill: "obistack-demo-video", path: "b.md" },
+      "nope",
+    ]));
+    assert.deepEqual(requests, [{ skill: "obistack-demo-video", path: "work/skills/obistack/SKILL.md" }]);
+    assert.equal(warnings.length, 5);
+  });
+
+  it("rejects bad JSON and non-arrays", () => {
+    assert.equal(parseSkillUpdateRequests("{").requests.length, 0);
+    assert.match(parseSkillUpdateRequests("{}").warnings[0], /JSON array/);
+  });
+});
+
+describe("skillFieldsFromAgentFile", () => {
+  it("round-trips a staged SKILL.md without doubling the heading", () => {
+    const [skill] = planAgentSkills([{ name: "Demo Video", description: "Make demos.", content: "Step 1.\n\nStep 2." }]);
+    assert.deepEqual(skillFieldsFromAgentFile(agentSkillFile(skill), "Demo Video"), {
+      description: "Make demos.",
+      content: "Step 1.\n\nStep 2.",
+    });
+  });
+
+  it("keeps the current description when the frontmatter has none, and other headings", () => {
+    assert.deepEqual(skillFieldsFromAgentFile("# Other\n\nBody", "Demo Video"), { content: "# Other\n\nBody" });
   });
 });
