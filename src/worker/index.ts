@@ -26,6 +26,7 @@ import { runCleanup } from "../lib/cleanup";
 import { addUsage, findPricing, isSubscriptionProvider, usageCost, ZERO_USAGE, type TokenUsage } from "../lib/token-cost";
 import { parseCustomPricing, type CustomPricing } from "../lib/custom-pricing";
 import { recordProviderAuthFailure } from "../lib/provider-auth-otel";
+import { markProviderAuthFailed, clearProviderAuthFailed } from "../lib/provider-auth-state";
 import { getNotificationSettings, sendTaskNotification, sendProviderAuthFailureNotification, sendEmailTaskResultReply, getAppHost } from "../lib/notifications";
 import { extractOAuthAccessToken, fetchOAuthUsage, extractExpiresAt, isUsageExhausted, describeUsageExhaustion, detectUsageLimit, usageResetTime, readCliExtraUsage, creditGateMayBeStale, isOverUsageCap, withLastKnownUsage } from "../lib/health-check";
 import { revalidateProviderThrottle } from "../lib/provider-throttle";
@@ -1769,6 +1770,8 @@ async function runTask(taskId: string) {
       reason: result.error ?? "Credentials expired",
       taskId,
     });
+    // Keep the smart picker off this connection until its login works again.
+    await markProviderAuthFailed(provider.id);
     await notifyProviderAuthFailure(provider, result.error ?? "Credentials expired");
 
     if (!autoSwitch) {
@@ -1798,6 +1801,8 @@ async function runTask(taskId: string) {
 
   if (result.success || result.budgetExceeded) {
     authFailedProvidersByTask.delete(taskId);
+    // It just ran, so its login works: the smart picker may choose it again.
+    await clearProviderAuthFailed(resolvedAIProvider.id);
     // Clear any stale throttle flag — provider is working again
     if (resolvedAIProvider.throttledUntil) {
       await prisma.aIProvider.update({
@@ -2638,6 +2643,7 @@ async function refreshCliCredentials(): Promise<void> {
           source: "credential_check",
           reason: credCheckOutput.trim().split("\n").slice(0, 3).join("\n") || msg,
         });
+        await markProviderAuthFailed(provider.id);
         const lastNotified = provider.authFailureNotifiedAt?.getTime() ?? 0;
         if (Date.now() - lastNotified >= AUTH_FAILURE_NOTIFY_COOLDOWN_MS) {
           try {
@@ -2657,6 +2663,8 @@ async function refreshCliCredentials(): Promise<void> {
         }
       }
     }
+
+    if (livenessOk) await clearProviderAuthFailed(provider.id);
 
     // Sync refreshed credentials back to DB
     let currentCredsJson: string | null = provider.credentialsJson ?? null;

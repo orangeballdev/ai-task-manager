@@ -40,6 +40,11 @@ model AIProvider {
   customPricing     String?
   throttledUntil          DateTime?
   authFailureNotifiedAt   DateTime?
+  // When this connection's login last failed (a run, the worker's credential check or the
+  // health check couldn't authenticate). Null = no known failure. The smart picker skips it
+  // while set; cleared once a run or liveness check succeeds or new credentials are saved.
+  // Distinct from authFailureNotifiedAt, which is only the notification cooldown.
+  authFailedAt            DateTime?
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
   tasks     Task[]

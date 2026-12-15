@@ -52,6 +52,8 @@ interface SmartPickableShape {
   isEnabled: boolean;
   excludeFromSmartPicker?: boolean | null;
   throttledUntil?: Date | string | null;
+  /** Set while the connection's login is known to be dead — see `isSmartPickable`. */
+  authFailedAt?: Date | string | null;
 }
 
 /**
@@ -76,12 +78,22 @@ export function isProviderUsable(provider: UsabilityShape | null | undefined, no
  * request's `providerId`) may land on it: the configured default, the last-resort fallback,
  * rate-limit / auth-failure hand-offs and the throttled provider a task waits on all skip it.
  * Outside smart mode it remains a normal provider (default, fallback, …).
+ *
+ * A connection whose login has failed (`authFailedAt`) is skipped too, until a run, a
+ * liveness check or a new sign-in shows it works again. Its usage figures can still look
+ * healthy (the usage API accepts an access token the CLI can no longer refresh), so without
+ * this it would keep ranking first and every task would bounce off it.
  */
 export function isSmartPickable(provider: SmartPickableShape | null | undefined, now: Date = new Date()): boolean {
   if (!isProviderUsable(provider, now)) return false;
   if (provider?.excludeFromSmartPicker) return false;
+  if (provider?.authFailedAt) return false;
   return true;
 }
+
+// Hand-offs and the last-resort tier try connections with a working login first: one whose
+// login just failed is only worth trying when there's nothing else.
+const LOGIN_OK_FIRST = [{ authFailedAt: { sort: "asc", nulls: "first" } }, { createdAt: "asc" }] as const;
 
 // Matches any enabled provider that isn't currently throttled. Shared so `getProvider`'s
 // last-resort tier and `findAlternateProvider` can't drift apart.
@@ -122,7 +134,7 @@ export async function findAlternateProvider(
   const excluded = Array.isArray(excludeId) ? excludeId : [excludeId];
   return client.aIProvider.findFirst({
     where: { id: { notIn: excluded }, ...usableWhere(now), ...smartPickableWhere(options.smartPickableOnly) },
-    orderBy: { createdAt: "asc" },
+    orderBy: LOGIN_OK_FIRST,
   });
 }
 
@@ -236,6 +248,7 @@ export interface SmartRankCandidate {
   isEnabled: boolean;
   excludeFromSmartPicker?: boolean | null;
   throttledUntil?: Date | string | null;
+  authFailedAt?: Date | string | null;
   /** False when we know the provider can't run anything right now (e.g. usage spent). */
   available?: boolean;
   /** When the provider's credits renew. Null/absent/in the past = no renewal date. */
@@ -260,7 +273,7 @@ function renewalTime(value: SmartRankCandidate["renewsAt"], now: number): number
  * lost (50% left renewing in 2 days beats 90% left renewing in 5). Only when two providers
  * renew at the same moment does remaining percentage break the tie, higher first. Providers
  * with no renewal date go after every provider that has one, ordered by `fallbackTier` /
- * `fallbackScore`. Disabled, unavailable (throttled, excluded, `available: false`) and
+ * `fallbackScore`. Disabled, unavailable (throttled, excluded, failed login, `available: false`) and
  * fully-spent (0% remaining) providers are dropped. Remaining ties keep input order.
  */
 export function rankProvidersForSmartMode<T extends SmartRankCandidate>(providers: T[], now: Date = new Date()): T[] {
@@ -315,7 +328,8 @@ export interface PickSmartProviderOptions {
  *    login is handled by the worker's auth-failure hand-off.
  * 4. Metered API providers.
  *
- * Providers with `excludeFromSmartPicker` set are never considered — see `isSmartPickable`.
+ * Providers with `excludeFromSmartPicker` set, or whose login has failed (`authFailedAt`),
+ * are never considered — see `isSmartPickable`.
  */
 export async function pickSmartProvider(
   client: PrismaLike = prisma,
@@ -347,6 +361,7 @@ export async function pickSmartProvider(
         isEnabled: p.isEnabled,
         excludeFromSmartPicker: p.excludeFromSmartPicker,
         throttledUntil: p.throttledUntil,
+        authFailedAt: p.authFailedAt,
       };
       if (!isSubscriptionCliType(p.type)) return { ...base, fallbackTier: TIER_METERED };
 
@@ -483,7 +498,7 @@ export async function getProvider(
   const search = { smartPickableOnly: smartMode };
   const anyUsable = await client.aIProvider.findFirst({
     where: { ...usableWhere(now), ...typeFilter, ...smartPickableWhere(search.smartPickableOnly) },
-    orderBy: { createdAt: "asc" },
+    orderBy: LOGIN_OK_FIRST,
   });
   if (anyUsable) return { provider: anyUsable, source: "fallback", throttledFallback: null, smartMode };
 

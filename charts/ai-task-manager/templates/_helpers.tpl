@@ -91,6 +91,12 @@ envFrom:
 - name: data
   mountPath: /home/appuser/.claude
   subPath: claude
+- name: data
+  mountPath: /home/appuser/.claude-task-manager
+  subPath: cli-logins
+- name: data
+  mountPath: /home/appuser/.codex
+  subPath: codex
 {{- end -}}
 
 {{/*

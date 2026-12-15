@@ -44,6 +44,7 @@ type FakeProvider = {
   isDefault?: boolean;
   excludeFromSmartPicker?: boolean;
   throttledUntil?: Date | null;
+  authFailedAt?: Date | null;
   credentialsJson?: string | null;
   configDir?: string | null;
   createdAt?: Date;
@@ -113,12 +114,15 @@ function makeGetProviderStub(providers: FakeProvider[], settings: Record<string,
       ...makePrismaStub(providers).aIProvider,
       findUnique: async ({ where }: { where: { id: string } }) =>
         providers.find((p) => p.id === where.id) ?? null,
-      findFirst: async ({ where, orderBy }: { where?: FindFirstWhere; orderBy?: Record<string, "asc" | "desc"> } = {}) => {
+      findFirst: async ({ where, orderBy }: { where?: FindFirstWhere; orderBy?: Record<string, unknown> | readonly Record<string, unknown>[] } = {}) => {
         const result = providers.filter((p) => matches(p, where));
-        if (orderBy?.throttledUntil === "asc") {
+        const keys = (Array.isArray(orderBy) ? orderBy : orderBy ? [orderBy] : []).flatMap((o) => Object.keys(o));
+        if (keys[0] === "throttledUntil") {
           result.sort((a, b) => (a.throttledUntil?.getTime() ?? 0) - (b.throttledUntil?.getTime() ?? 0));
         } else {
           result.sort((a, b) => (a.createdAt?.getTime() ?? 0) - (b.createdAt?.getTime() ?? 0));
+          // `{ authFailedAt: { nulls: "first" } }`: working logins before failed ones (stable sort).
+          if (keys.includes("authFailedAt")) result.sort((a, b) => Number(!!a.authFailedAt) - Number(!!b.authFailedAt));
         }
         return result[0] ?? null;
       },
@@ -279,6 +283,24 @@ describe("pickSmartProvider", () => {
 
     const picked = await pickSmartProvider(prisma, new Date(), { usageLookup: noUsage });
     assert.equal(picked, "expired-cli");
+  });
+
+  it("skips an account whose login has failed, even when its usage figures rank it first", async () => {
+    const DAY = 24 * 60 * 60 * 1000;
+    const client = makePrismaStub([
+      { id: "dead", name: "dead", type: "cli", isEnabled: true, authFailedAt: new Date(), createdAt: new Date(1) },
+      { id: "ok", name: "ok", type: "cli", isEnabled: true, createdAt: new Date(2) },
+    ]);
+    const picked = await pickSmartProvider(client, new Date(), {
+      // The usage API still accepts the dead login's access token, and it renews sooner.
+      usageLookup: usageById({ dead: usageRenewingAt(Date.now() + DAY), ok: usageRenewingAt(Date.now() + 5 * DAY) }),
+    });
+    assert.equal(picked, "ok");
+  });
+
+  it("returns null when the only enabled provider's login has failed", async () => {
+    const client = makePrismaStub([{ id: "dead", name: "dead", type: "cli", isEnabled: true, authFailedAt: new Date() }]);
+    assert.equal(await pickSmartProvider(client, new Date(), { usageLookup: noUsage }), null);
   });
 
   it("prefers the Claude account whose weekly usage renews soonest, regardless of token expiry", async () => {
@@ -586,10 +608,11 @@ describe("rankProvidersForSmartMode", () => {
     assert.equal(topId([provider("A", 90, null), provider("B", 10, inDays(6))]), "B");
   });
 
-  it("drops disabled, throttled and unavailable providers", () => {
+  it("drops disabled, throttled, failed-login and unavailable providers", () => {
     const ranked = rankProvidersForSmartMode(
       [
         { ...provider("disabled", 50, inDays(1)), isEnabled: false },
+        { ...provider("dead-login", 50, inDays(1)), authFailedAt: inDays(-1) },
         { ...provider("throttled", 50, inDays(1)), throttledUntil: inDays(1) },
         { ...provider("spent", 50, inDays(1)), available: false },
         provider("ok", 50, inDays(4)),
@@ -629,6 +652,17 @@ describe("hand-off helpers", () => {
     assert.equal((await findAlternateProvider("current", prisma))?.id, "excluded");
     assert.equal((await findAlternateProvider("current", prisma, new Date(), { smartPickableOnly: true }))?.id, "eligible");
     assert.equal(await findAlternateProvider(["current", "eligible"], prisma, new Date(), { smartPickableOnly: true }), null);
+  });
+
+  it("findAlternateProvider tries connections with a working login before one whose login failed", async () => {
+    const prisma = makeGetProviderStub([
+      { id: "current", name: "Current", type: "cli", isEnabled: true, createdAt: new Date(0) },
+      { id: "dead", name: "Dead", type: "cli", isEnabled: true, authFailedAt: new Date(), createdAt: new Date(1) },
+      { id: "ok", name: "Ok", type: "cli", isEnabled: true, createdAt: new Date(2) },
+    ]);
+    assert.equal((await findAlternateProvider("current", prisma))?.id, "ok");
+    // …but a failed login is still better than nothing.
+    assert.equal((await findAlternateProvider(["current", "ok"], prisma))?.id, "dead");
   });
 
   it("findSoonestThrottledProvider skips smart-picker-excluded providers only when asked to", async () => {

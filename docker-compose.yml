@@ -59,6 +59,10 @@ services:
       - workspaces:/workspaces
       - db_data:/data
       - claude_home:/home/appuser/.claude
+      # Each subscription connection's login. Shared by every container that runs a CLI:
+      # a refresh rotates the refresh token, so a private copy per container goes dead.
+      - cli_logins:/home/appuser/.claude-task-manager
+      - codex_home:/home/appuser/.codex
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -91,6 +95,10 @@ services:
       - workspaces:/workspaces
       - db_data:/data
       - claude_home:/home/appuser/.claude
+      # Each subscription connection's login. Shared by every container that runs a CLI:
+      # a refresh rotates the refresh token, so a private copy per container goes dead.
+      - cli_logins:/home/appuser/.claude-task-manager
+      - codex_home:/home/appuser/.codex
       # No ~/.ssh mount: SSH keys for private repos are managed per account in the
       # app (Settings → Account → SSH keys), never taken from this machine.
     depends_on:
@@ -106,6 +114,10 @@ services:
       NODE_ENV: production
     volumes:
       - db_data:/data
+      # The Slack assistant can run the Claude / Codex CLI, so it shares the logins too.
+      - claude_home:/home/appuser/.claude
+      - cli_logins:/home/appuser/.claude-task-manager
+      - codex_home:/home/appuser/.codex
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -115,3 +127,5 @@ volumes:
   workspaces:
   db_data:
   claude_home:
+  cli_logins:
+  codex_home:

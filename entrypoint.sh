@@ -2,7 +2,8 @@
 set -e
 
 # Fix ownership of volume-mounted directories that Docker initializes as root
-chown -R appuser:appuser /home/appuser/.claude 2>/dev/null || true
+mkdir -p /home/appuser/.claude /home/appuser/.claude-task-manager /home/appuser/.codex 2>/dev/null || true
+chown -R appuser:appuser /home/appuser/.claude /home/appuser/.claude-task-manager /home/appuser/.codex 2>/dev/null || true
 
 # Restore .claude.json from backup if the container was rebuilt and the file was lost
 CLAUDE_JSON="/home/appuser/.claude.json"
