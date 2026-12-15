@@ -32,9 +32,10 @@ spec:
       enableServiceLinks: false
       terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
       securityContext:
-        # Everything runs as the image's appuser (uid 1001). The image's
-        # entrypoint starts as root and drops privileges with gosu, which spins
-        # forever on some newer kernels (seen on 7.0), so the chart bypasses it:
+        # Everything runs as the image's appuser (uid 1001, also the image's
+        # USER). Started as root, the image's entrypoint drops privileges with
+        # gosu, which spins forever on some newer kernels (seen on 7.0), so the
+        # chart bypasses it:
         # one root init container fixes volume ownership and every other
         # container sets `command` and starts as appuser directly.
         runAsUser: 1001

@@ -18,6 +18,24 @@
 # into /data/tools on the db_data volume, so they survive `docker compose pull`.
 # AI_TASK_MANAGER_PLUGINS (e.g. `video`) only sets which plugins start enabled.
 services:
+  # The image runs as appuser (uid 1001), never root. This one-shot step is the only
+  # thing that runs as root: it hands every volume to appuser (volumes created by
+  # older installs, or by Docker before the image had the mount point, are owned by
+  # root) and exits. Mirrors the Helm chart's volume-perms init container.
+  volume-perms:
+    image: ghcr.io/orangeballdev/ai-task-manager:${AI_TASK_MANAGER_TAG:-latest}
+    user: "0:0"
+    entrypoint: ["sh", "-c"]
+    command:
+      - chown 1001:1001 /data /workspaces && chown -R 1001:1001 /home/appuser/.claude /home/appuser/.claude-task-manager /home/appuser/.codex
+    volumes:
+      - workspaces:/workspaces
+      - db_data:/data
+      - claude_home:/home/appuser/.claude
+      - cli_logins:/home/appuser/.claude-task-manager
+      - codex_home:/home/appuser/.codex
+    restart: "no"
+
   migrate:
     build: .
     image: ghcr.io/orangeballdev/ai-task-manager:${AI_TASK_MANAGER_TAG:-latest}
@@ -26,6 +44,9 @@ services:
       DATABASE_URL: file:/data/dev.db
     volumes:
       - db_data:/data
+    depends_on:
+      volume-perms:
+        condition: service_completed_successfully
     restart: "no"
 
   app:
