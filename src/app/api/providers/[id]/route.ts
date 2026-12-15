@@ -86,6 +86,10 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       ...(body.model !== undefined && { model: body.model?.trim() || null }),
       ...(body.proxyUrl !== undefined && { proxyUrl: body.proxyUrl?.trim() || null }),
       ...(customPricing?.ok && { customPricing: serializeCustomPricing(customPricing.pricing) }),
+      // New credentials (a different API key or config dir) may fix a dead login: let the smart
+      // picker try the connection again.
+      ...((("apiKey" in body && apiKeyUpdate !== existing.apiKey) ||
+        (body.configDir !== undefined && (body.configDir?.trim() || null) !== existing.configDir)) && { authFailedAt: null }),
     },
   });
 

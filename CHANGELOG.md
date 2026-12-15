@@ -9,6 +9,21 @@ user-noticeable fixes. Each entry is a `## YYYY-MM-DD · Title` heading, a one-p
 summary (shown on the homepage and in the feed), then optional detail. Link docs pages
 as root paths, e.g. `/docs/teams`.
 
+## 2026-12-15 · Claude logins stay signed in, and the smart picker avoids dead ones
+
+Claude subscription logins no longer expire after a few hours when they're used from more than one place, and the smart provider picker now skips any connection whose login has failed until it works again. Tasks stop bouncing off a dead account before moving to a working one.
+
+- Docker Compose installs: download the new `docker-compose.yml` and run `docker compose up -d`. The app, worker and Slack containers now share one volume for the logins. Before, each container kept its own copy, so a refresh in one container signed out the others.
+- A connection is picked again as soon as a task or health check succeeds on it, or you sign it in again under Settings → AI.
+
+## 2026-12-15 · Tasks can update the Skills Library
+
+Ask a task to change a skill, or to add a new one, and the change now reaches the Skills Library. Before, a task got only a read-only copy of each skill that was replaced on every run, so its edits never got back to the library and you had to make them by hand.
+
+- The agent writes the new SKILL.md and lists it in `.skill-updates.json`. The change is applied when the run succeeds, and the Activity log says which skills were updated or added.
+- Skills synced from a Git repository stay read-only. Change those in their repository.
+- Rebase and pull-request review runs never change skills.
+
 ## 2026-12-11 · Context compaction for every AI provider
 
 The "Context compaction" setting now applies to every provider, not just Claude Code. Long runs on the Anthropic API, OpenAI-compatible servers and Codex summarise their conversation once it nears your limit or the model's own context window, so later turns stop paying for stale tool output and long runs no longer fail on a full context.

@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { checkProvider, withLastKnownUsage } from "@/lib/health-check";
 import { recordProviderAuthFailure } from "@/lib/provider-auth-otel";
+import { markProviderAuthFailed, clearProviderAuthFailed } from "@/lib/provider-auth-state";
 import { healthCheckAuthFailure } from "@/lib/provider-auth-telemetry";
 import { busyProviderIds, credentialDirKey, singleFlight, withCredentialDirLock } from "@/lib/health-check-locks";
 import { syncRefreshedCredentials } from "@/lib/provider-health-refresh";
@@ -123,6 +124,9 @@ async function runHealthChecks(model: string): Promise<HealthCheckCache> {
         source: "health_check",
         reason: authFailure,
       });
+      await markProviderAuthFailed(r.providerId);
+    } else if (r.authStatus === "ok" && r.livenessStatus === "ok") {
+      await clearProviderAuthFailed(r.providerId);
     }
   }
 

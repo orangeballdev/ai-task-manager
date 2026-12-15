@@ -57,10 +57,14 @@ RUN npm install -g @playwright/mcp@0.0.86 && \
     chmod -R a+rX /opt/ms-playwright
 
 # uid pinned (it was already 1001: node:20-slim's own `node` user is 1000) so the
-# build cache mounts below can be owned by it.
+# build cache mounts below can be owned by it. Every volume mount point exists in the
+# image owned by appuser, so Docker gives a new named volume that ownership and the
+# container never needs root to fix it.
 RUN useradd -m -u 1001 -s /bin/bash appuser && \
-    mkdir -p /data /workspaces /app && \
-    chown appuser:appuser /data /workspaces /app
+    mkdir -p /data /workspaces /app \
+      /home/appuser/.claude /home/appuser/.claude-task-manager /home/appuser/.codex && \
+    chown appuser:appuser /data /workspaces /app \
+      /home/appuser/.claude /home/appuser/.claude-task-manager /home/appuser/.codex
 
 USER appuser
 WORKDIR /app
@@ -96,7 +100,11 @@ RUN --mount=type=cache,target=/app/.next/cache,uid=1001,gid=1001 \
 
 EXPOSE 3000
 
-# Switch back to root so the entrypoint can fix volume ownership before dropping to appuser
-USER root
+# The container runs as appuser, never root. Volumes that predate the mount points above
+# (or that a host creates as root) are handed to appuser by a one-shot root step outside
+# the image: the `volume-perms` service in docker-compose.yml, the `volume-perms` init
+# container in the Helm chart. Started as root anyway (`--user 0`), the entrypoint fixes
+# ownership itself and drops to appuser.
+USER appuser
 ENTRYPOINT ["./entrypoint.sh"]
 CMD ["node", ".next/standalone/server.js"]

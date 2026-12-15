@@ -24,7 +24,8 @@ import Anthropic from "@anthropic-ai/sdk";
 import OpenAI from "openai";
 import { spawn } from "child_process";
 import { createInterface } from "readline";
-import { homedir } from "os";
+import { mkdtempSync, rmSync, writeFileSync } from "fs";
+import { homedir, tmpdir } from "os";
 import { join } from "path";
 import { prisma } from "@/lib/db";
 import { DEFAULT_ASSISTANT_MODEL } from "@/lib/models";
@@ -328,7 +329,7 @@ function toUpstreamError(err: unknown): GatewayUpstreamError {
  * What the CLI may use is exactly what the request (and Settings) grants: the built-in tools
  * standing in for the API's server tools (`WebSearch`/`WebFetch`), and the enabled MCP servers
  * from Settings → MCP Servers. Nothing else — no Bash, no file tools, no slash commands, no
- * saved session. Images/PDFs go in as a stream-json user message on stdin.
+ * saved session. The prompt, with any images or PDFs, goes in as a stream-json user message on stdin.
  */
 async function* claudeCliEvents(
   provider: GatewayProvider,
@@ -342,11 +343,16 @@ async function* claudeCliEvents(
 
   const system = [prompt.system, mcp.promptSection].filter(Boolean).join("\n\n");
   const allowed = [...prompt.builtinTools, ...mcp.serverNames.map((n) => `mcp__${n}`)];
-  const withStdin = prompt.attachments.length > 0;
+  // The system prompt goes in a file and the conversation on stdin: a client's tool definitions
+  // and transcript easily pass Linux's 128 KiB limit on one argument, and spawn then fails E2BIG.
+  const promptDir = mkdtempSync(join(tmpdir(), "llm-gateway-"));
+  const systemFile = join(promptDir, "system-prompt.txt");
+  writeFileSync(systemFile, system, { mode: 0o600 });
 
   const args = [
-    "--system-prompt", system,
-    "-p", ...(withStdin ? [] : [prompt.prompt]),
+    "--system-prompt-file", systemFile,
+    "-p",
+    "--input-format", "stream-json",
     "--output-format", "stream-json",
     "--verbose",
     "--include-partial-messages",
@@ -356,7 +362,6 @@ async function* claudeCliEvents(
     "--disable-slash-commands",
     "--no-session-persistence",
   ];
-  if (withStdin) args.push("--input-format", "stream-json");
   if (mcp.claudeConfigPath) args.push("--mcp-config", mcp.claudeConfigPath);
   if (allowed.length) args.push("--allowedTools", allowed.join(","));
   if (model) args.push("--model", model);
@@ -364,7 +369,7 @@ async function* claudeCliEvents(
 
   const child = spawn("claude", args, {
     cwd: "/tmp",
-    stdio: [withStdin ? "pipe" : "ignore", "pipe", "pipe"],
+    stdio: ["pipe", "pipe", "pipe"],
     env: {
       ...process.env,
       ...claudeEntrypointEnv(),
@@ -373,7 +378,7 @@ async function* claudeCliEvents(
       ...(provider.configDir ? { CLAUDE_CONFIG_DIR: provider.configDir } : {}),
     },
   });
-  if (withStdin && child.stdin) {
+  if (child.stdin) {
     child.stdin.on("error", () => { /* surfaces as the exit code / stderr below */ });
     child.stdin.end(`${JSON.stringify({
       type: "user",
@@ -440,6 +445,7 @@ async function* claudeCliEvents(
     clearTimeout(timer);
     signal?.removeEventListener("abort", kill);
     kill();
+    rmSync(promptDir, { recursive: true, force: true });
     await mcp.cleanup();
   }
 }

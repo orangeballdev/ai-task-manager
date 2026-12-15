@@ -584,19 +584,118 @@ export function agentSkillFile(skill: AgentSkill): string {
   return `${frontmatter}\n\n# ${skill.name}\n\n${skill.content.trim()}\n`;
 }
 
-/** "## Skills Library" prompt section listing every skill with the path of its SKILL.md. */
-export function buildSkillsPrompt(skills: AgentSkill[], pathOf: (s: AgentSkill) => string): string {
-  if (skills.length === 0) return "";
-  const lines = [
-    "## Skills Library",
-    "",
-    "The user keeps reusable instructions (skills) in the task manager's Skills Library, and they're available to you on this machine. Before you start, look through the list below. When a skill's description fits the task or part of it, read its SKILL.md in full and follow it. Ignore skills that don't apply. Don't modify, move or delete these files; they're rewritten from the library on every run.",
-    "",
-  ];
-  for (const s of skills) {
-    let description = agentSkillDescription(s);
-    if (description.length > PROMPT_DESCRIPTION_MAX) description = `${description.slice(0, PROMPT_DESCRIPTION_MAX - 1).trimEnd()}…`;
-    lines.push(`- **${s.name}** — ${description} (\`${pathOf(s)}\`)`);
+/**
+ * "## Skills Library" prompt section listing every skill with the path of its SKILL.md. With
+ * `allowUpdates` it also explains SKILL_UPDATES_FILE, so an agent the user asks to change a
+ * skill can send the change back to the library (and the section is there even with no skills,
+ * so one can be created).
+ */
+export function buildSkillsPrompt(
+  skills: AgentSkill[],
+  pathOf: (s: AgentSkill) => string,
+  options: { allowUpdates?: boolean } = {},
+): string {
+  if (skills.length === 0 && !options.allowUpdates) return "";
+  const lines = ["## Skills Library", ""];
+  if (skills.length > 0) {
+    lines.push(
+      "The user keeps reusable instructions (skills) in the task manager's Skills Library, and they're available to you on this machine. Before you start, look through the list below. When a skill's description fits the task or part of it, read its SKILL.md in full and follow it. Ignore skills that don't apply. Don't modify, move or delete these files: they're copies, rewritten from the library on every run, so editing them changes nothing.",
+      "",
+    );
+    for (const s of skills) {
+      let description = agentSkillDescription(s);
+      if (description.length > PROMPT_DESCRIPTION_MAX) description = `${description.slice(0, PROMPT_DESCRIPTION_MAX - 1).trimEnd()}…`;
+      lines.push(`- **${s.name}** — ${description} (\`${pathOf(s)}\`)`);
+    }
+  } else {
+    lines.push("The user's Skills Library (reusable instructions for agents) is empty.");
   }
+  if (options.allowUpdates) lines.push("", buildSkillUpdatesSection());
   return lines.join("\n");
+}
+
+// ---------------------------------------------------------------------------
+// Agents changing the Skills Library
+// ---------------------------------------------------------------------------
+//
+// The staged SKILL.md files are copies (replaced on every run), so an agent editing one in
+// place changes nothing. When the user asks a task to change or add a skill, the agent writes
+// the new SKILL.md somewhere in the workspace and lists it in SKILL_UPDATES_FILE; after a
+// successful run the worker (applyRequestedSkillUpdates()) applies it through skills-store.ts,
+// so Git-sourced skills stay read-only and names stay unique.
+
+export const SKILL_UPDATES_FILE = ".skill-updates.json";
+export const SKILL_UPDATES_PROCESSED_FILE = ".skill-updates.processed.json";
+export const MAX_SKILL_UPDATES = 20;
+
+export interface SkillUpdateRequest {
+  /** The skill's name in the library (a new name creates a skill). */
+  skill: string;
+  /** The new SKILL.md, relative to the workspace root. */
+  path: string;
+}
+
+function isSafeRelativePath(p: string): boolean {
+  if (!p || p.startsWith("/") || p.includes("\\") || p.includes("\0")) return false;
+  const parts = p.split("/").filter((x) => x !== "" && x !== ".");
+  return parts.length > 0 && !parts.includes("..");
+}
+
+/**
+ * Parses SKILL_UPDATES_FILE: a JSON array of `{ skill, path }`. Bad entries are dropped with a
+ * warning naming them, the rest are kept; never throws.
+ */
+export function parseSkillUpdateRequests(raw: string): { requests: SkillUpdateRequest[]; warnings: string[] } {
+  const warnings: string[] = [];
+  let data: unknown;
+  try {
+    data = JSON.parse(raw);
+  } catch {
+    return { requests: [], warnings: [`${SKILL_UPDATES_FILE} isn't valid JSON, no skills were changed.`] };
+  }
+  if (!Array.isArray(data)) return { requests: [], warnings: [`${SKILL_UPDATES_FILE} must be a JSON array, no skills were changed.`] };
+  if (data.length > MAX_SKILL_UPDATES) {
+    warnings.push(`Only the first ${MAX_SKILL_UPDATES} of ${data.length} entries were applied.`);
+    data = data.slice(0, MAX_SKILL_UPDATES);
+  }
+  const requests: SkillUpdateRequest[] = [];
+  const seen = new Set<string>();
+  (data as unknown[]).forEach((entry, i) => {
+    const label = `Entry ${i + 1}`;
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) return void warnings.push(`${label} isn't an object, skipped.`);
+    const e = entry as Record<string, unknown>;
+    const name = validateSkillName(e.skill);
+    if (!name.ok) return void warnings.push(`${label}: 'skill' — ${name.error}. Skipped.`);
+    const p = typeof e.path === "string" ? e.path.trim().replace(/^\.\//, "") : "";
+    if (!isSafeRelativePath(p)) return void warnings.push(`${label} (${name.value}): 'path' must be a file inside the workspace, skipped.`);
+    if (seen.has(name.value)) return void warnings.push(`${label}: ${name.value} is listed twice, skipped.`);
+    seen.add(name.value);
+    requests.push({ skill: name.value, path: p });
+  });
+  return { requests, warnings };
+}
+
+/**
+ * The library fields from an agent's new SKILL.md. Frontmatter `name` is ignored (the staged
+ * copy carries the directory slug, not the library name; the entry's `skill` decides), a
+ * missing description leaves the current one alone, and the `# <name>` heading
+ * agentSkillFile() adds is removed so it isn't stored twice. Throws on unclosed frontmatter.
+ */
+export function skillFieldsFromAgentFile(text: string, skillName: string): { description?: string; content: string } {
+  const parsed = parseSkillFile(text);
+  let content = parsed.content;
+  const heading = `# ${skillName}`;
+  if (content === heading) content = "";
+  else if (content.startsWith(`${heading}\n`)) content = content.slice(heading.length).trim();
+  return parsed.description ? { description: parsed.description, content } : { content };
+}
+
+/** The part of the "## Skills Library" section that explains SKILL_UPDATES_FILE. */
+export function buildSkillUpdatesSection(): string {
+  return `### Changing the Skills Library
+When the user asks you to change a skill or add one to the Skills Library (and only then), you can do it from this task:
+- Write the complete new SKILL.md somewhere in the workspace, e.g. copy the skill's file above to \`work/skills/<name>/SKILL.md\` and edit the copy. Keep the frontmatter \`description\` up to date (leave it out to keep the current one); the body replaces the skill's whole content.
+- List it in \`${SKILL_UPDATES_FILE}\` at the workspace root: \`[{"skill": "<name as listed above>", "path": "work/skills/<name>/SKILL.md"}]\`. A name that isn't in the library creates a new skill (give it a description).
+- It's applied once you finish successfully, so don't wait for it. Skills synced from a Git repository are read-only: change their SKILL.md in that repository instead (or tell the user).
+- Say in your summary which skills you changed or added and what changed.`;
 }

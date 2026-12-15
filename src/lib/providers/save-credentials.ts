@@ -16,7 +16,8 @@ export function cliCredentialsFileName(type: string): string {
  * Store a subscription CLI provider's login: in the DB (so it survives container rebuilds) and
  * in its config dir (so the CLI can use it straight away), claiming the dir for this provider.
  * Also clears the auth-failure notification cooldown, so a later failure of the new login
- * is reported rather than swallowed. Returns a warning when only the disk write failed.
+ * is reported rather than swallowed, and the failed-login flag, so the smart picker can
+ * choose the connection again. Returns a warning when only the disk write failed.
  */
 export async function saveProviderCredentials(
   provider: { id: string; type: string; configDir: string | null },
@@ -24,7 +25,7 @@ export async function saveProviderCredentials(
 ): Promise<{ warning?: string }> {
   await prisma.aIProvider.update({
     where: { id: provider.id },
-    data: { credentialsJson, authFailureNotifiedAt: null },
+    data: { credentialsJson, authFailureNotifiedAt: null, authFailedAt: null },
   });
 
   const dir = resolveCliConfigDir(provider.configDir, provider.type);

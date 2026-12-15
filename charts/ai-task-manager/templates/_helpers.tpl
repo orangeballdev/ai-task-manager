@@ -91,10 +91,16 @@ envFrom:
 - name: data
   mountPath: /home/appuser/.claude
   subPath: claude
+- name: data
+  mountPath: /home/appuser/.claude-task-manager
+  subPath: cli-logins
+- name: data
+  mountPath: /home/appuser/.codex
+  subPath: codex
 {{- end -}}
 
 {{/*
-Replaces the image's entrypoint (which needs root and gosu) for the long-running
+Replaces the image's entrypoint (kept for its root fallback, which uses gosu) for the long-running
 containers: restores ~/.claude.json from the Claude CLI's backups when the
 container's filesystem lost it, as the entrypoint does, then execs the args.
 */}}
