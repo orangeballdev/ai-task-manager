@@ -7,6 +7,7 @@
  *   withOAuthHeaders()     a server config with a fresh Bearer token added,
  *                          refreshing it first when it's about to expire
  */
+import { httpFetch } from "./http-fetch";
 import { prisma } from "@/lib/db";
 import type { McpServer } from "@/generated/prisma/client";
 import { MCP_TEST_PROTOCOL_VERSION, rowAuthType, rowToConfig, type McpServerConfig } from "@/lib/mcp-servers";
@@ -38,7 +39,7 @@ const FETCH_TIMEOUT_MS = 15_000;
 
 async function fetchJson(url: string, init?: RequestInit): Promise<{ status: number; json: unknown } | null> {
   try {
-    const res = await fetch(url, { ...init, signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
+    const res = await httpFetch(url, { ...init, signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
     const text = await res.text();
     let json: unknown = null;
     try { json = JSON.parse(text); } catch { /* not JSON */ }
@@ -74,7 +75,7 @@ async function probeChallenge(server: McpServerConfig): Promise<Record<string, s
             params: { protocolVersion: MCP_TEST_PROTOCOL_VERSION, capabilities: {}, clientInfo: { name: "ai-task-manager", version: "1.0.0" } },
           }),
         };
-    const res = await fetch(server.url!, { ...init, signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
+    const res = await httpFetch(server.url!, { ...init, signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
     await res.body?.cancel().catch(() => {});
     return parseBearerChallenge(res.headers.get("www-authenticate"));
   } catch {

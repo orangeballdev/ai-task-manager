@@ -5,6 +5,7 @@ import { NextRequest, NextResponse } from "next/server";
 import fs from "fs";
 import { Readable } from "stream";
 import { resolveTaskFilePath } from "@/lib/task-files";
+import { contentTypeFor } from "@/lib/storage";
 
 export interface DownloadableFile {
   name: string;
@@ -64,7 +65,11 @@ export async function serveDiskFile(
 /** File.content/blob are sent as-is; File.diskPath files are streamed off disk. */
 export async function serveFileRow(req: NextRequest, file: DownloadableFile, opts: { inline?: boolean } = {}): Promise<NextResponse> {
   if (file.isFolder) return NextResponse.json({ error: "File not found" }, { status: 404 });
-  const mimeType = file.mimeType ?? "text/markdown";
+  // Binary rows saved without a real type (older uploads) get one from the extension, so an
+  // inline preview (e.g. a PDF in an <iframe>) renders instead of downloading.
+  const mimeType = file.mimeType && file.mimeType !== "application/octet-stream"
+    ? file.mimeType
+    : file.content === null ? contentTypeFor(file.name) : (file.mimeType ?? "text/markdown");
 
   if (file.diskPath) {
     let absPath: string;

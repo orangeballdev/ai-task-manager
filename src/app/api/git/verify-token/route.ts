@@ -1,3 +1,4 @@
+import { httpFetch } from "@/lib/http-fetch";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { bitbucketAuthHeader } from "@/lib/bitbucket";
@@ -9,7 +10,7 @@ async function verifyGitHub(token: string) {
     "X-GitHub-Api-Version": "2022-11-28",
   };
 
-  const userRes = await fetch("https://api.github.com/user", { headers });
+  const userRes = await httpFetch("https://api.github.com/user", { headers });
   if (!userRes.ok) {
     return { ok: false, error: `Token rejected by GitHub (${userRes.status})` };
   }
@@ -36,8 +37,8 @@ async function verifyGitLab(token: string, baseUrl: string) {
   const base = baseUrl.replace(/\/$/, "");
 
   const [userRes, tokenRes] = await Promise.all([
-    fetch(`${base}/api/v4/user`, { headers }),
-    fetch(`${base}/api/v4/personal_access_tokens/self`, { headers }),
+    httpFetch(`${base}/api/v4/user`, { headers }),
+    httpFetch(`${base}/api/v4/personal_access_tokens/self`, { headers }),
   ]);
 
   if (!userRes.ok) {
@@ -71,7 +72,7 @@ async function verifyBitbucket(token: string, baseUrl: string) {
   const headers = { Authorization: bitbucketAuthHeader(token), Accept: "application/json" };
   const cloud = !baseUrl || /^https?:\/\/(api\.)?bitbucket\.org/i.test(baseUrl);
   if (cloud) {
-    const res = await fetch("https://api.bitbucket.org/2.0/user", { headers });
+    const res = await httpFetch("https://api.bitbucket.org/2.0/user", { headers });
     if (!res.ok) {
       return {
         ok: false,
@@ -84,7 +85,7 @@ async function verifyBitbucket(token: string, baseUrl: string) {
     const username = user.username ?? user.nickname ?? "";
     return { ok: true, user: { username, name: user.display_name ?? username }, scopes: [], hasWriteRepo: true, expiresAt: null, isBot: false };
   }
-  const res = await fetch(`${baseUrl}/plugins/servlet/applinks/whoami`, { headers });
+  const res = await httpFetch(`${baseUrl}/plugins/servlet/applinks/whoami`, { headers });
   if (!res.ok) return { ok: false, error: `Token rejected by Bitbucket (${res.status})` };
   const username = (await res.text()).trim();
   if (!username) return { ok: false, error: "Bitbucket didn't recognise this token" };

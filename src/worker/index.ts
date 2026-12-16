@@ -2,6 +2,8 @@
 import "../lib/otel-preload";
 import { templateWorkloadFields } from "../lib/workloads";
 import "dotenv/config";
+// After dotenv so proxy variables from .env count: routes every fetch through HTTP(S)_PROXY.
+import "../lib/proxy-preload";
 import { PrismaBetterSqlite3 } from "@prisma/adapter-better-sqlite3";
 import { PrismaClient } from "../generated/prisma/client";
 import path from "path";

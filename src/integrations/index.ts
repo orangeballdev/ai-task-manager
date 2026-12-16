@@ -1,6 +1,8 @@
 // Must stay first: patches `http` before any HTTP client loads (see the module).
 import "../lib/otel-preload";
 import "dotenv/config";
+// After dotenv so proxy variables from .env count: routes every fetch through HTTP(S)_PROXY.
+import "../lib/proxy-preload";
 import { App } from "@slack/bolt";
 import { registerSlackHandlers, startNotificationPoller } from "./slack";
 import { prisma } from "./db";

@@ -19,6 +19,23 @@ const eslintConfig = defineConfig([
     "src/generated/**", // Prisma client + build info
     "data/**", // local DB, uploads and downloaded agent tools (TOOLS_PATH)
   ]),
+  // Server-side outbound HTTP goes through httpFetch (src/lib/http-fetch.ts) so it
+  // honours HTTP_PROXY / HTTPS_PROXY / NO_PROXY. Browser-only helpers are exempt.
+  {
+    files: ["src/lib/**/*.ts", "src/worker/**/*.ts", "src/integrations/**/*.ts", "src/app/api/**/*.ts", "src/instrumentation*.ts"],
+    ignores: [
+      "src/lib/http-fetch.ts",
+      "src/lib/fetch-json.ts",
+      "src/lib/chunked-upload-client.ts",
+      "src/**/__tests__/**",
+    ],
+    rules: {
+      "no-restricted-globals": [
+        "error",
+        { name: "fetch", message: "Use httpFetch from src/lib/http-fetch.ts so the request honours the proxy settings." },
+      ],
+    },
+  },
 ]);
 
 export default eslintConfig;

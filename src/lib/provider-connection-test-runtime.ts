@@ -3,6 +3,7 @@
 // before it is added. Lists models (no tokens spent); an OpenAI-compatible server without a
 // `/models` route gets a one-token chat completion instead, when a model is known.
 
+import { httpFetch } from "./http-fetch";
 import {
   chatCompletionsUrl,
   describeHttpFailure,
@@ -23,9 +24,9 @@ export async function testProviderConnection(input: {
   baseUrl?: string | null;
   apiKey?: string | null;
   model?: string | null;
-  fetchImpl?: typeof fetch;
+  fetchImpl?: typeof globalThis.fetch;
 }): Promise<ConnectionTestResult> {
-  const doFetch = input.fetchImpl ?? fetch;
+  const doFetch = input.fetchImpl ?? httpFetch;
   const baseUrl = normalizeBaseUrl(input.type, input.baseUrl);
   if (!baseUrl) {
     return { ok: false, message: "The base URL is not a valid http(s) URL." };

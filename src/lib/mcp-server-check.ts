@@ -16,6 +16,7 @@
  * Runs in the app process, so stdio commands are started on the app host — the
  * same image as the worker in the Docker/Helm deployments.
  */
+import { httpFetch } from "./http-fetch";
 import { spawn } from "child_process";
 import {
   MCP_TEST_PROTOCOL_VERSION,
@@ -217,7 +218,7 @@ function openHttpSession(server: McpServerConfig, signal: AbortSignal): McpSessi
   });
 
   const post = async (msg: JsonRpcMessage) => {
-    const res = await fetch(url, { method: "POST", headers: headers(), body: JSON.stringify(msg), signal });
+    const res = await httpFetch(url, { method: "POST", headers: headers(), body: JSON.stringify(msg), signal });
     if (!res.ok) {
       const body = await res.text().catch(() => "");
       throw describeHttpFailure(res.status, res.headers.get("www-authenticate"), body);
@@ -259,7 +260,7 @@ function openHttpSession(server: McpServerConfig, signal: AbortSignal): McpSessi
     async close() {
       if (!sessionId) return;
       // Best effort: tell the server it can drop the session.
-      await fetch(url, { method: "DELETE", headers: headers(), signal: AbortSignal.timeout(3000) })
+      await httpFetch(url, { method: "DELETE", headers: headers(), signal: AbortSignal.timeout(3000) })
         .then((r) => r.body?.cancel())
         .catch(() => {});
     },
@@ -295,7 +296,7 @@ async function readSseResponse(res: Response, id: number): Promise<JsonRpcMessag
 
 async function openSseSession(server: McpServerConfig, signal: AbortSignal): Promise<McpSession> {
   const url = server.url!;
-  const res = await fetch(url, { method: "GET", headers: { ...server.headers, Accept: "text/event-stream" }, signal });
+  const res = await httpFetch(url, { method: "GET", headers: { ...server.headers, Accept: "text/event-stream" }, signal });
   if (!res.ok) {
     const body = await res.text().catch(() => "");
     throw describeHttpFailure(res.status, res.headers.get("www-authenticate"), body);
@@ -345,7 +346,7 @@ async function openSseSession(server: McpServerConfig, signal: AbortSignal): Pro
   const postUrl = await endpoint;
   let nextId = 1;
   const post = async (msg: JsonRpcMessage) => {
-    const r = await fetch(postUrl, {
+    const r = await httpFetch(postUrl, {
       method: "POST",
       headers: { ...server.headers, "Content-Type": "application/json" },
       body: JSON.stringify(msg),

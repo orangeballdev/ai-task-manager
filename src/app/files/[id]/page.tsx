@@ -57,6 +57,7 @@ export default function FileDetailPage({ params }: { params: Promise<{ id: strin
   const isImage = isBinary && mediaType.startsWith("image/");
   const isVideo = isBinary && mediaType.startsWith("video/");
   const isAudio = isBinary && mediaType.startsWith("audio/");
+  const isPdf = isBinary && mediaType === "application/pdf";
   // The browser couldn't decode it (e.g. a HEVC/ProRes .mov in Chrome): offer the download.
   const [playbackFailed, setPlaybackFailed] = useState(false);
 
@@ -391,6 +392,13 @@ export default function FileDetailPage({ params }: { params: Promise<{ id: strin
               src={`${fileUrl}/download`}
               alt={file.name}
               className="max-w-full max-h-[700px] mx-auto"
+            />
+          ) : isPdf ? (
+            // The browser's built-in PDF viewer (page nav, zoom, search, print).
+            <iframe
+              src={`${fileUrl}/download?inline=1`}
+              title={file.name}
+              className="w-full h-[80vh] min-h-[500px] border-0 block"
             />
           ) : (isVideo || isAudio) && !playbackFailed ? (
             <div className="bg-black flex justify-center">

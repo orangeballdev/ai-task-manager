@@ -1,5 +1,6 @@
 // Small I/O helpers for component installers (src/plugins/*/install.ts): downloads with
 // progress, running a command with a useful error, finding files in an extracted archive.
+import { httpFetch } from "../lib/http-fetch";
 import { spawn } from "child_process";
 import fs from "fs";
 import fsp from "fs/promises";
@@ -24,7 +25,7 @@ export async function downloadFile(
   let lastError: unknown = null;
   for (const url of urls) {
     try {
-      const res = await fetch(url, { redirect: "follow" });
+      const res = await httpFetch(url, { redirect: "follow" });
       if (!res.ok || !res.body) throw new Error(`HTTP ${res.status} from ${new URL(url).host}`);
       const total = Number(res.headers.get("content-length")) || 0;
       let received = 0;

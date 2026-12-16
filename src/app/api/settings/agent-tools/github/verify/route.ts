@@ -1,3 +1,4 @@
+import { httpFetch } from "@/lib/http-fetch";
 import { NextRequest, NextResponse } from "next/server";
 import { ghVersion, loadGitHubCliSettings } from "@/lib/agent-tools-runtime";
 
@@ -18,7 +19,7 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    const res = await fetch("https://api.github.com/user", {
+    const res = await httpFetch("https://api.github.com/user", {
       headers: {
         Authorization: `Bearer ${token}`,
         Accept: "application/vnd.github+json",

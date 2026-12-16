@@ -94,11 +94,17 @@ ARG GIT_COMMIT=
 RUN --mount=type=cache,target=/app/.next/cache,uid=1001,gid=1001 \
     export DATABASE_URL=file:/dev/shm/build.db && \
     npx prisma generate && npx prisma db push && npm run build && rm -f /dev/shm/build.db* && \
-    chmod +x entrypoint.sh && \
+    chmod +x entrypoint.sh scripts/healthcheck.sh && \
     cp -r public .next/standalone/public && \
     cp -r .next/static .next/standalone/.next/static
 
 EXPOSE 3000
+
+# The app container is healthy once /login answers on $PORT. The worker, integrations
+# and migrate containers run the same image but serve nothing, so the script passes
+# for them (see scripts/healthcheck.sh). start-period covers the first boot.
+HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=3 \
+    CMD ["/app/scripts/healthcheck.sh"]
 
 # The container runs as appuser, never root. Volumes that predate the mount points above
 # (or that a host creates as root) are handed to appuser by a one-shot root step outside

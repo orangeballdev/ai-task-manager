@@ -9,6 +9,12 @@ user-noticeable fixes. Each entry is a `## YYYY-MM-DD · Title` heading, a one-p
 summary (shown on the homepage and in the feed), then optional detail. Link docs pages
 as root paths, e.g. `/docs/teams`.
 
+## 2026-12-15 · Docker health checks and dependency security updates
+
+The Docker image now reports its health, so `docker ps` shows when the web app stops answering and orchestrators can act on it. All dependencies were updated to their latest compatible versions, which picks up the published security fixes (Next.js, simple-git, undici and others).
+
+- The app container is healthy once its login page responds. The worker, Slack and migrate containers use the same image and always report healthy, because they serve nothing to probe.
+
 ## 2026-12-15 · Claude logins stay signed in, and the smart picker avoids dead ones
 
 Claude subscription logins no longer expire after a few hours when they're used from more than one place, and the smart provider picker now skips any connection whose login has failed until it works again. Tasks stop bouncing off a dead account before moving to a working one.

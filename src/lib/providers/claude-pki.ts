@@ -1,6 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
-import { Agent, ProxyAgent, fetch as undiciFetch } from "undici";
+import { Agent, EnvHttpProxyAgent, ProxyAgent, fetch as undiciFetch } from "undici";
 import { ApiProvider } from "./api";
+import { hasProxyConfigured, proxySettingsFromEnv } from "../http-proxy";
 
 /**
  * Anthropic API provider for self-hosted / gateway deployments that authenticate
@@ -41,9 +42,21 @@ export class ClaudePkiProvider extends ApiProvider {
       passphrase: this.pkiPassphrase,
     };
 
+    // An explicit proxy on the provider wins; otherwise honour HTTP(S)_PROXY / NO_PROXY
+    // like every other fetch does (this dispatcher replaces the global proxy one).
+    const envProxy = proxySettingsFromEnv();
     const dispatcher = this.proxyUrl
       ? new ProxyAgent({ uri: this.proxyUrl, requestTls: tlsOptions })
-      : new Agent({ connect: tlsOptions });
+      : hasProxyConfigured(envProxy)
+        ? new EnvHttpProxyAgent({
+            httpProxy: envProxy.httpProxy,
+            httpsProxy: envProxy.httpsProxy ?? envProxy.httpProxy,
+            noProxy: envProxy.noProxy ?? "",
+            // Direct (NO_PROXY) connections present the cert on connect; proxied ones on the tunnelled request.
+            connect: tlsOptions,
+            requestTls: tlsOptions,
+          })
+        : new Agent({ connect: tlsOptions });
 
     const clientOptions: Record<string, unknown> = {
       apiKey: this.apiKey,
