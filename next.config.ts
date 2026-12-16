@@ -32,6 +32,8 @@ const nextConfig: NextConfig = {
     "@opentelemetry/exporter-trace-otlp-grpc",
     "@opentelemetry/exporter-metrics-otlp-grpc",
     "@opentelemetry/exporter-logs-otlp-grpc",
+    // The global proxy dispatcher (src/lib/http-proxy.ts) and the PKI provider share one copy.
+    "undici",
   ],
   turbopack: {
     root: path.resolve(__dirname),

@@ -1,4 +1,6 @@
 import "@/lib/otel-preload";
+// Routes every fetch in the Next.js server through HTTP(S)_PROXY (Next has loaded .env by now).
+import "@/lib/proxy-preload";
 import { prisma } from "@/lib/db";
 import { initTelemetry } from "@/lib/otel";
 
