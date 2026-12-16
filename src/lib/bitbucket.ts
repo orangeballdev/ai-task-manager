@@ -1,6 +1,7 @@
 // Bitbucket Cloud (bitbucket.org, REST 2.0) and Bitbucket Data Center / Server
 // (REST 1.0) pull request calls: open, find, comment, status. The URL parsing and
 // auth header are pure and unit-tested (src/lib/__tests__/bitbucket.test.ts).
+import { httpFetch } from "./http-fetch";
 import type { PRResult } from "./pr-creator";
 
 export type BitbucketRepoRef =
@@ -83,7 +84,7 @@ export function serverApi(ref: { apiBase: string; project: string; slug: string 
 }
 
 export async function bitbucketRequest(url: string, token: string, what: string, init: { method?: string; body?: unknown } = {}): Promise<unknown> {
-  const res = await fetch(url, {
+  const res = await httpFetch(url, {
     method: init.method ?? "GET",
     headers: {
       Authorization: bitbucketAuthHeader(token),

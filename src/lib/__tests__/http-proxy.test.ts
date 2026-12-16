@@ -9,6 +9,7 @@ import {
   proxySettingsFromEnv,
   redactProxyUrl,
 } from "../http-proxy";
+import { httpFetch } from "../http-fetch";
 
 test("proxySettingsFromEnv reads upper- and lowercase variables, lowercase first", () => {
   assert.deepEqual(proxySettingsFromEnv({}), { httpProxy: undefined, httpsProxy: undefined, noProxy: undefined });
@@ -77,6 +78,9 @@ test("the proxy dispatcher sends requests through the proxy and honours NO_PROXY
     const res = await fetch(origin.url, { dispatcher: proxied } as unknown as RequestInit);
     assert.equal(await res.text(), "hello");
     assert.deepEqual(proxy.seen, [origin.url]);
+    // httpFetch, which every server-side request uses, goes the same way.
+    assert.equal(await (await httpFetch(origin.url)).text(), "hello");
+    assert.deepEqual(proxy.seen, [origin.url, origin.url]);
 
     const bypassed = createProxyDispatcher({ httpProxy: proxy.url, noProxy: "127.0.0.1" });
     assert.ok(bypassed);
@@ -92,6 +96,22 @@ test("the proxy dispatcher sends requests through the proxy and honours NO_PROXY
   }
 });
 
+test("httpFetch calls the current global fetch, so test stubs still intercept it", async () => {
+  const original = globalThis.fetch;
+  const calls: Array<[unknown, RequestInit | undefined]> = [];
+  globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
+    calls.push([input, init]);
+    return new Response("stubbed");
+  }) as typeof globalThis.fetch;
+  try {
+    const res = await httpFetch("https://example.test/x", { method: "POST" });
+    assert.equal(await res.text(), "stubbed");
+    assert.deepEqual(calls, [["https://example.test/x", { method: "POST" }]]);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
 test("installProxyDispatcher routes the global fetch through the proxy", async () => {
   const proxy = await startProxy();
   const origin = await startOrigin();
@@ -100,6 +120,9 @@ test("installProxyDispatcher routes the global fetch through the proxy", async (
     const res = await fetch(origin.url);
     assert.equal(await res.text(), "hello");
     assert.deepEqual(proxy.seen, [origin.url]);
+    // httpFetch, which every server-side request uses, goes the same way.
+    assert.equal(await (await httpFetch(origin.url)).text(), "hello");
+    assert.deepEqual(proxy.seen, [origin.url, origin.url]);
     // Idempotent: a second call keeps the installed dispatcher.
     assert.equal(installProxyDispatcher({}), true);
   } finally {

@@ -1,3 +1,4 @@
+import { httpFetch } from "../lib/http-fetch";
 import Anthropic from "@anthropic-ai/sdk";
 import { assistantRequestOptions, ModelRefusalError } from "../lib/anthropic-reply";
 import OpenAI from "openai";
@@ -478,7 +479,7 @@ async function executeTool(name: string, input: Record<string, unknown>, threadT
     const body = input.body as Record<string, unknown> | undefined;
     const url = `${appUrl}${path}`;
     try {
-      const res = await fetch(url, {
+      const res = await httpFetch(url, {
         method,
         headers: { "Content-Type": "application/json" },
         ...(body ? { body: JSON.stringify(body) } : {}),

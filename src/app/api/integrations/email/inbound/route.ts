@@ -1,3 +1,4 @@
+import { httpFetch } from "@/lib/http-fetch";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import {
@@ -92,7 +93,7 @@ export async function POST(req: NextRequest) {
       return jsonResponse({ error: "Missing or untrusted SubscribeURL" }, 400);
     }
     try {
-      await fetch(envelope.SubscribeURL);
+      await httpFetch(envelope.SubscribeURL);
     } catch (err) {
       console.error("[email-inbound] Failed to confirm SNS subscription:", err);
       return jsonResponse({ error: "Failed to confirm subscription" }, 500);

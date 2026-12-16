@@ -14,6 +14,7 @@
 // Provider URLs are admin-configured (an identity provider on a private network is the
 // normal case), so they aren't SSRF-guarded; redirects are refused so a provider can't
 // bounce a request somewhere else.
+import { httpFetch } from "../http-fetch";
 import {
   checkDiscoveryDocument,
   githubEndpoints,
@@ -58,7 +59,7 @@ const MAX_JWKS_BYTES = 512 * 1024;
 
 async function request(url: string, init: RequestInit, what: string): Promise<Response> {
   try {
-    return await fetch(url, { ...init, redirect: "error", signal: AbortSignal.timeout(TIMEOUT_MS) });
+    return await httpFetch(url, { ...init, redirect: "error", signal: AbortSignal.timeout(TIMEOUT_MS) });
   } catch (err) {
     throw new Error(`couldn't reach the provider's ${what} (${err instanceof Error ? err.message : String(err)})`);
   }

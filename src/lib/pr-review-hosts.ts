@@ -3,6 +3,7 @@
 // inline line comments — GitHub review comments, GitLab discussions with a position,
 // Bitbucket Cloud / Data Center inline comments. Response parsing is pure and unit-tested
 // in pr-review-integrations.ts; this file is only the HTTP.
+import { httpFetch } from "./http-fetch";
 import {
   githubHeaders,
   parseRepoPath,
@@ -46,7 +47,7 @@ export async function listOpenPullRequests(host: PrHost, opts: { repoUrl: string
     const out: OpenPr[] = [];
     for (let page = 1; page <= MAX_PAGES; page++) {
       const res = await check(
-        await fetch(`https://api.github.com/repos/${repoPath}/pulls?state=open&per_page=100&page=${page}`, { headers: githubHeaders(token) }),
+        await httpFetch(`https://api.github.com/repos/${repoPath}/pulls?state=open&per_page=100&page=${page}`, { headers: githubHeaders(token) }),
         "GitHub pull request list",
       );
       const body = (await res.json()) as unknown[];
@@ -59,7 +60,7 @@ export async function listOpenPullRequests(host: PrHost, opts: { repoUrl: string
     const out: OpenPr[] = [];
     for (let page = 1; page <= MAX_PAGES; page++) {
       const res = await check(
-        await fetch(`${gitlabApi(host, repoUrl)}/merge_requests?state=opened&per_page=100&page=${page}`, { headers: gitlabHeaders(token) }),
+        await httpFetch(`${gitlabApi(host, repoUrl)}/merge_requests?state=opened&per_page=100&page=${page}`, { headers: gitlabHeaders(token) }),
         "GitLab merge request list",
       );
       const body = (await res.json()) as unknown[];
@@ -104,7 +105,7 @@ export async function fetchPullRequestDiff(host: PrHost, opts: { repoUrl: string
   const { repoUrl, number, token } = opts;
   if (host.provider === "github") {
     const res = await check(
-      await fetch(`https://api.github.com/repos/${parseRepoPath(repoUrl)}/pulls/${number}`, {
+      await httpFetch(`https://api.github.com/repos/${parseRepoPath(repoUrl)}/pulls/${number}`, {
         headers: { ...githubHeaders(token), Accept: "application/vnd.github.diff" },
       }),
       "GitHub pull request diff",
@@ -113,7 +114,7 @@ export async function fetchPullRequestDiff(host: PrHost, opts: { repoUrl: string
   }
   if (host.provider === "gitlab") {
     const api = `${gitlabApi(host, repoUrl)}/merge_requests/${number}`;
-    const versions = (await (await check(await fetch(`${api}/versions`, { headers: gitlabHeaders(token) }), "GitLab merge request versions")).json()) as Array<{
+    const versions = (await (await check(await httpFetch(`${api}/versions`, { headers: gitlabHeaders(token) }), "GitLab merge request versions")).json()) as Array<{
       base_commit_sha: string;
       start_commit_sha: string;
       head_commit_sha: string;
@@ -121,15 +122,15 @@ export async function fetchPullRequestDiff(host: PrHost, opts: { repoUrl: string
     const v = versions[0];
     const gitlabRefs = v ? { baseSha: v.base_commit_sha, startSha: v.start_commit_sha, headSha: v.head_commit_sha } : undefined;
     const files: DiffFile[] = [];
-    const first = await fetch(`${api}/diffs?per_page=100&page=1`, { headers: gitlabHeaders(token) });
+    const first = await httpFetch(`${api}/diffs?per_page=100&page=1`, { headers: gitlabHeaders(token) });
     if (first.status === 404) {
       // GitLab before 15.7 has no /diffs: the (deprecated) /changes endpoint has the same entries.
-      const body = (await (await check(await fetch(`${api}/changes`, { headers: gitlabHeaders(token) }), "GitLab merge request changes")).json()) as { changes?: unknown[] };
+      const body = (await (await check(await httpFetch(`${api}/changes`, { headers: gitlabHeaders(token) }), "GitLab merge request changes")).json()) as { changes?: unknown[] };
       return { files: parseGitLabDiffs(body.changes ?? []), gitlabRefs };
     }
     let res = await check(first, "GitLab merge request diff");
     for (let page = 1; page <= MAX_PAGES; page++) {
-      if (page > 1) res = await check(await fetch(`${api}/diffs?per_page=100&page=${page}`, { headers: gitlabHeaders(token) }), "GitLab merge request diff");
+      if (page > 1) res = await check(await httpFetch(`${api}/diffs?per_page=100&page=${page}`, { headers: gitlabHeaders(token) }), "GitLab merge request diff");
       const body = (await res.json()) as unknown[];
       files.push(...parseGitLabDiffs(body));
       if (!Array.isArray(body) || body.length < 100) break;
@@ -140,7 +141,7 @@ export async function fetchPullRequestDiff(host: PrHost, opts: { repoUrl: string
   if (ref.kind === "cloud") {
     // Redirects to the repository's /diff endpoint on the same API host.
     const res = await check(
-      await fetch(`${cloudApi(ref)}/pullrequests/${number}/diff`, { headers: { Authorization: bitbucketAuthHeader(token), Accept: "text/plain" } }),
+      await httpFetch(`${cloudApi(ref)}/pullrequests/${number}/diff`, { headers: { Authorization: bitbucketAuthHeader(token), Accept: "text/plain" } }),
       "Bitbucket pull request diff",
     );
     return { files: parseUnifiedDiff(await res.text()) };
@@ -169,7 +170,7 @@ export async function postInlineComments(
 ): Promise<PostedReview & { summaryPosted: boolean }> {
   const { repoUrl, number, token, comments } = opts;
   if (host.provider === "github") {
-    const res = await fetch(`https://api.github.com/repos/${parseRepoPath(repoUrl)}/pulls/${number}/reviews`, {
+    const res = await httpFetch(`https://api.github.com/repos/${parseRepoPath(repoUrl)}/pulls/${number}/reviews`, {
       method: "POST",
       headers: { ...githubHeaders(token), "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -222,7 +223,7 @@ async function postOneInline(host: PrHost, opts: { repoUrl: string; number: numb
     if (c.line.kind !== "del") position.new_line = c.line.newLine;
     if (c.line.kind !== "add") position.old_line = c.line.oldLine;
     await check(
-      await fetch(`${gitlabApi(host, repoUrl)}/merge_requests/${number}/discussions`, {
+      await httpFetch(`${gitlabApi(host, repoUrl)}/merge_requests/${number}/discussions`, {
         method: "POST",
         headers: gitlabHeaders(token, true),
         body: JSON.stringify({ body: c.comment.body, position }),

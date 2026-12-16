@@ -1,3 +1,4 @@
+import { httpFetch } from "./http-fetch";
 import {
   createBitbucketPR,
   createBitbucketPRComment,
@@ -39,7 +40,7 @@ export function githubHeaders(token: string) {
 
 /** Create `branch` in the repo, pointing at the repo's current default branch, if it doesn't already exist. */
 async function ensureGitHubBranchExists(repoPath: string, branch: string, token: string): Promise<void> {
-  const existing = await fetch(`https://api.github.com/repos/${repoPath}/branches/${encodeURIComponent(branch)}`, {
+  const existing = await httpFetch(`https://api.github.com/repos/${repoPath}/branches/${encodeURIComponent(branch)}`, {
     headers: githubHeaders(token),
   });
   if (existing.ok) return;
@@ -47,13 +48,13 @@ async function ensureGitHubBranchExists(repoPath: string, branch: string, token:
     throw new Error(`GitHub branch lookup failed (${existing.status}): ${await existing.text()}`);
   }
 
-  const repoRes = await fetch(`https://api.github.com/repos/${repoPath}`, { headers: githubHeaders(token) });
+  const repoRes = await httpFetch(`https://api.github.com/repos/${repoPath}`, { headers: githubHeaders(token) });
   if (!repoRes.ok) {
     throw new Error(`GitHub repo lookup failed (${repoRes.status}): ${await repoRes.text()}`);
   }
   const { default_branch: defaultBranch } = await repoRes.json() as { default_branch: string };
 
-  const refRes = await fetch(`https://api.github.com/repos/${repoPath}/git/ref/heads/${encodeURIComponent(defaultBranch)}`, {
+  const refRes = await httpFetch(`https://api.github.com/repos/${repoPath}/git/ref/heads/${encodeURIComponent(defaultBranch)}`, {
     headers: githubHeaders(token),
   });
   if (!refRes.ok) {
@@ -61,7 +62,7 @@ async function ensureGitHubBranchExists(repoPath: string, branch: string, token:
   }
   const { object } = await refRes.json() as { object: { sha: string } };
 
-  const createRes = await fetch(`https://api.github.com/repos/${repoPath}/git/refs`, {
+  const createRes = await httpFetch(`https://api.github.com/repos/${repoPath}/git/refs`, {
     method: "POST",
     headers: { ...githubHeaders(token), "Content-Type": "application/json" },
     body: JSON.stringify({ ref: `refs/heads/${branch}`, sha: object.sha }),
@@ -85,7 +86,7 @@ export async function createGitHubPR(opts: {
 
   await ensureGitHubBranchExists(repoPath, base, opts.token);
 
-  const res = await fetch(`https://api.github.com/repos/${repoPath}/pulls`, {
+  const res = await httpFetch(`https://api.github.com/repos/${repoPath}/pulls`, {
     method: "POST",
     headers: {
       ...githubHeaders(opts.token),
@@ -116,7 +117,7 @@ export async function createGitHubPR(opts: {
 export async function findOpenGitHubPR(opts: { repoUrl: string; branch: string; token: string }): Promise<PRResult | null> {
   const repoPath = parseRepoPath(opts.repoUrl);
   const owner = repoPath.split("/")[0];
-  const res = await fetch(
+  const res = await httpFetch(
     `https://api.github.com/repos/${repoPath}/pulls?state=open&head=${encodeURIComponent(`${owner}:${opts.branch}`)}`,
     { headers: githubHeaders(opts.token) },
   );
@@ -139,7 +140,7 @@ export async function getGitHubPRStatus(opts: {
   token: string;
 }): Promise<{ merged: boolean; state: string; noChanges: boolean }> {
   const repoPath = parseRepoPath(opts.repoUrl);
-  const res = await fetch(`https://api.github.com/repos/${repoPath}/pulls/${opts.number}`, {
+  const res = await httpFetch(`https://api.github.com/repos/${repoPath}/pulls/${opts.number}`, {
     headers: {
       Authorization: `Bearer ${opts.token}`,
       Accept: "application/vnd.github+json",
@@ -165,7 +166,7 @@ export async function getGitLabMRStatus(opts: {
 }): Promise<{ merged: boolean; state: string; noChanges: boolean }> {
   const apiBase = opts.baseUrl.replace(/\/$/, "");
   const projectPath = encodeURIComponent(parseRepoPath(opts.repoUrl));
-  const res = await fetch(`${apiBase}/api/v4/projects/${projectPath}/merge_requests/${opts.number}`, {
+  const res = await httpFetch(`${apiBase}/api/v4/projects/${projectPath}/merge_requests/${opts.number}`, {
     headers: { Authorization: `Bearer ${opts.token}` },
   });
   if (!res.ok) {
@@ -186,7 +187,7 @@ export async function createGitHubPRComment(opts: {
   token: string;
 }): Promise<void> {
   const repoPath = parseRepoPath(opts.repoUrl);
-  const res = await fetch(`https://api.github.com/repos/${repoPath}/issues/${opts.number}/comments`, {
+  const res = await httpFetch(`https://api.github.com/repos/${repoPath}/issues/${opts.number}/comments`, {
     method: "POST",
     headers: { ...githubHeaders(opts.token), "Content-Type": "application/json" },
     body: JSON.stringify({ body: opts.body }),
@@ -207,7 +208,7 @@ export async function createGitLabMRComment(opts: {
 }): Promise<void> {
   const apiBase = opts.baseUrl.replace(/\/$/, "");
   const projectPath = encodeURIComponent(parseRepoPath(opts.repoUrl));
-  const res = await fetch(`${apiBase}/api/v4/projects/${projectPath}/merge_requests/${opts.number}/notes`, {
+  const res = await httpFetch(`${apiBase}/api/v4/projects/${projectPath}/merge_requests/${opts.number}/notes`, {
     method: "POST",
     headers: { Authorization: `Bearer ${opts.token}`, "Content-Type": "application/json" },
     body: JSON.stringify({ body: opts.body }),
@@ -227,7 +228,7 @@ export async function getGitHubMergeability(opts: {
   token: string;
 }): Promise<{ mergeableState: MergeableState | null; ciStatus: CiStatus }> {
   const repoPath = parseRepoPath(opts.repoUrl);
-  const res = await fetch(`https://api.github.com/repos/${repoPath}/pulls/${opts.number}`, {
+  const res = await httpFetch(`https://api.github.com/repos/${repoPath}/pulls/${opts.number}`, {
     headers: githubHeaders(opts.token),
   });
   if (!res.ok) {
@@ -245,7 +246,7 @@ export async function getGitHubMergeability(opts: {
     : data.mergeable === null ? null
     : "unknown";
 
-  const checksRes = await fetch(`https://api.github.com/repos/${repoPath}/commits/${data.head.sha}/check-runs`, {
+  const checksRes = await httpFetch(`https://api.github.com/repos/${repoPath}/commits/${data.head.sha}/check-runs`, {
     headers: githubHeaders(opts.token),
   });
   let ciStatus: CiStatus = "none";
@@ -269,7 +270,7 @@ export async function getGitLabMergeability(opts: {
 }): Promise<{ mergeableState: MergeableState | null; ciStatus: CiStatus }> {
   const apiBase = opts.baseUrl.replace(/\/$/, "");
   const projectPath = encodeURIComponent(parseRepoPath(opts.repoUrl));
-  const res = await fetch(`${apiBase}/api/v4/projects/${projectPath}/merge_requests/${opts.number}`, {
+  const res = await httpFetch(`${apiBase}/api/v4/projects/${projectPath}/merge_requests/${opts.number}`, {
     headers: { Authorization: `Bearer ${opts.token}` },
   });
   if (!res.ok) {
@@ -305,19 +306,19 @@ export async function getGitLabMergeability(opts: {
 
 async function ensureGitLabBranchExists(apiBase: string, projectPath: string, branch: string, token: string): Promise<void> {
   const headers = { Authorization: `Bearer ${token}` };
-  const existing = await fetch(`${apiBase}/api/v4/projects/${projectPath}/repository/branches/${encodeURIComponent(branch)}`, { headers });
+  const existing = await httpFetch(`${apiBase}/api/v4/projects/${projectPath}/repository/branches/${encodeURIComponent(branch)}`, { headers });
   if (existing.ok) return;
   if (existing.status !== 404) {
     throw new Error(`GitLab branch lookup failed (${existing.status}): ${await existing.text()}`);
   }
 
-  const projectRes = await fetch(`${apiBase}/api/v4/projects/${projectPath}`, { headers });
+  const projectRes = await httpFetch(`${apiBase}/api/v4/projects/${projectPath}`, { headers });
   if (!projectRes.ok) {
     throw new Error(`GitLab project lookup failed (${projectRes.status}): ${await projectRes.text()}`);
   }
   const { default_branch: defaultBranch } = await projectRes.json() as { default_branch: string };
 
-  const createRes = await fetch(`${apiBase}/api/v4/projects/${projectPath}/repository/branches`, {
+  const createRes = await httpFetch(`${apiBase}/api/v4/projects/${projectPath}/repository/branches`, {
     method: "POST",
     headers: { ...headers, "Content-Type": "application/json" },
     body: JSON.stringify({ branch, ref: defaultBranch }),
@@ -340,7 +341,7 @@ export async function createGitLabMR(opts: {
   const apiBase = opts.baseUrl.replace(/\/$/, "");
   const projectPath = encodeURIComponent(parseRepoPath(opts.repoUrl));
   await ensureGitLabBranchExists(apiBase, projectPath, opts.base ?? "main", opts.token);
-  const res = await fetch(`${apiBase}/api/v4/projects/${projectPath}/merge_requests`, {
+  const res = await httpFetch(`${apiBase}/api/v4/projects/${projectPath}/merge_requests`, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${opts.token}`,
@@ -367,7 +368,7 @@ export async function createGitLabMR(opts: {
 export async function findOpenGitLabMR(opts: { repoUrl: string; branch: string; token: string; baseUrl: string }): Promise<PRResult | null> {
   const apiBase = opts.baseUrl.replace(/\/$/, "");
   const projectPath = encodeURIComponent(parseRepoPath(opts.repoUrl));
-  const res = await fetch(
+  const res = await httpFetch(
     `${apiBase}/api/v4/projects/${projectPath}/merge_requests?state=opened&source_branch=${encodeURIComponent(opts.branch)}`,
     { headers: { Authorization: `Bearer ${opts.token}` } },
   );

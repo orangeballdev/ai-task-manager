@@ -1,3 +1,4 @@
+import { httpFetch } from "./http-fetch";
 import { spawn } from "child_process";
 import { readFile } from "fs/promises";
 import { readFileSync } from "fs";
@@ -469,7 +470,7 @@ export function withLastKnownUsage(
 
 export async function fetchOAuthUsage(accessToken: string): Promise<{ metrics: OAuthUsageMetrics; rateLimited: false } | { metrics: null; rateLimited: boolean }> {
   try {
-    const res = await fetch("https://api.anthropic.com/api/oauth/usage", {
+    const res = await httpFetch("https://api.anthropic.com/api/oauth/usage", {
       headers: {
         "Authorization": `Bearer ${accessToken}`,
         "anthropic-beta": "oauth-2025-04-20",
