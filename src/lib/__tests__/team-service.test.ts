@@ -135,6 +135,79 @@ describe("team-service parsers", () => {
   });
 });
 
+describe("stage effort and model tier", () => {
+  it("leaves both unset (inherit) by default and accepts every level / tier", () => {
+    const r = service.parseMemberInput({ name: "Prep" });
+    assert.ok(r.ok);
+    assert.equal(r.value.effort, null);
+    assert.equal(r.value.modelTier, null);
+    const set = service.parseMemberInput({ name: "Prep", effort: "LOW", modelTier: "fast" });
+    assert.ok(set.ok && set.value.effort === "low" && set.value.modelTier === "fast");
+    const smart = service.parseMemberInput({ name: "Plan", effort: "smart", modelTier: "strong" });
+    assert.ok(smart.ok && smart.value.effort === "smart" && smart.value.modelTier === "strong");
+  });
+
+  it("distinguishes unchanged (omitted) from inherit (null / \"\" / \"inherit\") on update", () => {
+    const omitted = service.parseUpdateMemberInput({ name: "X" });
+    assert.ok(omitted.ok && omitted.value.effort === undefined && omitted.value.modelTier === undefined);
+    for (const v of [null, "", "inherit"]) {
+      const cleared = service.parseUpdateMemberInput({ effort: v, modelTier: v });
+      assert.ok(cleared.ok && cleared.value.effort === null && cleared.value.modelTier === null, String(v));
+    }
+  });
+
+  it("never accepts a provider-specific model id as a tier", () => {
+    for (const bad of ["claude-opus-5-5", "gpt-5.6-sol", "light", 3]) {
+      const r = service.parseMemberInput({ name: "x", modelTier: bad });
+      assert.equal(r.ok, false, String(bad));
+      if (!r.ok) assert.match(r.message, /modelTier must be one of fast, balanced, strong/);
+    }
+    const effort = service.parseCreateTeamInput({ name: "x", members: [{ name: "a", effort: "turbo" }] });
+    assert.equal(effort.ok, false);
+    if (!effort.ok) assert.match(effort.message, /members\[0\]\.effort must be one of low, medium, high, xhigh, max, smart/);
+  });
+
+  it("round-trips through create_team, add/update_team_member, get_team and list_teams", async () => {
+    const created = await call("create_team", {
+      name: "Blaise and Joe vlog edit",
+      members: [
+        { name: "Prep", instructions: "ffmpeg proxies, transcription", effort: "low", modelTier: "fast" },
+        { name: "Story", instructions: "Plan the cut", modelTier: "strong" },
+        { name: "Editor" },
+      ],
+    });
+    assert.equal(created.isError, false, created.text);
+    const team = created.data.team;
+    assert.deepEqual(
+      team.members.map((m: { effort: string | null; modelTier: string | null }) => [m.effort, m.modelTier]),
+      [["low", "fast"], [null, "strong"], [null, null]],
+    );
+    const added = await call("add_team_member", { teamId: team.id, name: "QC", effort: "high", modelTier: "balanced" });
+    assert.equal(added.isError, false, added.text);
+    assert.deepEqual([added.data.member.effort, added.data.member.modelTier], ["high", "balanced"]);
+
+    const editor = team.members[2];
+    const upd = await call("update_team_member", { teamId: team.id, memberId: editor.id, effort: "max", modelTier: "balanced" });
+    assert.equal(upd.isError, false, upd.text);
+    assert.deepEqual([upd.data.member.effort, upd.data.member.modelTier], ["max", "balanced"]);
+    // Other fields left alone; "" resets to inherit.
+    const reset = await call("update_team_member", { teamId: team.id, memberId: editor.id, effort: "" });
+    assert.deepEqual([reset.data.member.effort, reset.data.member.modelTier], [null, "balanced"]);
+
+    const got = await call("get_team", { id: team.id }, "read");
+    assert.deepEqual([got.data.team.members[0].effort, got.data.team.members[0].modelTier], ["low", "fast"]);
+    const listed = await call("list_teams", {}, "read");
+    const prep = listed.data.teams[0].members[0];
+    assert.deepEqual([prep.effort, prep.modelTier], ["low", "fast"]);
+    // An inheriting member doesn't list the fields at all.
+    assert.equal("effort" in listed.data.teams[0].members[1], false);
+
+    const bad = await call("update_team_member", { teamId: team.id, memberId: editor.id, modelTier: "claude-haiku-5-5" });
+    assert.equal(bad.isError, true);
+    assert.match(bad.text, /never store a model id/);
+  });
+});
+
 describe("MCP team tools", () => {
   it("are registered once each, with write tools hidden from read-only tokens", async () => {
     const names = config.tools.map((t) => t.name);
@@ -256,6 +329,27 @@ describe("/api/v1/teams", () => {
       assert.ok(["missing_api_key", "invalid_api_key"].includes((await res.json()).error.code), label);
     }
     assert.equal(await prisma.team.count(), 0);
+  });
+
+  it("reads and writes a stage's effort and model tier", async () => {
+    const created = await v1Teams.POST(req("/api/v1/teams", "POST", { name: "Vlog", members: [{ name: "Prep", effort: "low", modelTier: "fast" }, { name: "Edit" }] }));
+    assert.equal(created.status, 201);
+    const team = (await created.json()).data;
+    assert.deepEqual([team.members[0].effort, team.members[0].modelTier, team.members[1].effort, team.members[1].modelTier], ["low", "fast", null, null]);
+    const patched = await v1Member.PATCH(
+      req(`/api/v1/teams/${team.id}/members/${team.members[1].id}`, "PATCH", { effort: "xhigh", modelTier: "strong" }),
+      params({ id: team.id, memberId: team.members[1].id }),
+    );
+    assert.equal(patched.status, 200);
+    const p = (await patched.json()).data;
+    assert.deepEqual([p.member.effort, p.member.modelTier], ["xhigh", "strong"]);
+    const bad = await v1Member.PATCH(
+      req(`/api/v1/teams/${team.id}/members/${team.members[1].id}`, "PATCH", { modelTier: "gpt-5.6-luna" }),
+      params({ id: team.id, memberId: team.members[1].id }),
+    );
+    assert.equal(bad.status, 400);
+    const got = (await (await v1Team.GET(req(`/api/v1/teams/${team.id}`), params({ id: team.id }))).json()).data;
+    assert.deepEqual([got.members[1].effort, got.members[1].modelTier], ["xhigh", "strong"]);
   });
 
   it("creates a video pipeline, edits a stage, reorders and deletes it", async () => {

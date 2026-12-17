@@ -9,6 +9,27 @@
 
 import { parseStageFiles, type StageFile } from "./stage-files";
 
+/**
+ * The model and effort a stage actually ran with, and why (see src/lib/stage-run-settings.ts).
+ * Recorded when the stage starts; absent on stages from before this was tracked.
+ */
+export interface StageRunInfo {
+  /** null = the provider's own default model. */
+  model: string | null;
+  /** task | tier | tier-fallback | smart | default */
+  modelSource: string;
+  modelTier?: string | null;
+  modelReason: string;
+  /** null = the provider's own default effort. */
+  effort: string | null;
+  /** The level asked for, when the provider needed a different one. */
+  requestedEffort?: string | null;
+  /** stage | stage-smart | smart | inherited | default */
+  effortSource: string;
+  effortReason: string;
+  notes: string[];
+}
+
 export type TeamStageStatus = "pending" | "running" | "completed" | "awaiting_approval" | "failed" | "stopped" | "skipped";
 
 /** What the UI shows. Adds states that only make sense next to the task's own status. */
@@ -59,6 +80,8 @@ export interface TeamStageProgress {
   files?: StageFile[];
   /** How many more changed files there were beyond `files`. */
   filesOmitted?: number;
+  /** Model/effort the stage ran with, and why. */
+  runSettings?: StageRunInfo;
 }
 
 export interface TeamProgress {
@@ -108,6 +131,44 @@ function withStage(p: TeamProgress, index: number, patch: Partial<TeamStageProgr
 
 export function markStageRunning(p: TeamProgress, index: number, now: Date): TeamProgress {
   return withStage(p, index, { status: "running", startedAt: now.toISOString(), finishedAt: null, note: null });
+}
+
+/** Record the model/effort a stage is running with (any object of StageRunInfo's shape). */
+export function markStageRunSettings(
+  p: TeamProgress,
+  index: number,
+  s: { model?: string | null; modelSource: string; modelTier?: string | null; modelReason: string; effort?: string | null; requestedEffort?: string | null; effortSource: string; effortReason: string; notes: string[] },
+): TeamProgress {
+  const info: StageRunInfo = {
+    model: s.model ?? null,
+    modelSource: s.modelSource,
+    ...(s.modelTier && { modelTier: s.modelTier }),
+    modelReason: s.modelReason,
+    effort: s.effort ?? null,
+    ...(s.requestedEffort && { requestedEffort: s.requestedEffort }),
+    effortSource: s.effortSource,
+    effortReason: s.effortReason,
+    notes: [...s.notes],
+  };
+  return withStage(p, index, { runSettings: info });
+}
+
+function parseRunSettings(v: unknown): StageRunInfo | undefined {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return undefined;
+  const o = v as Record<string, unknown>;
+  const str = (x: unknown) => (typeof x === "string" ? x : null);
+  if (!str(o.modelSource) || !str(o.effortSource)) return undefined;
+  return {
+    model: str(o.model),
+    modelSource: str(o.modelSource)!,
+    ...(str(o.modelTier) && { modelTier: str(o.modelTier) }),
+    modelReason: str(o.modelReason) ?? "",
+    effort: str(o.effort),
+    ...(str(o.requestedEffort) && { requestedEffort: str(o.requestedEffort) }),
+    effortSource: str(o.effortSource)!,
+    effortReason: str(o.effortReason) ?? "",
+    notes: Array.isArray(o.notes) ? o.notes.filter((n): n is string => typeof n === "string") : [],
+  };
 }
 
 export interface StageResultDetails {
@@ -476,6 +537,7 @@ export function parseTeamProgress(raw: string | null | undefined): TeamProgress 
       ...(str(st.revisionFeedback) !== null && { revisionFeedback: str(st.revisionFeedback) }),
       ...(parseStageFiles(st.files) && { files: parseStageFiles(st.files) }),
       ...(num(st.filesOmitted) !== undefined && { filesOmitted: num(st.filesOmitted) }),
+      ...(parseRunSettings(st.runSettings) && { runSettings: parseRunSettings(st.runSettings) }),
     });
   }
   return {
@@ -507,6 +569,8 @@ export interface TeamStageView {
   /** Files the stage wrote (recorded when it stopped for approval; null = not recorded). */
   files: StageFile[] | null;
   filesOmitted: number;
+  /** Model/effort the stage ran with and why (null = not recorded, or not run yet). */
+  runSettings: StageRunInfo | null;
 }
 
 export interface TeamProgressView {
@@ -542,7 +606,7 @@ export function buildTeamProgressView(
       stages: roster.map((m) => ({
         key: m.id, name: m.name, status: "pending", startedAt: null, finishedAt: null, note: null,
         requiresApproval: Boolean(m.requiresApproval), output: null, inputTokens: null, outputTokens: null,
-        cacheReadTokens: null, cacheCreationTokens: null, costUsd: null, files: null, filesOmitted: 0,
+        cacheReadTokens: null, cacheCreationTokens: null, costUsd: null, files: null, filesOmitted: 0, runSettings: null,
       })),
       completed: 0,
       total: roster.length,
@@ -580,6 +644,7 @@ export function buildTeamProgressView(
       costUsd: s.costUsd ?? null,
       files: s.files ?? null,
       filesOmitted: s.filesOmitted ?? 0,
+      runSettings: s.runSettings ?? null,
     };
   });
   return {

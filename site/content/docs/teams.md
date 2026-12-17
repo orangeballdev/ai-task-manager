@@ -24,6 +24,22 @@ Drag members to reorder them. Mark one team as the default so it's preselected o
 
 A new install comes with a **Coder** team already set up as the default: a single Coder member for coding tasks. Rename it, add stages such as a Planner or Reviewer, or delete it. It's only added to a new install, so it won't reappear on an install where you've deleted it.
 
+## Model tier and effort per stage
+
+Stages don't all need the same horsepower. A stage that makes proxies, runs transcription or writes a script doesn't need your strongest model; planning and creative stages do. Each member has two optional settings, both **Inherit from task** by default:
+
+- **Model tier:** **Fast**, **Balanced** or **Strong**. A team never names a model, so it runs the same on a Claude, Codex or OpenAI connection. The connection running the task decides which of its models each tier means (see "Model tiers for team stages" in [Connections](/docs/connections)).
+- **Effort:** the same levels as a task's effort (Low to Max), or **Smart** to size it for the stage's role. It applies to that stage only. If the connection can't do that level (Codex tops out at High), the stage runs at the closest level it can and the log says so.
+
+Which model a stage runs on, in order:
+
+1. a model you pinned on the task (it always wins);
+2. the stage's tier, mapped by the connection running the task;
+3. the smart model picker's choice, if the task uses **Smart model**;
+4. the connection's default model.
+
+The **Team** tab on the task page shows the model and effort each stage ran with. Hover to see why: inherited, stage setting, tier mapping or fallback. The activity log has the same, one line per stage.
+
 ## Manage teams from an assistant or the API
 
 You don't have to use the Teams page. An AI assistant connected over [MCP](/docs/mcp) can create a team with its whole pipeline in one go (`create_team`), read every member's full instructions (`get_team`), edit, add, remove and reorder members, change the team's workload or default flag, and delete it. Just ask, for example: "Create a video team with Selects (needs my approval), Editor and Grader stages."
@@ -55,5 +71,5 @@ You can also approve from an MCP client with the `approve_team_stage` tool.
 
 - A failed stage stops the pipeline and the log names the stage. Later members don't run on bad input.
 - The roster is read when the task runs, so editing a team affects its next run, including tasks already queued.
-- Every member runs on the task's connection, chosen the usual way. See [Connections](/docs/connections).
+- Every member runs on the task's connection, chosen the usual way. Only the model and effort can differ per stage. See [Connections](/docs/connections).
 - Git handling (branch, commit, push, PR) is the same as for single-agent tasks and happens once, after the last member.

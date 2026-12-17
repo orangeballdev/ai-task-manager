@@ -16,6 +16,8 @@ import type { ProviderHealthStatus } from "@/lib/health-check";
 import { ClaudeLoginPanel } from "@/components/ClaudeLoginPanel";
 import { ProviderConnectionTest } from "@/components/ProviderConnectionTest";
 import { ProviderCustomPricing } from "@/components/ProviderCustomPricing";
+import { ProviderTierModels } from "@/components/ProviderTierModels";
+import { defaultTierModels, effectiveTierModels, type StageModelTier, type TierModelMap } from "@/lib/model-tiers";
 import { pricingToRows, rowsToPricing, type CustomPriceRow } from "@/lib/custom-pricing";
 import { SMART_MODEL_PICKER_SETTING, parseSmartModelSettings } from "@/lib/smart-model";
 import { AUTOCOMPACT_SETTING_KEY, DEFAULT_AUTOCOMPACT_WINDOW, MAX_AUTOCOMPACT_WINDOW, MIN_AUTOCOMPACT_WINDOW, formatCompactWindow, resolveAutoCompactWindow } from "@/lib/auto-compact";
@@ -80,6 +82,14 @@ interface ProviderFormState {
   maxUsagePercent: string;
   // Per-model custom prices (src/lib/custom-pricing.ts), rates as typed.
   customPrices: CustomPriceRow[];
+  // Team-stage model tier → model id (src/lib/model-tiers.ts), as typed. Prefilled with the
+  // connection's saved mapping, else the suggestion for its type; only sent once edited.
+  tierModels: Record<StageModelTier, string>;
+  tierModelsTouched: boolean;
+}
+
+function tierRow(map: TierModelMap): Record<StageModelTier, string> {
+  return { fast: map.fast ?? "", balanced: map.balanced ?? "", strong: map.strong ?? "" };
 }
 
 function emptyForm(type: AIProviderType = "cli"): ProviderFormState {
@@ -103,6 +113,8 @@ function emptyForm(type: AIProviderType = "cli"): ProviderFormState {
     pkiPassphrase: "",
     maxUsagePercent: "100",
     customPrices: [],
+    tierModels: tierRow(defaultTierModels(type)),
+    tierModelsTouched: false,
   };
 }
 
@@ -129,6 +141,8 @@ function providerToForm(p: AIProvider): ProviderFormState {
     pkiPassphrase: "",
     maxUsagePercent: String(p.maxUsagePercent ?? 100),
     customPrices: pricingToRows(p.customPricing),
+    tierModels: tierRow(p.tierModels ?? effectiveTierModels({ type: p.type, baseUrl: p.baseUrl, model: p.model }).map),
+    tierModelsTouched: false,
   };
 }
 
@@ -348,7 +362,10 @@ function ProviderForm({
               variant={form.type === t ? "default" : "outline"}
               onClick={() => {
                 const defaultModel = t === "openai" ? "gpt-4o" : t === "codex-cli" ? "gpt-5.6-sol" : DEFAULT_ASSISTANT_MODEL;
-                onChange({ type: t, model: defaultModel, modelSelectValue: defaultModel });
+                onChange({
+                  type: t, model: defaultModel, modelSelectValue: defaultModel,
+                  ...(!form.tierModelsTouched && { tierModels: tierRow(defaultTierModels(t)) }),
+                });
               }}
             >
               {TYPE_LABELS[t]}
@@ -597,6 +614,12 @@ function ProviderForm({
           />
         </>
       )}
+
+      <ProviderTierModels
+        value={form.tierModels}
+        onChange={(tierModels) => onChange({ tierModels, tierModelsTouched: true })}
+        models={models}
+      />
 
       <ProviderCustomPricing
         rows={form.customPrices}
@@ -1627,6 +1650,8 @@ export default function AISettingsPage() {
         // Only subscription CLIs report usage, so the cap is only editable (and sent) for them.
         ...(isSubscriptionForm ? { maxUsagePercent: maxUsage } : {}),
         customPricing: customPricing.pricing,
+        // Untouched = keep what's stored (null keeps following the built-in suggestion).
+        ...(form.tierModelsTouched || editingId === "new" ? { tierModels: form.tierModels } : {}),
       };
 
       if (editingId === "new") {

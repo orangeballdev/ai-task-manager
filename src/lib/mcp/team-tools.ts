@@ -4,6 +4,7 @@
 // functions the Teams page uses, so validation and ordering match the UI.
 import { McpToolError, truncate, type McpToolDefinition } from "./protocol";
 import { WORKLOAD_PLUGINS } from "@/plugins/registry";
+import { MODEL_TIERS } from "@/lib/model-tiers";
 import {
   addMember,
   createTeamWithMembers,
@@ -14,6 +15,7 @@ import {
   reorderMembers,
   updateMember,
   updateTeamSettings,
+  STAGE_EFFORT_VALUES,
   type TeamServiceResult,
 } from "@/lib/team-service";
 
@@ -48,6 +50,24 @@ const APPROVAL_PROP = {
   description: "Pause the pipeline after this stage until a human approves its output (approve_team_stage). Default false.",
 };
 
+const EFFORT_PROP = {
+  type: "string",
+  enum: [...STAGE_EFFORT_VALUES, ""],
+  description:
+    "Effort for this stage only — the same levels as a task's effort (low, medium, high, xhigh, max, or smart = the " +
+    "Smart Model & Effort Picker sizes it for this stage's role). Omit (or \"\" on update) = inherit the task's effort. A provider " +
+    "that can't take the level runs at the closest one it supports (logged).",
+};
+const MODEL_TIER_PROP = {
+  type: "string",
+  enum: [...MODEL_TIERS, ""],
+  description:
+    "Model capability for this stage: fast (mechanical work — scripts, transcription, formatting), balanced or strong " +
+    "(planning, design, hard debugging). Provider-agnostic: never a model id. The AI provider connection running the " +
+    "task maps the tier to one of its models (Settings → AI); a model pinned on the task wins over it. Omit (or \"\" on " +
+    "update) = inherit the task's model.",
+};
+
 const listTeamsTool: Tool = {
   name: "list_teams",
   title: "List agent teams",
@@ -56,7 +76,8 @@ const listTeamsTool: Tool = {
   description:
     "Agent teams (ordered pipelines like Planner → Coder → Tester) that a task can be assigned to via teamId. A team " +
     "tagged with a workload (e.g. video) only runs tasks of that workload; untagged teams run any. Members come with " +
-    "their ids; instructions are shortened here — use get_team for one team's full instructions before editing them.",
+    "their ids, and effort / modelTier when a stage overrides the task's (absent = inherits); instructions are " +
+    "shortened here — use get_team for one team's full instructions before editing them.",
   inputSchema: {
     type: "object",
     properties: {
@@ -76,6 +97,8 @@ const listTeamsTool: Tool = {
         members: t.members.map((m) => ({
           id: m.id, name: m.name, position: m.position, instructions: truncate(m.instructions, 500),
           ...(m.requiresApproval && { requiresApproval: true }),
+          ...(m.effort && { effort: m.effort }),
+          ...(m.modelTier && { modelTier: m.modelTier }),
         })),
       })),
     };
@@ -88,8 +111,9 @@ const getTeamTool: Tool = {
   access: "read",
   annotations: { readOnlyHint: true },
   description:
-    "One team with its members in stage order: each member's id, name, full (untruncated) instructions, position and " +
-    "requiresApproval. Use it before update_team_member or reorder_team_members.",
+    "One team with its members in stage order: each member's id, name, full (untruncated) instructions, position, " +
+    "requiresApproval, effort and modelTier (null = inherits the task's effort / model). Use it before " +
+    "update_team_member or reorder_team_members.",
   inputSchema: { type: "object", properties: { id: TEAM_ID }, required: ["id"], additionalProperties: false },
   async handler(args) {
     return { team: unwrap(await getPublicTeam(args.id)) };
@@ -104,7 +128,8 @@ const createTeamTool: Tool = {
   description:
     "Creates an agent team, optionally with its whole pipeline: members run in the order given, each one getting the " +
     "previous stage's output. Assign it to tasks with create_task/update_task teamId. isDefault makes it the team " +
-    "new tasks use by default (only one team can be default).",
+    "new tasks use by default (only one team can be default). Each member can set its own effort and a provider-agnostic " +
+    "modelTier (fast / balanced / strong), e.g. a fast tier for a mechanical prep stage; unset = inherit the task's.",
   inputSchema: {
     type: "object",
     properties: {
@@ -116,7 +141,7 @@ const createTeamTool: Tool = {
         description: "Pipeline stages, in run order.",
         items: {
           type: "object",
-          properties: { name: NAME_PROP, instructions: INSTRUCTIONS_PROP, requiresApproval: APPROVAL_PROP },
+          properties: { name: NAME_PROP, instructions: INSTRUCTIONS_PROP, requiresApproval: APPROVAL_PROP, effort: EFFORT_PROP, modelTier: MODEL_TIER_PROP },
           required: ["name"],
           additionalProperties: false,
         },
@@ -192,10 +217,12 @@ const addTeamMemberTool: Tool = {
   title: "Add a team member",
   access: "write",
   annotations: { destructiveHint: false, idempotentHint: false },
-  description: "Adds a stage to the end of a team's pipeline. Use reorder_team_members to move it.",
+  description:
+    "Adds a stage to the end of a team's pipeline. Use reorder_team_members to move it. effort / modelTier override " +
+    "the task's effort / model for this stage only (omit to inherit).",
   inputSchema: {
     type: "object",
-    properties: { teamId: TEAM_ID, name: NAME_PROP, instructions: INSTRUCTIONS_PROP, requiresApproval: APPROVAL_PROP },
+    properties: { teamId: TEAM_ID, name: NAME_PROP, instructions: INSTRUCTIONS_PROP, requiresApproval: APPROVAL_PROP, effort: EFFORT_PROP, modelTier: MODEL_TIER_PROP },
     required: ["teamId", "name"],
     additionalProperties: false,
   },
@@ -211,8 +238,8 @@ const updateTeamMemberTool: Tool = {
   access: "write",
   annotations: { destructiveHint: false, idempotentHint: true },
   description:
-    "Changes a stage's name, instructions (replaced whole — read them with get_team first) and/or requiresApproval. " +
-    "Fields left out are unchanged.",
+    "Changes a stage's name, instructions (replaced whole — read them with get_team first), requiresApproval, effort " +
+    "and/or modelTier. Fields left out are unchanged; effort/modelTier \"\" = back to inheriting the task's.",
   inputSchema: {
     type: "object",
     properties: {
@@ -221,6 +248,8 @@ const updateTeamMemberTool: Tool = {
       name: NAME_PROP,
       instructions: INSTRUCTIONS_PROP,
       requiresApproval: APPROVAL_PROP,
+      effort: EFFORT_PROP,
+      modelTier: MODEL_TIER_PROP,
     },
     required: ["teamId", "memberId"],
     additionalProperties: false,

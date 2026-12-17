@@ -191,6 +191,8 @@ export const videoManifest: WorkloadManifest = {
       members: [
         {
           name: "Transcriber",
+          // Mechanical work (ffprobe, proxies, transcription scripts): the connection's fast model.
+          modelTier: "fast",
           instructions:
             "If `input/` is empty (a video made from scratch, no footage), skip this stage and say so. Otherwise probe every file in `input/` with ffprobe and write `work/inputs.json`. Make 540p proxies in `work/proxies/`. If speech-to-text is listed under \"Installed tools\", transcribe each clip with `ctm-transcribe` into `work/transcripts/` (JSON with word timings, SRT, TXT); if it isn't, skip transcription and say so plainly, naming the download (Settings → Plugins → Video → Speech-to-text) the user needs for subtitles or cutting by dialogue. Pass the file paths forward, not their contents.",
         },

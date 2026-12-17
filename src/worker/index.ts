@@ -67,7 +67,7 @@ import { agentRunErrorType } from "../lib/gen-ai-telemetry";
 import { AUTOCOMPACT_SETTING_KEY, autoCompactEnv, resolveAutoCompactWindow } from "@/lib/auto-compact";
 import { describeCompactionPlan } from "@/lib/context-compaction";
 import { emitTaskLog, genAiProviderName, registerWorkerGauges, traceTaskRun, markSpanFailed, recordTaskMessagePrompt, withAgentSpan, withTaskSpan, type AgentSpanInfo } from "./telemetry";
-import { AWAITING_APPROVAL_STATUS, MAX_STAGE_OUTPUT_CHARS, markStageAwaitingApproval, markStageCompleted, markStageEnded, markStageRunning, memberLogPrefix, parseTeamProgress, planTeamResume, serializeTeamProgress, stageNeedsApproval, startTeamProgress, type TeamProgress } from "../lib/team-progress";
+import { AWAITING_APPROVAL_STATUS, MAX_STAGE_OUTPUT_CHARS, markStageAwaitingApproval, markStageCompleted, markStageEnded, markStageRunning, markStageRunSettings, memberLogPrefix, parseTeamProgress, planTeamResume, serializeTeamProgress, stageNeedsApproval, startTeamProgress, type TeamProgress } from "../lib/team-progress";
 import { SUBTASKS_FILE, SUBTASKS_PROCESSED_FILE, buildSubtaskContext, buildSubtasksPromptSection, parseSubtaskRequests } from "../lib/subtasks";
 import { copyAttachmentsToWorkspace } from "../lib/attachments";
 import { runnableTaskWhere } from "../lib/review-only";
@@ -110,6 +110,9 @@ import {
   type Classification,
   type SmartPick,
 } from "../lib/smart-model";
+import { describeStageRun, memberWantsSmartEffort, resolveStageRun, type StageRunSettings } from "../lib/stage-run-settings";
+import { effectiveTierModels, normalizeModelTier } from "../lib/model-tiers";
+import { normalizeEffort } from "../lib/effort";
 import { claudeEntrypointEnv } from "@/lib/claude-entrypoint";
 import { undeliveredMessagesNote } from "@/lib/live-message";
 
@@ -247,6 +250,9 @@ interface TeamMemberForRun {
   name: string;
   instructions: string;
   requiresApproval?: boolean;
+  /** Per-stage effort override / provider-agnostic model tier (null = inherit the task's). */
+  effort?: string | null;
+  modelTier?: string | null;
 }
 
 interface TeamForRun {
@@ -369,7 +375,12 @@ async function runTeamPipeline(
     const smartPick = stageProvider?.(member) ?? null;
     const stageRunner = smartPick?.provider ?? provider;
     const pricedModel = smartPick?.model ?? defaultPricedModel;
-    if (smartPick) await log(taskId, smartPick.label, "system", member.name);
+    for (const line of smartPick?.labels ?? []) await log(taskId, line, "system", member.name);
+    if (smartPick?.settings) {
+      // Shown in the stage details on the task page: what this stage actually ran with, and why.
+      progress = markStageRunSettings(progress, i, smartPick.settings);
+      await saveTeamProgress(taskId, progress);
+    }
 
     const baseUsage = runUsage;
     const baseCost = runCost;
@@ -444,11 +455,14 @@ async function runTeamPipeline(
   return withRunUsage({ success: true, shouldRetry: false });
 }
 
-/** A provider the Smart Model & Effort Picker sized for one team member. */
+/** The provider one team stage runs on: its model/effort (stage settings, tier, smart pick). */
 interface StageProviderPick {
   provider: Provider;
   model?: string;
-  label: string;
+  /** Task-log lines explaining the choice. */
+  labels: string[];
+  /** What the stage runs with and why, recorded in the stage details. */
+  settings?: StageRunSettings;
 }
 
 /** The usage fields of a run result or live update. */
@@ -1280,7 +1294,9 @@ async function runTask(taskId: string) {
   // Smart Model & Effort Picker: size the task up and pick whichever of model/effort it asks for.
   let smartClassification: Classification | null = null;
   let smartPick: SmartPick | null = null;
-  if (smartChoices.smartModel || smartChoices.smartEffort) {
+  // A stage asking for "smart" effort needs the classification too, even on a task that isn't smart.
+  const anyStageSmartEffort = !!teamForPipeline?.members.some((m) => memberWantsSmartEffort(m));
+  if (smartChoices.smartModel || smartChoices.smartEffort || anyStageSmartEffort) {
     smartClassification = classifyTask({
       title: task.title,
       description: task.description,
@@ -1293,7 +1309,7 @@ async function runTask(taskId: string) {
       isReviewPr: !!isReviewPr,
     });
     if (teamForPipeline) {
-      await log(taskId, `Smart model picker: ${COMPLEXITY_LABELS[smartClassification.complexity].toLowerCase()} task${smartClassification.reasons.length ? ` (${smartClassification.reasons.join(", ")})` : ""} — each team member gets a model and effort sized for its role.`, "system");
+      await log(taskId, `Smart model picker: ${COMPLEXITY_LABELS[smartClassification.complexity].toLowerCase()} task${smartClassification.reasons.length ? ` (${smartClassification.reasons.join(", ")})` : ""} — ${smartChoices.smartModel || smartChoices.smartEffort ? "each team member gets a model and effort sized for its role" : "stages set to smart effort get one sized for their role"}.`, "system");
     } else {
       smartPick = planSmartRun({
         classification: smartClassification,
@@ -1467,23 +1483,52 @@ async function runTask(taskId: string) {
       await log(taskId, "The previous run's Claude session isn't available on this worker — starting a fresh session.", "system");
     }
   }
-  const teamStageProvider = smartClassification && teamForPipeline
+  // Team stages: each runs with its own model/effort — the task's pinned model, else the stage's
+  // model tier mapped through this connection, else the smart pick, else the default; and the
+  // stage's effort override, else the task's (src/lib/stage-run-settings.ts). A stage that ends up
+  // with exactly the task's model/effort reuses the task's provider (and any resumed session).
+  const stageTierModels = effectiveTierModels(resolvedAIProvider);
+  const teamStageProvider = teamForPipeline
     ? (member: TeamForRun["members"][number]): StageProviderPick => {
-        const pick = pickTeamStage({
-          classification: smartClassification!,
+        const stageSmartEffort = memberWantsSmartEffort(member);
+        const tier = normalizeModelTier(member.modelTier);
+        const wantsSmart = smartClassification && (smartChoices.smartModel || smartChoices.smartEffort || stageSmartEffort);
+        const pick = wantsSmart
+          ? pickTeamStage({
+              classification: smartClassification!,
+              providerType: providerMode,
+              memberName: member.name,
+              memberInstructions: member.instructions,
+              // A stage's tier is the stronger hint: the picker only chooses a model for stages without
+              // one (or whose tier this connection can't map — then the pick is the fallback).
+              smartModel: smartChoices.smartModel && !taskModel && !(tier && stageTierModels.map[tier]),
+              // An explicit stage level wins over the picker; "smart" on the stage asks for it.
+              smartEffort: (smartChoices.smartEffort && !normalizeEffort(member.effort)) || stageSmartEffort,
+              connectionModel: settingsModel,
+            })
+          : null;
+        const settings = resolveStageRun({
           providerType: providerMode,
-          memberName: member.name,
-          memberInstructions: member.instructions,
-          smartModel: smartChoices.smartModel && !taskModel,
-          smartEffort: smartChoices.smartEffort,
+          providerName,
+          taskModel,
           connectionModel: settingsModel,
+          tierModels: stageTierModels.map,
+          tierSource: stageTierModels.source,
+          taskEffort: smartChoices.taskEffort,
+          member,
+          smartPick: pick,
         });
-        const model = taskModel || pick.model || settingsModel;
-        const effort = pick.effort ?? smartChoices.taskEffort;
+        const labels: string[] = [];
+        if (pick) {
+          labels.push(`Smart model picker: ${pick.role} role → ${settings.model || "provider default"}${settings.effort ? ` @ ${settings.effort} effort` : ""}.`);
+        }
+        labels.push(describeStageRun(settings));
+        const sameAsTask = (settings.model || undefined) === (runModel || undefined) && (settings.effort || undefined) === (runEffort || undefined);
         return {
-          provider: makeProvider(model, effort),
-          model: model || undefined,
-          label: `Smart model picker: ${pick.role} role → ${model || "provider default"}${effort ? ` @ ${effort} effort` : ""}.`,
+          provider: sameAsTask ? provider : makeProvider(settings.model, settings.effort),
+          model: settings.model || undefined,
+          labels,
+          settings,
         };
       }
     : null;

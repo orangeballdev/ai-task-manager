@@ -180,7 +180,7 @@ export function TeamProgressTracker({
           const cacheRead = stage.cacheReadTokens ?? 0;
           const cacheWrite = stage.cacheCreationTokens ?? 0;
           const stageCost = hasTokens
-            ? estimateRunCost(model, providerType, { inputTokens: inTokens, outputTokens: outTokens, cacheReadTokens: cacheRead, cacheCreationTokens: cacheWrite }, stage.costUsd, customPricing)
+            ? estimateRunCost(stage.runSettings?.model ?? model, providerType, { inputTokens: inTokens, outputTokens: outTokens, cacheReadTokens: cacheRead, cacheCreationTokens: cacheWrite }, stage.costUsd, customPricing)
             : null;
           const tokenTitle = [
             `${inTokens.toLocaleString()} input · ${outTokens.toLocaleString()} output tokens`,
@@ -224,6 +224,23 @@ export function TeamProgressTracker({
                     )}
                   </span>
                 </div>
+                {stage.runSettings && (
+                  <p
+                    className="text-xs text-muted-foreground mt-0.5 truncate"
+                    title={[
+                      `Model: ${stage.runSettings.model ?? "provider default"} — ${stage.runSettings.modelReason}`,
+                      `Effort: ${stage.runSettings.effort ?? "provider default"} — ${stage.runSettings.effortReason}`,
+                      ...stage.runSettings.notes,
+                    ].join("\n")}
+                  >
+                    {stage.runSettings.model ?? "Default model"}
+                    {stage.runSettings.modelSource === "tier" && stage.runSettings.modelTier && <> ({stage.runSettings.modelTier} tier)</>}
+                    {" · "}
+                    {stage.runSettings.effort ? `${stage.runSettings.effort} effort` : "default effort"}
+                    {(stage.runSettings.effortSource === "stage" || stage.runSettings.effortSource === "stage-smart") && " (stage)"}
+                    {stage.runSettings.notes.length > 0 && <span className="text-amber-600 dark:text-amber-400"> · {stage.runSettings.modelSource === "tier-fallback" ? "tier fallback" : "adjusted"}</span>}
+                  </p>
+                )}
                 {stage.note && <p className="text-xs text-muted-foreground mt-0.5 break-words line-clamp-2">{stage.note}</p>}
               </button>
             </li>

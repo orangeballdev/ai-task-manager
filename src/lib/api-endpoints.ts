@@ -44,9 +44,9 @@ const TEAM_EXAMPLE = {
   isDefault: false,
   workload: "video",
   members: [
-    { id: "cltm0001", name: "Selects", instructions: "Pick the best takes and log them.", position: 0, requiresApproval: true },
-    { id: "cltm0002", name: "Editor", instructions: "Cut the timeline from the approved selects.", position: 1, requiresApproval: false },
-    { id: "cltm0003", name: "Grader", instructions: "Colour grade and export.", position: 2, requiresApproval: false },
+    { id: "cltm0001", name: "Selects", instructions: "Pick the best takes and log them.", position: 0, requiresApproval: true, effort: "low", modelTier: "fast" },
+    { id: "cltm0002", name: "Editor", instructions: "Cut the timeline from the approved selects.", position: 1, requiresApproval: false, effort: null, modelTier: "strong" },
+    { id: "cltm0003", name: "Grader", instructions: "Colour grade and export.", position: 2, requiresApproval: false, effort: null, modelTier: null },
   ],
   createdAt: "2026-08-01T12:00:00.000Z",
   updatedAt: "2026-08-01T12:00:00.000Z",
@@ -58,6 +58,21 @@ const MEMBER_PARAMS: ApiParam[] = [
   { name: "name", type: "string", required: true, description: "Stage/role name, e.g. Planner, Editor." },
   { name: "instructions", type: "string", description: "What this stage does; added to its prompt with the previous stage's output." },
   { name: "requiresApproval", type: "boolean", description: "Pause the pipeline after this stage until a human approves it. Default false." },
+  {
+    name: "effort",
+    type: "string | null",
+    description:
+      "Effort for this stage only: `low`, `medium`, `high`, `xhigh`, `max`, or `smart` (sized for the stage's role). " +
+      "Omit or `null` to inherit the task's effort. A provider that can't take the level uses the closest one it supports.",
+  },
+  {
+    name: "modelTier",
+    type: "string | null",
+    description:
+      "Provider-agnostic model capability for this stage: `fast`, `balanced` or `strong` — never a model id. The AI " +
+      "provider connection running the task maps it to one of its models (Settings → AI); a model pinned on the task " +
+      "wins. Omit or `null` to inherit the task's model.",
+  },
 ];
 const TEAM_ERRORS =
   "Errors: 400 `invalid_request` for invalid values, 404 `team_not_found` / `member_not_found` for an unknown id.";
@@ -650,15 +665,15 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
       { name: "name", type: "string", required: true, description: "Team name." },
       { name: "workload", type: "string", description: "Workload plugin id (`coding`, `general`, `design`, `video`). Omit for any workload." },
       { name: "isDefault", type: "boolean", description: "Make it the default team." },
-      { name: "members", type: "array", description: "Stages in run order: `{ name, instructions?, requiresApproval? }`." },
+      { name: "members", type: "array", description: "Stages in run order: `{ name, instructions?, requiresApproval?, effort?, modelTier? }` (see Add a team member)." },
     ],
     bodyExample: JSON.stringify(
       {
         name: "Video pipeline",
         workload: "video",
         members: [
-          { name: "Selects", instructions: "Pick the best takes and log them.", requiresApproval: true },
-          { name: "Editor", instructions: "Cut the timeline from the approved selects." },
+          { name: "Selects", instructions: "Pick the best takes and log them.", requiresApproval: true, effort: "low", modelTier: "fast" },
+          { name: "Editor", instructions: "Cut the timeline from the approved selects.", modelTier: "strong" },
           { name: "Grader", instructions: "Colour grade and export." },
         ],
       },
@@ -673,7 +688,9 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     method: "GET",
     path: "/api/v1/teams/{id}",
     summary: "Get an agent team",
-    description: "One team with its members (ids, full instructions, positions, approval gates). 404 `team_not_found` for an unknown id.",
+    description:
+      "One team with its members (ids, full instructions, positions, approval gates, and each stage's `effort` / " +
+      "`modelTier` — null when it inherits the task's). 404 `team_not_found` for an unknown id.",
     pathParams: [TEAM_ID_PARAM],
     successStatus: 200,
     responseExample: JSON.stringify({ data: TEAM_EXAMPLE }, null, 2),
@@ -716,13 +733,16 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     method: "POST",
     path: "/api/v1/teams/{id}/members",
     summary: "Add a team member",
-    description: "Adds a stage to the end of the team's pipeline. Returns the new member and the updated team. " + TEAM_ERRORS,
+    description:
+      "Adds a stage to the end of the team's pipeline. Returns the new member and the updated team. `effort` and " +
+      "`modelTier` override the task's effort and model for this stage only — e.g. a `fast` tier for a mechanical " +
+      "prep stage. " + TEAM_ERRORS,
     pathParams: [TEAM_ID_PARAM],
     bodyParams: MEMBER_PARAMS,
     bodyExample: JSON.stringify({ name: "QC", instructions: "Check audio levels and captions.", requiresApproval: true }, null, 2),
     successStatus: 201,
     responseExample: JSON.stringify(
-      { data: { member: { id: "cltm0004", name: "QC", instructions: "Check audio levels and captions.", position: 3, requiresApproval: true }, team: TEAM_EXAMPLE } },
+      { data: { member: { id: "cltm0004", name: "QC", instructions: "Check audio levels and captions.", position: 3, requiresApproval: true, effort: null, modelTier: null }, team: TEAM_EXAMPLE } },
       null,
       2
     ),
@@ -733,7 +753,8 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     path: "/api/v1/teams/{id}/members/{memberId}",
     summary: "Update a team member",
     description:
-      "Changes a stage's name, instructions (replaced whole) and/or approval gate. Fields you leave out are unchanged. " + TEAM_ERRORS,
+      "Changes a stage's name, instructions (replaced whole), approval gate, effort and/or model tier. Fields you leave " +
+      "out are unchanged; `effort: null` / `modelTier: null` go back to inheriting the task's. " + TEAM_ERRORS,
     pathParams: [TEAM_ID_PARAM, MEMBER_ID_PARAM],
     bodyParams: MEMBER_PARAMS.map((p) => ({ ...p, required: false })),
     bodyExample: JSON.stringify({ instructions: "Cut the timeline to under three minutes." }, null, 2),

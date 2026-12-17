@@ -17,6 +17,7 @@ import {
   markStageCompleted,
   markStageEnded,
   markStageRunning,
+  markStageRunSettings,
   memberLogPrefix,
   parseTeamProgress,
   serializeTeamProgress,
@@ -40,6 +41,27 @@ test("startTeamProgress puts every member in pending", () => {
   assert.equal(p.teamName, "Squad");
   assert.deepEqual(p.stages.map((s) => s.status), ["pending", "pending", "pending"]);
   assert.equal(p.finishedAt, null);
+});
+
+test("records the model/effort a stage ran with, survives a round trip and reaches the view", () => {
+  let p = markStageRunning(startTeamProgress(team, t0), 0, t0);
+  p = markStageRunSettings(p, 0, {
+    model: "claude-haiku-5-5", modelSource: "tier", modelTier: "fast", modelReason: "stage tier \"Fast\"",
+    effort: "high", requestedEffort: "max", effortSource: "stage", effortReason: "stage override", notes: ["clamped"],
+  });
+  p = markStageCompleted(p, 0, t1, { output: "done" });
+  const parsed = parseTeamProgress(serializeTeamProgress(p))!;
+  assert.deepEqual(parsed.stages[0].runSettings, {
+    model: "claude-haiku-5-5", modelSource: "tier", modelTier: "fast", modelReason: "stage tier \"Fast\"",
+    effort: "high", requestedEffort: "max", effortSource: "stage", effortReason: "stage override", notes: ["clamped"],
+  });
+  assert.equal(parsed.stages[1].runSettings, undefined);
+  const view = buildTeamProgressView(parsed, team.members, "running");
+  assert.equal(view.stages[0].runSettings?.model, "claude-haiku-5-5");
+  assert.equal(view.stages[1].runSettings, null);
+  // Default model/effort are stored as null, not dropped.
+  const d = markStageRunSettings(p, 1, { modelSource: "default", modelReason: "inherited", effortSource: "default", effortReason: "provider default", notes: [] });
+  assert.deepEqual([d.stages[1].runSettings?.model, d.stages[1].runSettings?.effort], [null, null]);
 });
 
 test("stages move running -> completed and the run finishes after the last", () => {

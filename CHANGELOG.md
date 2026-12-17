@@ -9,6 +9,15 @@ user-noticeable fixes. Each entry is a `## YYYY-MM-DD · Title` heading, a one-p
 summary (shown on the homepage and in the feed), then optional detail. Link docs pages
 as root paths, e.g. `/docs/teams`.
 
+## 2026-12-17 · Model tier and effort per team stage
+
+Each stage of a team can now run on a faster or stronger model, and at its own effort, without tying the team to one AI provider. Give a mechanical prep stage the Fast tier at low effort and a planning stage the Strong tier; the connection running the task picks which of its models each tier means.
+
+- Set **Model tier** (Fast, Balanced, Strong) and **Effort** per member on the Teams page. Both default to inheriting the task's.
+- Choose which model each tier runs on per connection in Settings → AI. Claude and Codex connections come filled in. A model pinned on a task always wins.
+- The Team tab shows the model and effort each stage ran with, and why.
+- Also in MCP (`create_team`, `add_team_member`, `update_team_member`, `get_team`, `list_teams`) and the REST API; see [/docs/teams](/docs/teams).
+
 ## 2026-12-17 · Upload to and tidy Files from MCP and the API
 
 You can now create folders in Files, upload files into them, and rename, move or delete files and folders from an MCP client or the REST API, including large batches of video. Ask your assistant to make a folder and upload a set of files, and it gets a single script that sends them all, picks up where it left off if it's interrupted, and adds each file to the folder as soon as it arrives.

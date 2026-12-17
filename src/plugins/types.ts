@@ -138,7 +138,11 @@ export interface StarterTeam {
    * adding or removing members here doesn't change already-seeded teams.
    */
   name: string;
-  members: { name: string; instructions: string; requiresApproval?: boolean }[];
+  /**
+   * `effort` / `modelTier` (src/lib/model-tiers.ts) are the stage's own effort and
+   * provider-agnostic model tier, seeded with the team; omit to inherit the task's.
+   */
+  members: { name: string; instructions: string; requiresApproval?: boolean; effort?: string; modelTier?: "fast" | "balanced" | "strong" }[];
 }
 
 export interface WorkloadManifest {

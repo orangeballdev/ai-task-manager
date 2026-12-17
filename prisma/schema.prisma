@@ -38,6 +38,10 @@ model AIProvider {
   // provider. JSON: { "<model id>": { input, output, cacheRead?, cacheWrite? } } in USD per
   // million tokens. Parsed and validated by src/lib/custom-pricing.ts. Null = built-in prices only.
   customPricing     String?
+  // Team stages ask for a provider-agnostic model tier (TeamMember.modelTier); this maps each
+  // tier to one of this connection's model ids. JSON: { "fast"?, "balanced"?, "strong"? }.
+  // Null = the built-in suggestion for a stock connection (src/lib/model-tiers.ts).
+  tierModels        String?
   throttledUntil          DateTime?
   authFailureNotifiedAt   DateTime?
   // When this connection's login last failed (a run, the worker's credential check or the
@@ -343,6 +347,13 @@ model TeamMember {
   // "Planner" stage whose plan should be signed off before any code is written.
   // Has no effect on the last member. See src/lib/team-progress.ts.
   requiresApproval Boolean @default(false)
+  // Optional per-stage effort override: "low" | "medium" | "high" | "xhigh" | "max" | "smart"
+  // (same values as Task.effort). Null = inherit the task's effort.
+  effort       String?
+  // Optional provider-agnostic model tier: "fast" | "balanced" | "strong". Null = inherit the
+  // task's model. Mapped to a model id by the connection running the task (AIProvider.tierModels);
+  // never a provider-specific model id. See src/lib/stage-run-settings.ts.
+  modelTier    String?
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 

@@ -195,6 +195,8 @@ export async function seedStarterTeams(db: Db, pluginId: string): Promise<string
             instructions: m.instructions,
             position,
             requiresApproval: Boolean(m.requiresApproval),
+            ...(m.effort && { effort: m.effort }),
+            ...(m.modelTier && { modelTier: m.modelTier }),
           })),
         },
       },

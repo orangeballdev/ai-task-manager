@@ -18,6 +18,8 @@ import {
   type TeamMemberData,
 } from "./teams";
 import { isKnownWorkload, WORKLOAD_PLUGINS } from "../plugins/registry";
+import { EFFORT_LEVELS, SMART_CHOICE, normalizeEffortChoice, type TaskEffortChoice } from "./effort";
+import { MODEL_TIERS, normalizeModelTier, type StageModelTier } from "./model-tiers";
 
 export type TeamServiceErrorCode =
   | "invalid_request"
@@ -54,6 +56,10 @@ export interface PublicTeamMember {
   /** Zero-based stage order. */
   position: number;
   requiresApproval: boolean;
+  /** Effort override for this stage (a task effort level or "smart"); null = inherit the task's. */
+  effort: TaskEffortChoice | null;
+  /** Provider-agnostic model tier (fast / balanced / strong); null = inherit the task's model. */
+  modelTier: StageModelTier | null;
 }
 
 export interface PublicTeam {
@@ -74,6 +80,8 @@ export function serializeTeamMember(m: TeamMemberData): PublicTeamMember {
     instructions: m.instructions,
     position: m.position,
     requiresApproval: m.requiresApproval,
+    effort: normalizeEffortChoice(m.effort),
+    modelTier: normalizeModelTier(m.modelTier),
   };
 }
 
@@ -97,6 +105,8 @@ export interface MemberInput {
   name: string;
   instructions: string;
   requiresApproval: boolean;
+  effort: TaskEffortChoice | null;
+  modelTier: StageModelTier | null;
 }
 
 export interface CreateTeamInput {
@@ -116,6 +126,9 @@ export interface UpdateMemberInput {
   name?: string;
   instructions?: string;
   requiresApproval?: boolean;
+  /** null = back to "inherit from task". */
+  effort?: TaskEffortChoice | null;
+  modelTier?: StageModelTier | null;
 }
 
 const knownWorkloads = () => WORKLOAD_PLUGINS.map((p) => p.id).join(", ");
@@ -150,6 +163,28 @@ function parseInstructions(v: unknown, field: string): Parsed<string | undefined
   return { ok: true, value: v.trim() };
 }
 
+export const STAGE_EFFORT_VALUES = [...EFFORT_LEVELS, SMART_CHOICE] as const;
+
+/** `undefined` = leave unchanged; `null`/`""`/"inherit" = inherit the task's effort. */
+export function parseStageEffort(v: unknown, field = "effort"): Parsed<TaskEffortChoice | null | undefined> {
+  if (v === undefined) return { ok: true, value: undefined };
+  if (v === null || v === "" || v === "inherit") return { ok: true, value: null };
+  const level = typeof v === "string" ? normalizeEffortChoice(v.trim().toLowerCase()) : null;
+  if (!level) return { ok: false, message: `${field} must be one of ${STAGE_EFFORT_VALUES.join(", ")} (or null to inherit the task's effort).` };
+  return { ok: true, value: level };
+}
+
+/** `undefined` = leave unchanged; `null`/`""`/"inherit" = inherit the task's model. Never a model id. */
+export function parseStageModelTier(v: unknown, field = "modelTier"): Parsed<StageModelTier | null | undefined> {
+  if (v === undefined) return { ok: true, value: undefined };
+  if (v === null || v === "" || v === "inherit") return { ok: true, value: null };
+  const tier = typeof v === "string" ? normalizeModelTier(v.trim().toLowerCase()) : null;
+  if (!tier) {
+    return { ok: false, message: `${field} must be one of ${MODEL_TIERS.join(", ")} (or null to inherit the task's model). Teams never store a model id — each AI provider connection maps the tier to one of its models (Settings → AI).` };
+  }
+  return { ok: true, value: tier };
+}
+
 /** A new member's fields, as the Teams page's add-member form takes them. */
 export function parseMemberInput(body: Record<string, unknown>, prefix = ""): Parsed<MemberInput> {
   const name = parseName(body.name, `${prefix}name`, true);
@@ -158,9 +193,19 @@ export function parseMemberInput(body: Record<string, unknown>, prefix = ""): Pa
   if (!instructions.ok) return instructions;
   const requiresApproval = parseFlag(body.requiresApproval, `${prefix}requiresApproval`);
   if (!requiresApproval.ok) return requiresApproval;
+  const effort = parseStageEffort(body.effort, `${prefix}effort`);
+  if (!effort.ok) return effort;
+  const modelTier = parseStageModelTier(body.modelTier, `${prefix}modelTier`);
+  if (!modelTier.ok) return modelTier;
   return {
     ok: true,
-    value: { name: name.value!, instructions: instructions.value ?? "", requiresApproval: requiresApproval.value ?? false },
+    value: {
+      name: name.value!,
+      instructions: instructions.value ?? "",
+      requiresApproval: requiresApproval.value ?? false,
+      effort: effort.value ?? null,
+      modelTier: modelTier.value ?? null,
+    },
   };
 }
 
@@ -173,7 +218,7 @@ export function parseCreateTeamInput(body: Record<string, unknown>): Parsed<Crea
   if (!isDefault.ok) return isDefault;
   const members: MemberInput[] = [];
   if (body.members !== undefined && body.members !== null) {
-    if (!Array.isArray(body.members)) return { ok: false, message: "members must be an array of { name, instructions, requiresApproval }." };
+    if (!Array.isArray(body.members)) return { ok: false, message: "members must be an array of { name, instructions, requiresApproval, effort, modelTier }." };
     for (const [i, raw] of body.members.entries()) {
       if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
         return { ok: false, message: `members[${i}] must be an object with a name.` };
@@ -206,7 +251,20 @@ export function parseUpdateMemberInput(body: Record<string, unknown>): Parsed<Up
   if (!instructions.ok) return instructions;
   const requiresApproval = parseFlag(body.requiresApproval, "requiresApproval");
   if (!requiresApproval.ok) return requiresApproval;
-  return { ok: true, value: { name: name.value, instructions: instructions.value, requiresApproval: requiresApproval.value } };
+  const effort = parseStageEffort(body.effort);
+  if (!effort.ok) return effort;
+  const modelTier = parseStageModelTier(body.modelTier);
+  if (!modelTier.ok) return modelTier;
+  return {
+    ok: true,
+    value: {
+      name: name.value,
+      instructions: instructions.value,
+      requiresApproval: requiresApproval.value,
+      effort: effort.value,
+      modelTier: modelTier.value,
+    },
+  };
 }
 
 /**

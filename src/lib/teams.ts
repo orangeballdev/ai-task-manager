@@ -13,6 +13,10 @@ export interface TeamMemberData {
   position: number;
   /** Pause the pipeline after this member until a human approves its output. */
   requiresApproval: boolean;
+  /** Per-stage effort override (a TaskEffortChoice); null = inherit the task's effort. */
+  effort?: string | null;
+  /** Provider-agnostic model tier ("fast" | "balanced" | "strong"); null = inherit the task's model. */
+  modelTier?: string | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -106,7 +110,7 @@ export async function deleteTeam(id: string, client: TeamsClient = prisma as unk
 
 export async function addTeamMember(
   teamId: string,
-  data: { name: string; instructions?: string; requiresApproval?: boolean },
+  data: { name: string; instructions?: string; requiresApproval?: boolean; effort?: string | null; modelTier?: string | null },
   client: TeamsClient = prisma as unknown as TeamsClient,
 ): Promise<TeamMemberData> {
   const maxPos = await client.teamMember.aggregate({
@@ -120,6 +124,8 @@ export async function addTeamMember(
       name: data.name,
       instructions: data.instructions ?? "",
       requiresApproval: data.requiresApproval ?? false,
+      ...(data.effort && { effort: data.effort }),
+      ...(data.modelTier && { modelTier: data.modelTier }),
       position,
     },
   });
@@ -127,7 +133,7 @@ export async function addTeamMember(
 
 export async function updateTeamMember(
   memberId: string,
-  data: { name?: string; instructions?: string; requiresApproval?: boolean },
+  data: { name?: string; instructions?: string; requiresApproval?: boolean; effort?: string | null; modelTier?: string | null },
   client: TeamsClient = prisma as unknown as TeamsClient,
 ): Promise<TeamMemberData> {
   return client.teamMember.update({
@@ -136,6 +142,9 @@ export async function updateTeamMember(
       ...(data.name !== undefined && { name: data.name }),
       ...(data.instructions !== undefined && { instructions: data.instructions }),
       ...(data.requiresApproval !== undefined && { requiresApproval: data.requiresApproval }),
+      // null clears the override (back to "inherit from task"); undefined leaves it alone.
+      ...(data.effort !== undefined && { effort: data.effort }),
+      ...(data.modelTier !== undefined && { modelTier: data.modelTier }),
     },
   });
 }

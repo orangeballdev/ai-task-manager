@@ -22,6 +22,7 @@ import type { Prisma, Task, TaskLog, TaskRepo } from "@/generated/prisma/client"
 type TaskWithRepos = Task & { repos: TaskRepo[] };
 import { PRIORITY_LEVELS } from "@/lib/priority";
 import { EFFORT_LEVELS, SMART_CHOICE } from "@/lib/effort";
+import { effectiveTierModels } from "@/lib/model-tiers";
 import type { FollowUpSettings } from "@/lib/follow-up-settings";
 import { REPO_GIT_MODES, gitFieldsForMode, resolveRepoBranches, type RepoGitMode } from "@/lib/repos";
 import { AGENT_TOOLS } from "@/lib/agent-tools";
@@ -567,6 +568,14 @@ function teamProgressSummary(raw: string | null, status: string) {
       member: s.name, status: s.status, startedAt: s.startedAt, finishedAt: s.finishedAt,
       ...(s.requiresApproval && { requiresApproval: true }),
       ...(s.note && { note: s.note }),
+      // What the stage ran with and why (inherited, stage override, tier mapping, fallback).
+      ...(s.runSettings && {
+        model: s.runSettings.model ?? "provider default",
+        modelReason: s.runSettings.modelReason,
+        effort: s.runSettings.effort ?? "provider default",
+        effortReason: s.runSettings.effortReason,
+        ...(s.runSettings.notes.length > 0 && { runNotes: s.runSettings.notes }),
+      }),
     })),
   };
 }
@@ -808,6 +817,8 @@ interface ProviderRow {
   maxUsagePercent: number;
   model: string | null;
   throttledUntil: Date | null;
+  tierModels: string | null;
+  baseUrl: string | null;
 }
 
 const listProviders: Tool = {
@@ -817,14 +828,15 @@ const listProviders: Tool = {
   description:
     "The AI provider connections tasks can run on (Claude subscriptions, API keys, Codex, …), for the 'provider' " +
     "argument of create_task / update_task. Shows which are enabled, the default, whether one is rate-limited right " +
-    "now, and the models each offers. Disabled connections are listed but can't be chosen.",
+    "now, the models each offers, and tierModels — the model a team stage's modelTier (fast / balanced / strong) runs " +
+    "on with that connection. Disabled connections are listed but can't be chosen.",
   inputSchema: { type: "object", properties: {}, additionalProperties: false },
   async handler() {
     // Select explicitly: the table also holds API keys, OAuth credentials and certificates.
     const providers = await prisma.aIProvider.findMany({
       select: {
         id: true, name: true, type: true, isDefault: true, isEnabled: true, excludeFromSmartPicker: true,
-        maxUsagePercent: true, model: true, throttledUntil: true,
+        maxUsagePercent: true, model: true, throttledUntil: true, tierModels: true, baseUrl: true,
       },
       orderBy: [{ isDefault: "desc" }, { name: "asc" }],
     });
@@ -841,6 +853,8 @@ const listProviders: Tool = {
         rateLimitedUntil: p.throttledUntil && p.throttledUntil > now ? p.throttledUntil.toISOString() : null,
         defaultModel: p.model,
         models: getModelsForProviderType(p.type).map((m) => m.id),
+        // Which model each team-stage tier (fast / balanced / strong) runs on this connection.
+        tierModels: effectiveTierModels(p).map,
       })),
       note: `Pass a provider's id as 'provider' to pin it, or "${SMART_PROVIDER}" to let the Smart Provider Picker choose per run.`,
     };

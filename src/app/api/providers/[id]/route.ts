@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { parseMaxUsagePercentInput as parseMaxUsagePercent } from "@/lib/usage-cap";
 import { parseCustomPricing, serializeCustomPricing, validateCustomPricing } from "@/lib/custom-pricing";
+import { parseTierModels, serializeTierModels, validateTierModels } from "@/lib/model-tiers";
 import { revalidateProviderThrottle } from "@/lib/provider-throttle";
 
 const PROVIDER_TYPES = ["cli", "api", "openai", "claude-pki", "codex-cli"];
@@ -17,6 +18,7 @@ function sanitizeProvider(provider: { apiKey: string | null; pkiCertData?: unkno
     apiKey: provider.apiKey ? "***" : null,
     pkiCertConfigured: !!provider.pkiCertData,
     customPricing: parseCustomPricing(typeof provider.customPricing === "string" ? provider.customPricing : null),
+    tierModels: parseTierModels(typeof provider.tierModels === "string" ? provider.tierModels : null),
   };
 }
 
@@ -35,6 +37,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     model?: string | null;
     proxyUrl?: string | null;
     customPricing?: unknown;
+    tierModels?: unknown;
   };
 
   const existing = await prisma.aIProvider.findUnique({ where: { id } });
@@ -52,6 +55,11 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   const customPricing = "customPricing" in body ? validateCustomPricing(body.customPricing) : null;
   if (customPricing && !customPricing.ok) {
     return NextResponse.json({ error: customPricing.error }, { status: 400 });
+  }
+
+  const tierModels = "tierModels" in body ? validateTierModels(body.tierModels) : null;
+  if (tierModels && !tierModels.ok) {
+    return NextResponse.json({ error: tierModels.error }, { status: 400 });
   }
 
   // When setting a new default, unset the old one
@@ -86,6 +94,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       ...(body.model !== undefined && { model: body.model?.trim() || null }),
       ...(body.proxyUrl !== undefined && { proxyUrl: body.proxyUrl?.trim() || null }),
       ...(customPricing?.ok && { customPricing: serializeCustomPricing(customPricing.pricing) }),
+      ...(tierModels?.ok && { tierModels: serializeTierModels(tierModels.map) }),
       // New credentials (a different API key or config dir) may fix a dead login: let the smart
       // picker try the connection again.
       ...((("apiKey" in body && apiKeyUpdate !== existing.apiKey) ||
