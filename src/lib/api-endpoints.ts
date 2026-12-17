@@ -380,10 +380,15 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
       "file into the task's `input/` folder before the agent starts.\n\n" +
       "Behind a reverse proxy that limits request size (ingress-nginx and nginx allow 1 MB by default), use smaller " +
       "chunks or raise the limit. The shell loop below does all of this, and resumes after a dropped connection.\n\n" +
-      "Files are deleted when the last task using them is deleted; a file no task uses is deleted after a day.",
+      "Files are deleted when the last task using them is deleted; a file no task uses is deleted after a day.\n\n" +
+      "To upload into the **Files** section instead, pass `folderPath` (made if missing) or `folderId`: the file is " +
+      "added to that folder as soon as its last chunk arrives, and the chunk's response carries `file`. The response " +
+      "then has `folder` in place of `storageInput`.",
     bodyParams: [
-      { name: "name", type: "string", required: true, description: "File name, as the agent will see it under input/." },
+      { name: "name", type: "string", required: true, description: "File name, as the agent will see it under input/ (or as it appears in Files)." },
       { name: "size", type: "number", required: true, description: "Size in bytes (up to 50 GB)." },
+      { name: "folderPath", type: "string", description: "Upload into this Files folder instead of for a task, e.g. 'Footage/2026-12'. Missing folders are made." },
+      { name: "folderId", type: "string", description: "Upload into this Files folder (by id) instead of for a task." },
     ],
     bodyExample: JSON.stringify({ name: "interview.mp4", size: 734003200 }, null, 2),
     codeExample: { title: "Send the file (resumable)", language: "sh", code: UPLOAD_SCRIPT_EXAMPLE },
@@ -438,6 +443,75 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     pathParams: [{ name: "id", type: "string", required: true, description: "Upload id." }],
     successStatus: 200,
     responseExample: JSON.stringify({ ok: true }, null, 2),
+  },
+  {
+    id: "list-files",
+    method: "GET",
+    path: "/api/v1/files",
+    summary: "List a folder in Files",
+    description:
+      "Lists a folder in the Files section: the top level by default (Agent tools, Task outputs and your own " +
+      "folders), or the folder named by `path` or `id`. Paged with `limit` and `offset`; pass `nextOffset` for more.",
+    queryParams: [
+      { name: "path", type: "string", description: "Folder path, e.g. 'Footage/2026-12'." },
+      { name: "id", type: "string", description: "Folder id, instead of path." },
+      { name: "limit", type: "number", description: "Entries per page (default 200, at most 1000)." },
+      { name: "offset", type: "number", description: "Skip this many entries." },
+    ],
+    successStatus: 200,
+    responseExample: JSON.stringify(
+      {
+        path: "Footage",
+        total: 1,
+        offset: 0,
+        limit: 200,
+        count: 1,
+        entries: [
+          { id: "clf0file0001", name: "DJI_0001.MP4", path: "Footage/DJI_0001.MP4", type: "file", size: 437206349, mimeType: "video/mp4", modifiedAt: "2026-12-16T12:00:00.000Z", protected: false },
+        ],
+      },
+      null,
+      2
+    ),
+  },
+  {
+    id: "create-folder",
+    method: "POST",
+    path: "/api/v1/files/folders",
+    summary: "Create a folder in Files",
+    description:
+      "Makes a folder by path, with any missing parents (like `mkdir -p`). Folders that already exist are reused, so " +
+      "it's safe to repeat: the response is 201 when something was made, 200 when it all existed. Not inside Task " +
+      "outputs or Agent tools.",
+    bodyParams: [{ name: "path", type: "string", required: true, description: "Folder path from the top level, e.g. 'Footage/2026-12 Lisbon'." }],
+    bodyExample: JSON.stringify({ path: "Footage/2026-12 Lisbon" }, null, 2),
+    successStatus: 201,
+    responseExample: JSON.stringify({ id: "clf0fold0002", path: "Footage/2026-12 Lisbon", created: ["Footage/2026-12 Lisbon"] }, null, 2),
+  },
+  {
+    id: "file-uploads",
+    method: "POST",
+    path: "/api/v1/files",
+    summary: "Add finished uploads to Files",
+    description:
+      "Adds finished uploads (started with `POST /api/v1/uploads` without a folder) to a folder in Files, renaming " +
+      "`name (1).ext` on a clash. The uploads are moved, so they can't then be used as task inputs. Uploads started " +
+      "with `folderPath`/`folderId` are added on their own and don't need this.",
+    bodyParams: [
+      { name: "uploadIds", type: "string[]", required: true, description: "Ids of complete uploads (at most 500)." },
+      { name: "folderPath", type: "string", description: "Destination folder path; made if missing. Omit both for the top level." },
+      { name: "folderId", type: "string", description: "Destination folder id, instead of folderPath." },
+    ],
+    bodyExample: JSON.stringify({ uploadIds: ["8f0c2b1e-4d5a-4c3b-9e2f-1a2b3c4d5e6f"], folderPath: "Footage/2026-12 Lisbon" }, null, 2),
+    successStatus: 201,
+    responseExample: JSON.stringify(
+      {
+        folder: { id: "clf0fold0002", path: "Footage/2026-12 Lisbon" },
+        files: [{ id: "clf0file0003", name: "interview.mp4", size: 734003200, mimeType: "video/mp4", path: "Footage/2026-12 Lisbon/interview.mp4" }],
+      },
+      null,
+      2
+    ),
   },
   {
     id: "list-repos",

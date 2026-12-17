@@ -84,6 +84,7 @@ import { SKILL_TOOLS } from "./skill-tools";
 import { REPO_TOOLS } from "./repo-tools";
 import { TEAM_TOOLS } from "./team-tools";
 import { FILES_TOOLS } from "./files-tools";
+import { FILES_WRITE_TOOLS } from "./files-write-tools";
 
 /** Per-request context handed to every tool handler. */
 export interface McpToolContext {
@@ -1618,6 +1619,8 @@ export const MCP_TOOLS: Tool[] = [
   createTask,
   updateTask,
   createUploadTool,
+  // Writing to Files: create_folder, upload_files (write).
+  ...FILES_WRITE_TOOLS,
   startTaskTool,
   cancelTask,
   deleteTaskTool,

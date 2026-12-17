@@ -55,6 +55,11 @@ interface UploadMeta {
   createdAt: string;
   tokenHash?: string;
   tokenExpiresAt?: string;
+  /**
+   * Set when the upload is meant for the Files section rather than a task: the folder it's
+   * filed into once complete (null = the top level). See src/lib/files-write-store.ts.
+   */
+  filesFolderId?: string | null;
 }
 
 export interface UploadStatus extends LocalInputFile {
@@ -84,7 +89,7 @@ async function readMeta(id: string): Promise<UploadMeta | null> {
 export async function createUpload(
   name: unknown,
   size: unknown,
-  opts: { withToken?: boolean; now?: Date } = {},
+  opts: { withToken?: boolean; now?: Date; filesFolderId?: string | null } = {},
 ): Promise<UploadResult<LocalInputFile & { uploadToken?: string; tokenExpiresAt?: string }>> {
   const clean = safeUploadName(name);
   if (!clean) return { ok: false, status: 400, error: "A file name is required." };
@@ -95,6 +100,7 @@ export async function createUpload(
   const folder = path.join(getUploadsDir(), id);
   await fsp.mkdir(folder, { recursive: true });
   const meta: UploadMeta = { name: clean, size, createdAt: now.toISOString() };
+  if (opts.filesFolderId !== undefined) meta.filesFolderId = opts.filesFolderId;
   let uploadToken: string | undefined;
   if (opts.withToken) {
     uploadToken = `${UPLOAD_TOKEN_PREFIX}${randomBytes(32).toString("base64url")}`;
@@ -104,6 +110,20 @@ export async function createUpload(
   await fsp.writeFile(path.join(folder, "data"), "");
   await fsp.writeFile(path.join(folder, "meta.json"), JSON.stringify(meta));
   return { ok: true, value: { id, name: clean, size, ...(uploadToken && { uploadToken, tokenExpiresAt: meta.tokenExpiresAt }) } };
+}
+
+/** Whether an upload with this id exists (its meta is there). */
+export async function uploadExists(id: string): Promise<boolean> {
+  return (await readMeta(id)) !== null;
+}
+
+/**
+ * The Files folder a finished upload is filed into (null = top level), or undefined for an
+ * upload that isn't meant for Files (a task input).
+ */
+export async function uploadFilesFolder(id: string): Promise<string | null | undefined> {
+  const meta = await readMeta(id);
+  return meta && "filesFolderId" in meta ? (meta.filesFolderId ?? null) : undefined;
 }
 
 /** Whether `token` is this upload's (unexpired) upload token. */

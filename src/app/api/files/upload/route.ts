@@ -1,11 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
-import { randomUUID } from "crypto";
-import path from "path";
 import { VIRTUAL_FOLDER_REFUSAL, isVirtualFolderId } from "@/lib/file-tree";
-import { claimUpload, getUploadStatus } from "@/lib/local-uploads";
-import { contentTypeFor } from "@/lib/storage";
-import { getTaskFilesDir } from "@/lib/task-files";
+import { fileUploads } from "@/lib/files-write-store";
 
 // Multipart uploads are kept in the DB (File.blob): small files only — the proxy buffers just
 // 10 MB of a request body anyway.
@@ -48,26 +44,9 @@ export async function POST(req: NextRequest) {
     const body = (await req.json().catch(() => null)) as { uploadIds?: unknown } | null;
     const ids = Array.isArray(body?.uploadIds) ? body.uploadIds.filter((x): x is string => typeof x === "string") : [];
     if (!ids.length) return NextResponse.json({ error: "No uploadIds provided" }, { status: 400 });
-    const created = [];
-    for (const uploadId of ids) {
-      const status = await getUploadStatus(uploadId);
-      if (!status) return NextResponse.json({ error: "Upload not found." }, { status: 404 });
-      const diskPath = path.posix.join("uploads", randomUUID(), status.name);
-      const r = await claimUpload(uploadId, path.join(getTaskFilesDir(), diskPath));
-      if (!r.ok) return NextResponse.json({ error: r.error }, { status: r.status });
-      const record = await prisma.file.create({
-        data: {
-          name: await freeName(parentId, r.value.name),
-          parentId,
-          diskPath,
-          mimeType: contentTypeFor(r.value.name),
-          size: r.value.size,
-        },
-        select: { id: true, name: true, size: true, mimeType: true },
-      });
-      created.push(record);
-    }
-    return NextResponse.json({ files: created });
+    const r = await fileUploads(ids, parentId);
+    if (!r.ok) return NextResponse.json({ error: r.error }, { status: r.status });
+    return NextResponse.json({ files: r.value.map(({ id, name, size, mimeType }) => ({ id, name, size, mimeType })) });
   }
 
   const formData = await req.formData();

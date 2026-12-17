@@ -4,7 +4,7 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 import { appendUploadChunk, checkUploadToken, claimUpload, createUpload, deleteUpload, getUploadStatus, uploadPath } from "../local-uploads";
-import { shellQuote, uploadCurlScript } from "../upload-script";
+import { bulkUploadCurlScript, shellQuote, uploadCurlScript } from "../upload-script";
 
 describe("local uploads", () => {
   let dir: string;
@@ -85,5 +85,21 @@ describe("uploadCurlScript", () => {
     assert.match(script, /^CHUNK=1024 /m);
     assert.match(script, /"received"/);
     assert.match(script, /\?offset=\$OFF/);
+  });
+});
+
+describe("bulkUploadCurlScript", () => {
+  it("sends each file with its own token, skipping finished ones on re-run", () => {
+    const script = bulkUploadCurlScript({
+      items: [
+        { uploadUrl: "https://x/api/v1/uploads/1", uploadToken: "tm_upl_a", filePath: "/v/a b.mp4", size: 10 },
+        { uploadUrl: "https://x/api/v1/uploads/2", uploadToken: "tm_upl_b", filePath: "/v/c.mp4", size: 0 },
+      ],
+      chunkBytes: 1024,
+    });
+    assert.match(script, /^up '\/v\/a b\.mp4' 'https:\/\/x\/api\/v1\/uploads\/1' 'tm_upl_a' 10$/m);
+    assert.match(script, /^up '\/v\/c\.mp4' 'https:\/\/x\/api\/v1\/uploads\/2' 'tm_upl_b' 0$/m);
+    assert.match(script, /\*HTTP404\) echo "Already in Files/);
+    assert.match(script, /All 2 file\(s\) uploaded/);
   });
 });
