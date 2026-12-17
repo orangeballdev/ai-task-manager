@@ -230,6 +230,12 @@ model Task {
   hailMaryEligible      Boolean   @default(false)
   hailMaryBurstLimit    Int?
   aiProviderId          String?
+  // The provider the worker last wrote onto aiProviderId by itself (default / smart pick /
+  // fallback / rate-limit or login hand-off) rather than one the user chose. While
+  // aiProviderId equals this, the task isn't pinned and may be moved to another provider;
+  // any other aiProviderId on a non-smart task is the user's hard choice and is never
+  // switched away from automatically. Cleared whenever the user sets the provider.
+  autoAssignedProviderId String?
   dependsOnTaskId       String?
   // When set, this task is executed by a Team pipeline instead of a single agent — see
   // src/lib/teams.ts and the "Team pipeline" section of src/worker/index.ts. The worker

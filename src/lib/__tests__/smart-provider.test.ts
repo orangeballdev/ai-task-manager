@@ -18,6 +18,7 @@ import {
   rankProvidersForSmartMode,
   findAlternateProvider,
   findSoonestThrottledProvider,
+  isProviderPinned,
   type UsageLookup,
 } from "../smart-provider.js";
 import type { OAuthUsageMetrics } from "../health-check.js";
@@ -673,5 +674,21 @@ describe("hand-off helpers", () => {
 
     assert.equal((await findSoonestThrottledProvider(prisma))?.id, "excluded");
     assert.equal((await findSoonestThrottledProvider(prisma, undefined, { smartPickableOnly: true }))?.id, "eligible");
+  });
+});
+
+describe("isProviderPinned", () => {
+  it("treats a provider the user picked as a pin", () => {
+    assert.equal(isProviderPinned({ aiProviderId: "a", useSmartProvider: false, autoAssignedProviderId: null }), true);
+  });
+  it("a different pick than the worker's earlier assignment is still a pin", () => {
+    assert.equal(isProviderPinned({ aiProviderId: "a", useSmartProvider: false, autoAssignedProviderId: "b" }), true);
+  });
+  it("a provider the worker assigned itself is not a pin", () => {
+    assert.equal(isProviderPinned({ aiProviderId: "a", useSmartProvider: false, autoAssignedProviderId: "a" }), false);
+  });
+  it("smart and default tasks are never pinned", () => {
+    assert.equal(isProviderPinned({ aiProviderId: "a", useSmartProvider: true, autoAssignedProviderId: null }), false);
+    assert.equal(isProviderPinned({ aiProviderId: null, useSmartProvider: false, autoAssignedProviderId: null }), false);
   });
 });

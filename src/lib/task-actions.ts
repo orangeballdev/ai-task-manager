@@ -442,6 +442,7 @@ export async function sendTaskMessage(
   // Run settings (provider / model / effort) sent with the message: only a follow-up to a
   // finished task can change them — a running or held task is mid-run on its current ones.
   let settingsData: FollowUpSettingsData = {};
+  let providerChosen = false;
   let settingsLog: string | null = null;
   if (options.settings) {
     if (!FINISHED_STATUSES.has(task.status)) {
@@ -449,6 +450,7 @@ export async function sendTaskMessage(
     }
     const parsed = followUpSettingsData(options.settings);
     if (!parsed.ok) return fail(400, "invalid_request", parsed.error);
+    providerChosen = parsed.data.aiProviderId !== undefined;
     settingsData = changedFollowUpSettings(
       { aiProviderId: task.aiProviderId, useSmartProvider: task.useSmartProvider, model: task.model, effort: task.effort },
       parsed.data,
@@ -565,6 +567,9 @@ export async function sendTaskMessage(
         ...teamData,
         ...attachmentsData,
         ...settingsData,
+        // A provider picked with the follow-up is the user's choice — a pin, even when it's
+        // the same connection the worker had moved the task to.
+        ...(providerChosen ? { autoAssignedProviderId: null } : {}),
         description: text,
         context: buildFollowUpContext(task.description, task.context, previousResult?.content),
         agentSessionId: null,

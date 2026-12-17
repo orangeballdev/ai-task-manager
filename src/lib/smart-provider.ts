@@ -515,3 +515,21 @@ export function providerUnavailableMessage(throttledFallback: ProviderRecord | n
   }
   return "No AI provider configured. Add one in Settings → AI.";
 }
+
+interface PinShape {
+  aiProviderId?: string | null;
+  useSmartProvider?: boolean | null;
+  autoAssignedProviderId?: string | null;
+}
+
+/**
+ * Whether the task's provider is the user's hard choice. A non-smart task whose
+ * `aiProviderId` isn't one the worker wrote there itself (see `autoAssignedProviderId`) is
+ * pinned: automatic hand-offs (rate limit / out of tokens, dead login, a throttled provider
+ * at pick-up) must not move it to another connection — it waits for its own provider instead.
+ */
+export function isProviderPinned(task: PinShape): boolean {
+  if (task.useSmartProvider) return false;
+  if (!task.aiProviderId) return false;
+  return task.aiProviderId !== task.autoAssignedProviderId;
+}

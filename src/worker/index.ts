@@ -54,7 +54,7 @@ import { syncCredentialsToDisk, canAdoptDiskCredentials } from "../lib/providers
 import { CliProvider } from "../lib/providers/cli";
 import { buildSessionResumeMessage, planSessionResume, resumeContextSections, shouldKeepSession, storedAgentSession } from "../lib/providers/cli-session";
 import { effectiveClaudeConfigDir, prepareSessionForResume } from "../lib/providers/cli-session-runtime";
-import { getProvider, findAlternateProvider, findSoonestThrottledProvider, providerUnavailableMessage } from "../lib/smart-provider";
+import { getProvider, findAlternateProvider, findSoonestThrottledProvider, providerUnavailableMessage, isProviderPinned } from "../lib/smart-provider";
 import { isRestartPending, restartForRestore } from "../lib/restart-signal";
 // Pure vendor/model helper — lives next to the Slack proposal code that first needed it,
 // but the "don't send a gpt-* id to an Anthropic connection" rule is not Slack-specific.
@@ -730,7 +730,19 @@ async function runTask(taskId: string) {
   // previous run that hit a rate limit — stop right here instead of cloning repos, flipping
   // the task to "running", and only discovering the outage after spawning a doomed CLI call.
   const autoSwitchSetting = await prisma.setting.findUnique({ where: { key: "auto_switch_provider" } });
-  const autoSwitch = autoSwitchSetting?.value !== "false"; // default: on
+  // A provider the user hard-selected for this task is never swapped out automatically — not
+  // when it runs out of tokens, loses its login, or is throttled at pick-up. Only tasks whose
+  // provider was chosen for them (default, smart pick, fallback, an earlier hand-off) switch.
+  const providerPinned = isProviderPinned(task);
+  const pinnedProviderId = providerPinned ? task.aiProviderId : null;
+  const autoSwitch = autoSwitchSetting?.value !== "false" && !providerPinned; // default: on
+  const noSwitchReason = providerPinned
+    ? "This task's provider was selected explicitly, so it isn't switched to another provider automatically."
+    : "Automatic provider switching is turned off, so the task can't move to another provider.";
+  // Data for writing a provider onto the task that the worker chose by itself, so a later run
+  // still knows the task isn't pinned to it. Writing the pinned provider back keeps the pin.
+  const assignProvider = (id: string) =>
+    id === pinnedProviderId ? { aiProviderId: id } : { aiProviderId: id, autoAssignedProviderId: id };
 
   const providerOptions = {
     explicitProviderId: task.aiProviderId,
@@ -770,7 +782,7 @@ async function runTask(taskId: string) {
       await log(taskId, `Requested provider${requested ? ` "${requested.name}"` : ""} ${why}. Using "${preflightProvider.name}" instead.`, "system");
     }
     task.aiProviderId = preflightProvider.id;
-    await prisma.task.update({ where: { id: taskId }, data: { aiProviderId: preflightProvider.id } });
+    await prisma.task.update({ where: { id: taskId }, data: assignProvider(preflightProvider.id) });
   }
 
   // getProvider only ever returns a provider that's usable right now, so anything else means
@@ -783,7 +795,7 @@ async function runTask(taskId: string) {
       await writeTaskStateFile(taskId, task.title, task.repos, "Provider throttled — checked before starting");
       await prisma.task.update({
         where: { id: taskId },
-        data: { aiProviderId: throttledFallback.id, status: "throttled", nextRetryAt: throttledFallback.throttledUntil },
+        data: { ...assignProvider(throttledFallback.id), status: "throttled", nextRetryAt: throttledFallback.throttledUntil },
       });
       return;
     }
@@ -1185,7 +1197,7 @@ async function runTask(taskId: string) {
   // task.aiProviderId / task.aiProvider) reflects the provider actually used instead of
   // silently falling back to displaying the org's default provider as "(default)".
   if (resolvedAIProvider && resolvedAIProvider.id !== task.aiProviderId) {
-    await prisma.task.update({ where: { id: taskId }, data: { aiProviderId: resolvedAIProvider.id } });
+    await prisma.task.update({ where: { id: taskId }, data: assignProvider(resolvedAIProvider.id) });
   }
 
   if (!resolvedAIProvider) {
@@ -1196,7 +1208,7 @@ async function runTask(taskId: string) {
       await writeTaskStateFile(taskId, task.title, task.repos, "Provider throttled — checked before spawning");
       await prisma.task.update({
         where: { id: taskId },
-        data: { aiProviderId: preSpawnThrottled.id, status: "throttled", nextRetryAt: preSpawnThrottled.throttledUntil },
+        data: { ...assignProvider(preSpawnThrottled.id), status: "throttled", nextRetryAt: preSpawnThrottled.throttledUntil },
       });
       return;
     }
@@ -1822,7 +1834,7 @@ async function runTask(taskId: string) {
     await notifyProviderAuthFailure(provider, result.error ?? "Credentials expired");
 
     if (!autoSwitch) {
-      await log(taskId, "Automatic provider switching is turned off, so the task can't move to another provider.", "system");
+      await log(taskId, noSwitchReason, "system");
       return false;
     }
 
@@ -1837,7 +1849,7 @@ async function runTask(taskId: string) {
     await prisma.task.update({
       where: { id: taskId },
       data: {
-        aiProviderId: altProvider.id,
+        ...assignProvider(altProvider.id),
         status: "pending",
         retryCount: { increment: 1 },
         nextRetryAt: null,
@@ -2379,7 +2391,7 @@ async function runTask(taskId: string) {
         await prisma.task.update({
           where: { id: taskId },
           data: {
-            aiProviderId: altProvider.id,
+            ...assignProvider(altProvider.id),
             status: "pending",
             retryCount: { increment: 1 },
             nextRetryAt: null,
@@ -2397,7 +2409,7 @@ async function runTask(taskId: string) {
         await prisma.task.update({
           where: { id: taskId },
           data: {
-            aiProviderId: soonestProvider.id,
+            ...assignProvider(soonestProvider.id),
             status: "throttled",
             retryCount: { increment: 1 },
             nextRetryAt: soonestProvider.throttledUntil,
@@ -2408,7 +2420,8 @@ async function runTask(taskId: string) {
       }
     }
 
-    // Auto-switch disabled (or no alternate found without auto-switch) — retry with same provider
+    // Auto-switch disabled, provider pinned, or no alternate found — retry with same provider
+    if (providerPinned) await log(taskId, `Provider "${providerName}" is out of capacity (resets ${throttledUntil.toISOString()}). ${noSwitchReason} Waiting for it to reset.`, "system");
     await writeTaskStateFile(taskId, task.title, task.repos, "Rate limited / throttled by API");
     await prisma.task.update({
       where: { id: taskId },

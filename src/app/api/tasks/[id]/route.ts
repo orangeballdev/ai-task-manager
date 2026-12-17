@@ -166,7 +166,8 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
               .filter((f) => f.path)
           ),
     }),
-    ...(aiProviderId !== undefined && { aiProviderId: useSmartProvider ? null : (aiProviderId || null) }),
+    // The user chose the provider, so it's a pin from now on (not one the worker assigned).
+    ...(aiProviderId !== undefined && { aiProviderId: useSmartProvider ? null : (aiProviderId || null), autoAssignedProviderId: null }),
     ...(useSmartProvider !== undefined && { useSmartProvider: Boolean(useSmartProvider) }),
     ...(model !== undefined && { model: model?.trim() || null }),
     ...(dependsOnTaskId !== undefined && { dependsOnTaskId: dependsOnTaskId || null }),
