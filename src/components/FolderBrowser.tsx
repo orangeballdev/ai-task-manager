@@ -59,6 +59,7 @@ import { AGENT_TOOL_STATUS_LABELS, agentToolIcon } from "@/components/agent-tool
 import { AGENT_TOOLS_FOLDER_ID, AGENT_TOOL_BUSY_STATUSES, TASK_OUTPUTS_FOLDER_ID, VIRTUAL_FOLDER_REFUSAL, isVirtualFolderId, type AgentToolInfo } from "@/lib/file-tree";
 import { confirm } from "@/components/ui/confirm-dialog";
 import { formatBytes } from "@/lib/storage";
+import { copyToClipboard } from "@/lib/clipboard";
 import { uploadErrorOf, uploadInChunks } from "@/lib/chunked-upload-client";
 
 interface FileEntry {
@@ -621,26 +622,58 @@ export function FolderBrowser({ initialFolderId = null, initialShowLibrary = fal
   // --- Protect / unprotect from automatic cleanup ---
   // "Copy relative path": the `files/…` path to paste into a task's description or context —
   // the worker copies the file (or folder) into that same path in the agent's workspace.
-  const copyRelativePath = async (entry: FileEntry) => {
-    const fetchPath = async () => {
-      const res = await fetch(`/api/files/${encodeURIComponent(entry.id)}/relative-path`);
-      const data = await res.json().catch(() => ({})) as { path?: string; error?: string };
-      if (!res.ok || !data.path) throw new Error(data.error ?? "Couldn't get the file's path");
-      return data.path;
+  // The path comes from the server, but browsers only allow a clipboard write while the click
+  // is still being handled (and `navigator.clipboard` doesn't exist at all over plain HTTP), so
+  // the path is fetched as soon as the context menu opens and copied synchronously on click.
+  const relativePathCache = useRef(new Map<string, { promise: Promise<string>; value?: string }>());
+  const fetchRelativePath = useCallback((entry: FileEntry): Promise<string> => {
+    const cached = relativePathCache.current.get(entry.id);
+    if (cached) return cached.promise;
+    const slot: { promise: Promise<string>; value?: string } = {
+      promise: (async () => {
+        const res = await fetch(`/api/files/${encodeURIComponent(entry.id)}/relative-path`);
+        const data = await res.json().catch(() => ({})) as { path?: string; error?: string };
+        if (!res.ok || !data.path) throw new Error(data.error ?? "Couldn't get the file's path");
+        return data.path;
+      })(),
     };
+    slot.promise.then(
+      (p) => { slot.value = p; },
+      () => { relativePathCache.current.delete(entry.id); },
+    );
+    relativePathCache.current.set(entry.id, slot);
+    return slot.promise;
+  }, []);
+
+  // Renames and moves change the path, so start fresh whenever the listing reloads.
+  useEffect(() => {
+    relativePathCache.current.clear();
+  }, [entries]);
+
+  const copyRelativePath = async (entry: FileEntry) => {
+    const ready = relativePathCache.current.get(entry.id)?.value;
     try {
       let copied: string;
-      if (typeof ClipboardItem !== "undefined" && navigator.clipboard?.write) {
-        // Hand the clipboard a promise so the write still counts as part of the click
-        // (Safari rejects clipboard writes that start after an await).
-        const pathPromise = fetchPath();
-        await navigator.clipboard.write([
-          new ClipboardItem({ "text/plain": pathPromise.then((p) => new Blob([p], { type: "text/plain" })) }),
-        ]);
-        copied = await pathPromise;
+      if (ready) {
+        // Already fetched: copy within the click (works over HTTP via the execCommand fallback).
+        copied = ready;
+        await copyToClipboard(copied);
+      } else if (typeof ClipboardItem !== "undefined" && navigator.clipboard?.write) {
+        // Still loading: hand the clipboard a promise so the write still counts as part of
+        // the click (Safari and Chrome reject clipboard writes that start after an await).
+        const pathPromise = fetchRelativePath(entry);
+        try {
+          await navigator.clipboard.write([
+            new ClipboardItem({ "text/plain": pathPromise.then((p) => new Blob([p], { type: "text/plain" })) }),
+          ]);
+          copied = await pathPromise;
+        } catch {
+          copied = await pathPromise;
+          await copyToClipboard(copied);
+        }
       } else {
-        copied = await fetchPath();
-        await navigator.clipboard.writeText(copied);
+        copied = await fetchRelativePath(entry);
+        await copyToClipboard(copied);
       }
       toast.success(`Copied ${copied}`, {
         description: entry.agentTool
@@ -1548,6 +1581,8 @@ export function FolderBrowser({ initialFolderId = null, initialShowLibrary = fal
                         anchorRef.current = entry.id;
                       }
                       setContextMenu({ x: e.clientX, y: e.clientY, entry });
+                      // Fetch the path now so "Copy relative path" can copy it within the click.
+                      if (!entry.agentTool || entry.agentTool.path) void fetchRelativePath(entry).catch(() => {});
                     }}
                     className={cn(
                       "group relative select-none transition-colors",
