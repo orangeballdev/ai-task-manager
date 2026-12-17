@@ -22,6 +22,7 @@ import type { Prisma, Task, TaskLog, TaskRepo } from "@/generated/prisma/client"
 type TaskWithRepos = Task & { repos: TaskRepo[] };
 import { PRIORITY_LEVELS } from "@/lib/priority";
 import { EFFORT_LEVELS, SMART_CHOICE } from "@/lib/effort";
+import type { FollowUpSettings } from "@/lib/follow-up-settings";
 import { REPO_GIT_MODES, gitFieldsForMode, resolveRepoBranches, type RepoGitMode } from "@/lib/repos";
 import { AGENT_TOOLS } from "@/lib/agent-tools";
 import {
@@ -1435,6 +1436,12 @@ const sendMessage: Tool = {
       id: { type: "string", description: "Task id." },
       message: { type: "string", description: "What to tell the agent." },
       member: { type: "string", description: "Team tasks only: the team member's name (or id) to address. Omit for the whole team." },
+      provider: {
+        type: "string",
+        description: `Follow-ups to a finished task only: switch the run to this AI provider connection id (from list_providers), "${SMART_PROVIDER}" for the Smart Provider Picker, or "" for the default provider. Omit to keep the current one.`,
+      },
+      model: { type: "string", description: "Follow-ups only: model for this and later runs. 'smart' = picked per task by size; empty string = provider default. Omit to keep the current one." },
+      effort: { type: "string", enum: [...EFFORT_LEVELS, SMART_CHOICE, ""], description: "Follow-ups only: thinking effort for this and later runs. Empty string = provider default. Omit to keep the current one." },
     },
     required: ["id", "message"],
     additionalProperties: false,
@@ -1443,7 +1450,15 @@ const sendMessage: Tool = {
     const id = argString(args, "id", { required: true });
     const message = argString(args, "message", { required: true });
     const member = argString(args, "member") ?? null;
-    const outcome = unwrap(await sendTaskMessage(id, message, { member }));
+    const settings: FollowUpSettings = {};
+    if (args.provider !== undefined) {
+      const provider = argString(args, "provider") ?? "";
+      if (provider === SMART_PROVIDER) settings.useSmartProvider = true;
+      else settings.aiProviderId = provider.trim() || null;
+    }
+    if (args.model !== undefined) settings.model = argString(args, "model") || null;
+    if (args.effort !== undefined) settings.effort = argString(args, "effort") || null;
+    const outcome = unwrap(await sendTaskMessage(id, message, { member, settings: Object.keys(settings).length > 0 ? settings : null }));
     const explanation = {
       sent: "Delivered to the running agent.",
       queued: "The task is paused — the message was added to its context and will be used when it resumes.",

@@ -1,7 +1,7 @@
 "use client";
 import { useCallback, useRef, useState } from "react";
 import { toast } from "sonner";
-import { ArrowUp, Loader2, MessageSquareText, Mic } from "lucide-react";
+import { ArrowUp, Loader2, MessageSquareText, Mic, Settings2 } from "lucide-react";
 import { useSpeechDictation } from "@/hooks/useSpeechDictation";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -11,6 +11,18 @@ import { TaskFilesField, type TaskFilesHandle } from "@/components/TaskFilesFiel
 import { extractTransferFiles } from "@/lib/pasted-images";
 import type { LocalInputFile } from "@/lib/storage";
 import type { TaskAttachment } from "@/lib/types";
+import { AdvancedOptions, type AdvancedOptionField, type AdvancedOptionsValues } from "@/components/AdvancedOptions";
+import { changedFollowUpSettings, type FollowUpSettingsData } from "@/lib/follow-up-settings";
+
+/** The run settings a follow-up can change from the composer's cog (see src/lib/follow-up-settings.ts). */
+export interface ComposerRunSettings {
+  aiProviderId: string | null;
+  useSmartProvider: boolean;
+  model: string | null;
+  effort: string | null;
+}
+
+const RUN_SETTING_FIELDS: readonly AdvancedOptionField[] = ["aiProviderId", "model", "effort"];
 
 /**
  * Window event fired after a message is accepted by `POST /api/tasks/[id]/message`.
@@ -58,11 +70,14 @@ export function TaskComposer({
   taskId,
   status,
   teamMembers = [],
+  runSettings,
 }: {
   taskId: string;
   status: string;
   /** Team tasks: the roster, in order, so a message can be addressed to one member. */
   teamMembers?: { id: string; name: string }[];
+  /** The task's current provider / model / effort — the starting point of the follow-up settings. */
+  runSettings?: ComposerRunSettings;
 }) {
   const [message, setMessage] = useState("");
   const [recipient, setRecipient] = useState<string>(WHOLE_TEAM);
@@ -84,6 +99,20 @@ export function TaskComposer({
   const { isRecording, isSupported: isSpeechSupported, toggleRecording } = useSpeechDictation((transcript) => {
     setMessage((prev) => (prev ? `${prev} ${transcript}` : transcript));
   });
+
+  // Follow-up run settings (the cog): edited here, sent with the message, and only the
+  // values that differ from the task's current ones are changed.
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [baseSettings, setBaseSettings] = useState<ComposerRunSettings | undefined>(runSettings);
+  const [settings, setSettings] = useState<ComposerRunSettings | undefined>(runSettings);
+  const [syncedRunSettings, setSyncedRunSettings] = useState(runSettings);
+  if (runSettings !== syncedRunSettings && JSON.stringify(runSettings) !== JSON.stringify(syncedRunSettings)) {
+    // The page re-rendered with fresh task values (e.g. after a refresh): adopt them unless
+    // the user is mid-edit.
+    setSyncedRunSettings(runSettings);
+    setBaseSettings(runSettings);
+    if (JSON.stringify(settings) === JSON.stringify(baseSettings)) setSettings(runSettings);
+  }
 
   const mode = taskMessageMode(status);
   if (!mode) return null;
@@ -125,6 +154,23 @@ export function TaskComposer({
     updateAttachments(attachmentsRef.current.filter((a) => a.id !== att.id));
   };
 
+  const canChangeSettings = mode === "followup" && !!settings && !!baseSettings;
+  const changedSettings: FollowUpSettingsData =
+    canChangeSettings ? changedFollowUpSettings(baseSettings!, settings!) : {};
+  const settingsChanged = Object.keys(changedSettings).length > 0;
+  const settingsValues: AdvancedOptionsValues = settings ?? {};
+  const onSettingsChange = (patch: Partial<AdvancedOptionsValues>) => {
+    setSettings((prev) => {
+      if (!prev) return prev;
+      const next = { ...prev };
+      if ("aiProviderId" in patch) next.aiProviderId = patch.aiProviderId ?? null;
+      if ("useSmartProvider" in patch) next.useSmartProvider = !!patch.useSmartProvider;
+      if ("model" in patch) next.model = patch.model ?? null;
+      if ("effort" in patch) next.effort = patch.effort ?? null;
+      return next;
+    });
+  };
+
   const filesBusy = uploading || attaching;
   const canSend = (message.trim().length > 0 || attachments.length > 0) && !sending && !filesBusy;
 
@@ -136,7 +182,12 @@ export function TaskComposer({
       const res = await fetch(`/api/tasks/${taskId}/message`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ content, memberId: member?.id ?? null, attachments: attachmentsRef.current }),
+        body: JSON.stringify({
+          content,
+          memberId: member?.id ?? null,
+          attachments: attachmentsRef.current,
+          ...(settingsChanged && { settings: changedSettings }),
+        }),
       });
       const data = (await res.json().catch(() => ({}))) as { requeued?: boolean; queued?: boolean; error?: string };
       if (!res.ok) {
@@ -146,7 +197,10 @@ export function TaskComposer({
       const fileCount = attachmentsRef.current.length;
       setMessage("");
       updateAttachments([]);
-      getAnalytics()?.capture("task_message_sent", { task_status: status, mode, requeued: !!data.requeued, to_member: !!member, files: fileCount });
+      // The task now runs on the settings just sent — they're the new baseline.
+      if (settingsChanged && settings) setBaseSettings(settings);
+      setSettingsOpen(false);
+      getAnalytics()?.capture("task_message_sent", { task_status: status, mode, requeued: !!data.requeued, to_member: !!member, files: fileCount, settings_changed: settingsChanged });
       window.dispatchEvent(
         new CustomEvent<TaskMessageSentDetail>(TASK_MESSAGE_SENT_EVENT, {
           detail: { taskId, requeued: !!data.requeued },
@@ -233,6 +287,23 @@ export function TaskComposer({
             rows={1}
             className="min-h-10 max-h-48 flex-1 border-0 bg-transparent dark:bg-transparent focus-visible:ring-0 resize-none shadow-none"
           />
+          {canChangeSettings && (
+            <button
+              type="button"
+              onClick={() => setSettingsOpen((v) => !v)}
+              aria-label="Follow-up settings"
+              aria-expanded={settingsOpen}
+              title={settingsChanged ? "Follow-up settings (changed)" : "Follow-up settings: provider, model, effort"}
+              className={`relative shrink-0 inline-flex items-center justify-center size-8 rounded-md transition-colors ${
+                settingsOpen || settingsChanged
+                  ? "text-primary bg-primary/10"
+                  : "text-muted-foreground hover:text-foreground hover:bg-muted"
+              }`}
+            >
+              <Settings2 className="size-4" />
+              {settingsChanged && <span className="absolute top-1 right-1 size-1.5 rounded-full bg-primary" />}
+            </button>
+          )}
           {isSpeechSupported && (
             <button
               type="button"
@@ -259,6 +330,48 @@ export function TaskComposer({
             {sending ? "Sending…" : copy.cta}
           </button>
         </div>
+        {canChangeSettings && settingsOpen && (
+          <AdvancedOptions
+            className="mt-2"
+            heading="Follow-up settings"
+            fields={RUN_SETTING_FIELDS}
+            values={settingsValues}
+            onChange={onSettingsChange}
+            open
+            onOpenChange={setSettingsOpen}
+            eager
+            hints={{ effort: "How much the model thinks before and while acting. Higher effort is more thorough but slower and costlier." }}
+            intro={
+              <div className="flex items-start justify-between gap-3">
+                <p className="text-xs text-muted-foreground">
+                  Changes apply to this follow-up and later runs of the task.
+                </p>
+                {settingsChanged && (
+                  <button
+                    type="button"
+                    onClick={() => setSettings(baseSettings)}
+                    className="shrink-0 text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+                  >
+                    Reset
+                  </button>
+                )}
+              </div>
+            }
+          />
+        )}
+        {canChangeSettings && !settingsOpen && settingsChanged && (
+          <p className="mt-1.5 px-1 text-[11px] text-primary/80">
+            Sending with changed {[
+              (changedSettings.aiProviderId !== undefined || changedSettings.useSmartProvider !== undefined) && "provider",
+              changedSettings.model !== undefined && "model",
+              changedSettings.effort !== undefined && "effort",
+            ].filter(Boolean).join(", ")}
+            {" · "}
+            <button type="button" className="underline underline-offset-2" onClick={() => setSettingsOpen(true)}>Edit</button>
+            {" · "}
+            <button type="button" className="underline underline-offset-2" onClick={() => setSettings(baseSettings)}>Reset</button>
+          </p>
+        )}
         <TaskFilesField
           handleRef={filesRef}
           attachments={attachments}

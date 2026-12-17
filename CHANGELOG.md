@@ -9,6 +9,12 @@ user-noticeable fixes. Each entry is a `## YYYY-MM-DD · Title` heading, a one-p
 summary (shown on the homepage and in the feed), then optional detail. Link docs pages
 as root paths, e.g. `/docs/teams`.
 
+## 2026-12-17 · Change provider, model and effort when following up
+
+When you send a follow-up to a finished task, the settings cog in the chat box lets you switch the AI provider, model and thinking effort for that run, without opening the task's edit form first. The new settings stay with the task for later runs, and the task's activity log notes what changed.
+
+- MCP clients can do the same through the `provider`, `model` and `effort` arguments of `send_task_message`.
+
 ## 2026-12-15 · Docker health checks and dependency security updates
 
 The Docker image now reports its health, so `docker ps` shows when the web app stops answering and orchestrators can act on it. All dependencies were updated to their latest compatible versions, which picks up the published security fixes (Next.js, simple-git, undici and others).
