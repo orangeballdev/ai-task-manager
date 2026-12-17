@@ -338,6 +338,8 @@ export function FolderBrowser({ initialFolderId = null, initialShowLibrary = fal
   const [uploading, setUploading] = useState(false);
   /** Upload progress across the files being sent, 0–100; null when nothing's uploading. */
   const [uploadPct, setUploadPct] = useState<number | null>(null);
+  /** What's going up right now, shown in the progress bar over the file window. */
+  const [uploadStatus, setUploadStatus] = useState<{ name: string; index: number; count: number; filing: boolean } | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   // Context menu
@@ -559,11 +561,14 @@ export function FolderBrowser({ initialFolderId = null, initialShowLibrary = fal
       const total = filesToUpload.reduce((n, f) => n + f.size, 0);
       let done = 0;
       const uploadIds: string[] = [];
-      for (const f of filesToUpload) {
+      for (const [i, f] of filesToUpload.entries()) {
+        setUploadStatus({ name: f.name, index: i, count: filesToUpload.length, filing: false });
         const up = await uploadInChunks(f, f.name, (sent) => setUploadPct(total > 0 ? Math.round(((done + sent) / total) * 100) : 100));
         uploadIds.push(up.id);
         done += f.size;
       }
+      setUploadPct(100);
+      setUploadStatus((st) => (st ? { ...st, filing: true } : st));
       const url = targetFolderId
         ? `/api/files/upload?parentId=${encodeURIComponent(targetFolderId)}`
         : "/api/files/upload";
@@ -578,6 +583,7 @@ export function FolderBrowser({ initialFolderId = null, initialShowLibrary = fal
     } finally {
       setUploading(false);
       setUploadPct(null);
+      setUploadStatus(null);
       if (fileInputRef.current) fileInputRef.current.value = "";
     }
   };
@@ -1213,6 +1219,42 @@ export function FolderBrowser({ initialFolderId = null, initialShowLibrary = fal
             </div>
           )}
         </div>
+
+        {uploading && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="border-b border-border bg-primary/5 px-4 py-2.5"
+          >
+            <div className="flex items-center gap-2 text-sm">
+              <Upload className="size-4 shrink-0 text-primary animate-pulse" />
+              <span className="font-medium shrink-0">
+                {uploadStatus?.filing ? "Finishing upload…" : "Uploading…"}
+              </span>
+              {uploadStatus && (
+                <span className="min-w-0 truncate text-muted-foreground" title={uploadStatus.name}>
+                  {uploadStatus.count > 1
+                    ? `${uploadStatus.name} (${uploadStatus.index + 1} of ${uploadStatus.count})`
+                    : uploadStatus.name}
+                </span>
+              )}
+              <span className="ml-auto shrink-0 tabular-nums font-semibold">{uploadPct ?? 0}%</span>
+            </div>
+            <div
+              className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-muted"
+              role="progressbar"
+              aria-label="Upload progress"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={uploadPct ?? 0}
+            >
+              <div
+                className="h-full rounded-full bg-primary transition-[width] duration-200"
+                style={{ width: `${uploadPct ?? 0}%` }}
+              />
+            </div>
+          </div>
+        )}
 
         {/* File grid drop zone */}
         <div
