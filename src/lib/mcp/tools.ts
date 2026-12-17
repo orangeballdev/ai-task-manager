@@ -1619,7 +1619,7 @@ export const MCP_TOOLS: Tool[] = [
   createTask,
   updateTask,
   createUploadTool,
-  // Writing to Files: create_folder, upload_files (write).
+  // Writing to Files: create_folder, upload_files, delete_file, move_file (write).
   ...FILES_WRITE_TOOLS,
   startTaskTool,
   cancelTask,
@@ -1708,7 +1708,11 @@ export const MCP_INSTRUCTIONS = [
     "get_file_info gives one item's details (a Library file's description, workloads and who saved it) and read_file " +
     "reads a text file. list_agent_tools shows the plugin downloads and approved packages; to check whether a " +
     "workload (e.g. video) is ready to run tasks and which tools it's missing, use get_plugin_status. Any file these " +
-    "return can be downloaded with get_download_url's fileId (ask the user first).",
+    "return can be downloaded with get_download_url's fileId (ask the user first). With write access, " +
+    "create_folder and upload_files add to Files, move_file renames or moves a file or folder, and delete_file " +
+    "deletes one permanently (a non-empty folder only with recursive: true; protected items and the system folders " +
+    "are refused). Deletion can't be undone: confirm with the user first, naming what will be deleted, and prefer " +
+    "move_file to fix a misnamed folder.",
   "When a task produced output files, get_task returns them (outputFiles) with a downloadOffer: ask the user whether " +
     "they want them downloaded, and only if they say yes, call get_download_url and run the curl command it returns.",
   "Recurring tasks are templates that spawn a run each time their cron schedule fires: list them with list_tasks " +

@@ -153,7 +153,7 @@ export const MCP_USE_CASES: { id: string; title: string; intro: string; prompts:
   },
   {
     id: "files",
-    title: "Browse and upload to Files, the Library and plugin tools",
+    title: "Browse, upload to and tidy Files, the Library and plugin tools",
     intro:
       "Read-only tokens are enough. list_files lists a folder in Files (the top level by default: Agent tools, Task " +
       "outputs and your own folders; 'Agent tools/Library' for the Library) with paging and an optional recursive " +
@@ -164,13 +164,18 @@ export const MCP_USE_CASES: { id: string; title: string; intro: string; prompts:
       "Any file they return can be downloaded with get_download_url's fileId. With a write token, create_folder makes " +
       "a folder by path (missing parents too) and upload_files sends files from your machine into a folder: it " +
       "returns one curl script that uploads them all in chunks, resumes if re-run, and adds each file to the folder " +
-      "as soon as it arrives. Moving, deleting and protecting stay in the Files page.",
+      "as soon as it arrives. move_file renames or moves a file or folder, and delete_file permanently deletes one — a " +
+      "folder only when empty unless recursive: true; protected items and the system folders (Task outputs, Agent " +
+      "tools) are refused. There's no undo, so the assistant should confirm with you first. Protecting stays in the " +
+      "Files page.",
     prompts: [
       "What's in my Files? Show the top level.",
       "List the Library and tell me what each file is for.",
       "Find the file called take_2.m4a and give me a download link.",
       "Make a folder Footage/2026-12 Lisbon and upload every .MP4 in ~/Videos/Lisbon into it.",
       "Read the notes.md in my Clients/Acme folder.",
+      "Rename the folder 'Florida 2026' to 'Florida-2026'.",
+      "Delete the empty folder Footage/old-tests.",
       "Is the Video plugin ready? If not, which tools are missing?",
       "Which agent packages failed to install, and why?",
     ],

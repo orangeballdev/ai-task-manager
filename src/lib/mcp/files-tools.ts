@@ -3,7 +3,7 @@
 // /api/files), list_agent_tools (Files → Agent tools) and get_plugin_status (Settings →
 // Plugins and its Workers panel, via buildWorkloadsOverview()). Downloading goes through
 // get_download_url's fileId, which accepts every file these return. Making folders and
-// uploading are files-write-tools.ts; moving, deleting and protecting stay in the UI.
+// uploading, moving and deleting are files-write-tools.ts; protecting stays in the UI.
 import { prisma } from "@/lib/db";
 import { MAX_API_FILE_SIZE } from "@/lib/api-v1-files";
 import { listAgentToolEntries } from "@/lib/agent-tool-entries";

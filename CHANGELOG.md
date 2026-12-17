@@ -9,12 +9,13 @@ user-noticeable fixes. Each entry is a `## YYYY-MM-DD · Title` heading, a one-p
 summary (shown on the homepage and in the feed), then optional detail. Link docs pages
 as root paths, e.g. `/docs/teams`.
 
-## 2026-12-17 · Upload to Files from MCP and the API
+## 2026-12-17 · Upload to and tidy Files from MCP and the API
 
-You can now create folders in Files and upload files into them from an MCP client or the REST API, including large batches of video. Ask your assistant to make a folder and upload a set of files, and it gets a single script that sends them all, picks up where it left off if it's interrupted, and adds each file to the folder as soon as it arrives.
+You can now create folders in Files, upload files into them, and rename, move or delete files and folders from an MCP client or the REST API, including large batches of video. Ask your assistant to make a folder and upload a set of files, and it gets a single script that sends them all, picks up where it left off if it's interrupted, and adds each file to the folder as soon as it arrives.
 
-- MCP: `create_folder` and `upload_files`; see [/docs/mcp](/docs/mcp).
-- REST API: `GET /api/v1/files`, `POST /api/v1/files/folders`, `POST /api/v1/files`, and a `folderPath` option when starting an upload; see [/docs/api](/docs/api).
+- MCP: `create_folder`, `upload_files`, `move_file` and `delete_file`; see [/docs/mcp](/docs/mcp).
+- Deleting is permanent: a folder is only deleted when empty unless you ask for everything inside, and protected items, Task outputs and Agent tools are never deleted.
+- REST API: `GET /api/v1/files`, `POST /api/v1/files/folders`, `POST /api/v1/files`, `PATCH`/`DELETE /api/v1/files`, and a `folderPath` option when starting an upload; see [/docs/api](/docs/api).
 
 ## 2026-12-17 · Change provider, model and effort when following up
 

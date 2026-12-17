@@ -514,6 +514,46 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     ),
   },
   {
+    id: "delete-file",
+    method: "DELETE",
+    path: "/api/v1/files",
+    summary: "Delete a file or folder in Files",
+    description:
+      "Permanently deletes a file or folder, named by `path` or `id`. A folder must be empty unless `recursive=true`. " +
+      "Refused: the top level, Task outputs, Agent tools and its Library folder, Agent tools downloads and packages, " +
+      "protected items and folders holding one (409). The response lists what was removed.",
+    queryParams: [
+      { name: "path", type: "string", description: "Path as Files shows it, e.g. 'Footage/2026-12/raw'." },
+      { name: "id", type: "string", description: "File or folder id, instead of path." },
+      { name: "recursive", type: "boolean", description: "`true` deletes a non-empty folder with everything inside it." },
+    ],
+    successStatus: 200,
+    responseExample: JSON.stringify(
+      { path: "Footage/2026-12/raw", type: "folder", deletedCount: 2, deletedPaths: ["Footage/2026-12/raw", "Footage/2026-12/raw/clip.mp4"] },
+      null,
+      2
+    ),
+  },
+  {
+    id: "move-file",
+    method: "PATCH",
+    path: "/api/v1/files",
+    summary: "Move or rename a file or folder in Files",
+    description:
+      "Renames (`name`) and/or moves (`toFolderPath`, made if missing, `\"\"` for the top level; or `toFolderId`) a " +
+      "file or folder, named by `path` or `id`. 409 when the name is already taken at the destination.",
+    bodyParams: [
+      { name: "path", type: "string", description: "What to move, as Files shows it." },
+      { name: "id", type: "string", description: "Its id, instead of path." },
+      { name: "name", type: "string", description: "New name." },
+      { name: "toFolderPath", type: "string", description: "Destination folder path." },
+      { name: "toFolderId", type: "string", description: "Destination folder id, instead of toFolderPath." },
+    ],
+    bodyExample: JSON.stringify({ path: "Florida 2026/Manatees", toFolderPath: "Florida-2026" }, null, 2),
+    successStatus: 200,
+    responseExample: JSON.stringify({ id: "clf0fold0004", type: "folder", from: "Florida 2026/Manatees", path: "Florida-2026/Manatees" }, null, 2),
+  },
+  {
     id: "list-repos",
     method: "GET",
     path: "/api/v1/repos",
