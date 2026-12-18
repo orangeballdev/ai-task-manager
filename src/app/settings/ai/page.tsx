@@ -1384,7 +1384,7 @@ function AssistantModelSettings() {
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
         <p className="text-sm text-muted-foreground">
-          Model used by the Prompt Builder. This is separate from the model used to run tasks and can also be changed inline in the builder. Chat uses an Anthropic API connection's model (or the latest Opus).
+          Model used by the Prompt Builder. This is separate from the model used to run tasks and can also be changed inline in the builder. Chat uses an Anthropic API connection&apos;s model (or the latest Opus).
         </p>
 
         <div className="flex flex-col gap-2 max-w-sm">

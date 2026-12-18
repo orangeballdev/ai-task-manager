@@ -298,7 +298,7 @@ export function ChatApp() {
     setInput("");
     // Failed uploads stay so the user sees why; sent ones leave the composer.
     setAttachments((list) => list.filter((a) => a.status === "error"));
-    await streamTurn(id, (signal) =>
+    const res = await streamTurn(id, (signal) =>
       fetch(`${API}/${encodeURIComponent(id)}/messages`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -306,6 +306,11 @@ export function ChatApp() {
         signal,
       }),
     );
+    // Refused before anything was sent (e.g. no API connection): give the draft back.
+    if (res && !res.ok && activeRef.current === id) {
+      setAttachments((list) => [...ready, ...list.filter((a) => !ready.some((r) => r.localId === a.localId))]);
+      setInput((current) => current || text);
+    }
   }
 
   async function decide(action: ChatAction, decision: "approve" | "reject") {

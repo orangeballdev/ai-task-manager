@@ -140,7 +140,8 @@ const p = <T extends object>(v: T) => ({ params: Promise.resolve(v) });
 
 interface Event {
   type: string;
-  [k: string]: unknown;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  [k: string]: any;
 }
 
 async function events(res: Response): Promise<Event[]> {
@@ -294,7 +295,7 @@ describe("chat end to end", () => {
     assert.deepEqual(types.filter((t) => t !== "text"), ["tool_call", "tool_result", "confirmation_required", "done"]);
     const streamed = ev.filter((e) => e.type === "text").map((e) => e.text).join("");
     assert.equal(streamed, "I'll prepare one task per repository.Three tasks are ready — **approve** to create them.");
-    const confirmation = ev.find((e) => e.type === "confirmation_required") as { action: { id: string; status: string; summary: { count: number; lines: string[] } } };
+    const confirmation = ev.find((e) => e.type === "confirmation_required") as unknown as { action: { id: string; status: string; summary: { count: number; lines: string[] } } };
     assert.equal(confirmation.action.status, "pending");
     assert.equal(confirmation.action.summary.count, 3);
     assert.equal(await prisma.task.count(), 0, "nothing is created before approval");
@@ -353,7 +354,7 @@ describe("chat end to end", () => {
 
     const res = await actionsRoute.POST(request(`/x`, { method: "POST", token: tokenA, json: { decision: "approve" } }), p({ id: convId, actionId: action.id }));
     const ev = await events(res);
-    const result = ev.find((e) => e.type === "action_result") as { action: { status: string; result: { created: number; results: { task: { id: string; title: string } }[] } } };
+    const result = ev.find((e) => e.type === "action_result") as unknown as { action: { status: string; result: { created: number; results: { task: { id: string; title: string } }[] } } };
     assert.equal(result.action.status, "executed");
     assert.equal(result.action.result.created, 3);
     assert.equal(ev.filter((e) => e.type === "text").map((e) => e.text).join(""), "Created 3 tasks.");
@@ -386,7 +387,7 @@ describe("chat end to end", () => {
     );
     const ev = await events(res);
     assert.deepEqual(ev.map((e) => e.type).filter((t) => t !== "text"), ["tool_call", "tool_result", "done"]);
-    const tr = ev.find((e) => e.type === "tool_result") as { isError: boolean; result: { created: number; results: { task: { id: string } }[] } };
+    const tr = ev.find((e) => e.type === "tool_result") as unknown as { isError: boolean; result: { created: number; results: { task: { id: string } }[] } };
     assert.equal(tr.isError, false);
     assert.equal(tr.result.created, 1);
     const id = tr.result.results[0].task.id;
