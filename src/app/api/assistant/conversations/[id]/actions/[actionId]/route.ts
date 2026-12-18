@@ -1,0 +1,46 @@
+// Approve or reject an action the assistant prepared (bulk task creation, multi-task
+// edits, cancelling). Approving executes it through the same services as the UI/MCP;
+// the outcome and the assistant's follow-up stream back as server-sent events.
+import { NextRequest, NextResponse } from "next/server";
+import { assistantToolContext, callerUserId, resolveAssistantModel, sseResponse, traceAssistant } from "@/lib/assistant-http";
+import { findAction, findConversation } from "@/lib/assistant-store";
+import { decideAssistantAction } from "@/lib/assistant-runtime";
+
+export const dynamic = "force-dynamic";
+
+export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string; actionId: string }> }) {
+  const { id, actionId } = await params;
+  const userId = await callerUserId();
+  const conversation = await findConversation(id, userId);
+  if (!conversation) return NextResponse.json({ error: "Conversation not found" }, { status: 404 });
+
+  const body = (await req.json().catch(() => ({}))) as { decision?: unknown };
+  if (body.decision !== "approve" && body.decision !== "reject") {
+    return NextResponse.json({ error: "'decision' must be \"approve\" or \"reject\"" }, { status: 400 });
+  }
+  const action = await findAction(id, actionId);
+  if (!action) return NextResponse.json({ error: "Action not found" }, { status: 404 });
+  if (action.status !== "pending") {
+    return NextResponse.json({ error: `This action was already ${action.status}.` }, { status: 409 });
+  }
+
+  // The follow-up reply needs a model; the decision itself doesn't, so it still goes
+  // through (without a reply) when no API connection is available.
+  const resolved = await resolveAssistantModel(conversation.providerId, conversation.model);
+  const ctx = await assistantToolContext(req, userId);
+  const model = resolved.ok ? resolved.value : null;
+
+  return sseResponse((emit) =>
+    traceAssistant(model, () =>
+      decideAssistantAction({
+        conversation,
+        actionId,
+        decision: body.decision as "approve" | "reject",
+        model: model?.model ?? null,
+        ctx,
+        emit,
+        providerId: model?.provider.id ?? conversation.providerId,
+      }),
+    ),
+  );
+}

@@ -1,0 +1,218 @@
+// The platform assistant's tools — I/O half of src/lib/assistant.ts.
+//
+// Every tool is (or fans out to) an MCP tool handler from src/lib/mcp/tools.ts, so the
+// assistant validates and writes exactly like MCP, the REST API and the UI
+// (src/lib/task-actions.ts, src/lib/repo-service.ts). The only addition is create_tasks,
+// which expands into one create_task call per task (see expandCreateTasks()).
+import type Anthropic from "@anthropic-ai/sdk";
+import { MCP_TOOLS, type McpToolContext } from "./mcp/tools";
+import { McpToolError, type McpToolDefinition } from "./mcp/protocol";
+import { withEnabledWorkloads } from "./mcp/task-update";
+import { listRepositories } from "./repo-service";
+import { resolveRepoDefaults } from "./repos";
+import { normalizeOutputType } from "./output-type";
+import { resolveTaskWorkload } from "./task-actions";
+import {
+  CREATE_TASKS_TOOL,
+  MAX_BULK_TASKS,
+  READ_TOOL_NAMES,
+  WRITE_TOOL_NAMES,
+  expandCreateTasks,
+  needsConfirmation,
+  summarizeAction,
+  type ActionSummary,
+} from "./assistant";
+
+type McpTool = McpToolDefinition<McpToolContext>;
+
+/** Who the assistant is acting for, and the request's settings. */
+export interface AssistantToolContext {
+  /** Signed-in account (null while sign-in is off): owns the tasks it creates. */
+  userId: string | null;
+  /** This deployment's origin, for links in tool results. */
+  origin: string;
+  /** Settings → Plugins, so a disabled workload isn't offered. */
+  enabledPlugins: Record<string, boolean>;
+}
+
+function mcpTool(name: string): McpTool {
+  const tool = MCP_TOOLS.find((t) => t.name === name);
+  if (!tool) throw new Error(`MCP tool '${name}' not found`);
+  return tool;
+}
+
+function mcpContext(ctx: AssistantToolContext): McpToolContext {
+  return {
+    tokenId: "assistant",
+    tokenName: "Assistant",
+    origin: ctx.origin,
+    enabledPlugins: ctx.enabledPlugins,
+    createdByUserId: ctx.userId,
+    via: "the assistant",
+  };
+}
+
+/** The Anthropic tool definitions, in a fixed order (stable prompt-cache prefix). */
+export function assistantToolDefinitions(enabledPlugins: Record<string, boolean>): Anthropic.Tool[] {
+  const reused = withEnabledWorkloads(
+    [...READ_TOOL_NAMES, ...WRITE_TOOL_NAMES, "create_task"].map(mcpTool),
+    enabledPlugins,
+  );
+  const byName = new Map(reused.map((t) => [t.name, t]));
+  const createTask = byName.get("create_task")!;
+
+  const defs: Anthropic.Tool[] = [...READ_TOOL_NAMES, ...WRITE_TOOL_NAMES].map((name) => {
+    const t = byName.get(name)!;
+    return { name: t.name, description: t.description, input_schema: t.inputSchema as Anthropic.Tool.InputSchema };
+  });
+
+  const taskSchema = { ...createTask.inputSchema, description: "One task — the same fields as the MCP create_task tool." };
+  defs.push({
+    name: CREATE_TASKS_TOOL,
+    description:
+      "Create one or more tasks. Either pass 'tasks' (a list of individual tasks), or a 'template' plus " +
+      "'repositories' to create one task per repository: \"all\" for every saved repository, or a list of saved " +
+      "repository URLs or names (see list_repositories). In a template, {repo} becomes each repository's name and " +
+      "{repoUrl} its URL. Each task is validated and created exactly like create_task: saved-repository defaults fill " +
+      "every field you leave out, and tasks start disabled in the backlog unless autoStart is true. Creating more than " +
+      "one task waits for the user's confirmation (the result says awaiting_confirmation). " +
+      `At most ${MAX_BULK_TASKS} tasks per call.\n\n` +
+      `create_task reference:\n${createTask.description}`,
+    input_schema: {
+      type: "object",
+      properties: {
+        template: { ...taskSchema, description: "A task to create once, or once per repository with 'repositories'. Leave out 'repos' when fanning out." },
+        repositories: {
+          anyOf: [
+            { type: "string", enum: ["all"] },
+            { type: "array", items: { type: "string" }, minItems: 1, maxItems: MAX_BULK_TASKS },
+          ],
+          description: "With 'template': \"all\" (every saved repository) or saved repository URLs / names.",
+        },
+        tasks: { type: "array", items: taskSchema, minItems: 1, maxItems: MAX_BULK_TASKS, description: "Explicit list of tasks to create." },
+      },
+      additionalProperties: false,
+    },
+  });
+  // Cache the tool list (it's identical on every request).
+  defs[defs.length - 1] = { ...defs[defs.length - 1], cache_control: { type: "ephemeral" } };
+  return defs;
+}
+
+/** What to do with one tool call. */
+export type PreparedCall =
+  | { kind: "result"; result: unknown; isError: boolean }
+  | { kind: "confirm"; toolName: string; input: Record<string, unknown>; summary: ActionSummary };
+
+function errorResult(err: unknown): { kind: "result"; result: unknown; isError: true } {
+  const message = err instanceof McpToolError || err instanceof Error ? err.message : String(err);
+  return { kind: "result", result: { error: message }, isError: true };
+}
+
+/**
+ * Checks each expanded task the way createTaskFromInput() will — the workload against the
+ * repos' saved defaults, output type and plugin fields — so a request that can't succeed
+ * fails before the user is asked to approve it. Creation re-validates everything.
+ */
+async function preflightTasks(tasks: Record<string, unknown>[]): Promise<string[]> {
+  const problems: string[] = [];
+  for (const [i, t] of tasks.entries()) {
+    const repos = Array.isArray(t.repos) ? t.repos : [];
+    const urls = repos
+      .map((r) => (typeof r === "string" ? r : r && typeof r === "object" ? (r as { url?: unknown }).url : undefined))
+      .filter((u): u is string => typeof u === "string" && !!u.trim());
+    if (t.reviewOnly === true) continue;
+    const defaults = await resolveRepoDefaults(urls);
+    const outputType = typeof t.outputType === "string" && t.outputType ? normalizeOutputType(t.outputType) : undefined;
+    const check = await resolveTaskWorkload({
+      workload: t.workload,
+      outputType,
+      workloadOptions: t.workloadOptions,
+      storageInputs: t.storageInputs,
+      storageOutput: t.storageOutput,
+      repoCount: urls.length,
+      repoDefaultWorkload: defaults.defaultWorkload,
+      teamId: typeof t.teamId === "string" && t.teamId ? t.teamId : null,
+    });
+    if (!check.ok) problems.push(`Task ${i + 1}${typeof t.title === "string" ? ` (${t.title})` : ""}: ${check.message}`);
+  }
+  return problems;
+}
+
+/**
+ * Handles one tool call from the model: read tools run now; a write runs now unless
+ * needsConfirmation() says it's bulk or destructive, in which case it's returned as a
+ * pending action for the caller to store and show the user.
+ */
+export async function prepareToolCall(name: string, rawInput: unknown, ctx: AssistantToolContext): Promise<PreparedCall> {
+  const input = rawInput && typeof rawInput === "object" && !Array.isArray(rawInput) ? (rawInput as Record<string, unknown>) : {};
+  try {
+    if ((READ_TOOL_NAMES as readonly string[]).includes(name)) {
+      return { kind: "result", result: await mcpTool(name).handler(input, mcpContext(ctx)), isError: false };
+    }
+    if (name === CREATE_TASKS_TOOL) {
+      const saved = await listRepositories();
+      const expansion = expandCreateTasks(input, saved);
+      if (!expansion.ok) return { kind: "result", result: { error: expansion.message }, isError: true };
+      const problems = await preflightTasks(expansion.tasks);
+      if (problems.length) {
+        return { kind: "result", result: { error: "Nothing was created — fix these and call create_tasks again.", problems }, isError: true };
+      }
+      const normalized = { tasks: expansion.tasks };
+      if (needsConfirmation(name, input, expansion.tasks.length)) {
+        return { kind: "confirm", toolName: name, input: normalized, summary: summarizeAction(name, input, expansion.tasks) };
+      }
+      const result = await executeAction(name, normalized, ctx);
+      return { kind: "result", result, isError: !isSuccess(result) };
+    }
+    if ((WRITE_TOOL_NAMES as readonly string[]).includes(name)) {
+      if (needsConfirmation(name, input)) {
+        return { kind: "confirm", toolName: name, input, summary: summarizeAction(name, input) };
+      }
+      return { kind: "result", result: await mcpTool(name).handler(input, mcpContext(ctx)), isError: false };
+    }
+    return { kind: "result", result: { error: `Unknown tool '${name}'.` }, isError: true };
+  } catch (err) {
+    return errorResult(err);
+  }
+}
+
+export interface BulkCreateResult {
+  created: number;
+  failed: number;
+  results: ({ index: number; ok: true; task: unknown } | { index: number; ok: false; error: string })[];
+}
+
+/** Whether an executed action did anything (a bulk create with at least one task created). */
+export function isSuccess(result: unknown): boolean {
+  if (!result || typeof result !== "object") return true;
+  const r = result as Partial<BulkCreateResult> & { error?: unknown };
+  if (r.error !== undefined) return false;
+  if (typeof r.created === "number") return r.created > 0;
+  return true;
+}
+
+/**
+ * Executes a write — right away, or once the user approved it. create_tasks runs MCP
+ * create_task once per task and reports each one, so one bad task doesn't hide the rest.
+ * Errors from a single write throw (McpToolError carries the service's message).
+ */
+export async function executeAction(toolName: string, input: Record<string, unknown>, ctx: AssistantToolContext): Promise<unknown> {
+  if (toolName === CREATE_TASKS_TOOL) {
+    const tasks = Array.isArray(input.tasks) ? (input.tasks as Record<string, unknown>[]) : [];
+    const create = mcpTool("create_task");
+    const results: BulkCreateResult["results"] = [];
+    for (const [index, args] of tasks.entries()) {
+      try {
+        const out = (await create.handler(args, mcpContext(ctx))) as { task?: unknown };
+        results.push({ index, ok: true, task: out.task });
+      } catch (err) {
+        results.push({ index, ok: false, error: err instanceof Error ? err.message : String(err) });
+      }
+    }
+    const created = results.filter((r) => r.ok).length;
+    return { created, failed: results.length - created, results } satisfies BulkCreateResult;
+  }
+  if (!(WRITE_TOOL_NAMES as readonly string[]).includes(toolName)) throw new McpToolError(`Unknown action '${toolName}'.`);
+  return mcpTool(toolName).handler(input, mcpContext(ctx));
+}

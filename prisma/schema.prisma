@@ -942,3 +942,48 @@ model SkillRepo {
 
   @@unique([url, branch, subdirectory])
 }
+
+// A conversation with the platform assistant (/api/assistant, src/lib/assistant*.ts): a
+// Claude tool-calling chat that lists repos/tasks and creates/edits tasks on the user's
+// behalf through the same services as the UI and MCP.
+model AssistantConversation {
+  id              String            @id @default(cuid())
+  title           String            @default("New conversation")
+  // The signed-in account it belongs to; null = created while signed out (sign-in off),
+  // visible only to other signed-out requests. Tasks it creates are owned by this account.
+  createdByUserId String?
+  // Full Anthropic message history (JSON MessageParam[]), append-only so thinking blocks
+  // replay unchanged on the next request.
+  messages        String            @default("[]")
+  // Model / provider connection last used (null = defaults).
+  model           String?
+  providerId      String?
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
+  actions         AssistantAction[]
+
+  @@index([createdByUserId, updatedAt])
+}
+
+// A write the assistant proposed that needs the user's confirmation (bulk or destructive),
+// executed only when approved via POST /api/assistant/conversations/[id]/actions/[actionId].
+model AssistantAction {
+  id             String                @id @default(cuid())
+  conversationId String
+  conversation   AssistantConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  // The tool_use id the model called it with.
+  toolUseId      String
+  toolName       String
+  // JSON: the tool's (normalised) arguments.
+  input          String
+  // JSON: { title, lines[], destructive, count } shown to the user before approving.
+  summary        String
+  // "pending" | "executed" | "failed" | "rejected"
+  status         String                @default("pending")
+  // JSON: the execution result (per-item for bulk actions).
+  result         String?
+  createdAt      DateTime              @default(now())
+  decidedAt      DateTime?
+
+  @@index([conversationId, status])
+}

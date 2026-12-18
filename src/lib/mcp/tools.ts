@@ -95,6 +95,14 @@ export interface McpToolContext {
   origin: string;
   /** Settings → Plugins enabled map, so get_docs hides a plugin-gated topic (video/design workflow) while it's off. */
   enabledPlugins?: Record<string, boolean>;
+  /**
+   * The signed-in account acting through this context. Set by the platform assistant
+   * (src/lib/assistant-tools.ts), which runs these same tools for a session user; tasks it
+   * creates are owned by (and clone with the SSH keys of) that account. Unset for MCP tokens.
+   */
+  createdByUserId?: string | null;
+  /** How log lines name the caller, e.g. "the assistant". Default: "MCP (<token name>)". */
+  via?: string;
 }
 
 type Tool = McpToolDefinition<McpToolContext>;
@@ -1016,7 +1024,7 @@ const createTask: Tool = {
     required: ["description"],
     additionalProperties: false,
   },
-  async handler(args) {
+  async handler(args, ctx) {
     if (argBoolean(args, "reviewOnly")) {
       const extra = Object.keys(args).filter((k) => args[k] !== undefined && !["description", "title", "context", "priority", "labels", "notes", "reviewOnly", "reviewMetadata"].includes(k));
       if (extra.length) {
@@ -1026,6 +1034,7 @@ const createTask: Tool = {
         );
       }
       const task = unwrap(await createTaskFromInput({
+        createdByUserId: ctx.createdByUserId ?? null,
         description: argString(args, "description", { required: true }),
         title: argString(args, "title"),
         context: argString(args, "context"),
@@ -1073,6 +1082,7 @@ const createTask: Tool = {
     if (maxRuns && !cronExpression) throw new McpToolError("'maxRuns' only applies with a 'cronExpression'.");
 
     const task = unwrap(await createTaskFromInput({
+      createdByUserId: ctx.createdByUserId ?? null,
       description: argString(args, "description", { required: true }),
       title: argString(args, "title"),
       context: argString(args, "context"),
@@ -1341,7 +1351,7 @@ const cancelTask: Tool = {
   async handler(args, ctx) {
     const id = argString(args, "id", { required: true });
     const reason = argString(args, "reason");
-    unwrap(await killTask(id, `Task cancelled via MCP (${ctx.tokenName})${reason ? `: ${reason}` : "."}`));
+    unwrap(await killTask(id, `Task cancelled via ${ctx.via ?? `MCP (${ctx.tokenName})`}${reason ? `: ${reason}` : "."}`));
     return { cancelled: true, id };
   },
 };

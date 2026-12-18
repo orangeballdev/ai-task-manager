@@ -1,0 +1,232 @@
+// The platform assistant's agent loop: streams Claude's reply, runs the tools it calls
+// (src/lib/assistant-tools.ts), turns bulk/destructive writes into pending actions, and
+// persists the conversation after every step. See src/lib/assistant.ts for the design.
+import Anthropic from "@anthropic-ai/sdk";
+import { assistantRequestOptions, ModelRefusalError } from "./anthropic-reply";
+import { reportAnthropicPrompt, reportAnthropicUsage } from "./llm-usage-context";
+import {
+  ASSISTANT_SYSTEM_PROMPT,
+  MAX_TOOL_ITERATIONS,
+  appendUserContent,
+  decisionNote,
+  repairHistory,
+  titleFromMessage,
+  type ActionSummary,
+} from "./assistant";
+import { assistantToolDefinitions, executeAction, isSuccess, prepareToolCall, type AssistantToolContext } from "./assistant-tools";
+import {
+  claimAction,
+  conversationHistory,
+  createAction,
+  finishAction,
+  publicAction,
+  saveConversation,
+} from "./assistant-store";
+import type { AssistantConversation } from "@/generated/prisma/client";
+
+/** Streamed to the client as server-sent events (one JSON object per `data:` line). */
+export type AssistantEvent =
+  | { type: "text"; text: string }
+  | { type: "tool_call"; id: string; name: string; input: unknown }
+  | { type: "tool_result"; id: string; name: string; isError: boolean; result: unknown }
+  | { type: "confirmation_required"; action: ReturnType<typeof publicAction> }
+  | { type: "action_result"; action: ReturnType<typeof publicAction> }
+  | { type: "done"; conversationId: string; stopReason: string | null }
+  | { type: "error"; message: string };
+
+export type Emit = (event: AssistantEvent) => void;
+
+/** One streamed model call. An interface so tests can script the model's replies. */
+export interface AssistantModel {
+  model: string;
+  respond(
+    params: { system: Anthropic.TextBlockParam[]; tools: Anthropic.Tool[]; messages: Anthropic.MessageParam[] },
+    onText: (delta: string) => void,
+    signal?: AbortSignal,
+  ): Promise<Anthropic.Message>;
+}
+
+/** Output budget per response; streaming keeps a large one safe from HTTP timeouts. */
+const MAX_OUTPUT_TOKENS = 32000;
+
+/** The real model: Anthropic Messages API, streamed. */
+export function anthropicAssistantModel(opts: { apiKey: string; baseURL?: string; model: string }): AssistantModel {
+  const client = new Anthropic({ apiKey: opts.apiKey, ...(opts.baseURL ? { baseURL: opts.baseURL } : {}) });
+  return {
+    model: opts.model,
+    async respond(params, onText, signal) {
+      reportAnthropicPrompt({ system: params.system, messages: params.messages });
+      const stream = client.messages.stream(
+        {
+          model: opts.model,
+          // Opus 5.5 thinks by default; effort is the only control (its default is medium — set explicitly).
+          ...assistantRequestOptions(opts.model, MAX_OUTPUT_TOKENS, "medium"),
+          system: params.system,
+          tools: params.tools,
+          tool_choice: { type: "auto" },
+          messages: params.messages,
+        },
+        { signal },
+      );
+      stream.on("text", onText);
+      const message = await stream.finalMessage();
+      reportAnthropicUsage(message);
+      return message;
+    },
+  };
+}
+
+/** Clamps a tool result so one huge listing can't blow the context window. */
+const MAX_TOOL_RESULT_CHARS = 60_000;
+function toolResultText(result: unknown): string {
+  const text = typeof result === "string" ? result : JSON.stringify(result);
+  return text.length > MAX_TOOL_RESULT_CHARS ? `${text.slice(0, MAX_TOOL_RESULT_CHARS)}… [truncated — narrow the query]` : text;
+}
+
+export class AssistantBusyError extends Error {
+  constructor() {
+    super("The assistant is still answering in this conversation. Wait for it to finish.");
+    this.name = "AssistantBusyError";
+  }
+}
+
+// One turn at a time per conversation (per process): two interleaved turns would both
+// append to the same history and break the tool_use/tool_result pairing.
+const busy = new Set<string>();
+
+async function withConversationLock<T>(id: string, fn: () => Promise<T>): Promise<T> {
+  if (busy.has(id)) throw new AssistantBusyError();
+  busy.add(id);
+  try {
+    return await fn();
+  } finally {
+    busy.delete(id);
+  }
+}
+
+interface LoopOptions {
+  conversation: AssistantConversation;
+  model: AssistantModel;
+  ctx: AssistantToolContext;
+  emit: Emit;
+  signal?: AbortSignal;
+  providerId?: string | null;
+}
+
+/**
+ * Runs the model until it stops calling tools (or MAX_TOOL_ITERATIONS), starting from
+ * `history`, which must end with a user message. Saves after every step.
+ */
+async function runLoop(history: Anthropic.MessageParam[], opts: LoopOptions, extra: { title?: string } = {}): Promise<void> {
+  const { conversation, model, ctx, emit, signal } = opts;
+  const tools = assistantToolDefinitions(ctx.enabledPlugins);
+  const system: Anthropic.TextBlockParam[] = [{ type: "text", text: ASSISTANT_SYSTEM_PROMPT, cache_control: { type: "ephemeral" } }];
+  const save = (h: Anthropic.MessageParam[]) =>
+    saveConversation(conversation.id, repairHistory(h), { model: model.model, providerId: opts.providerId ?? null, ...extra });
+
+  await save(history);
+  let stopReason: string | null = null;
+  try {
+    for (let i = 0; i < MAX_TOOL_ITERATIONS; i++) {
+      const message = await model.respond({ system, tools, messages: history }, (text) => emit({ type: "text", text }), signal);
+      stopReason = message.stop_reason;
+      if (message.stop_reason === "refusal") throw new ModelRefusalError();
+
+      // Append the full content (thinking blocks included) — replayed unchanged next request.
+      history = [...history, { role: "assistant", content: message.content }];
+      const calls = message.content.filter((b): b is Anthropic.ToolUseBlock => b.type === "tool_use");
+      if (message.stop_reason !== "tool_use" || calls.length === 0) {
+        await save(history);
+        emit({ type: "done", conversationId: conversation.id, stopReason });
+        return;
+      }
+
+      const results: Anthropic.ToolResultBlockParam[] = [];
+      for (const call of calls) {
+        emit({ type: "tool_call", id: call.id, name: call.name, input: call.input });
+        const prepared = await prepareToolCall(call.name, call.input, ctx);
+        if (prepared.kind === "confirm") {
+          const action = await createAction(conversation.id, call.id, prepared.toolName, prepared.input, prepared.summary);
+          const result = {
+            status: "awaiting_confirmation",
+            actionId: action.id,
+            summary: prepared.summary,
+            message: "Not executed yet: the user has been asked to approve or reject this. Tell them what you prepared.",
+          };
+          results.push({ type: "tool_result", tool_use_id: call.id, content: toolResultText(result) });
+          emit({ type: "tool_result", id: call.id, name: call.name, isError: false, result });
+          emit({ type: "confirmation_required", action: publicAction(action) });
+        } else {
+          results.push({ type: "tool_result", tool_use_id: call.id, content: toolResultText(prepared.result), ...(prepared.isError && { is_error: true }) });
+          emit({ type: "tool_result", id: call.id, name: call.name, isError: prepared.isError, result: prepared.result });
+        }
+      }
+      // All results of one assistant message go back in a single user message.
+      history = appendUserContent(history, results);
+      await save(history);
+    }
+    emit({ type: "error", message: `Stopped after ${MAX_TOOL_ITERATIONS} rounds of tool calls. Ask me to continue if there's more to do.` });
+    emit({ type: "done", conversationId: conversation.id, stopReason });
+  } catch (err) {
+    await save(history).catch(() => {});
+    throw err;
+  }
+}
+
+/** A new user message: appends it and lets the model answer (streaming through `emit`). */
+export async function runAssistantTurn(opts: LoopOptions & { text: string }): Promise<void> {
+  const { conversation, text } = opts;
+  return withConversationLock(conversation.id, async () => {
+    const history = appendUserContent(repairHistory(conversationHistory(conversation)), [{ type: "text", text }]);
+    const isFirst = conversationHistory(conversation).length === 0 && conversation.title === "New conversation";
+    await runLoop(history, opts, isFirst ? { title: titleFromMessage(text) } : {});
+  });
+}
+
+export class ActionNotPendingError extends Error {
+  constructor() {
+    super("This action isn't waiting for a decision (it was already approved, rejected, or doesn't exist).");
+    this.name = "ActionNotPendingError";
+  }
+}
+
+/**
+ * The user's decision on a pending action. Approve executes it through the same tool
+ * handlers (with the services' validation); reject changes nothing. Either way a note
+ * goes into the history and — when a model is available — the assistant reports back.
+ */
+export async function decideAssistantAction(
+  opts: Omit<LoopOptions, "model"> & { model: AssistantModel | null; actionId: string; decision: "approve" | "reject" },
+): Promise<void> {
+  const { conversation, actionId, decision, ctx, emit } = opts;
+  return withConversationLock(conversation.id, async () => {
+    const action = await claimAction(conversation.id, actionId);
+    if (!action) throw new ActionNotPendingError();
+    const summary = JSON.parse(action.summary) as ActionSummary;
+
+    let result: unknown;
+    let finished;
+    if (decision === "reject") {
+      finished = await finishAction(action.id, "rejected");
+    } else {
+      try {
+        result = await executeAction(action.toolName, JSON.parse(action.input) as Record<string, unknown>, ctx);
+        finished = await finishAction(action.id, isSuccess(result) ? "executed" : "failed", result);
+      } catch (err) {
+        result = { error: err instanceof Error ? err.message : String(err) };
+        finished = await finishAction(action.id, "failed", result);
+      }
+    }
+    emit({ type: "action_result", action: publicAction(finished) });
+
+    const history = appendUserContent(repairHistory(conversationHistory(conversation)), [
+      { type: "text", text: decisionNote(action.id, summary, decision, result) },
+    ]);
+    if (!opts.model) {
+      await saveConversation(conversation.id, history);
+      emit({ type: "done", conversationId: conversation.id, stopReason: null });
+      return;
+    }
+    await runLoop(history, { ...opts, model: opts.model });
+  });
+}

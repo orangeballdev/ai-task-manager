@@ -1,0 +1,319 @@
+// The platform assistant's loop (src/lib/assistant-runtime.ts) against a throwaway database
+// and a scripted model: tool execution, the "on all my repositories" fan-out behind a
+// confirmation, approve/reject, validation passing through the real services, ownership.
+import { after, before, beforeEach, describe, it } from "node:test";
+import assert from "node:assert/strict";
+import type Anthropic from "@anthropic-ai/sdk";
+import { createTempDatabase } from "./helpers/temp-db";
+import type { AssistantEvent, AssistantModel } from "../assistant-runtime";
+
+const tmp = createTempDatabase("ctm-assistant-");
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+let prisma: any;
+let runtime: typeof import("../assistant-runtime");
+let store: typeof import("../assistant-store");
+/* eslint-enable @typescript-eslint/no-explicit-any */
+let userId = "";
+
+const REPOS = [
+  { url: "git@github.com:acme/api.git", alias: "api" },
+  { url: "https://github.com/acme/web.git", alias: "web" },
+  { url: "https://github.com/acme/infra.git", alias: "infra" },
+];
+
+type Step = Anthropic.ContentBlock[] | ((messages: Anthropic.MessageParam[]) => Anthropic.ContentBlock[]);
+
+/** A model that replies with the scripted steps in order, recording every request. */
+function scriptedModel(steps: Step[]): AssistantModel & { requests: Anthropic.MessageParam[][]; tools: string[] } {
+  const queue = [...steps];
+  const requests: Anthropic.MessageParam[][] = [];
+  const tools: string[] = [];
+  return {
+    model: "claude-opus-5-5",
+    requests,
+    tools,
+    async respond(params, onText) {
+      requests.push(structuredClone(params.messages));
+      if (!tools.length) tools.push(...params.tools.map((t) => t.name));
+      const step = queue.shift();
+      if (!step) throw new Error("scripted model ran out of replies");
+      const content = typeof step === "function" ? step(params.messages) : step;
+      for (const b of content) if (b.type === "text") onText(b.text);
+      return {
+        id: `msg_${requests.length}`,
+        type: "message",
+        role: "assistant",
+        model: "claude-opus-5-5",
+        content,
+        stop_reason: content.some((b) => b.type === "tool_use") ? "tool_use" : "end_turn",
+        stop_sequence: null,
+        usage: { input_tokens: 10, output_tokens: 5 },
+      } as unknown as Anthropic.Message;
+    },
+  };
+}
+
+const text = (t: string) => ({ type: "text", text: t, citations: null }) as Anthropic.ContentBlock;
+const thinking = () => ({ type: "thinking", thinking: "", signature: "sig-abc" }) as Anthropic.ContentBlock;
+const toolUse = (id: string, name: string, input: unknown) => ({ type: "tool_use", id, name, input }) as Anthropic.ContentBlock;
+
+function lastToolResult(messages: Anthropic.MessageParam[]): { content: string; is_error?: boolean } {
+  const last = messages[messages.length - 1];
+  const blocks = Array.isArray(last.content) ? last.content : [];
+  const r = blocks.filter((b) => b.type === "tool_result").pop() as Anthropic.ToolResultBlockParam;
+  return { content: String(r.content), is_error: r.is_error };
+}
+
+const ctx = () => ({ userId, origin: "https://tasks.example.com", enabledPlugins: { coding: true, general: true, design: true, video: false } });
+
+async function newConversation() {
+  return store.createConversation(userId);
+}
+
+async function fresh(id: string) {
+  return prisma.assistantConversation.findUnique({ where: { id } });
+}
+
+before(async () => {
+  prisma = (await import("../db")).prisma;
+  runtime = await import("../assistant-runtime");
+  store = await import("../assistant-store");
+  const user = await prisma.user.create({ data: { email: "owner@example.com" } });
+  userId = user.id;
+  await prisma.setting.create({ data: { key: "saved_repo_presets", value: JSON.stringify(REPOS) } });
+});
+
+beforeEach(async () => {
+  await prisma.task.deleteMany({});
+});
+
+after(async () => {
+  await prisma.$disconnect();
+  tmp.cleanup();
+});
+
+describe("platform assistant", () => {
+  it("offers the read, write and bulk tools", async () => {
+    const model = scriptedModel([[text("Hi!")]]);
+    await runtime.runAssistantTurn({ conversation: await newConversation(), text: "hello", model, ctx: ctx(), emit: () => {} });
+    assert.deepEqual(model.tools, [
+      "list_repositories", "list_tasks", "get_task", "get_task_stats", "list_teams", "list_providers",
+      "update_task", "start_task", "cancel_task", "create_tasks",
+    ]);
+  });
+
+  it("runs read tools straight away and feeds the result back", async () => {
+    await prisma.task.create({ data: { title: "Existing", description: "d", status: "failed" } });
+    const model = scriptedModel([
+      [toolUse("tu1", "list_tasks", { status: "failed" })],
+      (messages) => {
+        const r = lastToolResult(messages);
+        assert.equal(r.is_error, undefined);
+        assert.match(r.content, /"title":"Existing"/);
+        return [text("One failed task: Existing.")];
+      },
+    ]);
+    const events: AssistantEvent[] = [];
+    const conv = await newConversation();
+    await runtime.runAssistantTurn({ conversation: conv, text: "what failed?", model, ctx: ctx(), emit: (e) => events.push(e) });
+    assert.deepEqual(events.map((e) => e.type), ["tool_call", "tool_result", "text", "done"]);
+    const saved = await fresh(conv.id);
+    assert.equal(saved.title, "what failed?");
+    assert.equal(JSON.parse(saved.messages).length, 4); // user, assistant(tool_use), user(tool_result), assistant
+  });
+
+  it("fans 'rename claude.md to agents.md on all my repositories' out to one task per repo after approval", async () => {
+    const conv = await newConversation();
+    const model = scriptedModel([
+      [thinking(), toolUse("tu1", "list_repositories", {})],
+      (messages) => {
+        const listed = JSON.parse(lastToolResult(messages).content);
+        assert.equal(listed.repositories.length, 3);
+        return [
+          toolUse("tu2", "create_tasks", {
+            template: {
+              title: "Rename CLAUDE.md to AGENTS.md",
+              description: "Rename CLAUDE.md to AGENTS.md in {repo} and update any references to it.",
+            },
+            repositories: "all",
+          }),
+        ];
+      },
+      (messages) => {
+        const r = JSON.parse(lastToolResult(messages).content);
+        assert.equal(r.status, "awaiting_confirmation");
+        assert.equal(r.summary.count, 3);
+        return [text("I've prepared 3 tasks — approve them to create.")];
+      },
+    ]);
+    const events: AssistantEvent[] = [];
+    await runtime.runAssistantTurn({
+      conversation: conv,
+      text: "rename claude.md to agents.md on all my repositories",
+      model,
+      ctx: ctx(),
+      emit: (e) => events.push(e),
+    });
+
+    const confirm = events.find((e) => e.type === "confirmation_required");
+    assert.ok(confirm && confirm.type === "confirmation_required");
+    assert.equal(confirm.action.status, "pending");
+    assert.equal(confirm.action.summary?.count, 3);
+    assert.deepEqual(confirm.action.summary?.lines, [
+      "Rename CLAUDE.md to AGENTS.md (api) — api",
+      "Rename CLAUDE.md to AGENTS.md (web) — web",
+      "Rename CLAUDE.md to AGENTS.md (infra) — infra",
+    ]);
+    assert.equal(await prisma.task.count(), 0, "nothing is created before the user approves");
+
+    // Thinking blocks are kept in the history, unchanged, for replay.
+    const history = JSON.parse((await fresh(conv.id)).messages);
+    assert.deepEqual(history[1].content[0], { type: "thinking", thinking: "", signature: "sig-abc" });
+
+    const follow = scriptedModel([
+      (messages) => {
+        const last = messages[messages.length - 1];
+        const note = (last.content as Anthropic.TextBlockParam[])[0].text;
+        assert.match(note, /approved action .* It was executed/);
+        assert.match(note, /"created":3/);
+        return [text("Created 3 tasks in the backlog.")];
+      },
+    ]);
+    const decided: AssistantEvent[] = [];
+    await runtime.decideAssistantAction({
+      conversation: await fresh(conv.id),
+      actionId: confirm.action.id,
+      decision: "approve",
+      model: follow,
+      ctx: ctx(),
+      emit: (e) => decided.push(e),
+    });
+    const result = decided.find((e) => e.type === "action_result");
+    assert.ok(result && result.type === "action_result");
+    assert.equal(result.action.status, "executed");
+
+    const tasks = await prisma.task.findMany({ include: { repos: true }, orderBy: { position: "asc" } });
+    assert.equal(tasks.length, 3);
+    assert.deepEqual(tasks.map((t: { repos: { url: string }[] }) => t.repos.map((r) => r.url)), REPOS.map((r) => [r.url]));
+    for (const [i, t] of tasks.entries()) {
+      assert.equal(t.description, `Rename CLAUDE.md to AGENTS.md in ${REPOS[i].alias} and update any references to it.`);
+      assert.equal(t.createdByUserId, userId, "owned by the signed-in user");
+      assert.equal(t.isEnabled, false, "created in the backlog, like MCP create_task");
+      assert.equal(t.workload, "coding");
+    }
+
+    // A second decision on the same action is refused.
+    await assert.rejects(
+      runtime.decideAssistantAction({ conversation: await fresh(conv.id), actionId: confirm.action.id, decision: "approve", model: null, ctx: ctx(), emit: () => {} }),
+      runtime.ActionNotPendingError,
+    );
+    assert.equal(await prisma.task.count(), 3);
+  });
+
+  it("rejecting a pending action changes nothing", async () => {
+    const conv = await newConversation();
+    const model = scriptedModel([
+      [toolUse("tu1", "create_tasks", { template: { description: "Upgrade Node in {repo}" }, repositories: ["api", "web"] })],
+      [text("Waiting for your approval.")],
+    ]);
+    const events: AssistantEvent[] = [];
+    await runtime.runAssistantTurn({ conversation: conv, text: "upgrade node in api and web", model, ctx: ctx(), emit: (e) => events.push(e) });
+    const confirm = events.find((e) => e.type === "confirmation_required");
+    assert.ok(confirm && confirm.type === "confirmation_required");
+
+    await runtime.decideAssistantAction({ conversation: await fresh(conv.id), actionId: confirm.action.id, decision: "reject", model: null, ctx: ctx(), emit: () => {} });
+    assert.equal(await prisma.task.count(), 0);
+    const action = await prisma.assistantAction.findUnique({ where: { id: confirm.action.id } });
+    assert.equal(action.status, "rejected");
+    const history = JSON.parse((await fresh(conv.id)).messages);
+    assert.match(history[history.length - 1].content.at(-1).text, /rejected action/);
+  });
+
+  it("creates a single task immediately, through create_task's validation and repo defaults", async () => {
+    const model = scriptedModel([
+      [toolUse("tu1", "create_tasks", { template: { title: "Fix login", description: "Fix the login bug", repos: ["https://github.com/acme/web"] } })],
+      (messages) => {
+        const r = JSON.parse(lastToolResult(messages).content);
+        assert.equal(r.created, 1);
+        return [text("Created.")];
+      },
+    ]);
+    const events: AssistantEvent[] = [];
+    await runtime.runAssistantTurn({ conversation: await newConversation(), text: "fix login in web", model, ctx: ctx(), emit: (e) => events.push(e) });
+    assert.equal(events.some((e) => e.type === "confirmation_required"), false);
+    const task = await prisma.task.findFirst({ include: { repos: true } });
+    assert.equal(task.title, "Fix login");
+    assert.equal(task.createdByUserId, userId);
+  });
+
+  it("doesn't bypass validation: invalid tasks come back as tool errors and nothing is created", async () => {
+    const model = scriptedModel([
+      // A coding task needs a repository.
+      [toolUse("tu1", "create_tasks", { tasks: [{ description: "Refactor auth" }, { description: "Also this" }] })],
+      (messages) => {
+        const r = lastToolResult(messages);
+        assert.equal(r.is_error, true);
+        assert.match(r.content, /Nothing was created/);
+        return [toolUse("tu2", "create_tasks", { template: { description: "x" }, repositories: ["mobile"] })];
+      },
+      (messages) => {
+        const r = lastToolResult(messages);
+        assert.equal(r.is_error, true);
+        assert.match(r.content, /Unknown repository: mobile/);
+        return [toolUse("tu3", "start_task", { id: "does-not-exist" })];
+      },
+      (messages) => {
+        const r = lastToolResult(messages);
+        assert.equal(r.is_error, true);
+        return [text("Sorry, I couldn't do that.")];
+      },
+    ]);
+    await runtime.runAssistantTurn({ conversation: await newConversation(), text: "do stuff", model, ctx: ctx(), emit: () => {} });
+    assert.equal(await prisma.task.count(), 0);
+    assert.equal(await prisma.assistantAction.count({ where: { status: "pending", toolName: "create_tasks", input: { contains: "Refactor auth" } } }), 0);
+  });
+
+  it("asks before cancelling a task, then cancels it on approval", async () => {
+    const task = await prisma.task.create({ data: { title: "Running", description: "d", status: "pending" } });
+    const conv = await newConversation();
+    const model = scriptedModel([[toolUse("tu1", "cancel_task", { id: task.id })], [text("Approve to cancel it.")]]);
+    const events: AssistantEvent[] = [];
+    await runtime.runAssistantTurn({ conversation: conv, text: "cancel it", model, ctx: ctx(), emit: (e) => events.push(e) });
+    const confirm = events.find((e) => e.type === "confirmation_required");
+    assert.ok(confirm && confirm.type === "confirmation_required");
+    assert.equal(confirm.action.summary?.destructive, true);
+    assert.equal((await prisma.task.findUnique({ where: { id: task.id } })).status, "pending");
+
+    await runtime.decideAssistantAction({ conversation: await fresh(conv.id), actionId: confirm.action.id, decision: "approve", model: null, ctx: ctx(), emit: () => {} });
+    assert.equal((await prisma.task.findUnique({ where: { id: task.id } })).status, "killed");
+  });
+
+  it("keeps conversations private to their owner", async () => {
+    const conv = await newConversation();
+    assert.ok(await store.findConversation(conv.id, userId));
+    assert.equal(await store.findConversation(conv.id, "someone-else"), null);
+    assert.equal(await store.findConversation(conv.id, null), null);
+    const mine = await store.listConversations(userId);
+    assert.ok(mine.some((c) => c.id === conv.id));
+    assert.equal((await store.listConversations("someone-else")).length, 0);
+  });
+
+  it("refuses a second concurrent turn in the same conversation", async () => {
+    const conv = await newConversation();
+    let release: () => void = () => {};
+    const gate = new Promise<void>((r) => { release = r; });
+    const slow: AssistantModel = {
+      model: "claude-opus-5-5",
+      async respond() {
+        await gate;
+        return { id: "m", type: "message", role: "assistant", model: "x", content: [text("ok")], stop_reason: "end_turn", stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1 } } as unknown as Anthropic.Message;
+      },
+    };
+    const first = runtime.runAssistantTurn({ conversation: conv, text: "one", model: slow, ctx: ctx(), emit: () => {} });
+    await new Promise((r) => setTimeout(r, 20));
+    await assert.rejects(runtime.runAssistantTurn({ conversation: conv, text: "two", model: slow, ctx: ctx(), emit: () => {} }), runtime.AssistantBusyError);
+    release();
+    await first;
+  });
+});
