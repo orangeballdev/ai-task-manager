@@ -295,7 +295,7 @@ describe("platform assistant", () => {
     assert.equal(await store.findConversation(conv.id, "someone-else"), null);
     assert.equal(await store.findConversation(conv.id, null), null);
     const mine = await store.listConversations(userId);
-    assert.ok(mine.some((c) => c.id === conv.id));
+    assert.ok(mine.some((c: { id: string }) => c.id === conv.id));
     assert.equal((await store.listConversations("someone-else")).length, 0);
   });
 
