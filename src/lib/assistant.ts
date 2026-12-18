@@ -14,6 +14,7 @@
 // src/lib/assistant-runtime.ts, storage src/lib/assistant-store.ts.
 import type Anthropic from "@anthropic-ai/sdk";
 import { normalizeScope } from "./git-urls";
+import { parseAttachmentMarker } from "./assistant-attachments";
 
 /** Same rule as deriveAlias() in src/lib/repos.ts (which loads the DB, so isn't imported here). */
 function deriveAlias(url: string): string {
@@ -304,32 +305,126 @@ export function decisionNote(actionId: string, summary: ActionSummary, decision:
   return `[The user approved action ${actionId} ("${summary.title}"). It was executed; result:]\n${JSON.stringify(result)}`;
 }
 
+/** A task a tool call created, edited or started — linked from the chat. */
+export interface ToolTaskRef {
+  id: string;
+  title: string;
+  status?: string;
+}
+
+/** What the chat shows for a tool call's result (the raw payload stays out of the UI). */
+export interface ToolResultView {
+  isError: boolean;
+  /** The error message, for a failed call. */
+  error?: string;
+  /** Set when the call became a pending action the user must approve. */
+  awaitingActionId?: string;
+  /** Tasks it created / changed (create_tasks, update_task, start_task, cancel_task). */
+  tasks: ToolTaskRef[];
+  /** For a bulk create: how many failed. */
+  failed?: number;
+}
+
+function taskRef(v: unknown): ToolTaskRef | null {
+  if (!isRecord(v) || typeof v.id !== "string") return null;
+  return { id: v.id, title: typeof v.title === "string" ? v.title : v.id, ...(typeof v.status === "string" && { status: v.status }) };
+}
+
+/** Tasks in a write tool's (or an executed action's) result: `task`, or a bulk create's `results[].task`. */
+export function tasksInResult(result: unknown): ToolTaskRef[] {
+  if (!isRecord(result)) return [];
+  const out: ToolTaskRef[] = [];
+  const single = taskRef(result.task);
+  if (single) out.push(single);
+  if (Array.isArray(result.results)) {
+    for (const r of result.results) {
+      const t = isRecord(r) && r.ok !== false ? taskRef(r.task) : null;
+      if (t) out.push(t);
+    }
+  }
+  return out;
+}
+
+/** Tools whose result lists tasks the chat links to (reads like list_tasks are left out). */
+const TASK_RESULT_TOOLS = new Set<string>([CREATE_TASKS_TOOL, ...WRITE_TOOL_NAMES]);
+
+/**
+ * The chat's view of a tool result: the live `tool_result` event's object, or the stored
+ * tool_result content (a JSON string, possibly truncated — then just the error flag).
+ */
+export function toolResultView(toolName: string, result: unknown, isError: boolean): ToolResultView {
+  let value = result;
+  if (typeof value === "string") {
+    try {
+      value = JSON.parse(value);
+    } catch {
+      return { isError, tasks: [], ...(isError && { error: value as string }) };
+    }
+  }
+  const view: ToolResultView = { isError, tasks: [] };
+  if (isRecord(value)) {
+    if (typeof value.error === "string") {
+      view.isError = true;
+      view.error = Array.isArray(value.problems) ? [value.error, ...value.problems.map(String)].join("\n") : value.error;
+    }
+    if (value.status === "awaiting_confirmation" && typeof value.actionId === "string") view.awaitingActionId = value.actionId;
+    if (TASK_RESULT_TOOLS.has(toolName)) view.tasks = tasksInResult(value);
+    if (typeof value.failed === "number" && value.failed > 0) view.failed = value.failed;
+  }
+  return view;
+}
+
 /** One message as the chat UI shows it (thinking and raw tool payloads left out). */
 export interface DisplayMessage {
   role: "user" | "assistant";
   text: string;
-  toolCalls?: { id: string; name: string; input: unknown }[];
+  toolCalls?: { id: string; name: string; input: unknown; result?: ToolResultView }[];
+  /** Files the user attached to this message. */
+  attachments?: { id: string; name: string; mimeType: string }[];
   /** A decision note rather than something the user typed. */
   system?: boolean;
 }
 
-/** The conversation for display: user text, assistant text and the tools it called. */
+function toolResultContentText(content: Anthropic.ToolResultBlockParam["content"]): string {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  return content.map((c) => (c.type === "text" ? c.text : "")).join("");
+}
+
+/** The conversation for display: user text and attachments, assistant text and the tools it called (with their results). */
 export function transcriptForDisplay(history: Anthropic.MessageParam[]): DisplayMessage[] {
+  // tool_use id → its result, from the user messages that answer them.
+  const results = new Map<string, { content: string; isError: boolean }>();
+  for (const m of history) {
+    if (m.role !== "user" || typeof m.content === "string") continue;
+    for (const b of m.content) {
+      if (b.type === "tool_result") results.set(b.tool_use_id, { content: toolResultContentText(b.content), isError: b.is_error === true });
+    }
+  }
+
   const out: DisplayMessage[] = [];
   for (const m of history) {
     const blocks = typeof m.content === "string" ? [{ type: "text" as const, text: m.content }] : m.content;
-    const text = blocks
-      .filter((b): b is Anthropic.TextBlockParam => b.type === "text")
-      .map((b) => b.text)
-      .join("\n")
-      .trim();
+    const textBlocks = blocks.filter((b): b is Anthropic.TextBlockParam => b.type === "text");
     if (m.role === "user") {
-      if (!text) continue; // only tool results
-      out.push({ role: "user", text, ...(text.startsWith("[The user ") && { system: true }) });
+      const attachments: NonNullable<DisplayMessage["attachments"]> = [];
+      const texts: string[] = [];
+      for (const b of textBlocks) {
+        const marker = parseAttachmentMarker(b.text);
+        if (marker) attachments.push(marker);
+        else texts.push(b.text);
+      }
+      const text = texts.join("\n").trim();
+      if (!text && !attachments.length) continue; // only tool results
+      out.push({ role: "user", text, ...(attachments.length && { attachments }), ...(text.startsWith("[The user ") && { system: true }) });
     } else {
+      const text = textBlocks.map((b) => b.text).join("\n").trim();
       const toolCalls = blocks
         .filter((b): b is Anthropic.ToolUseBlockParam => b.type === "tool_use")
-        .map((b) => ({ id: b.id, name: b.name, input: b.input }));
+        .map((b) => {
+          const r = results.get(b.id);
+          return { id: b.id, name: b.name, input: b.input, ...(r && { result: toolResultView(b.name, r.content, r.isError) }) };
+        });
       if (!text && !toolCalls.length) continue;
       out.push({ role: "assistant", text, ...(toolCalls.length && { toolCalls }) });
     }

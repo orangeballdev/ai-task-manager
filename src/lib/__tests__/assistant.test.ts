@@ -148,7 +148,7 @@ test("repairHistory drops a trailing assistant tool_use without results", () => 
   assert.equal(repairHistory(done).length, 3);
 });
 
-test("transcriptForDisplay keeps text and tool calls, hides tool results and thinking", () => {
+test("transcriptForDisplay keeps text and tool calls (with a result summary), hides raw tool results and thinking", () => {
   const h: Anthropic.MessageParam[] = [
     { role: "user", content: "rename claude.md everywhere" },
     {
@@ -165,7 +165,7 @@ test("transcriptForDisplay keeps text and tool calls, hides tool results and thi
   ];
   const t = transcriptForDisplay(h);
   assert.deepEqual(t.map((m) => m.role), ["user", "assistant", "assistant", "user"]);
-  assert.deepEqual(t[1].toolCalls, [{ id: "tu1", name: "list_repositories", input: {} }]);
+  assert.deepEqual(t[1].toolCalls, [{ id: "tu1", name: "list_repositories", input: {}, result: { isError: false, tasks: [] } }]);
   assert.equal(t[3].system, true);
 });
 

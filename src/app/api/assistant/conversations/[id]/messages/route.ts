@@ -1,11 +1,13 @@
 // Send a message to the assistant. The reply streams back as server-sent events
 // (AssistantEvent in src/lib/assistant-runtime.ts): text deltas, tool calls and results,
-// confirmation_required for bulk/destructive actions, then done. The conversation is
+// confirmation_required for bulk/destructive actions, then done. `attachmentIds` sends
+// files uploaded to this conversation along with the message. The conversation is
 // saved after every step, so a dropped connection loses nothing — GET the conversation.
 import { NextRequest, NextResponse } from "next/server";
 import { assistantToolContext, callerUserId, resolveAssistantModel, sseResponse, traceAssistant } from "@/lib/assistant-http";
 import { findConversation } from "@/lib/assistant-store";
 import { AssistantBusyError, runAssistantTurn } from "@/lib/assistant-runtime";
+import { claimAttachmentsForMessage } from "@/lib/assistant-attachments-store";
 
 export const dynamic = "force-dynamic";
 
@@ -13,14 +15,17 @@ const MAX_MESSAGE_CHARS = 20_000;
 
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const userId = await callerUserId();
+  const userId = await callerUserId(req);
   const conversation = await findConversation(id, userId);
   if (!conversation) return NextResponse.json({ error: "Conversation not found" }, { status: 404 });
 
-  const body = (await req.json().catch(() => ({}))) as { content?: unknown; providerId?: unknown; model?: unknown };
+  const body = (await req.json().catch(() => ({}))) as { content?: unknown; providerId?: unknown; model?: unknown; attachmentIds?: unknown };
   const text = typeof body.content === "string" ? body.content.trim() : "";
-  if (!text) return NextResponse.json({ error: "'content' is required" }, { status: 400 });
   if (text.length > MAX_MESSAGE_CHARS) return NextResponse.json({ error: `'content' is limited to ${MAX_MESSAGE_CHARS} characters` }, { status: 400 });
+  // Files uploaded to this conversation (POST …/attachments) and not sent yet.
+  const claimed = await claimAttachmentsForMessage(id, body.attachmentIds);
+  if (!claimed.ok) return NextResponse.json({ error: claimed.message }, { status: 400 });
+  if (!text && !claimed.attachments.length) return NextResponse.json({ error: "'content' or 'attachmentIds' is required" }, { status: 400 });
 
   const resolved = await resolveAssistantModel(
     typeof body.providerId === "string" ? body.providerId : conversation.providerId,
@@ -31,7 +36,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 
   return sseResponse((emit) =>
     traceAssistant(resolved.value, () =>
-      runAssistantTurn({ conversation, text, model: resolved.value.model, ctx, emit, providerId: resolved.value.provider.id }),
+      runAssistantTurn({ conversation, text, attachments: claimed.attachments, model: resolved.value.model, ctx, emit, providerId: resolved.value.provider.id }),
     ),
     (err) => (err instanceof AssistantBusyError ? err.message : err instanceof Error ? err.message : "The assistant failed."),
   );

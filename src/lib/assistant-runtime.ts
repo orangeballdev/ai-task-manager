@@ -22,6 +22,8 @@ import {
   publicAction,
   saveConversation,
 } from "./assistant-store";
+import { attachmentIdsInHistory, attachmentMarker, expandAttachments, type AttachmentInfo, type LoadedAttachment } from "./assistant-attachments";
+import { loadAttachments, markAttachmentsSent } from "./assistant-attachments-store";
 import type { AssistantConversation } from "@/generated/prisma/client";
 
 /** Streamed to the client as server-sent events (one JSON object per `data:` line). */
@@ -111,6 +113,8 @@ interface LoopOptions {
   emit: Emit;
   signal?: AbortSignal;
   providerId?: string | null;
+  /** Loads this conversation's attached files (defaults to the store); tests can stub it. */
+  loadAttachments?: (ids: string[]) => Promise<Map<string, LoadedAttachment>>;
 }
 
 /**
@@ -125,10 +129,16 @@ async function runLoop(history: Anthropic.MessageParam[], opts: LoopOptions, ext
     saveConversation(conversation.id, repairHistory(h), { model: model.model, providerId: opts.providerId ?? null, ...extra });
 
   await save(history);
+  // Attached files are stored as markers; the model gets their content (loaded once per turn).
+  const attachmentIds = attachmentIdsInHistory(history);
+  const loaded = attachmentIds.length
+    ? await (opts.loadAttachments ?? ((ids: string[]) => loadAttachments(conversation.id, ids)))(attachmentIds)
+    : new Map<string, LoadedAttachment>();
   let stopReason: string | null = null;
   try {
     for (let i = 0; i < MAX_TOOL_ITERATIONS; i++) {
-      const message = await model.respond({ system, tools, messages: history }, (text) => emit({ type: "text", text }), signal);
+      const messages = attachmentIds.length ? expandAttachments(history, loaded) : history;
+      const message = await model.respond({ system, tools, messages }, (text) => emit({ type: "text", text }), signal);
       stopReason = message.stop_reason;
       if (message.stop_reason === "refusal") throw new ModelRefusalError();
 
@@ -173,13 +183,26 @@ async function runLoop(history: Anthropic.MessageParam[], opts: LoopOptions, ext
   }
 }
 
-/** A new user message: appends it and lets the model answer (streaming through `emit`). */
-export async function runAssistantTurn(opts: LoopOptions & { text: string }): Promise<void> {
+/**
+ * A new user message: appends it (with a marker per attached file) and lets the model
+ * answer, streaming through `emit`. `attachments` must already be checked to be this
+ * conversation's unsent files (claimAttachmentsForMessage()); they're marked sent here.
+ */
+export async function runAssistantTurn(
+  opts: LoopOptions & { text: string; attachments?: Pick<AttachmentInfo, "id" | "name" | "mimeType" | "size">[] },
+): Promise<void> {
   const { conversation, text } = opts;
+  const attachments = opts.attachments ?? [];
   return withConversationLock(conversation.id, async () => {
-    const history = appendUserContent(repairHistory(conversationHistory(conversation)), [{ type: "text", text }]);
+    const blocks: Anthropic.TextBlockParam[] = [
+      ...attachments.map((a) => ({ type: "text" as const, text: attachmentMarker(a) })),
+      ...(text ? [{ type: "text" as const, text }] : []),
+    ];
+    if (!blocks.length) throw new Error("A message needs text or an attached file.");
+    await markAttachmentsSent(attachments.map((a) => a.id));
+    const history = appendUserContent(repairHistory(conversationHistory(conversation)), blocks);
     const isFirst = conversationHistory(conversation).length === 0 && conversation.title === "New conversation";
-    await runLoop(history, opts, isFirst ? { title: titleFromMessage(text) } : {});
+    await runLoop(history, opts, isFirst ? { title: titleFromMessage(text || attachments.map((a) => a.name).join(", ")) } : {});
   });
 }
 

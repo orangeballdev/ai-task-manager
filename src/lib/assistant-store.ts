@@ -3,6 +3,7 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import { prisma } from "./db";
 import { conversationOwnerFilter, transcriptForDisplay, type ActionSummary } from "./assistant";
+import { publicAttachment } from "./assistant-attachments-store";
 import type { AssistantAction, AssistantConversation } from "@/generated/prisma/client";
 
 export type ActionStatus = "pending" | "running" | "executed" | "failed" | "rejected";
@@ -64,7 +65,10 @@ export async function findConversation(id: string, userId: string | null) {
 
 /** Conversation + display transcript + actions, for GET. */
 export async function conversationDetail(c: AssistantConversation) {
-  const actions = await prisma.assistantAction.findMany({ where: { conversationId: c.id }, orderBy: { createdAt: "asc" } });
+  const [actions, attachments] = await Promise.all([
+    prisma.assistantAction.findMany({ where: { conversationId: c.id }, orderBy: { createdAt: "asc" } }),
+    prisma.assistantAttachment.findMany({ where: { conversationId: c.id }, orderBy: { createdAt: "asc" } }),
+  ]);
   return {
     id: c.id,
     title: c.title,
@@ -74,6 +78,7 @@ export async function conversationDetail(c: AssistantConversation) {
     updatedAt: c.updatedAt.toISOString(),
     messages: transcriptForDisplay(conversationHistory(c)),
     actions: actions.map(publicAction),
+    attachments: attachments.map(publicAttachment),
   };
 }
 

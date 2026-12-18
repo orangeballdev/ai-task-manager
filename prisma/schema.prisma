@@ -961,6 +961,7 @@ model AssistantConversation {
   createdAt       DateTime          @default(now())
   updatedAt       DateTime          @updatedAt
   actions         AssistantAction[]
+  attachments     AssistantAttachment[]
 
   @@index([createdByUserId, updatedAt])
 }
@@ -986,4 +987,26 @@ model AssistantAction {
   decidedAt      DateTime?
 
   @@index([conversationId, status])
+}
+
+// A file the user attached in a chat conversation (src/lib/assistant-attachments.ts). The
+// bytes live at <ATTACHMENTS_PATH>/assistant/<conversationId>/<id>; the user message that
+// carries it holds only a marker, which is expanded into the file's content each time the
+// model is called. Scoped to its conversation (and so to that conversation's owner).
+model AssistantAttachment {
+  id              String                @id @default(cuid())
+  conversationId  String
+  conversation    AssistantConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  // Who uploaded it (null while sign-in is off) — always the conversation's owner.
+  createdByUserId String?
+  name            String
+  mimeType        String
+  // "text" | "image" | "pdf" — how it's passed to the model.
+  kind            String
+  size            Int
+  // When it was sent with a message (null = still in the composer, can be removed).
+  sentAt          DateTime?
+  createdAt       DateTime              @default(now())
+
+  @@index([conversationId, createdAt])
 }

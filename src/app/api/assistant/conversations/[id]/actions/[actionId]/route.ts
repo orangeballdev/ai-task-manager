@@ -10,7 +10,7 @@ export const dynamic = "force-dynamic";
 
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string; actionId: string }> }) {
   const { id, actionId } = await params;
-  const userId = await callerUserId();
+  const userId = await callerUserId(req);
   const conversation = await findConversation(id, userId);
   if (!conversation) return NextResponse.json({ error: "Conversation not found" }, { status: 404 });
 

@@ -2,7 +2,8 @@
 // the server-sent-events response the turns stream through.
 import type { NextRequest } from "next/server";
 import { prisma } from "./db";
-import { getCurrentSession } from "./auth/session";
+import { findSession } from "./auth/session";
+import { SESSION_COOKIE } from "./auth/policy";
 import { getEnabledPlugins } from "./workload-settings";
 import { requestOrigin } from "./request-origin";
 import { getProvider, providerUnavailableMessage } from "./smart-provider";
@@ -11,9 +12,13 @@ import { traceLlmCall } from "./gen-ai-otel";
 import { anthropicAssistantModel, type AssistantEvent, type AssistantModel } from "./assistant-runtime";
 import type { AssistantToolContext } from "./assistant-tools";
 
-/** The signed-in account, or null while sign-in is off (see src/lib/auth/CLAUDE.md). */
-export async function callerUserId(): Promise<string | null> {
-  return (await getCurrentSession())?.user.id ?? null;
+/**
+ * The signed-in account, or null while sign-in is off (see src/lib/auth/CLAUDE.md). Read
+ * from the request's session cookie (the proxy has already refused signed-out requests
+ * when sign-in is required).
+ */
+export async function callerUserId(req: NextRequest): Promise<string | null> {
+  return (await findSession(req.cookies.get(SESSION_COOKIE)?.value))?.user.id ?? null;
 }
 
 export async function assistantToolContext(req: NextRequest, userId: string | null): Promise<AssistantToolContext> {

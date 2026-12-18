@@ -2,15 +2,10 @@
 import { useState, useEffect, useRef, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
-import { GitBranch, Check, Mic, X } from "lucide-react";
 import { Button, buttonVariants } from "@/components/ui/button";
-import { Textarea } from "@/components/ui/textarea";
-import { Input } from "@/components/ui/input";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select";
 import { toast } from "sonner";
 import { PromptBuilderModal } from "@/components/PromptBuilderModal";
-import { TaskFormContent, RepoUrlInput, deriveAlias, type Repo, type RepoTestState, type RepoHistory, type LinkedContextItem } from "@/components/TaskFormContent";
+import { TaskFormContent, deriveAlias, type Repo, type RepoTestState, type RepoHistory, type LinkedContextItem } from "@/components/TaskFormContent";
 import type { AdvancedOptionField } from "@/components/AdvancedOptions";
 import type { OutputType } from "@/components/OutputTypeSelector";
 import { WorkloadPicker } from "@/components/WorkloadPicker";
@@ -20,22 +15,11 @@ import type { StorageInputSpec, StorageOutputSpec } from "@/lib/storage";
 import { DEFAULT_PRIORITY, normalizePriority } from "@/lib/priority";
 import { normalizeEffort, normalizeEffortChoice } from "@/lib/effort";
 import { normalizeToolAccess, type ToolAccessMap } from "@/lib/agent-tools";
-import { getModelsForProviderType, DEFAULT_ASSISTANT_MODEL } from "@/lib/models";
-import { useSpeechDictation } from "@/hooks/useSpeechDictation";
 import { getAnalytics } from "@/components/WebAnalytics";
 import { ReviewTaskForm } from "@/components/ReviewTaskForm";
 
-import type { TaskAttachment, TaskContextFile, AIProvider } from "@/lib/types";
+import type { TaskAttachment, TaskContextFile } from "@/lib/types";
 import { lastTasksViewFromCookie, resolveTasksHome } from "@/lib/tasks-home";
-
-async function saveSetting(key: string, value: string) {
-  const res = await fetch("/api/settings", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ key, value }),
-  });
-  if (!res.ok) throw new Error("Failed to save");
-}
 
 /** The tasks view (list or board) the user last used — where to land when the form closes. */
 function tasksHomeHref(homePage: string): string {

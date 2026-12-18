@@ -23,6 +23,7 @@ const HOME_PAGE_OPTIONS: { value: string; label: string }[] = [
   { value: "/tasks", label: "Tasks" },
   { value: "/tasks/kanban", label: "Board" },
   { value: "/tasks/new", label: "New Task" },
+  { value: "/chat", label: "Chat" },
   { value: "/analytics", label: "Analytics" },
 ];
 

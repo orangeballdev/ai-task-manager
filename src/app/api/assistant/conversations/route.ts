@@ -7,13 +7,13 @@ import { conversationDetail, createConversation, listConversations } from "@/lib
 
 export const dynamic = "force-dynamic";
 
-export async function GET() {
-  return NextResponse.json({ conversations: await listConversations(await callerUserId()) });
+export async function GET(req: NextRequest) {
+  return NextResponse.json({ conversations: await listConversations(await callerUserId(req)) });
 }
 
 export async function POST(req: NextRequest) {
   const body = (await req.json().catch(() => ({}))) as { title?: unknown };
   const title = typeof body.title === "string" ? body.title : undefined;
-  const conversation = await createConversation(await callerUserId(), title);
+  const conversation = await createConversation(await callerUserId(req), title);
   return NextResponse.json(await conversationDetail(conversation), { status: 201 });
 }

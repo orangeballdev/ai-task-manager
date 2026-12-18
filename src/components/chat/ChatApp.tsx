@@ -1,0 +1,485 @@
+"use client";
+// The Chat page (/chat): a Claude-style chat with the platform assistant
+// (/api/assistant, src/lib/assistant.ts). Conversation list on the left; the selected
+// conversation streams in the middle, with tool activity, created-task links and
+// Approve / Reject cards for bulk or destructive actions; files can be attached to a
+// message. State transitions are the pure helpers in src/lib/assistant-chat.ts.
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import Link from "next/link";
+import { Menu, SquarePen } from "lucide-react";
+import { toast } from "sonner";
+import { confirm } from "@/components/ui/confirm-dialog";
+import { checkAttachment } from "@/lib/assistant-attachments";
+import type { DisplayMessage } from "@/lib/assistant";
+import {
+  applyEvent,
+  finishTurn,
+  messagesFromTranscript,
+  readEventStream,
+  startTurn,
+  type ChatAction,
+  type ChatAttachment,
+  type ChatState,
+  type ConversationListItem,
+} from "@/lib/assistant-chat";
+import { ChatSidebar } from "./ChatSidebar";
+import { ChatMessageList } from "./ChatMessages";
+import { ChatComposer, type ComposerAttachment } from "./ChatComposer";
+import { ClaudeSpark } from "./ClaudeSpark";
+
+const API = "/api/assistant/conversations";
+
+interface ConversationDetail {
+  id: string;
+  title: string;
+  model: string | null;
+  messages: DisplayMessage[];
+  actions: ChatAction[];
+  attachments: (ChatAttachment & { size: number; sent: boolean })[];
+}
+
+const SUGGESTIONS = [
+  "What failed in the last day, and why?",
+  "Rename CLAUDE.md to AGENTS.md on all my repositories",
+  "Summarize the tasks waiting for review",
+];
+
+const EMPTY: ChatState = { messages: [], actions: [] };
+
+let localSeq = 0;
+const localId = () => `local-${Date.now()}-${++localSeq}`;
+
+async function errorMessage(res: Response, fallback: string): Promise<string> {
+  try {
+    const body = (await res.json()) as { error?: string };
+    return body.error || fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function setUrl(id: string | null) {
+  const url = id ? `/chat?c=${encodeURIComponent(id)}` : "/chat";
+  if (typeof window !== "undefined" && window.location.pathname + window.location.search !== url) {
+    window.history.replaceState(null, "", url);
+  }
+}
+
+export function ChatApp() {
+  const searchParams = useSearchParams();
+  const [conversations, setConversations] = useState<ConversationListItem[]>([]);
+  const [listLoading, setListLoading] = useState(true);
+  const [conversationId, setConversationId] = useState<string | null>(searchParams.get("c"));
+  const [title, setTitle] = useState<string>("");
+  const [chat, setChat] = useState<ChatState>(EMPTY);
+  const [loadingConversation, setLoadingConversation] = useState(false);
+  const [input, setInput] = useState("");
+  const [attachments, setAttachments] = useState<ComposerAttachment[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [decidingId, setDecidingId] = useState<string | null>(null);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const abortRef = useRef<AbortController | null>(null);
+  const creatingRef = useRef<Promise<string> | null>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const stickToBottomRef = useRef(true);
+  // Which conversation the visible state belongs to (guards against late responses).
+  const activeRef = useRef<string | null>(conversationId);
+
+  const loadList = useCallback(async () => {
+    try {
+      const res = await fetch(API, { cache: "no-store" });
+      if (!res.ok) throw new Error(await errorMessage(res, "Couldn't load conversations"));
+      const body = (await res.json()) as { conversations: ConversationListItem[] };
+      setConversations(body.conversations);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Couldn't load conversations");
+    } finally {
+      setListLoading(false);
+    }
+  }, []);
+
+  const openConversation = useCallback(async (id: string) => {
+    abortRef.current?.abort();
+    activeRef.current = id;
+    setConversationId(id);
+    setUrl(id);
+    setSidebarOpen(false);
+    setLoadingConversation(true);
+    setChat(EMPTY);
+    setAttachments([]);
+    setBusy(false);
+    stickToBottomRef.current = true;
+    try {
+      const res = await fetch(`${API}/${encodeURIComponent(id)}`, { cache: "no-store" });
+      if (res.status === 404) {
+        if (activeRef.current !== id) return;
+        toast.error("That conversation doesn't exist (or isn't yours).");
+        activeRef.current = null;
+        setConversationId(null);
+        setUrl(null);
+        return;
+      }
+      if (!res.ok) throw new Error(await errorMessage(res, "Couldn't load the conversation"));
+      const d = (await res.json()) as ConversationDetail;
+      if (activeRef.current !== id) return;
+      setTitle(d.title);
+      setChat({ messages: messagesFromTranscript(d.messages), actions: d.actions });
+      // Files attached but not sent yet go back into the composer.
+      setAttachments(
+        d.attachments
+          .filter((a) => !a.sent)
+          .map((a) => ({ localId: localId(), name: a.name, size: a.size, mimeType: a.mimeType, status: "ready" as const, attachmentId: a.id })),
+      );
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Couldn't load the conversation");
+    } finally {
+      if (activeRef.current === id) setLoadingConversation(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadList();
+    const initial = searchParams.get("c");
+    if (initial) void openConversation(initial);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Keep the newest message in view while it streams, unless the user scrolled up.
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (el && stickToBottomRef.current) el.scrollTop = el.scrollHeight;
+  }, [chat]);
+
+  function newChat() {
+    abortRef.current?.abort();
+    activeRef.current = null;
+    creatingRef.current = null;
+    setConversationId(null);
+    setUrl(null);
+    setTitle("");
+    setChat(EMPTY);
+    setAttachments([]);
+    setInput("");
+    setBusy(false);
+    setSidebarOpen(false);
+  }
+
+  /** The current conversation's id, creating the conversation on first use (first message or file). */
+  async function ensureConversation(): Promise<string> {
+    if (conversationId) return conversationId;
+    if (!creatingRef.current) {
+      creatingRef.current = (async () => {
+        const res = await fetch(API, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+        if (!res.ok) throw new Error(await errorMessage(res, "Couldn't start a conversation"));
+        const d = (await res.json()) as ConversationDetail;
+        activeRef.current = d.id;
+        setConversationId(d.id);
+        setTitle(d.title);
+        setUrl(d.id);
+        setConversations((list) => [{ id: d.id, title: d.title, model: d.model, pendingActions: 0, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() }, ...list]);
+        return d.id;
+      })();
+      creatingRef.current.catch(() => {
+        creatingRef.current = null;
+      });
+    }
+    return creatingRef.current;
+  }
+
+  async function uploadFiles(files: File[]) {
+    const items: { item: ComposerAttachment; file: File }[] = files.map((file) => {
+      const check = checkAttachment(file.name, file.type, file.size);
+      return {
+        file,
+        item: {
+          localId: localId(),
+          name: file.name,
+          size: file.size,
+          mimeType: check.ok ? check.mimeType : file.type || "application/octet-stream",
+          status: check.ok ? "uploading" : "error",
+          ...(!check.ok && { error: check.message }),
+        },
+      };
+    });
+    setAttachments((list) => [...list, ...items.map((i) => i.item)]);
+    const toUpload = items.filter((i) => i.item.status === "uploading");
+    if (!toUpload.length) {
+      toast.error(items[0]?.item.error ?? "That file can't be attached.");
+      return;
+    }
+    let id: string;
+    try {
+      id = await ensureConversation();
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "Upload failed";
+      setAttachments((list) => list.map((a) => (toUpload.some((u) => u.item.localId === a.localId) ? { ...a, status: "error", error: message } : a)));
+      return;
+    }
+    await Promise.all(
+      toUpload.map(async ({ item, file }) => {
+        const form = new FormData();
+        form.append("file", file, file.name);
+        try {
+          const res = await fetch(`${API}/${encodeURIComponent(id)}/attachments`, { method: "POST", body: form });
+          if (!res.ok) throw new Error(await errorMessage(res, "Upload failed"));
+          const body = (await res.json()) as { attachments: (ChatAttachment & { size: number })[] };
+          const saved = body.attachments[0];
+          setAttachments((list) =>
+            list.map((a) => (a.localId === item.localId ? { ...a, status: "ready", attachmentId: saved.id, mimeType: saved.mimeType, size: saved.size } : a)),
+          );
+        } catch (err) {
+          const message = err instanceof Error ? err.message : "Upload failed";
+          setAttachments((list) => list.map((a) => (a.localId === item.localId ? { ...a, status: "error", error: message } : a)));
+        }
+      }),
+    );
+  }
+
+  function removeAttachment(id: string) {
+    const item = attachments.find((a) => a.localId === id);
+    setAttachments((list) => list.filter((a) => a.localId !== id));
+    if (item?.attachmentId && conversationId) {
+      void fetch(`${API}/${encodeURIComponent(conversationId)}/attachments/${encodeURIComponent(item.attachmentId)}`, { method: "DELETE" }).catch(() => {});
+    }
+  }
+
+  /** Streams one turn's events into the chat; resolves when the stream ends. */
+  async function streamTurn(convId: string, request: (signal: AbortSignal) => Promise<Response>) {
+    const controller = new AbortController();
+    abortRef.current = controller;
+    setBusy(true);
+    stickToBottomRef.current = true;
+    const apply = (fn: (s: ChatState) => ChatState) => {
+      if (activeRef.current === convId) setChat(fn);
+    };
+    try {
+      const res = await request(controller.signal);
+      if (!res.ok || !res.body) {
+        const message = await errorMessage(res, "The assistant couldn't answer.");
+        apply((s) => applyEvent(s, { type: "error", message }));
+        return res;
+      }
+      await readEventStream(res.body, (event) => apply((s) => applyEvent(s, event)));
+      apply((s) => finishTurn(s));
+      return res;
+    } catch (err) {
+      if ((err as { name?: string }).name === "AbortError") {
+        apply((s) => finishTurn(s));
+      } else {
+        apply((s) => applyEvent(s, { type: "error", message: err instanceof Error ? err.message : "Connection lost." }));
+      }
+      return null;
+    } finally {
+      if (abortRef.current === controller) abortRef.current = null;
+      if (activeRef.current === convId) setBusy(false);
+      void loadList();
+    }
+  }
+
+  async function send(textOverride?: string) {
+    if (busy) return;
+    const text = (textOverride ?? input).trim();
+    const ready = attachments.filter((a) => a.status === "ready" && a.attachmentId);
+    if (!text && !ready.length) return;
+    if (attachments.some((a) => a.status === "uploading")) {
+      toast.error("Wait for the files to finish uploading.");
+      return;
+    }
+    let id: string;
+    try {
+      id = await ensureConversation();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Couldn't start a conversation");
+      return;
+    }
+    const sentAttachments: ChatAttachment[] = ready.map((a) => ({ id: a.attachmentId!, name: a.name, mimeType: a.mimeType, size: a.size }));
+    setChat((s) => startTurn(s, { text, attachments: sentAttachments }));
+    setInput("");
+    // Failed uploads stay so the user sees why; sent ones leave the composer.
+    setAttachments((list) => list.filter((a) => a.status === "error"));
+    await streamTurn(id, (signal) =>
+      fetch(`${API}/${encodeURIComponent(id)}/messages`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ content: text, attachmentIds: sentAttachments.map((a) => a.id) }),
+        signal,
+      }),
+    );
+  }
+
+  async function decide(action: ChatAction, decision: "approve" | "reject") {
+    if (!conversationId || busy) return;
+    const id = conversationId;
+    setDecidingId(action.id);
+    setChat((s) => ({
+      ...startTurn(s, { system: `${decision === "approve" ? "Approved" : "Rejected"}: ${action.summary?.title ?? action.toolName}` }),
+      actions: s.actions.map((a) => (a.id === action.id ? { ...a, status: decision === "approve" ? "running" : "rejected" } : a)),
+    }));
+    try {
+      const res = await streamTurn(id, (signal) =>
+        fetch(`${API}/${encodeURIComponent(id)}/actions/${encodeURIComponent(action.id)}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ decision }),
+          signal,
+        }),
+      );
+      // Already decided elsewhere (another tab): show the real state.
+      if (res && res.status === 409) await openConversation(id);
+    } finally {
+      setDecidingId(null);
+    }
+  }
+
+  async function rename(id: string, newTitle: string) {
+    const res = await fetch(`${API}/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ title: newTitle }),
+    });
+    if (!res.ok) {
+      toast.error(await errorMessage(res, "Couldn't rename the conversation"));
+      return;
+    }
+    setConversations((list) => list.map((c) => (c.id === id ? { ...c, title: newTitle } : c)));
+    if (id === conversationId) setTitle(newTitle);
+  }
+
+  async function remove(id: string) {
+    const c = conversations.find((x) => x.id === id);
+    const ok = await confirm({
+      title: "Delete conversation?",
+      description: `"${c?.title ?? "This conversation"}" and its attached files will be deleted. Tasks it created are kept.`,
+      confirmLabel: "Delete",
+      variant: "destructive",
+    });
+    if (!ok) return;
+    const res = await fetch(`${API}/${encodeURIComponent(id)}`, { method: "DELETE" });
+    if (!res.ok) {
+      toast.error(await errorMessage(res, "Couldn't delete the conversation"));
+      return;
+    }
+    setConversations((list) => list.filter((x) => x.id !== id));
+    if (id === conversationId) newChat();
+  }
+
+  const empty = chat.messages.length === 0 && !loadingConversation;
+  const composer = (
+    <ChatComposer
+      value={input}
+      onChange={setInput}
+      attachments={attachments}
+      onAttachFiles={(files) => void uploadFiles(files)}
+      onRemoveAttachment={removeAttachment}
+      onSend={() => void send()}
+      onStop={() => abortRef.current?.abort()}
+      busy={busy}
+      autoFocus
+      placeholder={empty ? "How can I help you today?" : "Reply…"}
+      footer={<span className="hidden sm:inline">Enter to send · Shift+Enter for a new line</span>}
+    />
+  );
+
+  return (
+    <div className="w-full flex h-[calc(100dvh-7.5rem)] min-h-[420px] overflow-hidden rounded-xl border border-border bg-background">
+      <ChatSidebar
+        conversations={conversations}
+        activeId={conversationId}
+        loading={listLoading}
+        onSelect={(id) => void openConversation(id)}
+        onNew={newChat}
+        onRename={(id, t) => void rename(id, t)}
+        onDelete={(id) => void remove(id)}
+        open={sidebarOpen}
+        onClose={() => setSidebarOpen(false)}
+      />
+      <section className="flex min-w-0 flex-1 flex-col">
+        <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border/60 px-3">
+          <button
+            type="button"
+            onClick={() => setSidebarOpen(true)}
+            aria-label="Show conversations"
+            className="rounded-md p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground md:hidden"
+          >
+            <Menu className="size-4" />
+          </button>
+          <h1 className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">{conversationId ? title || "New conversation" : "New chat"}</h1>
+          {conversationId && (
+            <button
+              type="button"
+              onClick={newChat}
+              aria-label="New chat"
+              title="New chat"
+              className="rounded-md p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+            >
+              <SquarePen className="size-4" />
+            </button>
+          )}
+        </header>
+
+        {empty ? (
+          <div className="flex flex-1 flex-col items-center justify-center overflow-y-auto px-4 py-8">
+            <h2 className="mb-8 flex items-center gap-3 text-center text-2xl sm:text-3xl font-medium tracking-tight text-foreground">
+              <ClaudeSpark className="size-7 sm:size-8" />
+              What should we get done?
+            </h2>
+            <div className="w-full max-w-2xl">{composer}</div>
+            <div className="mt-4 flex w-full max-w-2xl flex-wrap justify-center gap-2">
+              {SUGGESTIONS.map((s) => (
+                <button
+                  key={s}
+                  type="button"
+                  onClick={() => void send(s)}
+                  className="rounded-full border border-border px-3 py-1.5 text-xs text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+                >
+                  {s}
+                </button>
+              ))}
+            </div>
+            <p className="mt-6 max-w-md text-center text-xs text-muted-foreground">
+              The assistant can look up your tasks and repositories and create, edit, start or cancel tasks for you. Bulk and
+              destructive changes wait for your approval. Prefer a form?{" "}
+              <Link href="/tasks/new" className="underline underline-offset-2 hover:text-foreground">
+                Create a task manually
+              </Link>
+              .
+            </p>
+          </div>
+        ) : (
+          <>
+            <div
+              ref={scrollRef}
+              onScroll={(e) => {
+                const el = e.currentTarget;
+                stickToBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+              }}
+              className="flex-1 overflow-y-auto"
+            >
+              <div className="mx-auto w-full max-w-3xl px-4 py-6">
+                {loadingConversation ? (
+                  <p className="text-sm text-muted-foreground">Loading conversation…</p>
+                ) : (
+                  <ChatMessageList
+                    messages={chat.messages}
+                    actions={chat.actions}
+                    conversationId={conversationId}
+                    onDecide={(a, d) => void decide(a, d)}
+                    decidingId={decidingId}
+                    busy={busy}
+                  />
+                )}
+              </div>
+            </div>
+            <div className="mx-auto w-full max-w-3xl shrink-0 px-3 sm:px-4 pb-3 sm:pb-4">
+              {composer}
+              <p className="mt-2 text-center text-[11px] text-muted-foreground">
+                The assistant acts on your behalf and can make mistakes — check what it prepares before approving.
+              </p>
+            </div>
+          </>
+        )}
+      </section>
+    </div>
+  );
+}
