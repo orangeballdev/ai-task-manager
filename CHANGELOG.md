@@ -9,6 +9,15 @@ user-noticeable fixes. Each entry is a `## YYYY-MM-DD · Title` heading, a one-p
 summary (shown on the homepage and in the feed), then optional detail. Link docs pages
 as root paths, e.g. `/docs/teams`.
 
+## 2026-12-18 · Chat with an assistant that runs your tasks
+
+A new Chat page lets you ask for work in plain language: the assistant looks up your tasks and repositories, answers questions about them, and creates, edits, starts or cancels tasks for you, including one task per repository for requests like "rename CLAUDE.md to AGENTS.md on all my repos". It replaces the old Chat tab on the New Task page.
+
+- Replies stream in as they're written, show each step the assistant takes, and link to every task it creates.
+- Creating several tasks, editing several, or cancelling one waits for you to approve or reject it.
+- Attach text, code, data files, images or PDFs to a message (drag, paste or the paperclip) and the assistant reads them.
+- Conversations are kept in a sidebar and are private to your account. Chat needs an Anthropic API connection in Settings → AI.
+
 ## 2026-12-17 · Model tier and effort per team stage
 
 Each stage of a team can now run on a faster or stronger model, and at its own effort, without tying the team to one AI provider. Give a mechanical prep stage the Fast tier at low effort and a planning stage the Strong tier; the connection running the task picks which of its models each tier means.

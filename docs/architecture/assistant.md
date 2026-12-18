@@ -16,7 +16,11 @@ saved repository.
 | `src/lib/assistant-runtime.ts` | The agent loop: streams the model, runs tools, stores pending actions, saves after every step. `decideAssistantAction()` handles approve and reject. The model is behind the `AssistantModel` interface, so tests script it (`assistant-runtime.test.ts`). |
 | `src/lib/assistant-store.ts` | `AssistantConversation` / `AssistantAction` rows. |
 | `src/lib/assistant-http.ts` | Caller identity, model resolution, telemetry span, SSE response. |
-| `src/app/api/assistant/**` | Routes (below). |
+| `src/lib/assistant-attachments.ts` | Pure: attachment limits and type checks (`checkAttachment()`, `checkAttachmentBytes()`), history markers, `expandAttachments()`. Unit-tested in `assistant-attachments.test.ts`. |
+| `src/lib/assistant-attachments-store.ts` | `AssistantAttachment` rows and their bytes on disk; every lookup is scoped to a conversation. |
+| `src/lib/assistant-chat.ts` | Pure client state for the Chat page: `messagesFromTranscript()`, `applyEvent()` (SSE events → messages), `parseSseBuffer()`, `groupConversations()`, tool labels. Unit-tested in `assistant-chat.test.ts`. |
+| `src/components/chat/*` | The Chat page UI (`/chat`, `ChatApp`): sidebar, message list, tool rows, `TaskLinks`, `ConfirmationCard`, `ChatComposer`. Rendered to HTML in `chat-components.test.tsx`. |
+| `src/app/api/assistant/**` | Routes (below). End-to-end test: `assistant-chat-e2e.test.ts` (route handlers + the real SDK against a local fake Messages API). |
 
 ## Tools
 
@@ -25,7 +29,7 @@ saved repository.
 
 **No bypassing validation.** Writes go through the MCP handlers and so through `task-actions.ts` (`createTaskFromInput()`, `startTask()`, `killTask()`, …) and `repo-service.ts`, exactly like MCP, `/api/v1` and the UI. Saved-repo defaults apply to every field the model leaves out. Before asking for confirmation, `create_tasks` preflights each task with `resolveTaskWorkload()` against the repos' defaults. A request that can't succeed then comes back as a tool error, and nothing is created. Creation validates everything again. As with MCP, tasks start disabled in the backlog unless the model passes `autoStart: true`.
 
-**Permissions.** The routes are session-protected like every non-public route (`isPublicPath()` doesn't list them). A conversation belongs to `createdByUserId`, the session's account, or null while sign-in is off. Only that caller can see it, post to it or decide its actions (`conversationOwnerFilter()`). Tasks it creates carry the same `createdByUserId`, via `McpToolContext.createdByUserId`, so the worker clones with that account's SSH keys. Settings, providers and deletion aren't exposed.
+**Permissions.** The routes are session-protected like every non-public route (`isPublicPath()` doesn't list them). `callerUserId(req)` reads the account from the request's session cookie. A conversation belongs to `createdByUserId`, the session's account, or null while sign-in is off. Only that caller can see it, post to it or decide its actions (`conversationOwnerFilter()`). Tasks it creates carry the same `createdByUserId`, via `McpToolContext.createdByUserId`, so the worker clones with that account's SSH keys. Settings, providers and deletion aren't exposed.
 
 ## Confirmation
 
@@ -39,15 +43,29 @@ Only Anthropic API connections are used (`getProvider({ type: "api" })`), becaus
 
 `AssistantConversation.messages` stores the full Anthropic `MessageParam[]`, thinking blocks included, **append-only**. Earlier blocks are never edited, so thinking replays unchanged on the next request. `appendUserContent()` merges into a trailing user message, and `repairHistory()` drops a trailing `tool_use` that never got results (an interrupted turn). The conversation is saved after every step. A dropped SSE connection loses nothing: the turn finishes and is saved, and `GET` the conversation shows it. Only one turn runs per conversation at a time (per process); a second one gets an `error` event.
 
+## Chat page (`/chat`)
+
+The in-app UI, modelled on Claude's desktop chat. It replaced the old Chat tab on `/tasks/new`, which proposed one task through `/api/tasks/chat` (both removed; the manual and review-only forms are unchanged). The left sidebar lists the caller's conversations by recency (rename, delete, a badge for pending approvals); on small screens it's a drawer. `?c=<id>` opens a conversation (updated with `history.replaceState`, so streaming state survives). A conversation is created on the first message or the first attached file. A turn streams through `readEventStream()` → `applyEvent()`: text renders as markdown, each tool call is a collapsible row, tasks a write created / changed / started link to `/tasks/<id>` (`toolResultView()` / `tasksInResult()` in `assistant.ts` derive them from the live `tool_result` event or the stored result), and an `awaiting_confirmation` result shows a `ConfirmationCard` under its tool row. Approve/Reject posts the decision and streams the outcome and follow-up into the same view. Stop aborts the request only; the turn finishes and is saved server-side.
+
+## Attachments
+
+Files go up before the message is sent: `POST …/[id]/attachments` (multipart `file`, up to `MAX_ATTACHMENTS_PER_MESSAGE` per request and `MAX_UPLOAD_REQUEST_BYTES`, under the proxy's 10 MB body buffer). Accepted: UTF-8 text/code/data (≤ 1 MB; by extension, a known extension-less name, or a `text/*` type), PNG/JPEG/GIF/WebP (≤ 5 MB, the Messages API's image limit), PDF (≤ 8 MB). `checkAttachmentBytes()` checks the content too (image magic bytes, which set the stored type; `%PDF-`; valid UTF-8 without NUL). At most `MAX_ATTACHMENTS_PER_CONVERSATION` files per conversation. Bytes live at `<ATTACHMENTS_PATH>/assistant/<conversationId>/<attachmentId>`, and an `AssistantAttachment` row (conversation, uploader, name, type, kind, size, `sentAt`) records each one.
+
+Sending: `POST …/messages { content, attachmentIds }` (text or files, or both). `claimAttachmentsForMessage()` accepts only this conversation's unsent files, and `runAssistantTurn()` marks them sent. The user message stores one **marker** text block per file (`[Attached file: name (type, size) #att:<id>]`), not the bytes. Before each model call `runLoop()` loads the conversation's attachments once per turn and `expandAttachments()` swaps each marker for content: text as `<attached_file name="…">…</attached_file>` (cut at `MAX_TEXT_CHARS_IN_CONTEXT`), images as `image` blocks, PDFs as `document` blocks, a missing file as a note. Only user messages are expanded, and the expansion is deterministic, so thinking replay and the prompt cache are unaffected. A marker can only load a file of the same conversation, so pasting another conversation's marker text reaches nothing. The display transcript turns markers into `attachments` on the message.
+
+`GET …/attachments/[attachmentId]` serves the bytes to the owner: images inline, text as `text/plain` and PDFs as downloads, with `nosniff` and a sandboxing CSP. `DELETE` removes an unsent file (409 once sent). Deleting the conversation removes its folder. `runCleanup()` removes files left unsent for a day (`sweepUnsentAttachments()`).
+
 ## API
 
 | Method & path | |
 |---|---|
 | `GET /api/assistant/conversations` | The caller's conversations (`pendingActions` count each). |
 | `POST /api/assistant/conversations` | `{ title? }` → new conversation (201). |
-| `GET /api/assistant/conversations/[id]` | `{ messages: DisplayMessage[], actions[] }`. The display transcript hides thinking and raw tool results. |
-| `PATCH` / `DELETE …/[id]` | Rename / delete (actions cascade). |
-| `POST …/[id]/messages` | `{ content, providerId?, model? }` → `text/event-stream`. |
+| `GET /api/assistant/conversations/[id]` | `{ messages: DisplayMessage[], actions[], attachments[] }`. The display transcript hides thinking and raw tool results; each tool call carries a `result` summary (error, created/changed tasks, pending action id) and user messages their `attachments`. |
+| `PATCH` / `DELETE …/[id]` | Rename / delete (actions and attachments cascade; the files are removed from disk). |
+| `POST …/[id]/messages` | `{ content?, attachmentIds?, providerId?, model? }` (text, files or both) → `text/event-stream`. |
+| `GET` / `POST …/[id]/attachments` | List / upload files (multipart `file`) → `{ attachments }`. |
+| `GET` / `DELETE …/[id]/attachments/[attachmentId]` | The file's bytes / remove an unsent file. |
 | `POST …/[id]/actions/[actionId]` | `{ decision: "approve" \| "reject" }` → `text/event-stream`. Returns 409 if the action was already decided. |
 
 Each SSE line is `data: <AssistantEvent>`, one of `text` (delta), `tool_call`, `tool_result`, `confirmation_required` (`action`), `action_result` (`action`), `error` and `done` (`conversationId`, `stopReason`).
