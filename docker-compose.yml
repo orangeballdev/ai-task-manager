@@ -67,6 +67,9 @@ services:
       # start enabled — initial value only, see src/plugins/registry.ts: once
       # Settings -> Plugins is saved once, the Setting row wins.
       AI_TASK_MANAGER_PLUGINS: ${AI_TASK_MANAGER_PLUGINS:-}
+      # Set to 1 to keep the host's git env vars (GIT_*, SSH_ASKPASS, ...) for the git
+      # commands the app runs; unset (the default) strips them. See README.
+      AI_TASK_MANAGER_KEEP_GIT_ENV: ${AI_TASK_MANAGER_KEEP_GIT_ENV:-}
       NODE_ENV: production
       HOSTNAME: 0.0.0.0
       PORT: "3000"
@@ -107,6 +110,7 @@ services:
       TOOLS_PATH: /data/tools
       AI_TASK_MANAGER_DEPLOYMENT: compose
       AI_TASK_MANAGER_PLUGINS: ${AI_TASK_MANAGER_PLUGINS:-}
+      AI_TASK_MANAGER_KEEP_GIT_ENV: ${AI_TASK_MANAGER_KEEP_GIT_ENV:-}
       NODE_ENV: production
       AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
       AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}

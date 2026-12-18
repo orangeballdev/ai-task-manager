@@ -13,7 +13,7 @@ import path from "path";
 import { simpleGit, type SimpleGit } from "simple-git";
 import { prisma } from "@/lib/db";
 import { loadGitCredentials, injectToken, isSshUrl, type GitCredentials } from "@/lib/git-auth";
-import { safeEnv } from "@/lib/git";
+import { gitOptions, safeEnv } from "@/lib/git";
 import {
   SKILL_FILE_NAME,
   describeSyncProblems,
@@ -134,9 +134,9 @@ const NO_PUSH_URL = "no-push://skills-sync-is-pull-only";
 
 function gitFor(dir: string | undefined, url: string, creds: GitCredentials): SimpleGit {
   if (isSshUrl(url)) {
-    return simpleGit({ baseDir: dir, config: [`core.sshCommand=${creds.sshCommand}`], unsafe: { allowUnsafeSshCommand: true } }).env(safeEnv());
+    return simpleGit(gitOptions({ baseDir: dir, config: [`core.sshCommand=${creds.sshCommand}`], unsafe: { allowUnsafeSshCommand: true } })).env(safeEnv());
   }
-  return simpleGit({ baseDir: dir }).env(safeEnv());
+  return simpleGit(gitOptions({ baseDir: dir })).env(safeEnv());
 }
 
 /** The URL to fetch from: HTTPS gets the Settings → Git token injected (never stored). */

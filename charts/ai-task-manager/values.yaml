@@ -20,6 +20,9 @@ imageCredentials:
 env: {}
 #  APP_URL: https://tasks.example.com
 #  AWS_REGION: us-east-1
+#  # Keep the host's git env vars (GIT_*, SSH_ASKPASS, ...) for git commands
+#  # instead of stripping them (the default when unset). See the chart README.
+#  AI_TASK_MANAGER_KEEP_GIT_ENV: "1"
 
 # Optional workload plugins (comma-separated ids, e.g. "video"; "none" turns
 # off every optional one), passed to every container as AI_TASK_MANAGER_PLUGINS.

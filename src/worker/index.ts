@@ -13,7 +13,7 @@ import { spawn } from "child_process";
 import { CronExpressionParser } from "cron-parser";
 import { createProvider } from "../lib/providers/index";
 import type { Provider, ExecutionResult, MessageFetcher, CancelChecker, TokenUpdateCallback } from "../lib/providers/index";
-import { cloneRepo, createAndCheckoutBranch, branchName, commitAll, pushBranch, generatePRSummary, safeEnv, openRepo, pullAndSyncWorkingRepo, rebaseOntoBase, syncWithBaseBranch, resolveRepoHadChanges, EMPTY_REPO_BASELINE, countCommitsAheadOfBase, resolveBaseBranch, verifyBranchPushed } from "../lib/git";
+import { cloneRepo, createAndCheckoutBranch, branchName, commitAll, pushBranch, generatePRSummary, safeEnv, gitOptions, openRepo, pullAndSyncWorkingRepo, rebaseOntoBase, syncWithBaseBranch, resolveRepoHadChanges, EMPTY_REPO_BASELINE, countCommitsAheadOfBase, resolveBaseBranch, verifyBranchPushed } from "../lib/git";
 import { loadGitCredentials, loadGitProviderSettings } from "../lib/git-auth";
 import { resolvePrHost, createPullRequest, findOpenPullRequest, commentOnPullRequest } from "../lib/pr-creator";
 import { syncTaskPRStatuses } from "../lib/pr-sync";
@@ -1024,7 +1024,7 @@ async function runTask(taskId: string) {
     await Promise.all(task.repos.map(async (repo: { alias: string; branch?: string | null }) => {
       try {
         const repoDest = getRepoDest(taskId, repo.alias);
-        const git = simpleGit(repoDest).env(safeEnv());
+        const git = simpleGit(repoDest, gitOptions()).env(safeEnv());
         const branchRef = await git.raw(["ls-remote", "--heads", "origin", branch]).catch(() => "");
         const ref = branchRef.trim()
           || (await git.raw(["ls-remote", "--heads", "origin", await resolveBaseBranch(git, repo.branch || gitDefaultBaseBranch)]).catch(() => "")).trim();
@@ -1977,7 +1977,7 @@ async function runTask(taskId: string) {
         try {
           const { simpleGit } = await import("simple-git");
           const repoDest = getRepoDest(taskId, repo.alias);
-          const git = simpleGit(repoDest).env(safeEnv());
+          const git = simpleGit(repoDest, gitOptions()).env(safeEnv());
           // If the task was configured to start from a specific source branch, PRs should
           // target that branch instead of the global default — otherwise fall back to it.
           const repoBranch = (repo as { branch?: string | null }).branch || undefined;

@@ -54,6 +54,12 @@ password `changeme` and change it right away.
   (Settings → Account → SSH keys); tasks clone and push with the keys of the
   account that created them. Keys in the container's `~/.ssh` are never used,
   so there's no secret to mount. A Git token (Settings → Git) works for HTTPS.
+- **Git environment variables:** by default the app and worker strip
+  git-related variables (`GIT_*`, `SSH_ASKPASS`, git's editor/pager variables)
+  before running git commands. If your cluster relies on them (for example
+  `GIT_CONFIG_*` or `GIT_SSL_CAINFO` for an internal CA), set
+  `--set env.AI_TASK_MANAGER_KEEP_GIT_ENV=1` to keep them. It's config only;
+  there is no setting in the UI.
 - **No Slack or inbound email?** Set `integrations.enabled=false` to save
   about 128Mi.
 - The pod gets no service account token, because agents run arbitrary
