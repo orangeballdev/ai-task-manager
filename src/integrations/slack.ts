@@ -14,7 +14,7 @@ import {
   providerOptionLabel,
   resolveConfiguredModel,
 } from "../lib/slack-provider";
-import { type ChatMessage, type ProposedTask, normalizeGitUrl, normalizeProposedTask, workloadGuidance, writeCliCredentials } from "../lib/chat";
+import { type ChatMessage, type ProposedTask, normalizeGitUrl, normalizeProposedTask, workloadGuidance, writeCliCredentials } from "../lib/task-proposal";
 import {
   type GitMode,
   type ScheduleMode,
@@ -57,7 +57,7 @@ import { traceLlmCall } from "../lib/gen-ai-otel";
 import { DEFAULT_APP_HOST } from "../lib/app-host";
 import { getEnabledPlugins } from "../lib/workload-settings";
 import { resolveTaskWorkload, workloadColumns } from "../lib/task-actions";
-import type { WorkloadSummary } from "../lib/chat";
+import type { WorkloadSummary } from "../lib/task-proposal";
 import { claudeEntrypointEnv } from "@/lib/claude-entrypoint";
 
 async function getAppUrl(): Promise<string> {

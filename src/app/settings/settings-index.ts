@@ -94,14 +94,6 @@ export const SETTINGS_INDEX: SettingsIndexEntry[] = [
     description: "Automatically enhance your task description on submit.",
     keywords: ["enhance", "description", "improve", "rewrite"],
   },
-  {
-    title: "Chat Assistant Level",
-    href: "/settings/general",
-    section: "General",
-    anchor: "chat-assistant-level",
-    description: "How much the chat assistant asks before proposing a task.",
-    keywords: ["chat", "assistant", "chatbot", "questions"],
-  },
 
   // ---- General → Appearance (formerly Layout) ----
   {
@@ -195,12 +187,12 @@ export const SETTINGS_INDEX: SettingsIndexEntry[] = [
     keywords: ["instructions", "agent", "system prompt", "global"],
   },
   {
-    title: "Prompt Builder & Chat Assistant",
+    title: "Prompt Builder",
     href: "/settings/ai",
     section: "AI Providers",
     anchor: "prompt-builder",
-    description: "Configure how prompts and the chat assistant are built.",
-    keywords: ["prompt", "builder", "chat", "assistant"],
+    description: "The model the Prompt Builder uses.",
+    keywords: ["prompt", "builder", "model"],
   },
   {
     title: "AI Providers",

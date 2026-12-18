@@ -26,7 +26,7 @@ import { getModelsForProviderType } from "@/lib/models";
 import { shortRepoUrl } from "@/lib/git-urls";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
-import type { ChatMessage } from "@/lib/chat";
+import type { ChatMessage } from "@/lib/task-proposal";
 import type { AIProvider } from "@/lib/types";
 import { getAnalytics } from "@/components/WebAnalytics";
 

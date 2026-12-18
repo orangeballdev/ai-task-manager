@@ -1380,11 +1380,11 @@ function AssistantModelSettings() {
   return (
     <Card>
       <CardHeader>
-        <CardTitle id="prompt-builder" className="text-base scroll-mt-24">Prompt Builder & Chat Assistant</CardTitle>
+        <CardTitle id="prompt-builder" className="text-base scroll-mt-24">Prompt Builder</CardTitle>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
         <p className="text-sm text-muted-foreground">
-          Model used for the Prompt Builder and Task Chat assistant. This is separate from the model used to run tasks and can also be changed inline during a conversation.
+          Model used by the Prompt Builder. This is separate from the model used to run tasks and can also be changed inline in the builder. Chat uses an Anthropic API connection's model (or the latest Opus).
         </p>
 
         <div className="flex flex-col gap-2 max-w-sm">

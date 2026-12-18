@@ -2,7 +2,7 @@
  * "Ask this repo" chat.
  *
  * A read-only Q&A conversation scoped to a single repository. Unlike the
- * new-task chat (src/lib/chat.ts) this never proposes or creates anything — it
+ * platform assistant (src/lib/assistant.ts) this never proposes or creates anything — it
  * just answers questions about a codebase, grounded in a snapshot of the repo
  * produced by `POST /api/tasks/git-context` (directory tree + README + config
  * manifests + the highest-scoring source files).
@@ -18,7 +18,7 @@ import OpenAI from "openai";
 import { spawn } from "child_process";
 import { runCodexText } from "@/lib/providers/codex-exec";
 import { DEFAULT_ASSISTANT_MODEL } from "@/lib/models";
-import { writeCliCredentials, type ChatMessage } from "@/lib/chat";
+import { writeCliCredentials, type ChatMessage } from "@/lib/task-proposal";
 import {
   claudeCliText, reportAnthropicUsage, reportOpenAIUsage, reportAnthropicPrompt, reportOpenAIPrompt, reportTextPrompt,
 } from "./llm-usage-context";
