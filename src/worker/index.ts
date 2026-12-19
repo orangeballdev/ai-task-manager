@@ -54,7 +54,7 @@ import { syncCredentialsToDisk, canAdoptDiskCredentials } from "../lib/providers
 import { CliProvider } from "../lib/providers/cli";
 import { buildSessionResumeMessage, planSessionResume, resumeContextSections, shouldKeepSession, storedAgentSession } from "../lib/providers/cli-session";
 import { effectiveClaudeConfigDir, prepareSessionForResume } from "../lib/providers/cli-session-runtime";
-import { getProvider, findAlternateProvider, findSoonestThrottledProvider, providerUnavailableMessage, isProviderPinned } from "../lib/smart-provider";
+import { getProvider, findHandOffProvider, findSoonestThrottledProvider, providerUnavailableMessage, isProviderPinned, resolveAutoSwitch, releaseSmartTasksWaitingOnThrottle } from "../lib/smart-provider";
 import { isRestartPending, restartForRestore } from "../lib/restart-signal";
 import { integrationsInWorker } from "../lib/deployment";
 // Pure vendor/model helper — lives next to the Slack proposal code that first needed it,
@@ -736,7 +736,9 @@ async function runTask(taskId: string) {
   // provider was chosen for them (default, smart pick, fallback, an earlier hand-off) switch.
   const providerPinned = isProviderPinned(task);
   const pinnedProviderId = providerPinned ? task.aiProviderId : null;
-  const autoSwitch = autoSwitchSetting?.value !== "false" && !providerPinned; // default: on
+  // Smart tasks always switch: the Smart Provider Picker chooses for them, so a throttled
+  // provider is skipped in favour of the next suitable one whatever `auto_switch_provider` says.
+  const autoSwitch = resolveAutoSwitch({ settingValue: autoSwitchSetting?.value, useSmartProvider: task.useSmartProvider, pinned: providerPinned });
   const noSwitchReason = providerPinned
     ? "This task's provider was selected explicitly, so it isn't switched to another provider automatically."
     : "Automatic provider switching is turned off, so the task can't move to another provider.";
@@ -1839,7 +1841,7 @@ async function runTask(taskId: string) {
       return false;
     }
 
-    const altProvider = await findAlternateProvider([...failed], undefined, undefined, { smartPickableOnly: smartMode });
+    const altProvider = await findHandOffProvider([...failed], { smartPickableOnly: smartMode });
     if (!altProvider) {
       await log(taskId, "No other enabled, un-throttled provider is available to continue this task.", "system");
       return false;
@@ -2384,7 +2386,9 @@ async function runTask(taskId: string) {
     });
 
     if (autoSwitch) {
-      const altProvider = await findAlternateProvider(resolvedAIProvider.id, undefined, undefined, { smartPickableOnly: smartMode });
+      // Smart mode: the picker chooses the next provider (the throttle was just recorded above,
+      // so it skips this one); otherwise any usable connection.
+      const altProvider = await findHandOffProvider(resolvedAIProvider.id, { smartPickableOnly: smartMode });
 
       if (altProvider) {
         await log(taskId, `Provider "${providerName}" is throttled (resets ${throttledUntil.toISOString()}). Auto-switching to "${altProvider.name}".`, "system");
@@ -3261,6 +3265,10 @@ async function main() {
         });
       }
     }
+
+    // Smart tasks parked on a throttle wake as soon as the picker has another provider for them,
+    // rather than waiting out the reset they were scheduled for.
+    await releaseSmartTasksWaitingOnThrottle(prisma).catch((err) => console.error("Smart throttle release failed:", err));
 
     const availableSlots = concurrentLimit - runningTasks.size;
 

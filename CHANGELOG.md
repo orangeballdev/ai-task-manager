@@ -9,6 +9,10 @@ user-noticeable fixes. Each entry is a `## YYYY-MM-DD · Title` heading, a one-p
 summary (shown on the homepage and in the feed), then optional detail. Link docs pages
 as root paths, e.g. `/docs/teams`.
 
+## 2026-12-19 · Smart provider tasks move off a rate-limited provider straight away
+
+When a provider hits its rate limit, tasks using the Smart Provider Picker now go to the provider it ranks next, not just the oldest connection that's free. That covers new tasks, retried tasks and team pipelines, and it now holds even when Auto-Switch Provider is turned off. If every provider is rate-limited, smart tasks wait and then start as soon as any provider frees up, without waiting for the reset they were scheduled for.
+
 ## 2026-12-18 · Docker installs use about half the memory
 
 A Docker Compose install now runs two long-lived containers instead of three, and the background worker starts without its extra build tooling, so an idle install uses roughly 400–500 MB less memory. Nothing changes in how tasks or the Slack bot behave.

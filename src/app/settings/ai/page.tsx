@@ -674,6 +674,7 @@ function AutoSwitchSettings() {
         <p className="text-sm text-muted-foreground">
           When a task hits a rate limit, automatically retry with another provider that has available capacity.
           If all providers are at their limit, the task is scheduled to resume with whichever provider resets first.
+          Tasks using the Smart Provider Picker always move to the next provider it picks, even with this turned off.
         </p>
         <div className="flex items-center gap-3">
           <button
