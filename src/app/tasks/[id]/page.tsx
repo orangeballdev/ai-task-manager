@@ -58,6 +58,9 @@ import { githubCommitUrl, readReviewMetadata } from "@/lib/review-only";
 import { fetchReviewPrState } from "@/lib/review-pr-state";
 import { ReviewMetadataDetails } from "@/components/ReviewMetadataDetails";
 import { ReviewDecisionButtons } from "@/components/ReviewDecisionButtons";
+import { BoardColumnSelect } from "@/components/BoardColumnSelect";
+import { columnFor, hasNothingToReview } from "@/lib/kanban-column";
+import type { Task } from "@/lib/types";
 import { workloadBadge, parseStoredWorkloadOptions } from "@/lib/workloads";
 import { loadRunHistory } from "@/lib/run-history-runtime";
 import { earlierRunsWithResults, type RunSummary } from "@/lib/run-history";
@@ -208,6 +211,11 @@ export default async function TaskDetailPage({ params, searchParams }: { params:
   }
 
   const TERMINAL_STATUSES_FOR_DURATION = ["completed", "no_changes", "failed", "killed", "timedout"] as const;
+  // In Review <-> Done is the one board move a user makes by hand (same rule as the
+  // board card's Column picker); a no-change run with no open PR is pinned to Done.
+  const boardColumn = columnFor(task as unknown as Task);
+  const reviewColumn = !reviewOnly && !task.isRecurringTemplate && !hasNothingToReview(task)
+    && (boardColumn === "in_review" || boardColumn === "done") ? boardColumn : null;
   const isTerminalTask = TERMINAL_STATUSES_FOR_DURATION.includes(task.status as typeof TERMINAL_STATUSES_FOR_DURATION[number]);
   const isRunning = task.status === "running";
   // Recurring templates can be capped to a maximum number of scheduled runs (maxRuns);
@@ -704,6 +712,7 @@ export default async function TaskDetailPage({ params, searchParams }: { params:
           )}
           {!task.isRecurringTemplate && task.status === "throttled" && <ResumeTaskButton taskId={task.id} />}
           {reviewOnly && <ReviewDecisionButtons taskId={task.id} reviewStatus={task.reviewStatus} />}
+          {reviewColumn && <BoardColumnSelect key={reviewColumn} taskId={task.id} column={reviewColumn} />}
           {reviewOnly && reviewMeta.prUrl && (
             <a href={reviewMeta.prUrl} target="_blank" rel="noopener noreferrer" className={buttonVariants({ variant: "outline", size: "sm" })}>
               <GitPullRequest className="size-4 mr-1.5" />View PR{reviewPrState?.state === "merged" ? " ✓" : ""}
