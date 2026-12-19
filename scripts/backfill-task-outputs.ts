@@ -62,7 +62,7 @@ async function main() {
     console.log(`  ${res.ok ? "ok" : "error"}: ${res.saved} saved to Files, ${res.uploaded} uploaded${res.folderName ? ` → "${res.folderName}"` : ""}${res.error ? ` (${res.error})` : ""}`);
   }
   for (const id of ids) {
-    if (!tasks.some((t) => t.id === id)) console.log(`Skipped ${id}: not a finished result/repository task.`);
+    if (!tasks.some((t: { id: string }) => t.id === id)) console.log(`Skipped ${id}: not a finished result/repository task.`);
   }
   console.log(apply
     ? `Published output for ${published} of ${candidates} task(s).`
