@@ -34,7 +34,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   const model = resolved.ok ? resolved.value : null;
 
   return sseResponse((emit) =>
-    traceAssistant(model, () =>
+    traceAssistant({ resolved: model, conversationId: id, userId, kind: "decision" }, (telemetry) =>
       decideAssistantAction({
         conversation,
         actionId,
@@ -43,6 +43,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         ctx,
         emit,
         providerId: model?.provider.id ?? conversation.providerId,
+        telemetry,
       }),
     ),
   );

@@ -41,6 +41,7 @@ const DEFAULTS: OtelSettings = {
   [K.dbSpans]: "false",
   [K.toolArguments]: "false",
   [K.recordPrompts]: "true",
+  [K.chatContent]: "false",
   [K.captureConsole]: "true",
   [K.forwardToAgent]: "false",
   [K.agentDestination]: "",
@@ -603,9 +604,18 @@ export default function ObservabilitySettingsPage() {
             <ToggleRow
               id="otel-record-prompts"
               label="Record prompts"
-              description="Add the prompt sent to the model to each model-call span (gen_ai.system_instructions and gen_ai.input.messages): the full prompt every agent run and team stage starts with, the assistant helpers' prompts (title suggestions, chat, Slack, …) and the messages of each API proxy request. Each prompt, and every message you send to a running task, is also exported as a gen_ai.client.inference.operation.details log event when logs are on. Model replies aren't recorded. Values that look like secrets are masked (best effort) and very long prompts are truncated. Takes effect on the next model call."
+              description="Add the prompt sent to the model to each model-call span (gen_ai.system_instructions and gen_ai.input.messages): the full prompt every agent run and team stage starts with, the assistant helpers' prompts (title suggestions, Slack, …; the in-app chat's only with Record chat content on too) and the messages of each API proxy request. Each prompt, and every message you send to a running task, is also exported as a gen_ai.client.inference.operation.details log event when logs are on. Model replies aren't recorded. Values that look like secrets are masked (best effort) and very long prompts are truncated. Takes effect on the next model call."
               checked={on(K.recordPrompts)}
               onChange={() => toggle(K.recordPrompts)}
+            />
+          )}
+          {(on(K.tracesEnabled) || on(K.logsEnabled)) && (
+            <ToggleRow
+              id="otel-chat-content"
+              label="Record chat content"
+              description="The in-app chat is traced as an invoke_agent assistant span per turn with chat and execute_tool children, and counted in ctm.chat.* metrics, all tagged ctm.source=chat — but by default only with counts, token usage, cost, durations, tool names and outcomes. Turn this on to also record the chat's prompts (needs Record prompts) and each chat tool call's arguments (gen_ai.tool.call.arguments). Values that look like secrets are masked (best effort). Takes effect on the next message."
+              checked={on(K.chatContent)}
+              onChange={() => toggle(K.chatContent)}
             />
           )}
         </CardContent>

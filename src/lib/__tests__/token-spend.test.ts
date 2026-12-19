@@ -71,3 +71,26 @@ test("groups gateway usage by API key, counting errors, biggest spender first", 
   ]);
   assert.equal(b.byApiKey[1].cacheCreationTokens, 7);
 });
+
+test("chat is its own source, next to task runs and the gateway", () => {
+  const b = buildTokenSpendBreakdown(
+    [{ createdAt: new Date(2026, 11, 18, 9), inputTokens: 500, outputTokens: 0, estimatedCost: 1 }],
+    [gw({ createdAt: new Date(2026, 11, 18, 9), inputTokens: 300, outputTokens: 0, estimatedCost: 0.5 })],
+    [
+      { createdAt: new Date(2026, 11, 18, 10), conversationId: "c1", inputTokens: 150, outputTokens: 50, cacheReadTokens: 900, cacheCreationTokens: 10, estimatedCost: 0.25 },
+      { createdAt: new Date(2026, 11, 18, 11), conversationId: "c1", inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheCreationTokens: 0, estimatedCost: null },
+    ],
+  );
+  const [, , chat] = b.sources;
+  assert.equal(chat.source, "chat");
+  assert.equal(chat.count, 2);
+  assert.equal(chat.tokens, 200);
+  assert.equal(chat.cost, 0.25);
+  assert.equal(chat.share, 0.2);
+  assert.equal(b.totalTokens, 1000);
+  assert.equal(b.totalCost, 1.75);
+  assert.equal(b.chatCacheReadTokens, 900);
+  assert.equal(b.chatCacheCreationTokens, 10);
+  assert.equal(b.chatConversations, 1);
+  assert.deepEqual(b.daily.map((d) => [d.tasks, d.gateway, d.chat, d.chatCost]), [[500, 300, 200, 0.25]]);
+});

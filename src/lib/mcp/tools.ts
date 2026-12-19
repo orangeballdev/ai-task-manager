@@ -588,6 +588,31 @@ function teamProgressSummary(raw: string | null, status: string) {
   };
 }
 
+/** The assistant chat's spend in a range (LlmGatewayUsage rows with source "chat"), for get_task_stats. */
+async function chatSpendStats(since: Date | undefined, until: Date | undefined) {
+  const createdAt = since || until ? { ...(since && { gte: since }), ...(until && { lte: until }) } : undefined;
+  const where = { source: "chat", ...(createdAt && { createdAt }) };
+  const [models, turns, conversations] = await Promise.all([
+    prisma.llmGatewayUsage.aggregate({
+      where: { ...where, kind: "model" },
+      _count: { _all: true },
+      _sum: { inputTokens: true, outputTokens: true, cacheReadTokens: true, cacheCreationTokens: true, estimatedCost: true },
+    }),
+    prisma.llmGatewayUsage.count({ where: { ...where, kind: "turn", turnKind: "message" } }),
+    prisma.llmGatewayUsage.findMany({ where: { ...where, kind: "turn" }, distinct: ["conversationId"], select: { conversationId: true } }),
+  ]);
+  const input = models._sum.inputTokens ?? 0;
+  const output = models._sum.outputTokens ?? 0;
+  return {
+    source: "chat",
+    conversations: conversations.length,
+    messages: turns,
+    modelCalls: models._count._all,
+    tokens: { input, output, total: input + output, cacheRead: models._sum.cacheReadTokens ?? 0, cacheWrite: models._sum.cacheCreationTokens ?? 0 },
+    estimatedCostUsd: Math.round((models._sum.estimatedCost ?? 0) * 10000) / 10000,
+  };
+}
+
 const getTaskStats: Tool = {
   name: "get_task_stats",
   title: "Task statistics",
@@ -595,7 +620,9 @@ const getTaskStats: Tool = {
   description:
     "Board-wide numbers for questions like \"how many tasks failed this week?\" or \"what did we spend on tasks " +
     "for repo X?\": counts by status and board column, tokens and cost totals, and the most recent failures. " +
-    "Optionally limited to a date range (by creation time) and/or a repository.",
+    "Optionally limited to a date range (by creation time) and/or a repository. `tokens` and `estimatedCostUsd` " +
+    "cover task runs only; the in-app assistant chat's own spend is reported apart as `chat` (omitted when " +
+    "filtering by repo or label, which chat usage has none of).",
   inputSchema: {
     type: "object",
     properties: {
@@ -653,6 +680,8 @@ const getTaskStats: Tool = {
       byBoardColumn: byColumn,
       tokens: { input: inputTokens, output: outputTokens, total: inputTokens + outputTokens },
       estimatedCostUsd: Math.round(cost * 10000) / 10000,
+      spendScope: "tasks",
+      ...(!repo && !label && { chat: await chatSpendStats(since, until) }),
       recentFailures,
     };
   },

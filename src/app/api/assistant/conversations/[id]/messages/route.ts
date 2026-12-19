@@ -43,8 +43,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   const ctx = await assistantToolContext(req, userId);
 
   return sseResponse((emit) =>
-    traceAssistant(resolved.value, () =>
-      runAssistantTurn({ conversation, text, attachments: claimed.attachments, model: resolved.value.model, ctx, emit, providerId: resolved.value.provider.id }),
+    traceAssistant({ resolved: resolved.value, conversationId: id, userId, kind: "message" }, (telemetry) =>
+      runAssistantTurn({ conversation, text, attachments: claimed.attachments, model: resolved.value.model, ctx, emit, providerId: resolved.value.provider.id, telemetry }),
     ),
     (err) => (err instanceof AssistantBusyError ? err.message : err instanceof Error ? err.message : "The assistant failed."),
   );

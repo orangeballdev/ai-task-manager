@@ -191,9 +191,11 @@ export function ProviderSuccessTable({ data }: { data: ProviderSuccessRow[] }) {
   );
 }
 
-// ── Token spend by source (task runs vs LLM gateway) ─────────────────────────
+// ── Token spend by source (task runs vs LLM gateway vs chat) ─────────────────
 
-export const SOURCE_COLORS = { tasks: "#E8865A", gateway: "#a78bfa" } as const;
+export const SOURCE_COLORS = { tasks: "#E8865A", gateway: "#a78bfa", chat: "#34d399" } as const;
+
+const SOURCE_UNITS = { tasks: ["task", "tasks"], gateway: ["request", "requests"], chat: ["model call", "model calls"] } as const;
 
 function fmtCost(n: number) {
   if (n <= 0) return "—";
@@ -218,7 +220,7 @@ export function SourceSplitBar({ sources }: { sources: SourceTotals[] }) {
           )
         ))}
       </div>
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
         {sources.map((s) => (
           <div key={s.source} className="rounded-lg border border-border p-3">
             <div className="flex items-center gap-2 text-xs text-muted-foreground uppercase tracking-wide">
@@ -228,7 +230,7 @@ export function SourceSplitBar({ sources }: { sources: SourceTotals[] }) {
             </div>
             <p className="text-xl font-bold mt-1 tabular-nums">{fmt(s.tokens)} <span className="text-sm font-normal text-muted-foreground">tokens</span></p>
             <p className="text-xs text-muted-foreground mt-0.5 tabular-nums">
-              {fmt(s.inputTokens)} in · {fmt(s.outputTokens)} out · {s.count} {s.source === "tasks" ? (s.count === 1 ? "task" : "tasks") : (s.count === 1 ? "request" : "requests")} · {fmtCost(s.cost)}
+              {fmt(s.inputTokens)} in · {fmt(s.outputTokens)} out · {s.count} {SOURCE_UNITS[s.source][s.count === 1 ? 0 : 1]} · {fmtCost(s.cost)}
             </p>
           </div>
         ))}
@@ -238,7 +240,7 @@ export function SourceSplitBar({ sources }: { sources: SourceTotals[] }) {
 }
 
 export function DailySpendBySourceChart({ data }: { data: DailySpendRow[] }) {
-  if (!data.some((d) => d.tasks > 0 || d.gateway > 0)) {
+  if (!data.some((d) => d.tasks > 0 || d.gateway > 0 || d.chat > 0)) {
     return <p className="text-sm text-muted-foreground py-8 text-center">No token usage in the selected range.</p>;
   }
   return (
@@ -253,7 +255,8 @@ export function DailySpendBySourceChart({ data }: { data: DailySpendRow[] }) {
         />
         <Legend wrapperStyle={{ fontSize: 12 }} />
         <Bar dataKey="tasks" name="Task runs" stackId="src" fill={SOURCE_COLORS.tasks} />
-        <Bar dataKey="gateway" name="LLM gateway" stackId="src" fill={SOURCE_COLORS.gateway} radius={[3, 3, 0, 0]} />
+        <Bar dataKey="gateway" name="LLM gateway" stackId="src" fill={SOURCE_COLORS.gateway} />
+        <Bar dataKey="chat" name="Chat" stackId="src" fill={SOURCE_COLORS.chat} radius={[3, 3, 0, 0]} />
       </BarChart>
     </ResponsiveContainer>
   );

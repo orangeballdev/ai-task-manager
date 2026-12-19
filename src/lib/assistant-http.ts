@@ -8,7 +8,8 @@ import { getEnabledPlugins } from "./workload-settings";
 import { requestOrigin } from "./request-origin";
 import { getProvider, providerUnavailableMessage } from "./smart-provider";
 import { DEFAULT_ASSISTANT_MODEL } from "./models";
-import { traceLlmCall } from "./gen-ai-otel";
+import { traceChatTurn } from "./chat-usage-runtime";
+import type { ChatTurnKind, ChatTurnTelemetry } from "./chat-telemetry";
 import { anthropicAssistantModel, type AssistantEvent, type AssistantModel } from "./assistant-runtime";
 import { runAnthropicRequest, type GatewayProvider } from "./llm-gateway/backends";
 import { resolveGatewayModel } from "./llm-gateway/routing";
@@ -36,7 +37,7 @@ export async function assistantToolContext(req: NextRequest, userId: string | nu
 
 export interface ResolvedAssistantModel {
   model: AssistantModel;
-  provider: { id: string; type: string; name: string; model: string | null };
+  provider: { id: string; type: string; name: string; model: string | null; customPricing?: string | null };
 }
 
 /** Model ids that mean "whatever the connection is configured with". */
@@ -77,7 +78,7 @@ export async function resolveAssistantModel(
   const wanted = [modelOverride, provider.model]
     .map((m) => m?.trim() ?? "")
     .find((m) => !DEFAULT_MODEL_ALIASES.has(m.toLowerCase()) && modelFitsProvider(m, provider.type));
-  const info = { id: provider.id, type: provider.type, name: provider.name, model: provider.model ?? null };
+  const info = { id: provider.id, type: provider.type, name: provider.name, model: provider.model ?? null, customPricing: provider.customPricing ?? null };
   const requestedEffort = normalizeEffort(effortOverride) ?? DEFAULT_ASSISTANT_EFFORT;
 
   if (provider.type === "api") {
@@ -132,10 +133,26 @@ function gatewayAssistantModel(provider: GatewayProvider, model: string | undefi
   };
 }
 
-/** Wraps a turn in the assistant's `chat <model>` span (usage summed over its model calls). */
-export function traceAssistant<T>(resolved: ResolvedAssistantModel | null, fn: () => Promise<T>): Promise<T> {
-  if (!resolved) return fn();
-  return traceLlmCall({ feature: "assistant", provider: resolved.provider, model: resolved.model.model }, fn);
+/**
+ * Runs one chat turn under usage tracking (src/lib/chat-usage-runtime.ts): an `invoke_agent
+ * assistant` span with a `chat <model>` child per model call and an `execute_tool` child per
+ * tool call, `ctm.chat.*` metrics, and `LlmGatewayUsage` rows with source "chat" for
+ * Analytics. `resolved` is null when a decision runs without a model.
+ */
+export function traceAssistant<T>(
+  turn: { resolved: ResolvedAssistantModel | null; conversationId: string; userId: string | null; kind: ChatTurnKind },
+  fn: (telemetry: ChatTurnTelemetry) => Promise<T>,
+): Promise<T> {
+  return traceChatTurn(
+    {
+      turnKind: turn.kind,
+      conversationId: turn.conversationId,
+      userId: turn.userId,
+      provider: turn.resolved?.provider ?? null,
+      model: turn.resolved?.model.model ?? null,
+    },
+    fn,
+  );
 }
 
 /**

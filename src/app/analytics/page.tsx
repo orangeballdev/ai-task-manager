@@ -3,7 +3,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { prisma } from "@/lib/db";
 import Link from "next/link";
 import { AnalyticsTabs } from "./AnalyticsTabs";
-import { buildTokenSpendBreakdown, type GatewaySpendRow, type TaskSpendRow } from "@/lib/token-spend";
+import { buildTokenSpendBreakdown, type ChatSpendRow, type GatewaySpendRow, type TaskSpendRow } from "@/lib/token-spend";
 import { ApiKeySpendTable, DailySpendBySourceChart, DailyCostChart, DailyTokensChart, LabelBreakdownTable, ProviderBreakdownChart, ProviderSuccessTable, SourceSplitBar, type LabelBreakdownRow } from "./AnalyticsCharts";
 
 function formatDuration(ms: number): string {
@@ -176,14 +176,24 @@ export default async function AnalyticsPage({ searchParams }: { searchParams: Pr
     select: { createdAt: true, inputTokens: true, outputTokens: true, estimatedCost: true },
   })) as TaskSpendRow[];
   const gatewayUsage = (await prisma.llmGatewayUsage.findMany({
-    where: cutoff ? { createdAt: { gte: cutoff } } : {},
+    where: { source: "gateway", ...(cutoff ? { createdAt: { gte: cutoff } } : {}) },
     select: {
       createdAt: true, apiKeyId: true, apiKeyName: true, inputTokens: true, outputTokens: true,
       cacheReadTokens: true, cacheCreationTokens: true, estimatedCost: true, errorType: true,
     },
     orderBy: { createdAt: "asc" },
   })) as GatewaySpendRow[];
-  const spend = buildTokenSpendBreakdown(spendTasks, gatewayUsage);
+  // The in-app chat (tagged "chat"): its model calls are the only chat rows carrying tokens.
+  const chatUsage = (await prisma.llmGatewayUsage.findMany({
+    where: { source: "chat", kind: "model", ...(cutoff ? { createdAt: { gte: cutoff } } : {}) },
+    select: {
+      createdAt: true, conversationId: true, inputTokens: true, outputTokens: true,
+      cacheReadTokens: true, cacheCreationTokens: true, estimatedCost: true,
+    },
+    orderBy: { createdAt: "asc" },
+  })) as ChatSpendRow[];
+  const spend = buildTokenSpendBreakdown(spendTasks, gatewayUsage, chatUsage);
+  const [, gatewaySpend, chatSpend] = spend.sources;
 
   // Recent tasks with cost (respects range filter), paginated 5 per page
   const recentWhere = {
@@ -264,7 +274,7 @@ export default async function AnalyticsPage({ searchParams }: { searchParams: Pr
         <div>
           <Link href="/tasks" className="text-sm text-muted-foreground hover:text-foreground block mb-2">← Tasks</Link>
           <h1 className="text-2xl font-bold">Analytics</h1>
-          <p className="text-muted-foreground text-sm mt-1">Token usage and cost across tasks and the LLM gateway.</p>
+          <p className="text-muted-foreground text-sm mt-1">Token usage and cost across tasks, the LLM gateway and the chat.</p>
         </div>
         {/* Controls: CSV export + time range selector */}
         <div className="flex items-center gap-3 mt-6 sm:mt-6 shrink-0 flex-wrap">
@@ -292,8 +302,12 @@ export default async function AnalyticsPage({ searchParams }: { searchParams: Pr
 
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
         {statCard("Completed", String(totalCompleted), `${totalFailed} failed/other`)}
-        {statCard("Total Tokens", fmtTokens(totalInputTokens + totalOutputTokens), `${fmtTokens(totalInputTokens)} in · ${fmtTokens(totalOutputTokens)} out`)}
-        {statCard("Est. Cost", totalCost > 0 ? `$${totalCost.toFixed(4)}` : "—", totalCost > 0 ? "API tasks only" : "CLI tasks have no billing")}
+        {statCard("Task Tokens", fmtTokens(totalInputTokens + totalOutputTokens), `${fmtTokens(totalInputTokens)} in · ${fmtTokens(totalOutputTokens)} out · tasks only (chat: ${fmtTokens(chatSpend.tokens)})`)}
+        {statCard(
+          "Task Est. Cost",
+          totalCost > 0 ? `$${totalCost.toFixed(4)}` : "—",
+          `${totalCost > 0 ? "API tasks only" : "CLI tasks have no billing"} · all sources $${spend.totalCost.toFixed(4)} (gateway $${gatewaySpend.cost.toFixed(4)}, chat $${chatSpend.cost.toFixed(4)})`,
+        )}
         {statCard("Avg Duration", avgDurationMs !== null ? formatDuration(avgDurationMs) : "—", "per finished task")}
       </div>
 
@@ -301,9 +315,14 @@ export default async function AnalyticsPage({ searchParams }: { searchParams: Pr
         <CardHeader className="pb-2">
           <CardTitle className="text-base">Token Spend by Source ({chartRangeLabel})</CardTitle>
           <p className="text-xs text-muted-foreground">
-            Task runs vs. requests through the OpenAI / Anthropic-compatible endpoint (<code>/api/llm/v1</code>).
+            Task runs vs. requests through the OpenAI / Anthropic-compatible endpoint (<code>/api/llm/v1</code>) vs. the in-app assistant chat
+            (tagged <span className="font-medium text-foreground">chat</span>: {spend.chatConversations} conversation{spend.chatConversations === 1 ? "" : "s"} —{" "}
+            <Link href={`/analytics/chat?range=${range}`} className="text-primary hover:underline">Chat details →</Link>).
             {(spend.gatewayCacheReadTokens > 0 || spend.gatewayCacheCreationTokens > 0) && (
               <> Gateway cache tokens ({fmtTokens(spend.gatewayCacheReadTokens)} read · {fmtTokens(spend.gatewayCacheCreationTokens)} written) are not included in the split.</>
+            )}
+            {(spend.chatCacheReadTokens > 0 || spend.chatCacheCreationTokens > 0) && (
+              <> Chat cache tokens ({fmtTokens(spend.chatCacheReadTokens)} read · {fmtTokens(spend.chatCacheCreationTokens)} written) are not included in the split.</>
             )}
           </p>
         </CardHeader>

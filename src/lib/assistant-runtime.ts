@@ -28,6 +28,7 @@ import {
 import { attachmentIdsInHistory, attachmentMarker, expandAttachments, type AttachmentInfo, type LoadedAttachment } from "./assistant-attachments";
 import { loadAttachments, markAttachmentsSent } from "./assistant-attachments-store";
 import type { AssistantConversation } from "@/generated/prisma/client";
+import { NOOP_CHAT_TELEMETRY, chatToolOutcome, type ChatTurnTelemetry } from "./chat-telemetry";
 
 /** Streamed to the client as server-sent events (one JSON object per `data:` line). */
 export type AssistantEvent =
@@ -50,6 +51,8 @@ export interface AssistantModel {
     params: { system: Anthropic.TextBlockParam[]; tools: Anthropic.Tool[]; messages: Anthropic.MessageParam[] },
     onText: (delta: string) => void,
     signal?: AbortSignal,
+    /** Called when the first token of the reply streams in (time-to-first-token telemetry). */
+    onFirstToken?: () => void,
   ): Promise<Anthropic.Message>;
 }
 
@@ -62,7 +65,7 @@ export function anthropicAssistantModel(opts: { apiKey: string; baseURL?: string
   return {
     model: opts.model,
     effort: opts.effort ?? null,
-    async respond(params, onText, signal) {
+    async respond(params, onText, signal, onFirstToken) {
       reportAnthropicPrompt({ system: params.system, messages: params.messages });
       const stream = client.messages.stream(
         {
@@ -79,6 +82,12 @@ export function anthropicAssistantModel(opts: { apiKey: string; baseURL?: string
         { signal },
       );
       stream.on("text", onText);
+      // Thinking streams before any text: the first content block of either kind counts.
+      if (onFirstToken) {
+        stream.on("streamEvent", (event) => {
+          if (event.type === "content_block_start" || event.type === "content_block_delta") onFirstToken();
+        });
+      }
       const message = await stream.finalMessage();
       reportAnthropicUsage(message);
       return message;
@@ -147,6 +156,8 @@ interface LoopOptions {
   providerId?: string | null;
   /** Loads this conversation's attached files (defaults to the store); tests can stub it. */
   loadAttachments?: (ids: string[]) => Promise<Map<string, LoadedAttachment>>;
+  /** Usage tracking for this turn (traceChatTurn(), src/lib/chat-usage-runtime.ts); none by default. */
+  telemetry?: ChatTurnTelemetry;
 }
 
 /**
@@ -159,6 +170,7 @@ async function runLoop(
   extra: { title?: string } = {},
 ): Promise<void> {
   const { conversation, model, ctx, cancel } = opts;
+  const telemetry = opts.telemetry ?? NOOP_CHAT_TELEMETRY;
   // The client's signal (if any) and the conversation's own (cancelAssistantTurn()).
   const signal = opts.signal ? AbortSignal.any([opts.signal, cancel]) : cancel;
   // Once cancelled (the history was cleared), nothing more reaches the client.
@@ -169,6 +181,7 @@ async function runLoop(
   const system: Anthropic.TextBlockParam[] = [{ type: "text", text: ASSISTANT_SYSTEM_PROMPT, cache_control: { type: "ephemeral" } }];
   const save = (h: Anthropic.MessageParam[]) => {
     if (cancel.aborted) throw new ConversationClearedError();
+    telemetry.setMessageCount(h.length);
     return saveConversation(conversation.id, conversation.generation, repairHistory(h), {
       model: model.model,
       providerId: opts.providerId ?? null,
@@ -187,7 +200,9 @@ async function runLoop(
   try {
     for (let i = 0; i < MAX_TOOL_ITERATIONS; i++) {
       const messages = attachmentIds.length ? expandAttachments(history, loaded) : history;
-      const message = await model.respond({ system, tools, messages }, (text) => emit({ type: "text", text }), signal);
+      const message = await telemetry.modelCall(messages.length, (onFirstToken) =>
+        model.respond({ system, tools, messages }, (text) => { onFirstToken(); emit({ type: "text", text }); }, signal, onFirstToken),
+      );
       // A model that doesn't honour the signal still mustn't act after a clear.
       if (cancel.aborted) throw new ConversationClearedError();
       stopReason = message.stop_reason;
@@ -206,9 +221,14 @@ async function runLoop(
       for (const call of calls) {
         if (cancel.aborted) throw new ConversationClearedError();
         emit({ type: "tool_call", id: call.id, name: call.name, input: call.input });
-        const prepared = await prepareToolCall(call.name, call.input, ctx);
+        const prepared = await telemetry.toolCall(
+          { id: call.id, name: call.name, input: call.input },
+          () => prepareToolCall(call.name, call.input, ctx),
+          (p) => (p.kind === "confirm" ? { ...chatToolOutcome(p), confirmation: "prepared" } : chatToolOutcome(p)),
+        );
         if (prepared.kind === "confirm") {
           const action = await createAction(conversation.id, conversation.generation, call.id, prepared.toolName, prepared.input, prepared.summary);
+          telemetry.confirmation(prepared.toolName, "prepared");
           const result = {
             status: "awaiting_confirmation",
             actionId: action.id,
@@ -227,6 +247,7 @@ async function runLoop(
       history = appendUserContent(history, results);
       await save(history);
     }
+    telemetry.markError("max_iterations");
     emit({ type: "error", message: `Stopped after ${MAX_TOOL_ITERATIONS} rounds of tool calls. Ask me to continue if there's more to do.` });
     emit({ type: "done", conversationId: conversation.id, stopReason });
   } catch (err) {
@@ -275,6 +296,7 @@ export async function decideAssistantAction(
   opts: Omit<LoopOptions, "model"> & { model: AssistantModel | null; actionId: string; decision: "approve" | "reject" },
 ): Promise<void> {
   const { conversation, actionId, decision, ctx, emit } = opts;
+  const telemetry = opts.telemetry ?? NOOP_CHAT_TELEMETRY;
   return withConversationLock(conversation.id, async (cancel) => {
     const action = await claimAction(conversation.id, conversation.generation, actionId);
     if (!action) throw new ActionNotPendingError();
@@ -283,13 +305,22 @@ export async function decideAssistantAction(
     let result: unknown;
     let status: "executed" | "failed" | "rejected" = "rejected";
     if (decision === "approve") {
+      const startedAt = Date.now();
+      const input = JSON.parse(action.input) as Record<string, unknown>;
       try {
-        result = await executeAction(action.toolName, JSON.parse(action.input) as Record<string, unknown>, ctx);
+        result = await telemetry.toolCall(
+          { id: action.toolUseId, name: action.toolName, input },
+          () => executeAction(action.toolName, input, ctx),
+          (r) => (isSuccess(r) ? { outcome: "ok", confirmation: "approved" } : { outcome: "error", errorType: "tool_error", confirmation: "approved" }),
+        );
         status = isSuccess(result) ? "executed" : "failed";
       } catch (err) {
         result = { error: err instanceof Error ? err.message : String(err) };
         status = "failed";
       }
+      telemetry.confirmation(action.toolName, "approved", { durationMs: Date.now() - startedAt, ...(status === "failed" ? { errorType: "tool_error" } : {}) });
+    } else {
+      telemetry.confirmation(action.toolName, "rejected");
     }
     // Cleared while it executed: the action ran (it can't be undone), but its row went with
     // the history and the cleared conversation hears nothing more about it.
@@ -301,6 +332,7 @@ export async function decideAssistantAction(
       { type: "text", text: decisionNote(action.id, summary, decision, result) },
     ]);
     if (!opts.model) {
+      telemetry.setMessageCount(history.length);
       await saveConversation(conversation.id, conversation.generation, history);
       emit({ type: "done", conversationId: conversation.id, stopReason: null });
       return;

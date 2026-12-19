@@ -809,16 +809,25 @@ model AuthChallenge {
   createdAt DateTime @default(now())
 }
 
-// One request through the LLM gateway (/api/llm/v1/*), recorded when the request ends
-// (streamed responses: when the client has read the last event). Feeds the "Token spend by
-// source" section on /analytics, which compares task-run tokens against gateway traffic.
-// apiKeyId/providerId are plain ids (no FK) so deleting a key or connection keeps its history;
-// the names are snapshots for display.
+// One usage event outside task runs: a request through the LLM gateway (/api/llm/v1/*,
+// source "gateway"), recorded when the request ends (streamed responses: when the client has
+// read the last event), or an event of the in-app assistant chat (source "chat", see
+// src/lib/chat-telemetry.ts): a model call, a tool call, a confirmation card or a whole turn.
+// Feeds the "Token spend by source" section on /analytics (task runs vs gateway vs chat), the
+// API Proxy tab (source "gateway") and the Chat tab (source "chat").
+// apiKeyId/providerId/userId/conversationId are plain ids (no FK) so deleting a key,
+// connection, account or conversation keeps its history; the names are snapshots for display.
+// Chat rows hold counts, names and outcomes only — never message content or tool arguments.
 model LlmGatewayUsage {
   id                  String   @id @default(cuid())
-  apiKeyId            String
-  apiKeyName          String
-  format              String   // "openai" | "anthropic" — the API the client spoke
+  // "gateway" | "chat"
+  source              String   @default("gateway")
+  // "model" (one model call — the only kind carrying tokens and cost) | "tool" | "confirmation" | "turn" (chat only)
+  kind                String   @default("model")
+  // Gateway only: the API key the client used.
+  apiKeyId            String?
+  apiKeyName          String?
+  format              String   // "openai" | "anthropic" — the API the client spoke (chat: "anthropic")
   providerId          String?
   providerName        String?
   providerType        String?
@@ -830,9 +839,27 @@ model LlmGatewayUsage {
   estimatedCost       Float?
   errorType           String?  // null = success
   durationMs          Int      @default(0)
+  // Chat only: the signed-in account (null while sign-in is off), the conversation and the
+  // turn (one user message or one approve/reject decision) the event belongs to.
+  userId              String?
+  conversationId      String?
+  turnId              String?
+  // Chat turns: "message" | "decision".
+  turnKind            String?
+  // Chat tool calls and confirmation cards: the tool's name.
+  toolName            String?
+  // Chat tool calls: "ok" | "error" | "awaiting_confirmation";
+  // confirmation cards: "prepared" | "approved" | "rejected".
+  outcome             String?
+  // Chat: messages in the conversation history the model call was sent (model rows) or that
+  // the turn ended with (turn rows).
+  messageCount        Int?
+  // Chat model calls: time until the first streamed token (the whole reply for non-streaming connections).
+  timeToFirstTokenMs  Int?
   createdAt           DateTime @default(now())
 
   @@index([createdAt])
+  @@index([source, createdAt])
 }
 
 // A remote storage location (S3 or S3-compatible: R2, MinIO, Backblaze B2, Wasabi) tasks can read

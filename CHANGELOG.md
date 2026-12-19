@@ -9,6 +9,13 @@ user-noticeable fixes. Each entry is a `## YYYY-MM-DD · Title` heading, a one-p
 summary (shown on the homepage and in the feed), then optional detail. Link docs pages
 as root paths, e.g. `/docs/teams`.
 
+## 2026-12-19 · See what the Chat assistant costs in Analytics and OpenTelemetry
+
+Analytics has a new Chat tab showing how much the Chat assistant is used and what it costs, kept apart from task runs: tokens and cost over time, conversations and messages, tool calls, how often you approve or reject its confirmation cards, errors and response times, per provider, model and user. With OpenTelemetry on, every chat turn is also exported as traces and metrics tagged `chat`.
+
+- The Overview's "Token Spend by Source" now shows chat next to task runs and the API proxy.
+- Only counts, names and outcomes are recorded, never what you wrote. Settings → Observability → "Record chat content" (off by default) adds the chat's prompts and tool arguments to telemetry.
+
 ## 2026-12-19 · Chat can now do everything the MCP server can
 
 The Chat assistant now has the same tools as the built-in MCP server, so it can read task logs, message a running agent, review finished work, find and open task output files and anything in Files, and change saved repository defaults, teams and skills. Changes that affect future tasks or can't be undone still wait for you to approve them.

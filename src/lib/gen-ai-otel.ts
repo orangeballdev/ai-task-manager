@@ -4,7 +4,7 @@
  * per use because the meter is swapped on every telemetry reload (see src/lib/otel.ts).
  */
 import { SpanKind, SpanStatusCode, context, trace, type Attributes } from "@opentelemetry/api";
-import type { Span } from "@opentelemetry/api";
+import type { Meter, Span } from "@opentelemetry/api";
 import { emitLog, getMeter, getTracer } from "./otel";
 import {
   errorTypeOf, evaluationAttributes, genAiProviderName, usageAttributes,
@@ -21,6 +21,8 @@ export interface GenAiOperation {
   usage: GenAiUsage;
   errorType?: string;
   durationS: number;
+  /** Extra dimensions, e.g. `ctm.source` for the chat. Keep them low-cardinality. */
+  attributes?: Attributes;
 }
 
 /**
@@ -67,16 +69,16 @@ export function recordPrompt(
 }
 
 /** Records `gen_ai.client.operation.duration` and `gen_ai.client.token.usage` for one operation. */
-export function recordGenAiOperation(op: GenAiOperation): void {
+export function recordGenAiOperation(op: GenAiOperation, meter: Meter = getMeter()): void {
   try {
     const attrs: Attributes = {
+      ...op.attributes,
       "gen_ai.operation.name": op.operation,
       "gen_ai.provider.name": op.providerName,
       ...(op.requestModel ? { "gen_ai.request.model": op.requestModel } : {}),
       ...(op.usage.responseModel ? { "gen_ai.response.model": op.usage.responseModel } : {}),
       ...(op.errorType ? { "error.type": op.errorType } : {}),
     };
-    const meter = getMeter();
     meter.createHistogram("gen_ai.client.operation.duration", { description: "GenAI operation duration", unit: "s" })
       .record(op.durationS, attrs);
     const tokens = meter.createHistogram("gen_ai.client.token.usage", { description: "Number of input and output tokens used", unit: "{token}" });
