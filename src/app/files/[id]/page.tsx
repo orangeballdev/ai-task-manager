@@ -3,8 +3,8 @@
 import { useState, useEffect, use } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, ChevronRight, Edit2, Save, Trash2, X, Eye, Code, Download, Maximize2, Minimize2, ListPlus, Shield, ShieldOff, Settings2 } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { ArrowLeft, ChevronRight, Edit2, Save, Trash2, X, Eye, Code, Download, Maximize2, Minimize2, ListPlus, Shield, ShieldOff, Settings2, ExternalLink } from "lucide-react";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
 import { LocalDateTime } from "@/components/LocalDateTime";
@@ -13,7 +13,8 @@ import { confirm } from "@/components/ui/confirm-dialog";
 import { FileContentView } from "@/components/FileContentView";
 import { getFileIcon, getFileExt } from "@/lib/file-icons";
 import { VideoPlayer } from "@/components/VideoPlayer";
-import { contentTypeFor } from "@/lib/storage";
+import { contentTypeFor, formatBytes } from "@/lib/storage";
+import { htmlPreviewMode, HTML_PREVIEW_MAX_BYTES } from "@/lib/html-preview";
 import type { AgentToolInfo } from "@/lib/file-tree";
 
 interface FileRecord {
@@ -58,6 +59,10 @@ export default function FileDetailPage({ params }: { params: Promise<{ id: strin
   const isVideo = isBinary && mediaType.startsWith("video/");
   const isAudio = isBinary && mediaType.startsWith("audio/");
   const isPdf = isBinary && mediaType === "application/pdf";
+  // HTML from any task/workload previews in FileContentView's sandboxed viewer. Large pages
+  // (over the 2 MB inline-text limit, e.g. base64 images) are stored on disk, so fetch them.
+  const htmlMode = file && !file.isFolder ? htmlPreviewMode(file) : null;
+  const [fetchedHtml, setFetchedHtml] = useState<{ id: string; content: string | null; error: string | null } | null>(null);
   // The browser couldn't decode it (e.g. a HEVC/ProRes .mov in Chrome): offer the download.
   const [playbackFailed, setPlaybackFailed] = useState(false);
 
@@ -99,6 +104,24 @@ export default function FileDetailPage({ params }: { params: Promise<{ id: strin
       .catch(() => toast.error("Failed to load file"))
       .finally(() => setLoading(false));
   }, [id, router]);
+
+  const loadedFileId = file?.id ?? null;
+  useEffect(() => {
+    if (htmlMode !== "fetch" || !loadedFileId) return;
+    const controller = new AbortController();
+    const fileId = loadedFileId;
+    fetch(`${fileUrl}/download?inline=1`, { signal: controller.signal })
+      .then(async (r) => {
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        const text = await r.text();
+        setFetchedHtml({ id: fileId, content: text, error: null });
+      })
+      .catch((err: unknown) => {
+        if (controller.signal.aborted) return;
+        setFetchedHtml({ id: fileId, content: null, error: err instanceof Error ? err.message : String(err) });
+      });
+    return () => controller.abort();
+  }, [htmlMode, loadedFileId, fileUrl]);
 
   useEffect(() => {
     function handleKey(e: KeyboardEvent) {
@@ -385,7 +408,37 @@ export default function FileDetailPage({ params }: { params: Promise<{ id: strin
             : "border border-border rounded-lg overflow-hidden"
         }
       >
-        {isBinary ? (
+        {isBinary && htmlMode === "fetch" && fetchedHtml?.id === file.id && fetchedHtml.content !== null ? (
+          <FileContentView
+            content={fetchedHtml.content}
+            fileName={file.name}
+            ext="html"
+            showLabel={false}
+          />
+        ) : isBinary && htmlMode !== null ? (
+          <div className="flex flex-col items-center gap-3 p-12 text-center text-muted-foreground">
+            {getFileIcon({ name: file.name, ext: getFileExt(file.name) || "html" }, "size-10")}
+            <p className="text-sm">
+              {htmlMode === "too-large"
+                ? `This HTML file is ${formatBytes(file.size ?? 0)}, over the ${formatBytes(HTML_PREVIEW_MAX_BYTES)} preview limit.`
+                : fetchedHtml?.id === file.id && fetchedHtml.error
+                  ? `Couldn't load this HTML file for preview (${fetchedHtml.error}).`
+                  : "Loading preview…"}
+            </p>
+            {(htmlMode === "too-large" || (fetchedHtml?.id === file.id && fetchedHtml.error)) && (
+              <div className="flex gap-2">
+                <Button variant="outline" size="sm" onClick={downloadFile}>
+                  <Download size={14} />
+                  Download
+                </Button>
+                <a href={`${fileUrl}/download?inline=1`} target="_blank" rel="noopener noreferrer" className={buttonVariants({ variant: "outline", size: "sm" })}>
+                  <ExternalLink size={14} />
+                  Open in new tab
+                </a>
+              </div>
+            )}
+          </div>
+        ) : isBinary ? (
           isImage ? (
             // eslint-disable-next-line @next/next/no-img-element
             <img

@@ -6,6 +6,7 @@ import fs from "fs";
 import { Readable } from "stream";
 import { resolveTaskFilePath } from "@/lib/task-files";
 import { contentTypeFor } from "@/lib/storage";
+import { documentSecurityHeaders } from "@/lib/html-preview";
 
 export interface DownloadableFile {
   name: string;
@@ -39,6 +40,7 @@ export async function serveDiskFile(
     "Content-Type": opts.mimeType,
     "Content-Disposition": disposition(opts.name, !!opts.inline),
     "Accept-Ranges": "bytes",
+    ...documentSecurityHeaders(opts.mimeType),
   };
 
   if (range) {
@@ -87,6 +89,7 @@ export async function serveFileRow(req: NextRequest, file: DownloadableFile, opt
       "Content-Type": mimeType,
       "Content-Disposition": disposition(file.name, !!opts.inline),
       "Content-Length": String(body.length),
+      ...documentSecurityHeaders(mimeType),
     },
   });
 }
