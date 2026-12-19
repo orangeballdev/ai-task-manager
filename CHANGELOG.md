@@ -14,7 +14,8 @@ as root paths, e.g. `/docs/teams`.
 The GitHub integration can now pick up issues: label an open issue (`ai-task` by default) and the task manager creates a task for it, does the work, opens a pull request that closes the issue, and comments on the issue with the pull request and a summary of the change.
 
 - Turn it on in Settings → Integrations → GitHub → Issues → tasks. It watches the same repositories as pull request review, on the same schedule, and needs no webhooks.
-- Only labelled issues are picked up, so people who can't label issues can't queue work. Each issue gets one task, shown with its status in the integration's list.
+- Only labelled issues are picked up. In a private repository any labelled issue runs. In a public one, issue templates and Actions can add labels too, so the label only counts when it was added by someone with write access, and only if the issue wasn't edited afterwards. Otherwise the issue gets one comment saying why, and a maintainer can remove and re-add the label to approve the current text. The access token also needs Metadata: read for these checks.
+- Each issue gets one task, shown with its status in the integration's list.
 - The issue gets a comment when its task starts (optional) and when it ends: the pull request, or why there isn't one. Add your own instructions for every issue task, such as "always add tests".
 
 ## 2026-12-19 · A wider Chat column

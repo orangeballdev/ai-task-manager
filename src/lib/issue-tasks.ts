@@ -1,7 +1,8 @@
 // Pure logic for the GitHub integration's "Issues → tasks" capability (Settings →
 // Integrations → GitHub): config normalisation, parsing GitHub's issue list, deciding which
-// issues get a task, the task's description and agent context, and the comments posted back
-// on the issue (picked up / pull request opened / finished without changes / failed).
+// issues get a task (including the label-approval rules for public repositories), the task's
+// description and agent context, and the comments posted back on the issue (picked up / not
+// picked up / pull request opened / finished without changes / failed).
 // Unit-tested in src/lib/__tests__/issue-tasks.test.ts; the polling, task creation and API
 // calls live in issue-tasks-runtime.ts.
 
@@ -10,6 +11,11 @@
 export const DEFAULT_ISSUE_LABEL = "ai-task";
 /** Tasks queued per integration per poll, so labelling a backlog doesn't flood the queue. */
 export const MAX_ISSUE_TASKS_PER_POLL = 5;
+/**
+ * Labelled issues whose label approval is checked per poll on a public repository (each check
+ * costs a few API calls), so a pile of unapproved issues can't eat the rate limit.
+ */
+export const MAX_ISSUE_CHECKS_PER_POLL = 20;
 /** Longest issue body copied into a task description. */
 export const MAX_ISSUE_BODY_CHARS = 20_000;
 /** Longest agent summary copied into the issue comment. */
@@ -95,6 +101,177 @@ export function planIssueTasks(
     .filter((issue) => !tracked.has(issue.number) && hasLabel(issue, opts.label))
     .sort((a, b) => a.number - b.number)
     .slice(0, opts.limit ?? MAX_ISSUE_TASKS_PER_POLL);
+}
+
+// ---- Label approval (public repositories) ----------------------------------------------
+//
+// On a private repository only collaborators can open issues, so a labelled issue becomes a
+// task as before. On a public one anyone can open an issue, an issue template or an Action can
+// add the label, and the author can rewrite the body after a maintainer labelled it. So there
+// (and whenever the visibility can't be read: fail closed) an issue only becomes a task when
+// the latest `labeled` event for the label came from someone with write access or above, and
+// neither the body nor the title changed after that event. Removing and re-adding the label
+// approves the current text.
+
+export type RepoVisibility = "private" | "internal" | "public" | "unknown";
+
+/** GET /repos/{owner}/{repo} → its visibility; "unknown" when the response doesn't say. */
+export function parseRepoVisibility(body: unknown): RepoVisibility {
+  const repo = obj(body);
+  const v = s(repo.visibility).toLowerCase();
+  if (v === "private" || v === "internal" || v === "public") return v;
+  if (repo.private === true) return "private";
+  if (repo.private === false) return "public";
+  return "unknown";
+}
+
+/** Whether labelled issues need the maintainer-approval checks (everything but private/internal). */
+export function needsLabelApproval(visibility: RepoVisibility): boolean {
+  return visibility !== "private" && visibility !== "internal";
+}
+
+export interface LabelEvent {
+  /** GitHub's event id: one "not picked up" comment per label event. */
+  id: string;
+  /** Who added the label ("" when GitHub doesn't say, e.g. a deleted account). */
+  actor: string;
+  createdAt: string;
+}
+
+export interface IssueEventSummary {
+  /** The latest `labeled` event for the configured label, or null when there's none. */
+  labelEvent: LabelEvent | null;
+  /** When the title was last changed (a `renamed` event), or null. */
+  lastRenamedAt: string | null;
+}
+
+/**
+ * GET /repos/{owner}/{repo}/issues/{n}/events (all pages, oldest first) → the latest time the
+ * label was added and by whom, and the latest title change. Label names match case-insensitively.
+ */
+export function summarizeIssueEvents(events: unknown, label: string): IssueEventSummary {
+  const want = label.toLowerCase();
+  let labelEvent: LabelEvent | null = null;
+  let lastRenamedAt: string | null = null;
+  for (const raw of arr(events)) {
+    const e = obj(raw);
+    const at = s(e.created_at);
+    const kind = s(e.event);
+    if (kind === "labeled" && s(obj(e.label).name).toLowerCase() === want) {
+      if (!labelEvent || at >= labelEvent.createdAt) labelEvent = { id: s(e.id) || at, actor: s(obj(e.actor).login), createdAt: at };
+    } else if (kind === "renamed" && at && (!lastRenamedAt || at > lastRenamedAt)) {
+      lastRenamedAt = at;
+    }
+  }
+  return { labelEvent, lastRenamedAt };
+}
+
+/**
+ * GET /repos/{owner}/{repo}/collaborators/{user}/permission → whether the user has write,
+ * maintain or admin access. Null (404: not a collaborator, or a bot/app that isn't one) → false.
+ */
+export function hasWriteAccess(body: unknown): boolean {
+  const p = obj(body);
+  const role = s(p.role_name).toLowerCase();
+  if (role) return role === "write" || role === "maintain" || role === "admin";
+  const permission = s(p.permission).toLowerCase();
+  return permission === "write" || permission === "maintain" || permission === "admin";
+}
+
+export interface IssueEditInfo {
+  title: string;
+  body: string;
+  /** When the body was last edited (GraphQL `lastEditedAt`), or null if never. */
+  lastEditedAt: string | null;
+}
+
+/** The GraphQL query for an issue's current text and when its body was last edited. */
+export const ISSUE_EDIT_QUERY =
+  "query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { issue(number: $number) { title body lastEditedAt } } }";
+
+/** The GraphQL response to ISSUE_EDIT_QUERY, or null when it has no issue (or has errors). */
+export function parseIssueEditInfo(body: unknown): IssueEditInfo | null {
+  const res = obj(body);
+  if (arr(res.errors).length) return null;
+  const issue = obj(obj(obj(res.data).repository).issue);
+  if (!Object.keys(issue).length) return null;
+  return { title: s(issue.title), body: s(issue.body), lastEditedAt: s(issue.lastEditedAt) || null };
+}
+
+export type IssueBlockReason = "label_unverified" | "labeller_not_maintainer" | "edited_after_label";
+
+export type IssueApproval =
+  | { approved: true }
+  | { approved: false; reason: IssueBlockReason; /** One comment per value. */ key: string };
+
+function toTime(iso: string | null | undefined): number {
+  const t = iso ? Date.parse(iso) : NaN;
+  return Number.isFinite(t) ? t : NaN;
+}
+
+/**
+ * Whether a labelled issue may become a task. Private and internal repositories: always.
+ * Public or unknown: the latest label event must come from someone with write access, and the
+ * body (and title) must not have been edited at or after it (same-second edits count as after:
+ * fail closed). `labellerCanWrite` is only consulted when there is a label event.
+ */
+export function decideIssueApproval(opts: {
+  visibility: RepoVisibility;
+  labelEvent: LabelEvent | null;
+  labellerCanWrite: boolean;
+  lastEditedAt: string | null;
+  lastRenamedAt?: string | null;
+}): IssueApproval {
+  if (!needsLabelApproval(opts.visibility)) return { approved: true };
+  const ev = opts.labelEvent;
+  const labelledAt = toTime(ev?.createdAt);
+  if (!ev || !Number.isFinite(labelledAt)) return { approved: false, reason: "label_unverified", key: ev?.id || "none" };
+  if (!ev.actor || !opts.labellerCanWrite) return { approved: false, reason: "labeller_not_maintainer", key: ev.id };
+  for (const edit of [opts.lastEditedAt, opts.lastRenamedAt]) {
+    if (!edit) continue;
+    const editedAt = toTime(edit);
+    // An edit time we can't read is treated as an edit after the label.
+    if (!Number.isFinite(editedAt) || editedAt >= labelledAt) return { approved: false, reason: "edited_after_label", key: ev.id };
+  }
+  return { approved: true };
+}
+
+/** Post the "not picked up" comment only once per label event (`key`). */
+export function shouldCommentOnBlock(previousKey: string | null | undefined, key: string): boolean {
+  return previousKey !== key;
+}
+
+/** Why a waiting issue wasn't picked up, for the integration's list in Settings. */
+export function issueBlockSummary(reason: IssueBlockReason | string, label: string): string {
+  switch (reason) {
+    case "label_unverified":
+      return `Couldn't confirm who added the \`${label}\` label`;
+    case "labeller_not_maintainer":
+      return `The \`${label}\` label wasn't added by someone with write access`;
+    case "edited_after_label":
+      return `Edited after it was labelled \`${label}\``;
+    default:
+      return `Waiting for a maintainer to re-add the \`${label}\` label`;
+  }
+}
+
+/** The one-off comment explaining why a labelled issue on a public repository wasn't picked up. */
+export function buildIssueBlockedComment(opts: { reason: IssueBlockReason; label: string; labeller?: string }): string {
+  const { reason, label } = opts;
+  const relabel = `a maintainer needs to remove and re-add the label to pick it up`;
+  let text: string;
+  switch (reason) {
+    case "label_unverified":
+      text = `🤖 This issue wasn't picked up: I couldn't confirm who added the \`${label}\` label. On a public repository ${relabel}.`;
+      break;
+    case "labeller_not_maintainer":
+      text = `🤖 This issue wasn't picked up: the \`${label}\` label was added by ${opts.labeller ? `@${opts.labeller}` : "an account"} without write access to this repository (for example through an issue template or an automation). Someone with write access needs to remove and re-add the label to pick it up.`;
+      break;
+    case "edited_after_label":
+      text = `🤖 This issue was edited after it was labelled \`${label}\`; ${relabel}.`;
+      break;
+  }
+  return `${text}\n\n${FOOTER}`;
 }
 
 // ---- The task --------------------------------------------------------------------------
@@ -192,6 +369,21 @@ function taskPrUrls(task: { prUrl?: string | null; prUrls?: string | null }): st
 /** A stable key per outcome, so the same result is never commented twice. */
 export function issueOutcomeKey(outcome: IssueOutcome): string {
   return outcome.kind === "pr" ? `pr:${[...outcome.prUrls].sort().join(",")}` : outcome.kind;
+}
+
+/**
+ * Whether a tracked issue's task needs looking at for a report: nothing reported yet, a failed
+ * report waiting to be retried, or the task changed after its outcome was reported (retried, or
+ * a pull request added). A task whose outcome was reported and that hasn't changed since is
+ * skipped without loading anything else.
+ */
+export function outcomeReportDue(
+  track: { reportedState: string | null; reportedAt: Date | null; lastError: string | null },
+  task: { updatedAt: Date },
+): boolean {
+  if (track.reportedState === null || !track.reportedAt) return true;
+  if (track.lastError) return true;
+  return task.updatedAt.getTime() > track.reportedAt.getTime();
 }
 
 /** A link to the task in this app, or null when the app's address isn't set (localhost links are useless on GitHub). */

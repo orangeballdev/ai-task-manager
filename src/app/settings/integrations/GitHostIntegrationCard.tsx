@@ -89,9 +89,12 @@ interface TrackedIssue {
   prUrls: string[];
   reportedAt: string | null;
   lastError: string | null;
+  /** Set for a labelled issue on a public repository still waiting for a maintainer's approval. */
+  blockedReason: string | null;
 }
 
 function issueStatus(issue: TrackedIssue): { label: string; className: string } {
+  if (issue.blockedReason) return { label: "Needs a maintainer", className: "bg-amber-500/15 text-amber-600 dark:text-amber-400" };
   if (!issue.taskId) return { label: "Task deleted", className: "bg-muted text-muted-foreground" };
   switch (issue.outcome) {
     case "pr": return { label: "PR opened", className: "bg-emerald-500/15 text-emerald-500" };
@@ -412,6 +415,8 @@ export function GitHostIntegrationCard({ id, name, provider }: { id: GitHostInte
                     Open issues with the label below become tasks on their repository. The agent does the work, its branch is
                     opened as a pull request that closes the issue, and the issue gets a comment linking the pull request with a
                     summary of the change (or saying why there isn&apos;t one). Each issue gets one task; retry the task to run it again.
+                    In private repositories any labelled issue runs. In public ones (or when the visibility can&apos;t be read) the label
+                    has to come from someone with write access, on text that wasn&apos;t edited after it was added.
                   </p>
                 </div>
                 <Switch checked={issueTasks} onCheckedChange={setIssueTasks} aria-label="Issues to tasks" />
@@ -423,8 +428,10 @@ export function GitHostIntegrationCard({ id, name, provider }: { id: GitHostInte
                     <Label htmlFor={`${id}-issue-label`}>Label</Label>
                     <Input id={`${id}-issue-label`} value={issueLabel} onChange={(e) => setIssueLabel(e.target.value)} placeholder={DEFAULT_ISSUE_LABEL} />
                     <p className="text-xs text-muted-foreground">
-                      Only issues carrying this label are picked up. Only people with triage access can label issues, so
-                      strangers can&apos;t queue work by opening one.
+                      Only issues carrying this label are picked up. People with triage access can add it, and so can issue
+                      templates and GitHub Actions, so in a public repository the label only counts when the latest time it was
+                      added came from someone with write, maintain or admin access, and the issue wasn&apos;t edited afterwards. Otherwise
+                      the issue gets one comment saying why; remove and re-add the label to approve the current text.
                     </p>
                   </div>
                   <label className="flex items-center gap-2 text-sm">
@@ -436,7 +443,8 @@ export function GitHostIntegrationCard({ id, name, provider }: { id: GitHostInte
                     <Textarea id={`${id}-issue-instructions`} value={issueInstructions} onChange={(e) => setIssueInstructions(e.target.value)} placeholder="e.g. Add or update tests for every fix. Keep changes small." rows={2} />
                   </div>
                   <p className="text-xs text-muted-foreground">
-                    The access token needs Issues: read and write and Contents: read and write as well. Tasks use each
+                    The access token needs Issues: read and write, Contents: read and write and Metadata: read (to check each
+                    repository&apos;s visibility and who added the label) as well. Tasks use each
                     repository&apos;s defaults from the Repositories page (provider, priority, team) and are labelled{" "}
                     <code>github-issue</code>. Set the app&apos;s address in Settings → Admin to link the task from the issue comments.
                   </p>
@@ -517,6 +525,7 @@ export function GitHostIntegrationCard({ id, name, provider }: { id: GitHostInte
                         {issue.taskId && (
                           <Link href={`/tasks/${issue.taskId}`} className="text-xs underline text-muted-foreground hover:text-foreground">task</Link>
                         )}
+                        {issue.blockedReason && <span className="text-xs text-muted-foreground truncate max-w-[20rem]" title={issue.blockedReason}>{issue.blockedReason}</span>}
                         {issue.lastError && <span className="text-xs text-red-500 truncate max-w-[20rem]" title={issue.lastError}>{issue.lastError}</span>}
                         <span className={`text-xs px-2 py-0.5 rounded-full font-medium ${st.className}`}>{st.label}</span>
                       </li>

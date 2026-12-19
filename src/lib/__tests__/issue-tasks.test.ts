@@ -3,21 +3,32 @@ import assert from "node:assert/strict";
 import {
   DEFAULT_ISSUE_LABEL,
   MAX_ISSUE_TASKS_PER_POLL,
+  buildIssueBlockedComment,
   buildIssueOutcomeComment,
   buildIssuePickupComment,
   buildIssueTaskContext,
   buildIssueTaskDescription,
   closingLine,
+  decideIssueApproval,
+  hasWriteAccess,
+  issueBlockSummary,
   issueOutcome,
   issueOutcomeKey,
   issueTaskTitle,
   normalizeIssueLabel,
+  needsLabelApproval,
   normalizeIssueTaskConfig,
+  outcomeReportDue,
   parseGitHubIssues,
+  parseIssueEditInfo,
+  parseRepoVisibility,
   planIssueTasks,
   repoSlug,
+  shouldCommentOnBlock,
+  summarizeIssueEvents,
   summaryForIssue,
   taskLink,
+  type LabelEvent,
   type OpenIssue,
 } from "../issue-tasks";
 
@@ -139,4 +150,135 @@ test("summaryForIssue strips the test plan and truncates", () => {
   assert.equal(summaryForIssue("Did X.\n\n## Test Plan\n- run it\n"), "Did X.");
   assert.match(summaryForIssue("Did X.\n\n## Test Plan\n- run it\n\n## Notes\nmore"), /^Did X\.\n+## Notes\nmore$/);
   assert.ok(summaryForIssue("y".repeat(10_000)).length < 4_100);
+});
+
+// ---- Label approval ----------------------------------------------------------------------
+
+test("parseRepoVisibility: visibility field first, then private flag, unknown otherwise", () => {
+  assert.equal(parseRepoVisibility({ visibility: "public", private: false }), "public");
+  assert.equal(parseRepoVisibility({ visibility: "internal", private: true }), "internal");
+  assert.equal(parseRepoVisibility({ visibility: "PRIVATE" }), "private");
+  assert.equal(parseRepoVisibility({ private: true }), "private");
+  assert.equal(parseRepoVisibility({ private: false }), "public");
+  assert.equal(parseRepoVisibility({}), "unknown");
+  assert.equal(parseRepoVisibility(null), "unknown");
+  assert.equal(parseRepoVisibility({ visibility: "weird" }), "unknown");
+});
+
+test("needsLabelApproval: private and internal run as before; public and unknown are checked", () => {
+  assert.equal(needsLabelApproval("private"), false);
+  assert.equal(needsLabelApproval("internal"), false);
+  assert.equal(needsLabelApproval("public"), true);
+  assert.equal(needsLabelApproval("unknown"), true);
+});
+
+test("summarizeIssueEvents: latest labeled event for the label, and the latest rename", () => {
+  const events = [
+    { id: 1, event: "labeled", label: { name: "AI-Task" }, actor: { login: "author" }, created_at: "2026-01-01T00:00:00Z" },
+    { id: 2, event: "unlabeled", label: { name: "ai-task" }, actor: { login: "maint" }, created_at: "2026-01-02T00:00:00Z" },
+    { id: 3, event: "renamed", actor: { login: "author" }, created_at: "2026-01-03T00:00:00Z" },
+    { id: 4, event: "labeled", label: { name: "ai-task" }, actor: { login: "maint" }, created_at: "2026-01-04T00:00:00Z" },
+    { id: 5, event: "labeled", label: { name: "bug" }, actor: { login: "other" }, created_at: "2026-01-05T00:00:00Z" },
+  ];
+  const s = summarizeIssueEvents(events, "ai-task");
+  assert.deepEqual(s.labelEvent, { id: "4", actor: "maint", createdAt: "2026-01-04T00:00:00Z" });
+  assert.equal(s.lastRenamedAt, "2026-01-03T00:00:00Z");
+  assert.deepEqual(summarizeIssueEvents([], "ai-task"), { labelEvent: null, lastRenamedAt: null });
+  assert.equal(summarizeIssueEvents([{ id: 9, event: "labeled", label: { name: "ai-task" }, actor: null, created_at: "2026-01-01T00:00:00Z" }], "ai-task").labelEvent?.actor, "");
+});
+
+test("hasWriteAccess: write, maintain and admin count; triage, read and none don't", () => {
+  assert.equal(hasWriteAccess({ permission: "admin", role_name: "admin" }), true);
+  assert.equal(hasWriteAccess({ permission: "write", role_name: "maintain" }), true);
+  assert.equal(hasWriteAccess({ permission: "write", role_name: "write" }), true);
+  assert.equal(hasWriteAccess({ permission: "read", role_name: "triage" }), false);
+  assert.equal(hasWriteAccess({ permission: "read", role_name: "read" }), false);
+  assert.equal(hasWriteAccess({ permission: "none" }), false);
+  assert.equal(hasWriteAccess({ permission: "write" }), true);
+  assert.equal(hasWriteAccess(null), false);
+});
+
+test("parseIssueEditInfo reads the GraphQL issue, null on errors or a missing issue", () => {
+  assert.deepEqual(
+    parseIssueEditInfo({ data: { repository: { issue: { title: "T", body: "B", lastEditedAt: "2026-01-02T00:00:00Z" } } } }),
+    { title: "T", body: "B", lastEditedAt: "2026-01-02T00:00:00Z" },
+  );
+  assert.equal(parseIssueEditInfo({ data: { repository: { issue: { title: "T", body: "B", lastEditedAt: null } } } })?.lastEditedAt, null);
+  assert.equal(parseIssueEditInfo({ errors: [{ message: "nope" }] }), null);
+  assert.equal(parseIssueEditInfo({ data: { repository: { issue: null } } }), null);
+});
+
+const labelledAt = "2026-01-10T12:00:00Z";
+const ev = (actor = "maint"): LabelEvent => ({ id: "42", actor, createdAt: labelledAt });
+
+test("decideIssueApproval: private and internal repos approve any labelled issue", () => {
+  for (const visibility of ["private", "internal"] as const) {
+    assert.deepEqual(decideIssueApproval({ visibility, labelEvent: null, labellerCanWrite: false, lastEditedAt: "2030-01-01T00:00:00Z" }), { approved: true });
+  }
+});
+
+test("decideIssueApproval: public and unknown need a maintainer's label on unedited text", () => {
+  for (const visibility of ["public", "unknown"] as const) {
+    assert.deepEqual(decideIssueApproval({ visibility, labelEvent: ev(), labellerCanWrite: true, lastEditedAt: null }), { approved: true });
+    // Edited before the label: fine.
+    assert.deepEqual(decideIssueApproval({ visibility, labelEvent: ev(), labellerCanWrite: true, lastEditedAt: "2026-01-10T11:59:59Z" }), { approved: true });
+    // No label event found: fail closed.
+    assert.deepEqual(decideIssueApproval({ visibility, labelEvent: null, labellerCanWrite: true, lastEditedAt: null }), { approved: false, reason: "label_unverified", key: "none" });
+  }
+});
+
+test("decideIssueApproval: a label from someone without write access doesn't count", () => {
+  assert.deepEqual(
+    decideIssueApproval({ visibility: "public", labelEvent: ev("author"), labellerCanWrite: false, lastEditedAt: null }),
+    { approved: false, reason: "labeller_not_maintainer", key: "42" },
+  );
+  // A deleted account (no actor) never counts, whatever the permission lookup said.
+  assert.equal(decideIssueApproval({ visibility: "public", labelEvent: ev(""), labellerCanWrite: true, lastEditedAt: null }).approved, false);
+});
+
+test("decideIssueApproval: an edit (body or title) at or after the label blocks it", () => {
+  const blocked = { approved: false, reason: "edited_after_label", key: "42" };
+  assert.deepEqual(decideIssueApproval({ visibility: "public", labelEvent: ev(), labellerCanWrite: true, lastEditedAt: "2026-01-10T12:05:00Z" }), blocked);
+  assert.deepEqual(decideIssueApproval({ visibility: "public", labelEvent: ev(), labellerCanWrite: true, lastEditedAt: labelledAt }), blocked);
+  assert.deepEqual(decideIssueApproval({ visibility: "public", labelEvent: ev(), labellerCanWrite: true, lastEditedAt: null, lastRenamedAt: "2026-01-11T00:00:00Z" }), blocked);
+  assert.deepEqual(decideIssueApproval({ visibility: "public", labelEvent: ev(), labellerCanWrite: true, lastEditedAt: "garbage" }), blocked);
+  // Re-adding the label after the edit approves the current text.
+  const relabelled: LabelEvent = { id: "43", actor: "maint", createdAt: "2026-01-12T00:00:00Z" };
+  assert.deepEqual(decideIssueApproval({ visibility: "public", labelEvent: relabelled, labellerCanWrite: true, lastEditedAt: "2026-01-10T12:05:00Z" }), { approved: true });
+});
+
+test("shouldCommentOnBlock: once per label event", () => {
+  assert.equal(shouldCommentOnBlock(null, "42"), true);
+  assert.equal(shouldCommentOnBlock(undefined, "42"), true);
+  assert.equal(shouldCommentOnBlock("42", "42"), false);
+  assert.equal(shouldCommentOnBlock("42", "43"), true);
+  // The same label event blocked for a new reason (edited later) doesn't comment again.
+  const first = decideIssueApproval({ visibility: "public", labelEvent: ev("author"), labellerCanWrite: false, lastEditedAt: null });
+  const later = decideIssueApproval({ visibility: "public", labelEvent: ev("author"), labellerCanWrite: false, lastEditedAt: "2026-02-01T00:00:00Z" });
+  assert.ok(!first.approved && !later.approved);
+  if (!first.approved && !later.approved) assert.equal(shouldCommentOnBlock(first.key, later.key), false);
+});
+
+test("buildIssueBlockedComment explains why and how to fix it", () => {
+  const edited = buildIssueBlockedComment({ reason: "edited_after_label", label: "ai-task" });
+  assert.match(edited, /edited after it was labelled `ai-task`/);
+  assert.match(edited, /remove and re-add the label/);
+  const labeller = buildIssueBlockedComment({ reason: "labeller_not_maintainer", label: "ai-task", labeller: "octo" });
+  assert.match(labeller, /@octo/);
+  assert.match(labeller, /write access/);
+  assert.match(buildIssueBlockedComment({ reason: "label_unverified", label: "ai-task" }), /couldn't confirm who added/);
+  assert.match(issueBlockSummary("edited_after_label", "ai-task"), /Edited after/);
+  assert.match(issueBlockSummary("something-new", "ai-task"), /re-add/);
+});
+
+test("outcomeReportDue skips tasks reported in their current state", () => {
+  const reportedAt = new Date("2026-01-10T12:00:00Z");
+  const before = { updatedAt: new Date("2026-01-10T11:59:00Z") };
+  const after = { updatedAt: new Date("2026-01-10T12:01:00Z") };
+  assert.equal(outcomeReportDue({ reportedState: null, reportedAt: null, lastError: null }, before), true);
+  assert.equal(outcomeReportDue({ reportedState: "pr:x", reportedAt, lastError: null }, before), false);
+  assert.equal(outcomeReportDue({ reportedState: "pr:x", reportedAt, lastError: null }, after), true);
+  assert.equal(outcomeReportDue({ reportedState: "pr:x", reportedAt, lastError: "boom" }, before), true);
+  // A failed report puts the old state back: still due.
+  assert.equal(outcomeReportDue({ reportedState: null, reportedAt, lastError: "boom" }, before), true);
 });
