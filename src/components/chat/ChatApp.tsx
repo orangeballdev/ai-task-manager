@@ -5,11 +5,12 @@
 // Approve / Reject cards for bulk or destructive actions; files can be attached to a
 // message. State transitions are the pure helpers in src/lib/assistant-chat.ts.
 // Messages sent while a reply is still running wait in a queue (src/lib/assistant-chat-queue.ts)
-// and go out one by one as each reply finishes.
+// and go out one by one as each reply finishes. "Clear history" empties the conversation
+// (src/lib/assistant-chat-clear.ts): resetView() + the stored queue + the server.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import Link from "next/link";
-import { Menu, SquarePen } from "lucide-react";
+import { Eraser, Menu, SquarePen } from "lucide-react";
 import { toast } from "sonner";
 import { confirm } from "@/components/ui/confirm-dialog";
 import { checkAttachment } from "@/lib/assistant-attachments";
@@ -41,6 +42,7 @@ import {
   writeStoredQueue,
   type QueuedMessage,
 } from "@/lib/assistant-chat-queue";
+import { clearConversation, createChatEpoch } from "@/lib/assistant-chat-clear";
 import { ChatQueue } from "./ChatQueue";
 import { ChatSidebar } from "./ChatSidebar";
 import { ChatMessageList } from "./ChatMessages";
@@ -120,6 +122,8 @@ export function ChatApp() {
   // A message is on its way (set synchronously, before `busy`), so the queue never sends two at once.
   const sendingRef = useRef(false);
   const [sending, setSending] = useState(false);
+  // The history is being cleared: new messages wait in the queue until it's done.
+  const [clearing, setClearing] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   // Composer pickers: "" = automatic provider / the connection's own model. They carry over
   // to a new chat; opening a conversation switches to what it last used.
@@ -138,6 +142,32 @@ export function ChatApp() {
   const stickToBottomRef = useRef(true);
   // Which conversation the visible state belongs to (guards against late responses).
   const activeRef = useRef<string | null>(conversationId);
+  // Which view of it: bumped by every resetView(), so a turn from before a clear (same
+  // conversation id) can't add late text, tool results or confirmation cards.
+  const epochRef = useRef(createChatEpoch());
+  // Conversations cleared while this page is open (a refused queued message isn't requeued into them).
+  const clearsRef = useRef(new Map<string, number>());
+  const clearCount = (id: string) => clearsRef.current.get(id) ?? 0;
+
+  /**
+   * Empties everything shown for a conversation — messages, tool calls and results,
+   * Approve / Reject cards, the queue, composer files — and aborts the reply in flight.
+   * The one reset for switching conversations, starting a new chat and clearing the
+   * history; a new piece of per-conversation chat state should be reset here too.
+   */
+  const resetView = useCallback((conv: string | null, queueItems: QueuedMessage[] = []) => {
+    abortRef.current?.abort();
+    epochRef.current.next();
+    activeRef.current = conv;
+    setChat(EMPTY);
+    setAttachments([]);
+    setBusy(false);
+    setDecidingId(null);
+    setQueueState({ conv, items: queueItems });
+    setQueuePaused(null);
+    setIgnoredActions(new Set());
+    stickToBottomRef.current = true;
+  }, []);
 
   const loadList = useCallback(async () => {
     try {
@@ -153,19 +183,11 @@ export function ChatApp() {
   }, []);
 
   const openConversation = useCallback(async (id: string) => {
-    abortRef.current?.abort();
-    activeRef.current = id;
+    resetView(id, readStoredQueue(id));
     setConversationId(id);
     setUrl(id);
     setSidebarOpen(false);
     setLoadingConversation(true);
-    setChat(EMPTY);
-    setAttachments([]);
-    setBusy(false);
-    setQueueState({ conv: id, items: readStoredQueue(id) });
-    setQueuePaused(null);
-    setIgnoredActions(new Set());
-    stickToBottomRef.current = true;
     try {
       const res = await fetch(`${API}/${encodeURIComponent(id)}`, { cache: "no-store" });
       if (res.status === 404) {
@@ -199,7 +221,7 @@ export function ChatApp() {
     } finally {
       if (activeRef.current === id) setLoadingConversation(false);
     }
-  }, []);
+  }, [resetView]);
 
   useEffect(() => {
     void loadList();
@@ -220,21 +242,53 @@ export function ChatApp() {
   }, [queueState]);
 
   function newChat() {
-    abortRef.current?.abort();
-    activeRef.current = null;
+    // The old conversation's queue stays stored with it and resumes when it's reopened.
+    resetView(null);
     creatingRef.current = null;
     setConversationId(null);
     setUrl(null);
     setTitle("");
-    setChat(EMPTY);
-    setAttachments([]);
     setInput("");
-    setBusy(false);
-    // The old conversation's queue stays stored with it and resumes when it's reopened.
-    setQueueState({ conv: null, items: [] });
-    setQueuePaused(null);
-    setIgnoredActions(new Set());
     setSidebarOpen(false);
+  }
+
+  /**
+   * "Clear history": after confirming, empties the conversation here, in localStorage and
+   * on the server. A reply in flight is aborted first (here and server-side), so nothing
+   * late lands in the cleared chat, and its pending approvals can no longer be decided.
+   */
+  async function clearHistory() {
+    const id = conversationId;
+    if (!id) return;
+    const ok = await confirm({
+      title: "Clear conversation history?",
+      description:
+        "Every message, tool result and pending approval in this conversation is removed, with its attached files and queued messages. The assistant won't see any of it again. Tasks it created are kept.",
+      confirmLabel: "Clear history",
+      variant: "destructive",
+    });
+    if (!ok || activeRef.current !== id) return;
+    setClearing(true);
+    try {
+      const result = await clearConversation<ConversationDetail>({
+        conversationId: id,
+        fetchImpl: (url, init) => fetch(url, init),
+        resetView: () => {
+          clearsRef.current.set(id, clearCount(id) + 1);
+          resetView(id);
+        },
+      });
+      if (!result.ok) {
+        toast.error(result.error);
+        if (activeRef.current === id) void openConversation(id); // show what's really stored
+        return;
+      }
+      const cleared = result.conversation;
+      if (activeRef.current === id) setTitle(cleared.title);
+      setConversations((list) => list.map((c) => (c.id === id ? { ...c, title: cleared.title, pendingActions: 0 } : c)));
+    } finally {
+      setClearing(false);
+    }
   }
 
   /** The current conversation's id, creating the conversation on first use (first message or file). */
@@ -323,8 +377,11 @@ export function ChatApp() {
     abortRef.current = controller;
     setBusy(true);
     stickToBottomRef.current = true;
+    const epoch = epochRef.current.current();
+    // Still the view this turn started in (not switched away, not cleared).
+    const live = () => activeRef.current === convId && epochRef.current.isCurrent(epoch);
     const apply = (fn: (s: ChatState) => ChatState) => {
-      if (activeRef.current === convId) setChat(fn);
+      if (live()) setChat(fn);
     };
     try {
       const res = await request(controller.signal);
@@ -350,7 +407,7 @@ export function ChatApp() {
       return { res: null, failed: true, aborted: false, error: message };
     } finally {
       if (abortRef.current === controller) abortRef.current = null;
-      if (activeRef.current === convId) setBusy(false);
+      if (live()) setBusy(false);
       void loadList();
     }
   }
@@ -380,12 +437,12 @@ export function ChatApp() {
       setInput("");
       setAttachments((list) => list.filter((a) => a.status === "error"));
     };
-    // Busy, or earlier messages still waiting (held or paused): join the queue, in order.
-    if (busy || sendingRef.current || queue.length > 0) {
+    // Busy (or clearing), or earlier messages still waiting (held or paused): join the queue, in order.
+    if (busy || clearing || sendingRef.current || queue.length > 0) {
       updateQueue((items) => enqueueMessage(items, { id: localId(), text, attachments: files }));
       clearComposer();
       // Sending while the queue is paused means "carry on".
-      if (!busy && !sendingRef.current) setQueuePaused(null);
+      if (!busy && !clearing && !sendingRef.current) setQueuePaused(null);
       return;
     }
     const sent = await sendMessage(text, files, { onStart: clearComposer });
@@ -423,6 +480,8 @@ export function ChatApp() {
         return { refused: true, started: false, convId: null };
       }
       opts.onStart?.();
+      const epoch = epochRef.current.current();
+      const clears = clearCount(id);
       setChat((s) => startTurn(s, { text, attachments: files }));
       const outcome = await streamTurn(id, (signal) =>
         fetch(`${API}/${encodeURIComponent(id)}/messages`, {
@@ -439,13 +498,16 @@ export function ChatApp() {
         }),
       );
       const refused = !!outcome.res && !outcome.res.ok;
+      const live = activeRef.current === id && epochRef.current.isCurrent(epoch);
+      // Cleared meanwhile: the message went with the history (it's not requeued).
+      if (clearCount(id) !== clears) return { refused, started: true, convId: id };
       if (refused && queued) {
         // Nothing was stored (busy, no provider, …): back into the queue, not shown twice.
-        if (activeRef.current === id) setChat((s) => withdrawTurn(s));
+        if (live) setChat((s) => withdrawTurn(s));
         requeue(id, queued);
       }
       // Each finished turn decides: paused (with why) or free to continue.
-      if (activeRef.current === id) setQueuePaused(pauseReason({ ...outcome, refused: refused && !!queued }));
+      if (live) setQueuePaused(pauseReason({ ...outcome, refused: refused && !!queued }));
       return { refused, started: true, convId: id };
     } finally {
       sendingRef.current = false;
@@ -458,12 +520,12 @@ export function ChatApp() {
     () =>
       queueStatus({
         queue,
-        busy: busy || sending || loadingConversation || decidingId !== null || queueState.conv !== conversationId,
+        busy: busy || sending || clearing || loadingConversation || decidingId !== null || queueState.conv !== conversationId,
         paused: queuePaused,
         state: chat,
         ignoredActions,
       }),
-    [queue, busy, sending, loadingConversation, decidingId, queueState.conv, conversationId, queuePaused, chat, ignoredActions],
+    [queue, busy, sending, clearing, loadingConversation, decidingId, queueState.conv, conversationId, queuePaused, chat, ignoredActions],
   );
   useEffect(() => {
     if (status.kind !== "ready" || sendingRef.current || !conversationId) return;
@@ -495,9 +557,10 @@ export function ChatApp() {
   }
 
   async function decide(action: ChatAction, decision: "approve" | "reject") {
-    if (!conversationId || busy || sendingRef.current) return;
+    if (!conversationId || busy || clearing || sendingRef.current) return;
     const id = conversationId;
     setDecidingId(action.id);
+    const epoch = epochRef.current.current();
     setChat((s) => ({
       ...startTurn(s, { system: `${decision === "approve" ? "Approved" : "Rejected"}: ${action.summary?.title ?? action.toolName}` }),
       actions: s.actions.map((a) => (a.id === action.id ? { ...a, status: decision === "approve" ? "running" : "rejected" } : a)),
@@ -511,11 +574,13 @@ export function ChatApp() {
           signal,
         }),
       );
-      // Already decided elsewhere (another tab): show the real state.
-      if (outcome.res && outcome.res.status === 409) await openConversation(id);
-      else if (activeRef.current === id) setQueuePaused(pauseReason(outcome));
+      // Switched away or cleared meanwhile: this decision's outcome no longer belongs on screen.
+      if (activeRef.current !== id || !epochRef.current.isCurrent(epoch)) return;
+      // Already decided elsewhere (another tab), or cleared there: show the real state.
+      if (outcome.res && (outcome.res.status === 409 || outcome.res.status === 404)) await openConversation(id);
+      else setQueuePaused(pauseReason(outcome));
     } finally {
-      setDecidingId(null);
+      if (epochRef.current.isCurrent(epoch)) setDecidingId(null);
     }
   }
 
@@ -608,6 +673,18 @@ export function ChatApp() {
             <Menu className="size-4" />
           </button>
           <h1 className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">{conversationId ? title || "New conversation" : "New chat"}</h1>
+          {conversationId && !empty && (
+            <button
+              type="button"
+              onClick={() => void clearHistory()}
+              disabled={clearing}
+              aria-label="Clear history"
+              title="Clear history"
+              className="rounded-md p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
+            >
+              <Eraser className="size-4" />
+            </button>
+          )}
           {conversationId && (
             <button
               type="button"

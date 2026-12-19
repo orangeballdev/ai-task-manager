@@ -1,5 +1,10 @@
 // Platform assistant storage: conversations (full Anthropic history) and the actions
 // waiting for the user's confirmation. See src/lib/assistant.ts.
+//
+// Clearing a conversation's history bumps its `generation`: every write a turn makes
+// (saveConversation(), createAction()) and every decision (claimAction()) is tied to the
+// generation it started in, so a turn still running when the user cleared, or a
+// confirmation card left over from before, can't add to or act on the cleared chat.
 import type Anthropic from "@anthropic-ai/sdk";
 import { prisma } from "./db";
 import { conversationOwnerFilter, transcriptForDisplay, type ActionSummary } from "./assistant";
@@ -7,6 +12,16 @@ import { publicAttachment } from "./assistant-attachments-store";
 import type { AssistantAction, AssistantConversation } from "@/generated/prisma/client";
 
 export type ActionStatus = "pending" | "running" | "executed" | "failed" | "rejected";
+
+export const DEFAULT_CONVERSATION_TITLE = "New conversation";
+
+/** The conversation's history was cleared after this turn (or action) started. */
+export class ConversationClearedError extends Error {
+  constructor() {
+    super("This conversation was cleared.");
+    this.name = "ConversationClearedError";
+  }
+}
 
 function parseJson<T>(raw: string | null | undefined, fallback: T): T {
   if (!raw) return fallback;
@@ -36,6 +51,7 @@ export function publicAction(a: AssistantAction) {
 }
 
 export async function createConversation(userId: string | null, title?: string) {
+  // (Without a title, the schema default: DEFAULT_CONVERSATION_TITLE.)
   return prisma.assistantConversation.create({
     data: { createdByUserId: userId, ...(title?.trim() && { title: title.trim().slice(0, 200) }) },
   });
@@ -66,7 +82,7 @@ export async function findConversation(id: string, userId: string | null) {
 /** Conversation + display transcript + actions, for GET. */
 export async function conversationDetail(c: AssistantConversation) {
   const [actions, attachments] = await Promise.all([
-    prisma.assistantAction.findMany({ where: { conversationId: c.id }, orderBy: { createdAt: "asc" } }),
+    prisma.assistantAction.findMany({ where: { conversationId: c.id, generation: c.generation }, orderBy: { createdAt: "asc" } }),
     prisma.assistantAttachment.findMany({ where: { conversationId: c.id }, orderBy: { createdAt: "asc" } }),
   ]);
   return {
@@ -83,40 +99,80 @@ export async function conversationDetail(c: AssistantConversation) {
   };
 }
 
+/**
+ * Saves the history of a turn that started in `generation`. Throws
+ * ConversationClearedError (and saves nothing) when the history was cleared since.
+ */
 export async function saveConversation(
   id: string,
+  generation: number,
   history: Anthropic.MessageParam[],
   extra: { title?: string; model?: string | null; providerId?: string | null; effort?: string | null } = {},
 ) {
-  await prisma.assistantConversation.update({
-    where: { id },
+  const saved = await prisma.assistantConversation.updateMany({
+    where: { id, generation },
     data: { messages: JSON.stringify(history), ...extra },
   });
+  if (saved.count === 0) throw new ConversationClearedError();
 }
 
 export async function deleteConversation(id: string) {
   await prisma.assistantConversation.delete({ where: { id } });
 }
 
+/**
+ * Empties a conversation: its history, every action (pending confirmations included) and
+ * every attachment row (the caller removes the files: deleteConversationFiles()), and
+ * bumps the generation so whatever was still in flight can't write to it. The title goes
+ * back to the default, so the next first message names it again. Null if it's gone.
+ */
+export async function clearConversationHistory(id: string) {
+  const [, , , conversation] = await prisma.$transaction([
+    prisma.assistantConversation.updateMany({
+      where: { id },
+      data: { messages: "[]", title: DEFAULT_CONVERSATION_TITLE, generation: { increment: 1 } },
+    }),
+    prisma.assistantAction.deleteMany({ where: { conversationId: id } }),
+    prisma.assistantAttachment.deleteMany({ where: { conversationId: id } }),
+    prisma.assistantConversation.findUnique({ where: { id } }),
+  ]);
+  return conversation;
+}
+
+/**
+ * Stores an action proposed by a turn that started in `generation`. If the history was
+ * cleared meanwhile, the action is removed again and ConversationClearedError thrown, so
+ * a confirmation can't appear in (or be approved from) the cleared conversation.
+ */
 export async function createAction(
   conversationId: string,
+  generation: number,
   toolUseId: string,
   toolName: string,
   input: Record<string, unknown>,
   summary: ActionSummary,
 ) {
-  return prisma.assistantAction.create({
-    data: { conversationId, toolUseId, toolName, input: JSON.stringify(input), summary: JSON.stringify(summary) },
+  const action = await prisma.assistantAction.create({
+    data: { conversationId, generation, toolUseId, toolName, input: JSON.stringify(input), summary: JSON.stringify(summary) },
   });
+  const current = await prisma.assistantConversation.findUnique({ where: { id: conversationId }, select: { generation: true } });
+  if (current?.generation !== generation) {
+    await prisma.assistantAction.deleteMany({ where: { id: action.id } });
+    throw new ConversationClearedError();
+  }
+  return action;
 }
 
 /**
  * Atomically moves a pending action to "running" so a double click (or two tabs) can't
- * execute it twice. Returns the action, or null when it isn't pending in this conversation.
+ * execute it twice. Returns the action, or null when it isn't pending in this conversation
+ * — or belongs to an earlier generation (the history was cleared since it was proposed).
  */
-export async function claimAction(conversationId: string, actionId: string) {
+export async function claimAction(conversationId: string, generation: number, actionId: string) {
+  const conversation = await prisma.assistantConversation.findUnique({ where: { id: conversationId }, select: { generation: true } });
+  if (conversation?.generation !== generation) return null;
   const claimed = await prisma.assistantAction.updateMany({
-    where: { id: actionId, conversationId, status: "pending" },
+    where: { id: actionId, conversationId, generation, status: "pending" },
     data: { status: "running" },
   });
   if (claimed.count === 0) return null;

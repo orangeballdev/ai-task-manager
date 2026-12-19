@@ -19,7 +19,10 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     return NextResponse.json({ error: "'decision' must be \"approve\" or \"reject\"" }, { status: 400 });
   }
   const action = await findAction(id, actionId);
-  if (!action) return NextResponse.json({ error: "Action not found" }, { status: 404 });
+  if (!action) return NextResponse.json({ error: "Action not found. The conversation may have been cleared." }, { status: 404 });
+  if (action.generation !== conversation.generation) {
+    return NextResponse.json({ error: "This conversation was cleared, so this action can no longer be approved or rejected." }, { status: 409 });
+  }
   if (action.status !== "pending") {
     return NextResponse.json({ error: `This action was already ${action.status}.` }, { status: 409 });
   }

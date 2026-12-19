@@ -1,0 +1,2 @@
+ALTER TABLE "AssistantConversation" ADD COLUMN "generation" INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE "AssistantAction" ADD COLUMN "generation" INTEGER NOT NULL DEFAULT 0;

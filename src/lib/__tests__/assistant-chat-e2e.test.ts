@@ -2,7 +2,8 @@
 // handlers (src/app/api/assistant/**), a throwaway database and attachments dir, two
 // signed-in users, and the real Anthropic SDK streaming from a local fake Messages API.
 // Covers chatting, uploading files (limits, ownership, the content reaching the model),
-// and creating tasks from chat — one at once, several behind Approve.
+// and creating tasks from chat — one at once, several behind Approve — and clearing a
+// conversation's history (storage, model context, an in-flight reply, stale approvals).
 import { after, before, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import fs from "fs";
@@ -507,5 +508,148 @@ describe("chat end to end", () => {
     assert.ok(!fs.existsSync(dir));
     assert.equal(await prisma.assistantAttachment.count(), 0);
     assert.equal(await prisma.task.count(), 4);
+  });
+});
+
+describe("clearing a conversation's history", () => {
+  let convId = "";
+  let staleActionId = "";
+
+  const send = (content: string, json: Record<string, unknown> = {}) =>
+    messagesRoute.POST(request(`/x`, { method: "POST", token: tokenA, json: { content, ...json } }), p({ id: convId }));
+  const clear = (token = tokenA) => messagesRoute.DELETE(request(`/x`, { method: "DELETE", token }), p({ id: convId }));
+
+  it("removes messages, tool calls, pending confirmations and files from the server", async () => {
+    const created = await conversationsRoute.POST(request("/api/assistant/conversations", { method: "POST", token: tokenA, json: {} }));
+    convId = (await created.json()).id;
+    const up = await upload(convId, tokenA, [{ name: "secret-plan.md", type: "text/markdown", data: "SECRET PLAN" }]);
+    const [file] = (await up.json()).attachments;
+    replies.push(
+      () => [
+        {
+          type: "tool_use",
+          id: "tu_clear_bulk",
+          name: "create_tasks",
+          input: { template: { title: "Bump deps", description: "Bump dependencies in {repo}." }, repositories: "all" },
+        },
+      ],
+      () => [{ type: "text", text: "Approve to create them." }],
+    );
+    const ev = await events(await send("Remember the word PINEAPPLE and bump deps everywhere", { attachmentIds: [file.id] }));
+    const confirmation = ev.find((e) => e.type === "confirmation_required");
+    assert.ok(confirmation);
+    staleActionId = confirmation.action.id;
+    const dir = path.join(attachmentsDir, "assistant", convId);
+    assert.ok(fs.existsSync(dir));
+
+    // Someone else can't clear it.
+    assert.equal((await clear(tokenB)).status, 404);
+
+    const res = await clear();
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.deepEqual([body.messages, body.actions, body.attachments], [[], [], []]);
+    assert.equal(body.title, "New conversation");
+
+    const row = await prisma.assistantConversation.findUnique({ where: { id: convId } });
+    assert.equal(row.messages, "[]");
+    assert.equal(row.generation, 1);
+    assert.equal(await prisma.assistantAction.count({ where: { conversationId: convId } }), 0);
+    assert.equal(await prisma.assistantAttachment.count({ where: { conversationId: convId } }), 0);
+    assert.ok(!fs.existsSync(dir), "the attached files are deleted from disk");
+
+    // A reload (GET) shows an empty chat; the sidebar no longer counts the approval.
+    const d = await (await conversationRoute.GET(request(`/x`, { token: tokenA }), p({ id: convId }))).json();
+    assert.deepEqual([d.messages, d.actions, d.attachments], [[], [], []]);
+    const list = await (await conversationsRoute.GET(request("/api/assistant/conversations", { token: tokenA }))).json();
+    const item = list.conversations.find((c: { id: string }) => c.id === convId);
+    assert.equal(item.pendingActions, 0);
+  });
+
+  it("can't approve or reject a confirmation from before the clear", async () => {
+    for (const decision of ["approve", "reject"]) {
+      const res = await actionsRoute.POST(request(`/x`, { method: "POST", token: tokenA, json: { decision } }), p({ id: convId, actionId: staleActionId }));
+      assert.equal(res.status, 404);
+      assert.match((await res.json()).error, /cleared/);
+    }
+    assert.equal(await prisma.task.count({ where: { title: "Bump deps" } }), 0);
+
+    // An action row left from an earlier generation (e.g. written by a turn racing the
+    // clear) is refused as well, and never executed.
+    const conv = await prisma.assistantConversation.findUnique({ where: { id: convId } });
+    const stale = await prisma.assistantAction.create({
+      data: {
+        conversationId: convId,
+        generation: conv.generation - 1,
+        toolUseId: "tu_stale",
+        toolName: "create_tasks",
+        input: JSON.stringify({ tasks: [{ title: "Bump deps", description: "x", repos: [REPOS[0].url] }] }),
+        summary: JSON.stringify({ title: "Create 1 task", lines: [], destructive: false, count: 1 }),
+      },
+    });
+    const res = await actionsRoute.POST(request(`/x`, { method: "POST", token: tokenA, json: { decision: "approve" } }), p({ id: convId, actionId: stale.id }));
+    assert.equal(res.status, 409);
+    assert.match((await res.json()).error, /cleared/);
+    assert.equal((await prisma.assistantAction.findUnique({ where: { id: stale.id } })).status, "pending");
+    assert.equal(await prisma.task.count({ where: { title: "Bump deps" } }), 0);
+    await prisma.assistantAction.delete({ where: { id: stale.id } });
+  });
+
+  it("doesn't send the cleared messages to the model as context", async () => {
+    replies.push((body) => {
+      assert.equal(body.messages.length, 1, "only the new message");
+      const sentText = JSON.stringify(body.messages);
+      assert.doesNotMatch(sentText, /PINEAPPLE|SECRET PLAN|tu_clear_bulk|awaiting_confirmation/);
+      assert.equal(userBlocks(body).at(-1).text, "What word did I ask you to remember?");
+      return [{ type: "text", text: "You haven't asked me to remember anything." }];
+    });
+    const ev = await events(await send("What word did I ask you to remember?"));
+    assert.ok(!ev.some((e) => e.type === "error"), JSON.stringify(ev));
+    assert.ok(ev.some((e) => e.type === "done"));
+    const row = await prisma.assistantConversation.findUnique({ where: { id: convId } });
+    assert.doesNotMatch(row.messages, /PINEAPPLE/);
+    // The first message after a clear names the conversation again.
+    assert.equal(row.title, "What word did I ask you to remember?");
+  });
+
+  it("cancels a reply in flight: nothing it would still say or do reaches the cleared chat", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const seen = requests.length;
+    replies.push(async () => {
+      await gate;
+      return [
+        { type: "text", text: "LATE REPLY" },
+        { type: "tool_use", id: "tu_late", name: "create_tasks", input: { template: { title: "Late task", description: "Late in {repo}." }, repositories: "all" } },
+      ];
+    });
+    const streaming = send("Start something slow").then(events);
+    for (let i = 0; i < 200 && requests.length === seen; i++) await new Promise((r) => setTimeout(r, 10));
+    assert.equal(requests.length, seen + 1, "the model is answering");
+    const { isAssistantBusy } = await import("../assistant-runtime");
+    assert.ok(isAssistantBusy(convId));
+
+    const res = await clear();
+    assert.equal(res.status, 200);
+    assert.ok(!isAssistantBusy(convId), "the turn let go of the conversation before the clear returned");
+    release();
+
+    const ev = await streaming;
+    assert.ok(!ev.some((e) => e.type === "done" || e.type === "confirmation_required" || e.type === "tool_call"), JSON.stringify(ev));
+    // Give the fake model time to answer the (aborted) request, then check nothing landed.
+    await new Promise((r) => setTimeout(r, 50));
+    const row = await prisma.assistantConversation.findUnique({ where: { id: convId } });
+    assert.equal(row.messages, "[]");
+    assert.equal(await prisma.assistantAction.count({ where: { conversationId: convId } }), 0);
+    assert.equal(await prisma.task.count({ where: { title: "Late task" } }), 0);
+
+    // The conversation works normally afterwards, from an empty history.
+    replies.push((body) => {
+      assert.equal(body.messages.length, 1);
+      assert.doesNotMatch(JSON.stringify(body.messages), /Start something slow|LATE REPLY/);
+      return [{ type: "text", text: "Fresh start." }];
+    });
+    const fresh = await events(await send("Hello again"));
+    assert.ok(fresh.some((e) => e.type === "done"), JSON.stringify(fresh));
   });
 });

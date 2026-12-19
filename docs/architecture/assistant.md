@@ -20,6 +20,7 @@ saved repository.
 | `src/lib/assistant-attachments-store.ts` | `AssistantAttachment` rows and their bytes on disk; every lookup is scoped to a conversation. |
 | `src/lib/assistant-chat.ts` | Pure client state for the Chat page: `messagesFromTranscript()`, `applyEvent()` (SSE events → messages), `parseSseBuffer()`, `groupConversations()`, tool labels. Unit-tested in `assistant-chat.test.ts`. |
 | `src/lib/assistant-chat-queue.ts` | Pure: the Chat page's message queue — `queueStatus()` (send the head now, or why not), edit / remove / requeue helpers, `awaitingConfirmation()`, `pauseReason()`, localStorage persistence. Unit-tested in `assistant-chat-queue.test.ts`. |
+| `src/lib/assistant-chat-clear.ts` | Pure-ish: the Chat page's half of clearing a conversation — `clearConversation()` (reset the view, empty the stored queue, `DELETE …/messages`) and `createChatEpoch()`, the guard that drops a stale turn's late events. Unit-tested in `assistant-chat-clear.test.ts`. |
 | `src/components/chat/*` | The Chat page UI (`/chat`, `ChatApp`): sidebar, message list, tool rows, `TaskLinks`, `ConfirmationCard`, `ChatComposer`, `ChatQueue`. Rendered to HTML in `chat-components.test.tsx`. |
 | `src/app/api/assistant/**` | Routes (below). End-to-end test: `assistant-chat-e2e.test.ts` (route handlers + the real SDK against a local fake Messages API). |
 
@@ -61,7 +62,19 @@ While a reply streams (text, tool calls, waiting on tool results) the composer s
 
 - **Confirmation:** while the latest reply waits for Approve / Reject (`awaitingConfirmation()`: a pending action from the last assistant turn — an old card the conversation moved past doesn't count), the queue is **held**, so a queued "only for api" can't race the decision. Approving or rejecting runs the decision turn, after which the queue continues. "Send anyway" lifts the hold for those actions: the queued message becomes the next turn and the card stays pending.
 - **Errors:** a turn that ends with an error (stream `error`, failed request, lost connection) or that the user stopped **pauses** the queue with the reason; nothing is dropped. A queued message the server refused before storing it (non-2xx, e.g. 409 busy or no provider) has its optimistic bubbles withdrawn and goes back to the front. "Resume queue", sending another message, or the next turn that finishes cleanly (e.g. an approval) continues. A message whose turn started and then failed isn't re-sent (it's in the history), so nothing is duplicated.
-- **Persistence:** the queue belongs to its conversation and is kept in `localStorage` (`ctm.chat.queue.<id>`), like the history it belongs to: it survives a reload and switching conversations, and resumes when the conversation is opened (if the reply is still running server-side, the 409 pauses it). Deleting the conversation clears it.
+- **Persistence:** the queue belongs to its conversation and is kept in `localStorage` (`ctm.chat.queue.<id>`), like the history it belongs to: it survives a reload and switching conversations, and resumes when the conversation is opened (if the reply is still running server-side, the 409 pauses it). Deleting or clearing the conversation clears it.
+
+### Clearing the history
+
+The header's eraser button ("Clear history", shown once the conversation has content) empties the open conversation after a destructive `confirm()`. The history lives in three places and all three are emptied:
+
+- **Page state** — `resetView()` in `ChatApp` is the single reset (also used when switching conversations and for "New chat"): it aborts the request in flight and empties messages, tool calls, Approve / Reject cards, the queue, the "Send anyway" set and composer files. It bumps the view's epoch (`createChatEpoch()`); a streamed turn keeps the epoch it started in and drops late events, refused-message requeues and 409 reloads once it's stale, even though the conversation id is unchanged. New per-conversation chat state belongs in `resetView()`.
+- **localStorage** — the conversation's queue (`writeStoredQueue(id, [])`).
+- **Database** — `DELETE …/[id]/messages` → `cancelAssistantTurn()` (aborts the running turn's model call through its per-conversation `AbortController` and waits, up to 10 s, for it to release the lock) → `clearConversationHistory()`: in one transaction `messages = "[]"`, the title back to "New conversation" (the next first message names it again), every `AssistantAction` and `AssistantAttachment` row deleted and `generation` incremented; then the files are removed from disk.
+
+While the DELETE runs, new messages wait in the queue (`clearing` counts as busy) and go out afterwards, so they can't be stored and then wiped.
+
+**Generations** make the clear stick even against a turn that doesn't stop at once (a gateway model that ignores the abort, a tool already executing, another tab). A turn is tied to the `generation` of the conversation it loaded: `saveConversation()` only writes `where generation = <that>` (else `ConversationClearedError`), `createAction()` stamps the action with it and deletes it again if the conversation moved on, and a cancelled turn emits nothing more. `claimAction()` only claims an action whose generation is the conversation's current one, and `POST …/actions/[actionId]` answers 404 for an action the clear deleted and 409 for one from an older generation, so a stale confirmation card can't be approved or rejected. An action already executing when the clear arrives finishes (it can't be undone) but reports nothing to the cleared chat.
 
 ## Attachments
 
@@ -80,9 +93,10 @@ Sending: `POST …/messages { content, attachmentIds }` (text or files, or both)
 | `GET /api/assistant/conversations/[id]` | `{ messages: DisplayMessage[], actions[], attachments[] }`. The display transcript hides thinking and raw tool results; each tool call carries a `result` summary (error, created/changed tasks, pending action id) and user messages their `attachments`. |
 | `PATCH` / `DELETE …/[id]` | Rename / delete (actions and attachments cascade; the files are removed from disk). |
 | `POST …/[id]/messages` | `{ content?, attachmentIds?, providerId?, model?, effort? }` (text, files or both) → `text/event-stream`. `providerId: ""` means automatic and `model: ""` the connection's own model; left out, each falls back to the conversation's. |
+| `DELETE …/[id]/messages` | Clear the history (cancels a running reply; removes messages, actions and attachments; bumps `generation`) → the emptied conversation. |
 | `GET` / `POST …/[id]/attachments` | List / upload files (multipart `file`) → `{ attachments }`. |
 | `GET` / `DELETE …/[id]/attachments/[attachmentId]` | The file's bytes / remove an unsent file. |
-| `POST …/[id]/actions/[actionId]` | `{ decision: "approve" \| "reject" }` → `text/event-stream`. Returns 409 if the action was already decided. |
+| `POST …/[id]/actions/[actionId]` | `{ decision: "approve" \| "reject" }` → `text/event-stream`. Returns 409 if the action was already decided or is from before a clear (404 once the clear deleted it). |
 
 Each SSE line is `data: <AssistantEvent>`, one of `text` (delta), `tool_call`, `tool_result`, `confirmation_required` (`action`), `action_result` (`action`), `error` and `done` (`conversationId`, `stopReason`).
 

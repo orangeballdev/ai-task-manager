@@ -3,11 +3,12 @@
 // confirmation_required for bulk/destructive actions, then done. `attachmentIds` sends
 // files uploaded to this conversation along with the message. The conversation is
 // saved after every step, so a dropped connection loses nothing — GET the conversation.
+// DELETE clears the conversation's history (see clearConversationHistory()).
 import { NextRequest, NextResponse } from "next/server";
 import { assistantToolContext, callerUserId, resolveAssistantModel, sseResponse, traceAssistant } from "@/lib/assistant-http";
-import { findConversation } from "@/lib/assistant-store";
-import { AssistantBusyError, isAssistantBusy, runAssistantTurn } from "@/lib/assistant-runtime";
-import { claimAttachmentsForMessage } from "@/lib/assistant-attachments-store";
+import { clearConversationHistory, conversationDetail, findConversation } from "@/lib/assistant-store";
+import { AssistantBusyError, cancelAssistantTurn, isAssistantBusy, runAssistantTurn } from "@/lib/assistant-runtime";
+import { claimAttachmentsForMessage, deleteConversationFiles } from "@/lib/assistant-attachments-store";
 
 export const dynamic = "force-dynamic";
 
@@ -47,4 +48,20 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     ),
     (err) => (err instanceof AssistantBusyError ? err.message : err instanceof Error ? err.message : "The assistant failed."),
   );
+}
+
+/**
+ * Clears the conversation: every message, tool call and result, pending confirmation and
+ * attached file. A reply still running is cancelled first; whatever it would still write
+ * is refused (the generation moved on), so the next message starts from an empty history.
+ */
+export async function DELETE(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params;
+  const conversation = await findConversation(id, await callerUserId(req));
+  if (!conversation) return NextResponse.json({ error: "Conversation not found" }, { status: 404 });
+  await cancelAssistantTurn(id);
+  const cleared = await clearConversationHistory(id);
+  if (!cleared) return NextResponse.json({ error: "Conversation not found" }, { status: 404 });
+  await deleteConversationFiles(id);
+  return NextResponse.json(await conversationDetail(cleared));
 }

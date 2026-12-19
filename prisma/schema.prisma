@@ -964,6 +964,9 @@ model AssistantConversation {
   model           String?
   providerId      String?
   effort          String?
+  // Bumped each time the history is cleared (DELETE …/messages). A turn or a pending
+  // action from an earlier generation can't write to or act on the cleared conversation.
+  generation      Int               @default(0)
   createdAt       DateTime          @default(now())
   updatedAt       DateTime          @updatedAt
   actions         AssistantAction[]
@@ -987,6 +990,8 @@ model AssistantAction {
   summary        String
   // "pending" | "executed" | "failed" | "rejected"
   status         String                @default("pending")
+  // The conversation's generation it was proposed in; stale (not approvable) once cleared.
+  generation     Int                   @default(0)
   // JSON: the execution result (per-item for bulk actions).
   result         String?
   createdAt      DateTime              @default(now())
