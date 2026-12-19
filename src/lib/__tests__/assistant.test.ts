@@ -4,8 +4,12 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import type Anthropic from "@anthropic-ai/sdk";
 import {
+  CHAT_CONFIRMATION,
+  CHAT_EXCLUDED_TOOLS,
+  CREATE_TASKS_META,
   MAX_BULK_TASKS,
   appendUserContent,
+  isChatTool,
   conversationOwnerFilter,
   decisionNote,
   expandCreateTasks,
@@ -98,14 +102,41 @@ test("bulk creation is capped", () => {
   assert.equal(r.ok, false);
 });
 
-test("confirmation: bulk and destructive writes only", () => {
-  assert.equal(needsConfirmation("create_tasks", {}, 1), false);
-  assert.equal(needsConfirmation("create_tasks", {}, 2), true);
-  assert.equal(needsConfirmation("cancel_task", { id: "t1" }), true);
-  assert.equal(needsConfirmation("update_task", { id: "t1", priority: "high" }), false);
-  assert.equal(needsConfirmation("update_task", { ids: ["t1"] }), false);
-  assert.equal(needsConfirmation("update_task", { ids: ["t1", "t2"] }), true);
-  assert.equal(needsConfirmation("start_task", { id: "t1" }), false);
+const read = (name: string) => ({ name, access: "read" as const });
+const write = (name: string, destructive = false) => ({ name, access: "write" as const, annotations: { destructiveHint: destructive } });
+
+test("confirmation: bulk, destructive and shared-settings writes only", () => {
+  assert.equal(needsConfirmation(CREATE_TASKS_META, {}, 1), false);
+  assert.equal(needsConfirmation(CREATE_TASKS_META, {}, 2), true);
+  assert.equal(needsConfirmation(write("cancel_task", true), { id: "t1" }), true);
+  assert.equal(needsConfirmation(write("delete_task", true), { id: "t1" }), true);
+  assert.equal(needsConfirmation(write("update_task"), { id: "t1", priority: "high" }), false);
+  assert.equal(needsConfirmation(write("update_task"), { ids: ["t1"] }), false);
+  assert.equal(needsConfirmation(write("update_task"), { ids: ["t1", "t2"] }), true);
+  assert.equal(needsConfirmation(write("start_task"), { id: "t1" }), false);
+  assert.equal(needsConfirmation(write("send_task_message"), { id: "t1", message: "hi" }), false);
+  assert.equal(needsConfirmation(write("review_task"), { id: "t1", decision: "approve" }), false);
+  assert.equal(needsConfirmation(write("delete_file", true), { path: "a" }), true);
+  // Saved-repository settings apply to every future task: always asked.
+  assert.equal(needsConfirmation(write("update_repository"), { url: "x", defaultGitMode: "target" }), true);
+  assert.equal(needsConfirmation(write("add_repository"), { url: "x" }), true);
+  assert.equal(needsConfirmation(write("remove_repository", true), { url: "x" }), true);
+  // Reads never wait, even ones not named anywhere.
+  for (const name of ["list_files", "search_files", "get_task_logs", "some_future_read"]) {
+    assert.equal(needsConfirmation(read(name), {}), false, name);
+  }
+  // A write tool nobody classified yet waits for the user (safe by default).
+  assert.equal(needsConfirmation(write("some_future_write"), {}), true);
+});
+
+test("the chat policy only names real decisions", () => {
+  assert.equal(isChatTool("create_task"), false, "create_task is wrapped by create_tasks");
+  assert.equal(isChatTool("list_files"), true);
+  for (const reason of Object.values(CHAT_EXCLUDED_TOOLS)) assert.ok(reason.length > 20);
+  // Every destructive tool the chat knows of asks first.
+  for (const name of ["cancel_task", "delete_task", "delete_file", "remove_repository", "delete_team", "remove_team_member", "delete_skill"]) {
+    assert.equal(CHAT_CONFIRMATION[name], true, name);
+  }
 });
 
 test("summaries list every affected item", () => {
@@ -124,6 +155,27 @@ test("summaries list every affected item", () => {
 
   const u = summarizeAction("update_task", { ids: ["a", "b"], priority: "high" });
   assert.equal(u.title, "Edit 2 tasks: priority");
+
+  const r = summarizeAction("update_repository", { url: "git@github.com:acme/logs-saas.git", defaultGitMode: "target", defaultTargetBranch: "develop", defaultLabels: null });
+  assert.equal(r.title, "Change saved repository settings: logs-saas");
+  assert.deepEqual(r.lines, [
+    "defaultGitMode → target",
+    "defaultTargetBranch → develop",
+    "defaultLabels → cleared (system default)",
+    "Applies to every future task for this repository.",
+  ]);
+  assert.equal(r.destructive, false);
+
+  // Any other tool: its MCP title, what it acts on, and its arguments.
+  const d = summarizeAction("delete_file", { path: "Task outputs/old", recursive: true }, undefined, {
+    name: "delete_file",
+    title: "Delete a file or folder",
+    access: "write",
+    annotations: { destructiveHint: true },
+  });
+  assert.equal(d.title, "Delete a file or folder: Task outputs/old");
+  assert.deepEqual(d.lines, ["path: Task outputs/old", "recursive: true"]);
+  assert.equal(d.destructive, true);
 });
 
 test("appendUserContent merges into a trailing user message and never edits earlier blocks", () => {

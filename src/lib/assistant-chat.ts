@@ -275,10 +275,33 @@ const TOOL_LABELS: Record<string, [string, string]> = {
   start_task: ["Starting a task", "Started a task"],
   cancel_task: ["Cancelling a task", "Prepared a cancellation"],
   create_tasks: ["Creating tasks", "Created tasks"],
+  get_task_logs: ["Reading task logs", "Read task logs"],
+  send_task_message: ["Messaging the agent", "Messaged the agent"],
+  review_task: ["Reviewing a task", "Reviewed a task"],
+  delete_task: ["Deleting a task", "Prepared a deletion"],
+  list_task_files: ["Listing a task's files", "Listed a task's files"],
+  read_task_file: ["Reading a task's file", "Read a task's file"],
+  get_download_url: ["Getting a download link", "Got a download link"],
+  list_files: ["Browsing Files", "Browsed Files"],
+  search_files: ["Searching Files", "Searched Files"],
+  get_file_info: ["Reading file details", "Read file details"],
+  read_file: ["Reading a file", "Read a file"],
+  delete_file: ["Deleting a file", "Prepared a deletion"],
+  move_file: ["Moving a file", "Moved a file"],
+  update_repository: ["Changing repository settings", "Prepared repository settings"],
+  get_team: ["Reading a team", "Read a team"],
+  list_storage_connections: ["Looking up storage", "Looked up storage"],
+  get_docs: ["Reading the docs", "Read the docs"],
 };
 
+/** Every MCP tool the chat offers gets a row label; unlisted ones read "Running list skills…" / "Ran list skills". */
+function fallbackLabels(name: string): [string, string] {
+  const words = name.replace(/_/g, " ");
+  return [`Running ${words}`, `Ran ${words}`];
+}
+
 export function toolCallLabel(call: Pick<ChatToolCall, "name" | "status" | "result">): string {
-  const [running, done] = TOOL_LABELS[call.name] ?? [`Running ${call.name}`, `Ran ${call.name}`];
+  const [running, done] = TOOL_LABELS[call.name] ?? fallbackLabels(call.name);
   if (call.status === "running") return `${running}…`;
   if (call.status === "error") return `${running} failed`;
   if (call.result?.awaitingActionId) return call.name === "create_tasks" ? "Prepared tasks for your approval" : `${done} — waiting for your approval`;

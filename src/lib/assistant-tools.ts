@@ -1,9 +1,12 @@
 // The platform assistant's tools — I/O half of src/lib/assistant.ts.
 //
-// Every tool is (or fans out to) an MCP tool handler from src/lib/mcp/tools.ts, so the
-// assistant validates and writes exactly like MCP, the REST API and the UI
-// (src/lib/task-actions.ts, src/lib/repo-service.ts). The only addition is create_tasks,
-// which expands into one create_task call per task (see expandCreateTasks()).
+// The tool list is the MCP server's (MCP_TOOLS in src/lib/mcp/tools.ts): every tool there
+// except CHAT_EXCLUDED_TOOLS is offered with its own name, description and input schema,
+// and runs through its own handler, so the assistant validates and writes exactly like
+// MCP, the REST API and the UI (src/lib/task-actions.ts, src/lib/repo-service.ts). A tool
+// added to the MCP server appears here with no code change. The only addition is
+// create_tasks, which expands into one create_task call per task (see expandCreateTasks()).
+// Which calls wait for the user's approval is needsConfirmation() in src/lib/assistant.ts.
 import type Anthropic from "@anthropic-ai/sdk";
 import { MCP_TOOLS, type McpToolContext } from "./mcp/tools";
 import { McpToolError, type McpToolDefinition } from "./mcp/protocol";
@@ -13,11 +16,11 @@ import { resolveRepoDefaults } from "./repos";
 import { normalizeOutputType } from "./output-type";
 import { resolveTaskWorkload } from "./task-actions";
 import {
+  CREATE_TASKS_META,
   CREATE_TASKS_TOOL,
   MAX_BULK_TASKS,
-  READ_TOOL_NAMES,
-  WRITE_TOOL_NAMES,
   expandCreateTasks,
+  isChatTool,
   needsConfirmation,
   summarizeAction,
   type ActionSummary,
@@ -35,10 +38,20 @@ export interface AssistantToolContext {
   enabledPlugins: Record<string, boolean>;
 }
 
+/** The MCP tool the chat may call by this name (undefined for unknown or excluded tools). */
+function chatTool(name: string): McpTool | undefined {
+  return isChatTool(name) ? MCP_TOOLS.find((t) => t.name === name) : undefined;
+}
+
 function mcpTool(name: string): McpTool {
   const tool = MCP_TOOLS.find((t) => t.name === name);
   if (!tool) throw new Error(`MCP tool '${name}' not found`);
   return tool;
+}
+
+/** The MCP tools the chat offers, in MCP_TOOLS order. */
+export function chatMcpTools(): McpTool[] {
+  return MCP_TOOLS.filter((t) => isChatTool(t.name));
 }
 
 function mcpContext(ctx: AssistantToolContext): McpToolContext {
@@ -54,17 +67,14 @@ function mcpContext(ctx: AssistantToolContext): McpToolContext {
 
 /** The Anthropic tool definitions, in a fixed order (stable prompt-cache prefix). */
 export function assistantToolDefinitions(enabledPlugins: Record<string, boolean>): Anthropic.Tool[] {
-  const reused = withEnabledWorkloads(
-    [...READ_TOOL_NAMES, ...WRITE_TOOL_NAMES, "create_task"].map(mcpTool),
-    enabledPlugins,
-  );
-  const byName = new Map(reused.map((t) => [t.name, t]));
-  const createTask = byName.get("create_task")!;
+  const tools = withEnabledWorkloads([...chatMcpTools(), mcpTool("create_task")], enabledPlugins);
+  const createTask = tools.pop()!;
 
-  const defs: Anthropic.Tool[] = [...READ_TOOL_NAMES, ...WRITE_TOOL_NAMES].map((name) => {
-    const t = byName.get(name)!;
-    return { name: t.name, description: t.description, input_schema: t.inputSchema as Anthropic.Tool.InputSchema };
-  });
+  const defs: Anthropic.Tool[] = tools.map((t) => ({
+    name: t.name,
+    description: t.description,
+    input_schema: t.inputSchema as Anthropic.Tool.InputSchema,
+  }));
 
   const taskSchema = { ...createTask.inputSchema, description: "One task — the same fields as the MCP create_task tool." };
   defs.push({
@@ -141,15 +151,12 @@ async function preflightTasks(tasks: Record<string, unknown>[]): Promise<string[
 
 /**
  * Handles one tool call from the model: read tools run now; a write runs now unless
- * needsConfirmation() says it's bulk or destructive, in which case it's returned as a
- * pending action for the caller to store and show the user.
+ * needsConfirmation() says it waits for the user (bulk, destructive or shared settings), in
+ * which case it's returned as a pending action for the caller to store and show the user.
  */
 export async function prepareToolCall(name: string, rawInput: unknown, ctx: AssistantToolContext): Promise<PreparedCall> {
   const input = rawInput && typeof rawInput === "object" && !Array.isArray(rawInput) ? (rawInput as Record<string, unknown>) : {};
   try {
-    if ((READ_TOOL_NAMES as readonly string[]).includes(name)) {
-      return { kind: "result", result: await mcpTool(name).handler(input, mcpContext(ctx)), isError: false };
-    }
     if (name === CREATE_TASKS_TOOL) {
       const saved = await listRepositories();
       const expansion = expandCreateTasks(input, saved);
@@ -159,17 +166,18 @@ export async function prepareToolCall(name: string, rawInput: unknown, ctx: Assi
         return { kind: "result", result: { error: "Nothing was created — fix these and call create_tasks again.", problems }, isError: true };
       }
       const normalized = { tasks: expansion.tasks };
-      if (needsConfirmation(name, input, expansion.tasks.length)) {
+      if (needsConfirmation(CREATE_TASKS_META, input, expansion.tasks.length)) {
         return { kind: "confirm", toolName: name, input: normalized, summary: summarizeAction(name, input, expansion.tasks) };
       }
       const result = await executeAction(name, normalized, ctx);
       return { kind: "result", result, isError: !isSuccess(result) };
     }
-    if ((WRITE_TOOL_NAMES as readonly string[]).includes(name)) {
-      if (needsConfirmation(name, input)) {
-        return { kind: "confirm", toolName: name, input, summary: summarizeAction(name, input) };
+    const tool = chatTool(name);
+    if (tool) {
+      if (needsConfirmation(tool, input)) {
+        return { kind: "confirm", toolName: name, input, summary: summarizeAction(name, input, undefined, tool) };
       }
-      return { kind: "result", result: await mcpTool(name).handler(input, mcpContext(ctx)), isError: false };
+      return { kind: "result", result: await tool.handler(input, mcpContext(ctx)), isError: false };
     }
     return { kind: "result", result: { error: `Unknown tool '${name}'.` }, isError: true };
   } catch (err) {
@@ -213,6 +221,7 @@ export async function executeAction(toolName: string, input: Record<string, unkn
     const created = results.filter((r) => r.ok).length;
     return { created, failed: results.length - created, results } satisfies BulkCreateResult;
   }
-  if (!(WRITE_TOOL_NAMES as readonly string[]).includes(toolName)) throw new McpToolError(`Unknown action '${toolName}'.`);
-  return mcpTool(toolName).handler(input, mcpContext(ctx));
+  const tool = chatTool(toolName);
+  if (!tool) throw new McpToolError(`Unknown action '${toolName}'.`);
+  return tool.handler(input, mcpContext(ctx));
 }

@@ -9,6 +9,13 @@ user-noticeable fixes. Each entry is a `## YYYY-MM-DD · Title` heading, a one-p
 summary (shown on the homepage and in the feed), then optional detail. Link docs pages
 as root paths, e.g. `/docs/teams`.
 
+## 2026-12-19 · Chat can now do everything the MCP server can
+
+The Chat assistant now has the same tools as the built-in MCP server, so it can read task logs, message a running agent, review finished work, find and open task output files and anything in Files, and change saved repository defaults, teams and skills. Changes that affect future tasks or can't be undone still wait for you to approve them.
+
+- Ask it for a task's output files and it gives you download links, including files the task wrote that aren't in Files yet.
+- Changing a repository's defaults (for example "push logs-saas to develop after completion"), deleting tasks or files, and editing teams or skills show an Approve / Reject card first.
+
 ## 2026-12-19 · Tasks no longer hang on stuck background jobs, and output files are kept when a task stops early
 
 A task whose agent left a background command running (a headless browser render, a dev server) no longer sits In Progress until the task timeout: after a grace period, 10 minutes by default, the leftover processes are stopped and the task finishes on the agent's result. Files the agent already wrote to its output folder now show up under Files → Task outputs even when the task is cancelled, fails or times out.

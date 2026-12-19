@@ -1,13 +1,19 @@
 // The platform assistant's loop (src/lib/assistant-runtime.ts) against a throwaway database
-// and a scripted model: tool execution, the "on all my repositories" fan-out behind a
+// and a scripted model: the tool list (the MCP server's), tool execution, the "on all my
+// repositories" fan-out behind a confirmation, repository settings and deletes behind a
 // confirmation, approve/reject, validation passing through the real services, ownership.
 import { after, before, beforeEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
+import path from "path";
 import type Anthropic from "@anthropic-ai/sdk";
 import { createTempDatabase } from "./helpers/temp-db";
 import type { AssistantEvent, AssistantModel } from "../assistant-runtime";
 
 const tmp = createTempDatabase("ctm-assistant-");
+// The Files tools read these folders: keep them inside the throwaway dir.
+process.env.ATTACHMENTS_PATH = path.join(tmp.dir, "attachments");
+process.env.TOOLS_PATH = path.join(tmp.dir, "tools");
+process.env.TASK_FILES_PATH = path.join(tmp.dir, "task-files");
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 let prisma: any;
@@ -94,13 +100,105 @@ after(async () => {
 });
 
 describe("platform assistant", () => {
-  it("offers the read, write and bulk tools", async () => {
+  it("offers the MCP server's tools (all but create_task, which create_tasks wraps) plus create_tasks", async () => {
+    const { MCP_TOOLS } = await import("../mcp/tools");
     const model = scriptedModel([[text("Hi!")]]);
     await runtime.runAssistantTurn({ conversation: await newConversation(), text: "hello", model, ctx: ctx(), emit: () => {} });
-    assert.deepEqual(model.tools, [
-      "list_repositories", "list_tasks", "get_task", "get_task_stats", "list_teams", "list_providers",
-      "update_task", "start_task", "cancel_task", "create_tasks",
+    const expected = MCP_TOOLS.map((t) => t.name).filter((n) => n !== "create_task");
+    assert.deepEqual(model.tools, [...expected, "create_tasks"]);
+    // Every tool the old hand-written list or its descriptions pointed at is callable now.
+    for (const name of [
+      "list_files", "search_files", "get_task_logs", "send_task_message", "review_task", "update_repository",
+      "get_team", "list_storage_connections", "create_upload", "list_task_files", "read_task_file", "get_download_url",
+    ]) {
+      assert.ok(model.tools.includes(name), name);
+    }
+    assert.ok(!model.tools.includes("create_task"));
+  });
+
+  it("runs the Files tools straight away", async () => {
+    const model = scriptedModel([
+      [toolUse("tu1", "list_files", {})],
+      (messages) => {
+        const r = lastToolResult(messages);
+        assert.equal(r.is_error, undefined, r.content);
+        return [toolUse("tu2", "search_files", { query: "report" })];
+      },
+      (messages) => {
+        const r = lastToolResult(messages);
+        assert.equal(r.is_error, undefined, r.content);
+        return [text("Nothing called report yet.")];
+      },
     ]);
+    const events: AssistantEvent[] = [];
+    await runtime.runAssistantTurn({ conversation: await newConversation(), text: "find my report", model, ctx: ctx(), emit: (e) => events.push(e) });
+    assert.equal(events.filter((e) => e.type === "confirmation_required").length, 0);
+    assert.equal(events.filter((e) => e.type === "tool_result").length, 2);
+  });
+
+  it("changes a saved repository's defaults only after the user approves", async () => {
+    const LOGS = "git@github.com:acme/logs-saas.git";
+    await prisma.setting.update({ where: { key: "saved_repo_presets" }, data: { value: JSON.stringify([...REPOS, { url: LOGS, alias: "logs-saas" }]) } });
+    const { listRepositories } = await import("../repo-service");
+    const logsRepo = async () => (await listRepositories()).find((r) => r.alias === "logs-saas")!;
+    try {
+      const conv = await newConversation();
+      const model = scriptedModel([
+        [toolUse("tu1", "update_repository", { url: LOGS, defaultGitMode: "target", defaultTargetBranch: "develop" })],
+        (messages) => {
+          assert.match(lastToolResult(messages).content, /awaiting_confirmation/);
+          return [text("Approve to switch logs-saas to push to develop.")];
+        },
+      ]);
+      const events: AssistantEvent[] = [];
+      await runtime.runAssistantTurn({
+        conversation: conv,
+        text: "set logs-saas to push to target branch develop after completion",
+        model,
+        ctx: ctx(),
+        emit: (e) => events.push(e),
+      });
+      const confirm = events.find((e) => e.type === "confirmation_required");
+      assert.ok(confirm && confirm.type === "confirmation_required");
+      assert.equal(confirm.action.toolName, "update_repository");
+      assert.equal(confirm.action.summary?.title, "Change saved repository settings: logs-saas");
+      assert.ok(confirm.action.summary?.lines.includes("defaultTargetBranch → develop"));
+      // Nothing changed yet.
+      assert.notEqual((await logsRepo()).defaultGitMode, "target");
+
+      await runtime.decideAssistantAction({ conversation: await fresh(conv.id), actionId: confirm.action.id, decision: "approve", model: null, ctx: ctx(), emit: () => {} });
+      const updated = await logsRepo();
+      assert.equal(updated.defaultGitMode, "target");
+      assert.equal(updated.defaultTargetBranch, "develop");
+      assert.equal((await prisma.assistantAction.findUnique({ where: { id: confirm.action.id } })).status, "executed");
+    } finally {
+      await prisma.setting.update({ where: { key: "saved_repo_presets" }, data: { value: JSON.stringify(REPOS) } });
+    }
+  });
+
+  it("asks before deleting a task", async () => {
+    const task = await prisma.task.create({ data: { title: "Old", description: "d", status: "failed" } });
+    const model = scriptedModel([[toolUse("tu1", "delete_task", { id: task.id })], [text("Approve to delete it.")]]);
+    const events: AssistantEvent[] = [];
+    await runtime.runAssistantTurn({ conversation: await newConversation(), text: "delete it", model, ctx: ctx(), emit: (e) => events.push(e) });
+    const confirm = events.find((e) => e.type === "confirmation_required");
+    assert.ok(confirm && confirm.type === "confirmation_required");
+    assert.equal(confirm.action.summary?.destructive, true);
+    assert.ok(await prisma.task.findUnique({ where: { id: task.id } }));
+  });
+
+  it("doesn't run create_task directly (create_tasks wraps it)", async () => {
+    const model = scriptedModel([
+      [toolUse("tu1", "create_task", { description: "x" })],
+      (messages) => {
+        const r = lastToolResult(messages);
+        assert.equal(r.is_error, true);
+        assert.match(r.content, /Unknown tool/);
+        return [text("ok")];
+      },
+    ]);
+    await runtime.runAssistantTurn({ conversation: await newConversation(), text: "make one", model, ctx: ctx(), emit: () => {} });
+    assert.equal(await prisma.task.count(), 0);
   });
 
   it("runs read tools straight away and feeds the result back", async () => {
