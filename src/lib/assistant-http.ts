@@ -10,6 +10,10 @@ import { getProvider, providerUnavailableMessage } from "./smart-provider";
 import { DEFAULT_ASSISTANT_MODEL } from "./models";
 import { traceLlmCall } from "./gen-ai-otel";
 import { anthropicAssistantModel, type AssistantEvent, type AssistantModel } from "./assistant-runtime";
+import { runAnthropicRequest, type GatewayProvider } from "./llm-gateway/backends";
+import { resolveGatewayModel } from "./llm-gateway/routing";
+import { modelFitsProvider } from "./slack-provider";
+import { reportAnthropicPrompt, reportAnthropicUsage } from "./llm-usage-context";
 import type { AssistantToolContext } from "./assistant-tools";
 
 /**
@@ -30,34 +34,82 @@ export interface ResolvedAssistantModel {
   provider: { id: string; type: string; name: string; model: string | null };
 }
 
+/** Model ids that mean "whatever the connection is configured with". */
+const DEFAULT_MODEL_ALIASES = new Set(["", "default", "auto", "smart"]);
+
 /**
- * The model that answers: an Anthropic API connection (explicit `providerId`, else the
- * usual default/smart resolution limited to API connections — tool calling needs the
- * Messages API), with the request's model, else the connection's, else the latest
- * default (DEFAULT_ASSISTANT_MODEL). Disabled connections are never used.
+ * The model that answers, on the provider a task would run on: an explicit `providerId`
+ * (the conversation's, so a chat stays on one connection while it's usable), else the
+ * smart pick when the Smart Provider Picker is on, else the default connection, else any
+ * enabled one. Disabled connections are never used.
+ *
+ * Anthropic API connections are called directly (streamed, with thinking). Every other type
+ * (Claude/Codex subscription CLIs, OpenAI-compatible) goes through the LLM gateway's backend,
+ * which translates the Messages API request and emulates tool calling for the CLIs.
+ *
+ * The model is the request's, else the connection's, else the connection type's default
+ * (DEFAULT_ASSISTANT_MODEL for the Claude API). A model of another vendor (a conversation
+ * that moved from Claude to Codex) is dropped rather than sent to the wrong API.
  */
 export async function resolveAssistantModel(
   providerId?: string | null,
   modelOverride?: string | null,
 ): Promise<{ ok: true; value: ResolvedAssistantModel } | { ok: false; message: string }> {
-  const { provider, throttledFallback } = await getProvider({ explicitProviderId: providerId || undefined, type: "api" });
+  const { provider, throttledFallback } = await getProvider({ explicitProviderId: providerId || undefined });
   if (!provider) {
     return {
       ok: false,
       message: throttledFallback
         ? providerUnavailableMessage(throttledFallback)
-        : "The assistant needs an Anthropic API connection (Settings → AI). None is enabled.",
+        : "The assistant needs an AI provider (Settings → AI). None is enabled.",
     };
   }
-  const apiKey = provider.apiKey || process.env.ANTHROPIC_API_KEY;
-  if (!apiKey) return { ok: false, message: `No API key configured for provider "${provider.name}".` };
-  const configured = modelOverride?.trim() || provider.model?.trim();
-  const model = configured && configured !== "smart" ? configured : DEFAULT_ASSISTANT_MODEL;
+  const wanted = [modelOverride, provider.model]
+    .map((m) => m?.trim() ?? "")
+    .find((m) => !DEFAULT_MODEL_ALIASES.has(m.toLowerCase()) && modelFitsProvider(m, provider.type));
+  const info = { id: provider.id, type: provider.type, name: provider.name, model: provider.model ?? null };
+
+  if (provider.type === "api") {
+    const apiKey = provider.apiKey || process.env.ANTHROPIC_API_KEY;
+    if (!apiKey) return { ok: false, message: `No API key configured for provider "${provider.name}".` };
+    const model = wanted || DEFAULT_ASSISTANT_MODEL;
+    return { ok: true, value: { model: anthropicAssistantModel({ apiKey, baseURL: provider.baseUrl || undefined, model }), provider: info } };
+  }
+  return { ok: true, value: { model: gatewayAssistantModel(provider as GatewayProvider, wanted), provider: info } };
+}
+
+/**
+ * The assistant's model on any non-API connection, through the LLM gateway backend. The reply
+ * arrives whole (tool calls have to be parsed out of a CLI's text before anything is shown),
+ * so its text is emitted in one piece. No MCP servers: the assistant uses only its own tools.
+ */
+function gatewayAssistantModel(provider: GatewayProvider, model: string | undefined): AssistantModel {
+  const resolvedModel = resolveGatewayModel(model, provider);
   return {
-    ok: true,
-    value: {
-      model: anthropicAssistantModel({ apiKey, baseURL: provider.baseUrl || undefined, model }),
-      provider: { id: provider.id, type: provider.type, name: provider.name, model: provider.model ?? null },
+    // Saved on the conversation; "default" keeps it on the connection's own model next turn.
+    model: resolvedModel ?? "default",
+    async respond(params, onText, signal) {
+      reportAnthropicPrompt({ system: params.system, messages: params.messages });
+      const result = await runAnthropicRequest(
+        provider,
+        {
+          model: resolvedModel ?? "default",
+          max_tokens: 32000,
+          ...(provider.type === "cli" ? { output_config: { effort: "medium" as const } } : {}),
+          system: params.system,
+          tools: params.tools,
+          tool_choice: { type: "auto" },
+          messages: params.messages,
+        },
+        { signal, mcpServers: false },
+      );
+      if (!("message" in result)) throw new Error("Unexpected streamed reply from the provider.");
+      // Thinking from a CLI has no API signature; kept, it would break the history if the
+      // conversation later moves to an API connection (the CLIs ignore it on replay anyway).
+      const message = { ...result.message, content: result.message.content.filter((b) => b.type !== "thinking" && b.type !== "redacted_thinking") };
+      reportAnthropicUsage(message);
+      for (const block of message.content) if (block.type === "text" && block.text) onText(block.text);
+      return message;
     },
   };
 }

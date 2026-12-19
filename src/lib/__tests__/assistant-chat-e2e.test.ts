@@ -27,6 +27,7 @@ let messagesRoute: typeof import("../../app/api/assistant/conversations/[id]/mes
 let actionsRoute: typeof import("../../app/api/assistant/conversations/[id]/actions/[actionId]/route");
 let attachmentsRoute: typeof import("../../app/api/assistant/conversations/[id]/attachments/route");
 let attachmentRoute: typeof import("../../app/api/assistant/conversations/[id]/attachments/[attachmentId]/route");
+let resolveAssistantModel: typeof import("../assistant-http").resolveAssistantModel;
 /* eslint-enable @typescript-eslint/no-explicit-any */
 
 const REPOS = [
@@ -175,6 +176,7 @@ before(async () => {
   actionsRoute = await import("../../app/api/assistant/conversations/[id]/actions/[actionId]/route");
   attachmentsRoute = await import("../../app/api/assistant/conversations/[id]/attachments/route");
   attachmentRoute = await import("../../app/api/assistant/conversations/[id]/attachments/[attachmentId]/route");
+  resolveAssistantModel = (await import("../assistant-http")).resolveAssistantModel;
   const { createSession } = await import("../auth/session");
 
   const a = await prisma.user.create({ data: { email: "a@example.com" } });
@@ -428,13 +430,28 @@ describe("chat end to end", () => {
     assert.equal(empty.status, 400);
   });
 
-  it("explains when no Anthropic API connection is available", async () => {
+  it("explains when no AI provider is enabled", async () => {
     await prisma.aIProvider.updateMany({ data: { isEnabled: false } });
     try {
       const res = await messagesRoute.POST(request(`/x`, { method: "POST", token: tokenA, json: { content: "hello?" } }), p({ id: convId }));
       assert.equal(res.status, 400);
-      assert.match((await res.json()).error, /Anthropic API connection/);
+      assert.match((await res.json()).error, /needs an AI provider/);
     } finally {
+      await prisma.aIProvider.updateMany({ data: { isEnabled: true } });
+    }
+  });
+
+  it("runs on a subscription CLI connection when that's the only one enabled", async () => {
+    await prisma.aIProvider.updateMany({ data: { isEnabled: false } });
+    const cli = await prisma.aIProvider.create({ data: { name: "Claude subscription", type: "cli", isEnabled: true } });
+    try {
+      // A model saved for another vendor is dropped; the connection's own model is used.
+      const resolved = await resolveAssistantModel(null, "gpt-5");
+      assert.ok(resolved.ok);
+      assert.equal(resolved.value.provider.id, cli.id);
+      assert.equal(resolved.value.model.model, "default");
+    } finally {
+      await prisma.aIProvider.delete({ where: { id: cli.id } });
       await prisma.aIProvider.updateMany({ data: { isEnabled: true } });
     }
   });

@@ -16,7 +16,8 @@ A new Chat page lets you ask for work in plain language: the assistant looks up 
 - Replies stream in as they're written, show each step the assistant takes, and link to every task it creates.
 - Creating several tasks, editing several, or cancelling one waits for you to approve or reject it.
 - Attach text, code, data files, images or PDFs to a message (drag, paste or the paperclip) and the assistant reads them.
-- Conversations are kept in a sidebar and are private to your account. Chat needs an Anthropic API connection in Settings → AI.
+- Conversations are kept in a sidebar and are private to your account.
+- Chat runs on the same AI provider as your tasks: the smart provider pick when that's on, otherwise your default provider. That includes Claude and Codex subscriptions, Anthropic API and OpenAI-compatible connections.
 
 ## 2026-12-17 · Model tier and effort per team stage
 

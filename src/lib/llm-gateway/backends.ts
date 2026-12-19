@@ -73,6 +73,11 @@ export interface GatewayOptions {
   signal?: AbortSignal;
   /** `anthropic-beta` header from the client, forwarded to Claude API providers. */
   anthropicBeta?: string | null;
+  /**
+   * Attach the enabled servers from Settings → MCP Servers to a CLI run (default true). The
+   * platform assistant turns this off: its model may only use the tools it's given.
+   */
+  mcpServers?: boolean;
 }
 
 export type AnthropicResult = { message: Anthropic.Message } | { stream: AsyncIterable<AEvent> };
@@ -191,7 +196,7 @@ async function runAnthropicResolved(
   if (provider.type === "codex-cli") {
     if (prompt.attachments.length) throw new GatewayRequestError("Images and PDFs aren't supported when the default provider is Codex. Use the Claude CLI or an API provider.");
     if (prompt.builtinTools.length) throw new GatewayRequestError("Web search/fetch isn't supported when the default provider is Codex. Use the Claude CLI or an API provider.");
-    const mcp = await prepareGatewayMcp("codex-cli");
+    const mcp = opts.mcpServers === false ? NO_MCP : await prepareGatewayMcp("codex-cli");
     try {
       const text = await runCodexText([prompt.system, mcp.promptSection, prompt.prompt].filter(Boolean).join("\n\n"), {
         configDir: provider.configDir,
@@ -206,7 +211,7 @@ async function runAnthropicResolved(
     }
   }
 
-  const mcp = await prepareGatewayMcp("cli");
+  const mcp = opts.mcpServers === false ? NO_MCP : await prepareGatewayMcp("cli");
   const events = claudeCliEvents(provider, prompt, model, body.output_config?.effort ?? undefined, mcp, opts.signal);
   if (streaming && !toolNames) return { stream: events };
   const collected: AEvent[] = [];
@@ -227,8 +232,10 @@ interface PreparedMcpServers {
  * config files a task run gets. A server that fails to prepare never fails the request: it
  * just runs without MCP.
  */
+const NO_MCP: PreparedMcpServers = { serverNames: [], promptSection: "", cleanup: async () => {} };
+
 async function prepareGatewayMcp(providerType: "cli" | "codex-cli"): Promise<PreparedMcpServers> {
-  const none: PreparedMcpServers = { serverNames: [], promptSection: "", cleanup: async () => {} };
+  const none = NO_MCP;
   try {
     const prepared = await prepareMcpServers(`llm-${Date.now().toString(36)}`, providerType);
     if (!prepared.mcp) {
