@@ -202,6 +202,7 @@ async function runAnthropicResolved(
         configDir: provider.configDir,
         credentialsJson: provider.credentialsJson,
         model,
+        effort: body.output_config?.effort ?? undefined,
         timeoutMs: CLI_TIMEOUT_MS,
         extraArgs: mcp.codexArgs,
       }).catch((err) => { throw toUpstreamError(err); });

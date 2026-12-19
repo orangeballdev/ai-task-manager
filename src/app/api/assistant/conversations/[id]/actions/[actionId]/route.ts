@@ -26,7 +26,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 
   // The follow-up reply needs a model; the decision itself doesn't, so it still goes
   // through (without a reply) when no API connection is available.
-  const resolved = await resolveAssistantModel(conversation.providerId, conversation.model);
+  const resolved = await resolveAssistantModel(conversation.providerId, conversation.model, conversation.effort);
   const ctx = await assistantToolContext(req, userId);
   const model = resolved.ok ? resolved.value : null;
 

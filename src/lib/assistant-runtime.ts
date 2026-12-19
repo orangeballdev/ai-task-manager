@@ -2,7 +2,8 @@
 // (src/lib/assistant-tools.ts), turns bulk/destructive writes into pending actions, and
 // persists the conversation after every step. See src/lib/assistant.ts for the design.
 import Anthropic from "@anthropic-ai/sdk";
-import { assistantRequestOptions, ModelRefusalError } from "./anthropic-reply";
+import { MIN_ASSISTANT_MAX_TOKENS, ModelRefusalError } from "./anthropic-reply";
+import type { TaskEffort } from "./effort";
 import { reportAnthropicPrompt, reportAnthropicUsage } from "./llm-usage-context";
 import {
   ASSISTANT_SYSTEM_PROMPT,
@@ -41,6 +42,8 @@ export type Emit = (event: AssistantEvent) => void;
 /** One streamed model call. An interface so tests can script the model's replies. */
 export interface AssistantModel {
   model: string;
+  /** The effort sent with each call (already fitted to the provider), or null for the provider's default. */
+  effort?: TaskEffort | null;
   respond(
     params: { system: Anthropic.TextBlockParam[]; tools: Anthropic.Tool[]; messages: Anthropic.MessageParam[] },
     onText: (delta: string) => void,
@@ -52,17 +55,20 @@ export interface AssistantModel {
 const MAX_OUTPUT_TOKENS = 32000;
 
 /** The real model: Anthropic Messages API, streamed. */
-export function anthropicAssistantModel(opts: { apiKey: string; baseURL?: string; model: string }): AssistantModel {
+export function anthropicAssistantModel(opts: { apiKey: string; baseURL?: string; model: string; effort?: TaskEffort | null }): AssistantModel {
   const client = new Anthropic({ apiKey: opts.apiKey, ...(opts.baseURL ? { baseURL: opts.baseURL } : {}) });
   return {
     model: opts.model,
+    effort: opts.effort ?? null,
     async respond(params, onText, signal) {
       reportAnthropicPrompt({ system: params.system, messages: params.messages });
       const stream = client.messages.stream(
         {
           model: opts.model,
-          // Opus 5.5 thinks by default; effort is the only control (its default is medium — set explicitly).
-          ...assistantRequestOptions(opts.model, MAX_OUTPUT_TOKENS, "medium"),
+          // Opus 5.5 thinks by default; effort is the only control. The caller fits it to the
+          // model (resolveAssistantModel()), so it's only sent where the model accepts it.
+          max_tokens: Math.max(MAX_OUTPUT_TOKENS, MIN_ASSISTANT_MAX_TOKENS),
+          ...(opts.effort ? { output_config: { effort: opts.effort } } : {}),
           system: params.system,
           tools: params.tools,
           tool_choice: { type: "auto" },
@@ -126,7 +132,7 @@ async function runLoop(history: Anthropic.MessageParam[], opts: LoopOptions, ext
   const tools = assistantToolDefinitions(ctx.enabledPlugins);
   const system: Anthropic.TextBlockParam[] = [{ type: "text", text: ASSISTANT_SYSTEM_PROMPT, cache_control: { type: "ephemeral" } }];
   const save = (h: Anthropic.MessageParam[]) =>
-    saveConversation(conversation.id, repairHistory(h), { model: model.model, providerId: opts.providerId ?? null, ...extra });
+    saveConversation(conversation.id, repairHistory(h), { model: model.model, providerId: opts.providerId ?? null, effort: model.effort ?? null, ...extra });
 
   await save(history);
   // Attached files are stored as markers; the model gets their content (loaded once per turn).

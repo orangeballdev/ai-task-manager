@@ -15,6 +15,11 @@ import { resolveGatewayModel } from "./llm-gateway/routing";
 import { modelFitsProvider } from "./slack-provider";
 import { reportAnthropicPrompt, reportAnthropicUsage } from "./llm-usage-context";
 import type { AssistantToolContext } from "./assistant-tools";
+import { normalizeEffort, type TaskEffort } from "./effort";
+import { fitEffortToProvider } from "./stage-run-settings";
+
+/** Effort when neither the request nor the conversation sets one. */
+export const DEFAULT_ASSISTANT_EFFORT: TaskEffort = "medium";
 
 /**
  * The signed-in account, or null while sign-in is off (see src/lib/auth/CLAUDE.md). Read
@@ -50,10 +55,15 @@ const DEFAULT_MODEL_ALIASES = new Set(["", "default", "auto", "smart"]);
  * The model is the request's, else the connection's, else the connection type's default
  * (DEFAULT_ASSISTANT_MODEL for the Claude API). A model of another vendor (a conversation
  * that moved from Claude to Codex) is dropped rather than sent to the wrong API.
+ *
+ * Effort is the request's (else DEFAULT_ASSISTANT_EFFORT), fitted to the provider and model
+ * with fitEffortToProvider(): Codex tops out at `high`, OpenAI connections and older Claude
+ * models take none.
  */
 export async function resolveAssistantModel(
   providerId?: string | null,
   modelOverride?: string | null,
+  effortOverride?: string | null,
 ): Promise<{ ok: true; value: ResolvedAssistantModel } | { ok: false; message: string }> {
   const { provider, throttledFallback } = await getProvider({ explicitProviderId: providerId || undefined });
   if (!provider) {
@@ -68,14 +78,20 @@ export async function resolveAssistantModel(
     .map((m) => m?.trim() ?? "")
     .find((m) => !DEFAULT_MODEL_ALIASES.has(m.toLowerCase()) && modelFitsProvider(m, provider.type));
   const info = { id: provider.id, type: provider.type, name: provider.name, model: provider.model ?? null };
+  const requestedEffort = normalizeEffort(effortOverride) ?? DEFAULT_ASSISTANT_EFFORT;
 
   if (provider.type === "api") {
     const apiKey = provider.apiKey || process.env.ANTHROPIC_API_KEY;
     if (!apiKey) return { ok: false, message: `No API key configured for provider "${provider.name}".` };
     const model = wanted || DEFAULT_ASSISTANT_MODEL;
-    return { ok: true, value: { model: anthropicAssistantModel({ apiKey, baseURL: provider.baseUrl || undefined, model }), provider: info } };
+    const { effort } = fitEffortToProvider(provider.type, model, requestedEffort);
+    return {
+      ok: true,
+      value: { model: anthropicAssistantModel({ apiKey, baseURL: provider.baseUrl || undefined, model, effort }), provider: info },
+    };
   }
-  return { ok: true, value: { model: gatewayAssistantModel(provider as GatewayProvider, wanted), provider: info } };
+  const { effort } = fitEffortToProvider(provider.type, wanted, requestedEffort);
+  return { ok: true, value: { model: gatewayAssistantModel(provider as GatewayProvider, wanted, effort), provider: info } };
 }
 
 /**
@@ -83,11 +99,12 @@ export async function resolveAssistantModel(
  * arrives whole (tool calls have to be parsed out of a CLI's text before anything is shown),
  * so its text is emitted in one piece. No MCP servers: the assistant uses only its own tools.
  */
-function gatewayAssistantModel(provider: GatewayProvider, model: string | undefined): AssistantModel {
+function gatewayAssistantModel(provider: GatewayProvider, model: string | undefined, effort: TaskEffort | undefined): AssistantModel {
   const resolvedModel = resolveGatewayModel(model, provider);
   return {
     // Saved on the conversation; "default" keeps it on the connection's own model next turn.
     model: resolvedModel ?? "default",
+    effort: effort ?? null,
     async respond(params, onText, signal) {
       reportAnthropicPrompt({ system: params.system, messages: params.messages });
       const result = await runAnthropicRequest(
@@ -95,7 +112,8 @@ function gatewayAssistantModel(provider: GatewayProvider, model: string | undefi
         {
           model: resolvedModel ?? "default",
           max_tokens: 32000,
-          ...(provider.type === "cli" ? { output_config: { effort: "medium" as const } } : {}),
+          // Claude CLI → --effort, Codex → model_reasoning_effort, claude-pki → output_config.
+          ...(effort ? { output_config: { effort } } : {}),
           system: params.system,
           tools: params.tools,
           tool_choice: { type: "auto" },

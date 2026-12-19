@@ -6,6 +6,7 @@
     "dev": "concurrently -n next,worker,integrations -c cyan,yellow,magenta \"next dev\" \"tsx src/worker/index.ts\" \"tsx src/integrations/index.ts\"",
     "prebuild": "node scripts/write-build-info.mjs",
     "build": "next build",
+    "build:services": "esbuild src/worker/index.ts src/integrations/index.ts --bundle --platform=node --target=node20 --format=esm --packages=external --entry-names=[dir] --outbase=src --out-extension:.js=.mjs --outdir=dist --log-level=warning",
     "start": "concurrently -n next,worker -c cyan,yellow \"next start\" \"tsx src/worker/index.ts\"",
     "lint": "eslint",
     "worker": "tsx src/worker/index.ts",

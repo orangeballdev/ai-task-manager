@@ -19,7 +19,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   const conversation = await findConversation(id, userId);
   if (!conversation) return NextResponse.json({ error: "Conversation not found" }, { status: 404 });
 
-  const body = (await req.json().catch(() => ({}))) as { content?: unknown; providerId?: unknown; model?: unknown; attachmentIds?: unknown };
+  const body = (await req.json().catch(() => ({}))) as { content?: unknown; providerId?: unknown; model?: unknown; effort?: unknown; attachmentIds?: unknown };
   const text = typeof body.content === "string" ? body.content.trim() : "";
   if (text.length > MAX_MESSAGE_CHARS) return NextResponse.json({ error: `'content' is limited to ${MAX_MESSAGE_CHARS} characters` }, { status: 400 });
   // Files uploaded to this conversation (POST …/attachments) and not sent yet.
@@ -27,9 +27,12 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   if (!claimed.ok) return NextResponse.json({ error: claimed.message }, { status: 400 });
   if (!text && !claimed.attachments.length) return NextResponse.json({ error: "'content' or 'attachmentIds' is required" }, { status: 400 });
 
+  // providerId "" = automatic (smart pick / default); model "" = the connection's own model.
+  // Left out, each falls back to what the conversation last used.
   const resolved = await resolveAssistantModel(
     typeof body.providerId === "string" ? body.providerId : conversation.providerId,
     typeof body.model === "string" ? body.model : null,
+    typeof body.effort === "string" ? body.effort : conversation.effort,
   );
   if (!resolved.ok) return NextResponse.json({ error: resolved.message }, { status: 400 });
   const ctx = await assistantToolContext(req, userId);

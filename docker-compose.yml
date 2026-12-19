@@ -2,11 +2,15 @@
 # .github/workflows/images.yml):
 #
 #   docker compose up -d                  # pull the image if missing, then start
-#   docker compose pull && docker compose up -d   # update to the newest image
+#   docker compose pull && docker compose up -d --remove-orphans   # update to the newest image
 #   docker compose up --build -d          # build from this checkout instead
 #
 # AI_TASK_MANAGER_TAG pins a build (e.g. sha-c998d37; default latest) and
 # AI_TASK_MANAGER_PORT picks the host port (default 3000).
+#
+# The Slack bot has no container of its own: the worker runs it (saves a whole Node
+# runtime). AI_TASK_MANAGER_INTEGRATIONS=false turns it off; the app then shows Slack
+# as unavailable on this deployment.
 #
 # One image serves every service. Only `migrate` has a `build:`, and the others
 # reuse its tag. Giving each service its own `build: .` built the same image
@@ -63,6 +67,8 @@ services:
       TASK_FILES_PATH: /data/task-files
       # Tells Settings -> Plugins this is a Docker install (tools are downloaded, not apt-installed).
       AI_TASK_MANAGER_DEPLOYMENT: compose
+      # Whether the Slack bot runs here (in the worker); see the top of this file.
+      INTEGRATIONS_SERVICE_ENABLED: ${AI_TASK_MANAGER_INTEGRATIONS:-true}
       # Optional plugins (comma-separated ids, e.g. `video`). Sets which ones
       # start enabled — initial value only, see src/plugins/registry.ts: once
       # Settings -> Plugins is saved once, the Setting row wins.
@@ -94,8 +100,10 @@ services:
 
   worker:
     image: ghcr.io/orangeballdev/ai-task-manager:${AI_TASK_MANAGER_TAG:-latest}
-    command: npx tsx src/worker/index.ts
-    # Reap orphaned git/esbuild children; npm as PID 1 leaves them as zombies.
+    # Precompiled at image build (npm run build:services), so no npm/tsx/esbuild
+    # processes sit next to it.
+    command: node dist/worker.mjs
+    # Reap orphaned git/agent children the worker spawns.
     init: true
     environment:
       DATABASE_URL: file:/data/dev.db
@@ -109,6 +117,10 @@ services:
       # Plugin tools downloaded from Settings -> Plugins (FFmpeg, speech-to-text, …).
       TOOLS_PATH: /data/tools
       AI_TASK_MANAGER_DEPLOYMENT: compose
+      # The worker also runs the Slack bot (src/integrations/service.ts) unless
+      # AI_TASK_MANAGER_INTEGRATIONS=false.
+      AI_TASK_MANAGER_INTEGRATIONS_IN_WORKER: "1"
+      INTEGRATIONS_SERVICE_ENABLED: ${AI_TASK_MANAGER_INTEGRATIONS:-true}
       AI_TASK_MANAGER_PLUGINS: ${AI_TASK_MANAGER_PLUGINS:-}
       AI_TASK_MANAGER_KEEP_GIT_ENV: ${AI_TASK_MANAGER_KEEP_GIT_ENV:-}
       NODE_ENV: production
@@ -126,23 +138,6 @@ services:
       - codex_home:/home/appuser/.codex
       # No ~/.ssh mount: SSH keys for private repos are managed per account in the
       # app (Settings → Account → SSH keys), never taken from this machine.
-    depends_on:
-      migrate:
-        condition: service_completed_successfully
-    restart: unless-stopped
-
-  integrations:
-    image: ghcr.io/orangeballdev/ai-task-manager:${AI_TASK_MANAGER_TAG:-latest}
-    command: npx tsx src/integrations/index.ts
-    environment:
-      DATABASE_URL: file:/data/dev.db
-      NODE_ENV: production
-    volumes:
-      - db_data:/data
-      # The Slack assistant can run the Claude / Codex CLI, so it shares the logins too.
-      - claude_home:/home/appuser/.claude
-      - cli_logins:/home/appuser/.claude-task-manager
-      - codex_home:/home/appuser/.codex
     depends_on:
       migrate:
         condition: service_completed_successfully

@@ -74,6 +74,7 @@ export async function conversationDetail(c: AssistantConversation) {
     title: c.title,
     model: c.model,
     providerId: c.providerId,
+    effort: c.effort,
     createdAt: c.createdAt.toISOString(),
     updatedAt: c.updatedAt.toISOString(),
     messages: transcriptForDisplay(conversationHistory(c)),
@@ -85,7 +86,7 @@ export async function conversationDetail(c: AssistantConversation) {
 export async function saveConversation(
   id: string,
   history: Anthropic.MessageParam[],
-  extra: { title?: string; model?: string | null; providerId?: string | null } = {},
+  extra: { title?: string; model?: string | null; providerId?: string | null; effort?: string | null } = {},
 ) {
   await prisma.assistantConversation.update({
     where: { id },

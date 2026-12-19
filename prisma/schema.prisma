@@ -955,9 +955,10 @@ model AssistantConversation {
   // Full Anthropic message history (JSON MessageParam[]), append-only so thinking blocks
   // replay unchanged on the next request.
   messages        String            @default("[]")
-  // Model / provider connection last used (null = defaults).
+  // Model / provider connection / effort last used (null = defaults).
   model           String?
   providerId      String?
+  effort          String?
   createdAt       DateTime          @default(now())
   updatedAt       DateTime          @updatedAt
   actions         AssistantAction[]

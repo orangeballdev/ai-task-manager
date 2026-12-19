@@ -31,7 +31,7 @@ interface Props {
   disabled?: boolean;
   placeholder?: string;
   autoFocus?: boolean;
-  /** Shown under the box (e.g. the model, or a hint). */
+  /** Shown beside the attach button (the provider / model / effort pickers). */
   footer?: React.ReactNode;
 }
 
@@ -171,7 +171,7 @@ export function ChatComposer({
         >
           <Paperclip className="size-4" />
         </button>
-        <div className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{footer}</div>
+        <div className="flex min-w-0 flex-1 items-center overflow-hidden text-xs text-muted-foreground">{footer}</div>
         {busy ? (
           <button
             type="button"

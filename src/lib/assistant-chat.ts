@@ -4,6 +4,8 @@
 // server-sent AssistantEvent through applyEvent() while a turn streams.
 import type { DisplayMessage, ToolResultView, ActionSummary } from "./assistant";
 import { toolResultView } from "./assistant";
+import { EFFORT_LEVELS, normalizeEffort, type TaskEffort } from "./effort";
+import { modelSupportsEffort } from "./models";
 
 /** A conversation in the sidebar (GET /api/assistant/conversations). */
 export interface ConversationListItem {
@@ -285,4 +287,43 @@ export function toolCallLabel(call: Pick<ChatToolCall, "name" | "status" | "resu
     return n ? `Created ${n} task${n === 1 ? "" : "s"}` : done;
   }
   return done;
+}
+
+// ---------------------------------------------------------------------------
+// Provider / model / effort pickers in the composer
+// ---------------------------------------------------------------------------
+
+/** Effort the composer starts on (the server's DEFAULT_ASSISTANT_EFFORT). */
+export const DEFAULT_CHAT_EFFORT: TaskEffort = "medium";
+
+/**
+ * The effort levels a provider type and model can take — the same rules as the server's
+ * fitEffortToProvider(): Codex tops out at `high`, OpenAI connections take none, and neither
+ * do Claude models from before effort existed. An empty list hides the effort picker.
+ */
+export function chatEffortLevels(providerType: string | null | undefined, model: string | null | undefined): TaskEffort[] {
+  if (providerType === "openai") return [];
+  if (providerType === "codex-cli") return ["low", "medium", "high"];
+  if (model && !modelSupportsEffort(model)) return [];
+  return [...EFFORT_LEVELS];
+}
+
+/**
+ * The effort to keep when the levels on offer change (another provider or model): the
+ * current one if it's still offered, else the highest offered level below it, else the
+ * lowest offered. Null when none are offered.
+ */
+export function fitChatEffort(current: string | null | undefined, levels: readonly TaskEffort[]): TaskEffort | null {
+  if (!levels.length) return null;
+  const wanted = normalizeEffort(current) ?? DEFAULT_CHAT_EFFORT;
+  if (levels.includes(wanted)) return wanted;
+  const rank = EFFORT_LEVELS.indexOf(wanted);
+  const below = levels.filter((l) => EFFORT_LEVELS.indexOf(l) < rank);
+  return below.length ? below[below.length - 1] : levels[0];
+}
+
+/** The composer's model choice from a saved conversation model ("default" etc. = the connection's own). */
+export function chatModelChoice(saved: string | null | undefined): string {
+  const m = saved?.trim() ?? "";
+  return ["", "default", "auto", "smart"].includes(m.toLowerCase()) ? "" : m;
 }

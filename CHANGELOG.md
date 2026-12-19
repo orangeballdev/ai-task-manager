@@ -9,6 +9,13 @@ user-noticeable fixes. Each entry is a `## YYYY-MM-DD · Title` heading, a one-p
 summary (shown on the homepage and in the feed), then optional detail. Link docs pages
 as root paths, e.g. `/docs/teams`.
 
+## 2026-12-18 · Docker installs use about half the memory
+
+A Docker Compose install now runs two long-lived containers instead of three, and the background worker starts without its extra build tooling, so an idle install uses roughly 400–500 MB less memory. Nothing changes in how tasks or the Slack bot behave.
+
+- The Slack bot now runs inside the worker container instead of a container of its own. Set `AI_TASK_MANAGER_INTEGRATIONS=false` to turn it off completely if you don't use Slack.
+- When updating by hand, run `docker compose pull && docker compose up -d --remove-orphans` so the old Slack container is removed. Left running, it would answer Slack alongside the worker. The installer already does this.
+
 ## 2026-12-18 · Chat with an assistant that runs your tasks
 
 A new Chat page lets you ask for work in plain language: the assistant looks up your tasks and repositories, answers questions about them, and creates, edits, starts or cancels tasks for you, including one task per repository for requests like "rename CLAUDE.md to AGENTS.md on all my repos". It replaces the old Chat tab on the New Task page.
@@ -18,6 +25,7 @@ A new Chat page lets you ask for work in plain language: the assistant looks up 
 - Attach text, code, data files, images or PDFs to a message (drag, paste or the paperclip) and the assistant reads them.
 - Conversations are kept in a sidebar and are private to your account.
 - Chat runs on the same AI provider as your tasks: the smart provider pick when that's on, otherwise your default provider. That includes Claude and Codex subscriptions, Anthropic API and OpenAI-compatible connections.
+- Pick the provider, model and thinking effort for a conversation right in the message box. The effort levels offered match what the chosen provider supports.
 
 ## 2026-12-17 · Model tier and effort per team stage
 

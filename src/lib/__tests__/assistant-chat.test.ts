@@ -7,6 +7,9 @@ import { transcriptForDisplay, toolResultView, tasksInResult } from "../assistan
 import { attachmentMarker } from "../assistant-attachments";
 import {
   applyEvent,
+  chatEffortLevels,
+  chatModelChoice,
+  fitChatEffort,
   describeSystemNote,
   finishTurn,
   groupConversations,
@@ -185,4 +188,31 @@ test("toolCallLabel reads naturally for each state", () => {
   assert.equal(toolCallLabel({ name: "create_tasks", status: "done", result: { isError: false, tasks: [], awaitingActionId: "a" } }), "Prepared tasks for your approval");
   assert.equal(toolCallLabel({ name: "create_tasks", status: "done", result: { isError: false, tasks: [{ id: "t", title: "x" }] } }), "Created 1 task");
   assert.equal(toolCallLabel({ name: "mystery", status: "done" }), "Ran mystery");
+});
+
+test("chatEffortLevels: per provider type and model", () => {
+  assert.deepEqual(chatEffortLevels("api", "claude-opus-5-5"), ["low", "medium", "high", "xhigh", "max"]);
+  assert.deepEqual(chatEffortLevels("cli", null), ["low", "medium", "high", "xhigh", "max"]);
+  assert.deepEqual(chatEffortLevels("claude-pki", ""), ["low", "medium", "high", "xhigh", "max"]);
+  assert.deepEqual(chatEffortLevels("codex-cli", "gpt-5.6-sol"), ["low", "medium", "high"]);
+  assert.deepEqual(chatEffortLevels("openai", "gpt-4.1"), []);
+  assert.deepEqual(chatEffortLevels("api", "claude-haiku-4-5"), []);
+});
+
+test("fitChatEffort: keeps a level still offered, else steps down", () => {
+  const codex = chatEffortLevels("codex-cli", null);
+  assert.equal(fitChatEffort("high", codex), "high");
+  assert.equal(fitChatEffort("max", codex), "high");
+  assert.equal(fitChatEffort("xhigh", codex), "high");
+  assert.equal(fitChatEffort(null, codex), "medium");
+  assert.equal(fitChatEffort("bogus", chatEffortLevels("api", null)), "medium");
+  assert.equal(fitChatEffort("low", ["medium", "high"]), "medium");
+  assert.equal(fitChatEffort("high", []), null);
+});
+
+test("chatModelChoice: default aliases mean the connection's own model", () => {
+  assert.equal(chatModelChoice(null), "");
+  assert.equal(chatModelChoice("default"), "");
+  assert.equal(chatModelChoice("Auto"), "");
+  assert.equal(chatModelChoice("claude-opus-5-5"), "claude-opus-5-5");
 });

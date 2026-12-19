@@ -56,6 +56,7 @@ import { buildSessionResumeMessage, planSessionResume, resumeContextSections, sh
 import { effectiveClaudeConfigDir, prepareSessionForResume } from "../lib/providers/cli-session-runtime";
 import { getProvider, findAlternateProvider, findSoonestThrottledProvider, providerUnavailableMessage, isProviderPinned } from "../lib/smart-provider";
 import { isRestartPending, restartForRestore } from "../lib/restart-signal";
+import { integrationsInWorker } from "../lib/deployment";
 // Pure vendor/model helper — lives next to the Slack proposal code that first needed it,
 // but the "don't send a gpt-* id to an Anthropic connection" rule is not Slack-specific.
 import { modelFitsProvider } from "../lib/slack-provider";
@@ -3086,6 +3087,13 @@ async function main() {
   seedEnabledStarterTeams(prisma)
     .then((created) => { if (created.length > 0) console.log(`Seeded starter team(s): ${created.join(", ")}`); })
     .catch((err) => console.error("Starter team seeding failed:", err));
+  // docker-compose has no separate integrations container: the Slack bot runs here
+  // (src/integrations/service.ts). Off where the deployment turns integrations off.
+  if (integrationsInWorker()) {
+    void import("../integrations/service")
+      .then(({ startIntegrations }) => startIntegrations())
+      .catch((err) => console.error("[integrations] Failed to start:", err));
+  }
 
   const runningTasks = new Set<string>();
   registerWorkerGauges(prisma, runningTasks);

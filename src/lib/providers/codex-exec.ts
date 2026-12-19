@@ -825,6 +825,8 @@ export function codexCommand(): string {
 export interface RunCodexTextOptions {
   configDir?: string | null;
   model?: string;
+  /** Our effort scale; clamped to Codex's by codexReasoningEffort(). */
+  effort?: string;
   credentialsJson?: string | null;
   timeoutMs?: number;
   cwd?: string;
@@ -879,7 +881,7 @@ export async function runCodexText(prompt: string, opts: RunCodexTextOptions = {
 
 function runCodexTextOnce(prompt: string, opts: RunCodexTextOptions): Promise<string> {
   return new Promise((resolve, reject) => {
-    const args = [...codexExecArgs({ model: opts.model }), ...(opts.extraArgs ?? []), prompt];
+    const args = [...codexExecArgs({ model: opts.model, effort: opts.effort }), ...(opts.extraArgs ?? []), prompt];
     const child = spawn(codexCommand(), args, {
       cwd: opts.cwd ?? "/tmp",
       stdio: ["ignore", "pipe", "pipe"],

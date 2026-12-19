@@ -65,7 +65,7 @@ If you use HTTPS remotes instead, add a Git access token in **Settings → Git**
 
 ```bash
 docker compose logs -f worker      # follow the worker's output
-docker compose pull && docker compose up -d   # update to the newest image
+docker compose pull && docker compose up -d --remove-orphans   # update to the newest image
 AI_TASK_MANAGER_TAG=sha-c998d37 docker compose up -d   # pin (or roll back to) one build
 docker compose up --build -d       # build from this checkout instead
 docker compose down                # stop (data is kept)

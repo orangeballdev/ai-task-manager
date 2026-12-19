@@ -14,3 +14,4 @@ tsconfig.tsbuildinfo
 .claude
 .next-demo
 site
+dist

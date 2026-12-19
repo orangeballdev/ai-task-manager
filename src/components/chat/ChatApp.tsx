@@ -14,7 +14,11 @@ import { checkAttachment } from "@/lib/assistant-attachments";
 import type { DisplayMessage } from "@/lib/assistant";
 import {
   applyEvent,
+  chatEffortLevels,
+  chatModelChoice,
+  DEFAULT_CHAT_EFFORT,
   finishTurn,
+  fitChatEffort,
   messagesFromTranscript,
   readEventStream,
   startTurn,
@@ -27,6 +31,9 @@ import { ChatSidebar } from "./ChatSidebar";
 import { ChatMessageList } from "./ChatMessages";
 import { ChatComposer, type ComposerAttachment } from "./ChatComposer";
 import { ClaudeSpark } from "./ClaudeSpark";
+import { ChatModelPicker, useChatModelOptions } from "./ChatModelPicker";
+import { DEFAULT_ASSISTANT_MODEL } from "@/lib/models";
+import type { TaskEffort } from "@/lib/effort";
 
 const API = "/api/assistant/conversations";
 
@@ -34,6 +41,8 @@ interface ConversationDetail {
   id: string;
   title: string;
   model: string | null;
+  providerId: string | null;
+  effort: string | null;
   messages: DisplayMessage[];
   actions: ChatAction[];
   attachments: (ChatAttachment & { size: number; sent: boolean })[];
@@ -79,6 +88,17 @@ export function ChatApp() {
   const [busy, setBusy] = useState(false);
   const [decidingId, setDecidingId] = useState<string | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  // Composer pickers: "" = automatic provider / the connection's own model. They carry over
+  // to a new chat; opening a conversation switches to what it last used.
+  const [providerChoice, setProviderChoice] = useState("");
+  const [modelChoice, setModelChoice] = useState("");
+  const [effortChoice, setEffortChoice] = useState<TaskEffort>(DEFAULT_CHAT_EFFORT);
+  const modelOptions = useChatModelOptions(providerChoice);
+  const effortLevels = chatEffortLevels(
+    modelOptions.effective?.type,
+    modelChoice || modelOptions.defaultModel || (modelOptions.effective?.type === "api" ? DEFAULT_ASSISTANT_MODEL : null),
+  );
+  const effort = fitChatEffort(effortChoice, effortLevels);
   const abortRef = useRef<AbortController | null>(null);
   const creatingRef = useRef<Promise<string> | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -125,6 +145,11 @@ export function ChatApp() {
       if (activeRef.current !== id) return;
       setTitle(d.title);
       setChat({ messages: messagesFromTranscript(d.messages), actions: d.actions });
+      if (d.messages.length) {
+        setProviderChoice(d.providerId ?? "");
+        setModelChoice(chatModelChoice(d.model));
+        setEffortChoice(fitChatEffort(d.effort, ["low", "medium", "high", "xhigh", "max"]) ?? DEFAULT_CHAT_EFFORT);
+      }
       // Files attached but not sent yet go back into the composer.
       setAttachments(
         d.attachments
@@ -302,7 +327,13 @@ export function ChatApp() {
       fetch(`${API}/${encodeURIComponent(id)}/messages`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ content: text, attachmentIds: sentAttachments.map((a) => a.id) }),
+        body: JSON.stringify({
+          content: text,
+          attachmentIds: sentAttachments.map((a) => a.id),
+          providerId: providerChoice,
+          model: modelChoice,
+          ...(effort ? { effort } : {}),
+        }),
         signal,
       }),
     );
@@ -382,7 +413,22 @@ export function ChatApp() {
       busy={busy}
       autoFocus
       placeholder={empty ? "How can I help you today?" : "Reply…"}
-      footer={<span className="hidden sm:inline">Enter to send · Shift+Enter for a new line</span>}
+      footer={
+        <ChatModelPicker
+          options={modelOptions}
+          providerChoice={providerChoice}
+          onProviderChange={(id) => {
+            setProviderChoice(id);
+            setModelChoice(""); // another connection's models differ
+          }}
+          modelChoice={modelChoice}
+          onModelChange={setModelChoice}
+          effort={effort}
+          levels={effortLevels}
+          onEffortChange={setEffortChoice}
+          disabled={busy}
+        />
+      }
     />
   );
 

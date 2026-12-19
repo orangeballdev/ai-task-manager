@@ -271,7 +271,7 @@ function ChangelogPageView({
     <main className="changelog prose">
       <h1>What&apos;s new{page > 1 && <span className="changelog-page-label"> · Page {page} of {pageCount}</span>}</h1>
       <p className="changelog-lede">
-        New features and improvements in {PRODUCT_NAME}, newest first. Update with <code>docker compose pull &amp;&amp; docker compose up -d</code>, or
+        New features and improvements in {PRODUCT_NAME}, newest first. Update with <code>docker compose pull &amp;&amp; docker compose up -d --remove-orphans</code>, or
         follow along in a feed reader with <a href={`${prefix}changelog.xml`}>changelog.xml</a>.
       </p>
       {entries.map((e) => (
