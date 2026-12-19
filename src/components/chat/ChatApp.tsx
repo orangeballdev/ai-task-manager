@@ -4,7 +4,9 @@
 // conversation streams in the middle, with tool activity, created-task links and
 // Approve / Reject cards for bulk or destructive actions; files can be attached to a
 // message. State transitions are the pure helpers in src/lib/assistant-chat.ts.
-import { useCallback, useEffect, useRef, useState } from "react";
+// Messages sent while a reply is still running wait in a queue (src/lib/assistant-chat-queue.ts)
+// and go out one by one as each reply finishes.
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { Menu, SquarePen } from "lucide-react";
@@ -27,6 +29,19 @@ import {
   type ChatState,
   type ConversationListItem,
 } from "@/lib/assistant-chat";
+import {
+  editQueuedMessage,
+  enqueueMessage,
+  pauseReason,
+  queueStatus,
+  readStoredQueue,
+  removeQueuedMessage,
+  requeueFirst,
+  withdrawTurn,
+  writeStoredQueue,
+  type QueuedMessage,
+} from "@/lib/assistant-chat-queue";
+import { ChatQueue } from "./ChatQueue";
 import { ChatSidebar } from "./ChatSidebar";
 import { ChatMessageList } from "./ChatMessages";
 import { ChatComposer, type ComposerAttachment } from "./ChatComposer";
@@ -55,6 +70,14 @@ const SUGGESTIONS = [
 ];
 
 const EMPTY: ChatState = { messages: [], actions: [] };
+
+/** How a streamed turn ended. `res` is null when the request never got a response. */
+interface TurnOutcome {
+  res: Response | null;
+  failed: boolean;
+  aborted: boolean;
+  error?: string;
+}
 
 let localSeq = 0;
 const localId = () => `local-${Date.now()}-${++localSeq}`;
@@ -87,6 +110,16 @@ export function ChatApp() {
   const [attachments, setAttachments] = useState<ComposerAttachment[]>([]);
   const [busy, setBusy] = useState(false);
   const [decidingId, setDecidingId] = useState<string | null>(null);
+  // Messages waiting for the current reply to finish, the reason the queue is paused
+  // (error / stop), and pending actions the user chose to send past ("Send anyway").
+  // `conv` is the conversation the queue belongs to (it's stored per conversation).
+  const [queueState, setQueueState] = useState<{ conv: string | null; items: QueuedMessage[] }>({ conv: null, items: [] });
+  const queue = queueState.items;
+  const [queuePaused, setQueuePaused] = useState<string | null>(null);
+  const [ignoredActions, setIgnoredActions] = useState<ReadonlySet<string>>(() => new Set());
+  // A message is on its way (set synchronously, before `busy`), so the queue never sends two at once.
+  const sendingRef = useRef(false);
+  const [sending, setSending] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   // Composer pickers: "" = automatic provider / the connection's own model. They carry over
   // to a new chat; opening a conversation switches to what it last used.
@@ -129,12 +162,17 @@ export function ChatApp() {
     setChat(EMPTY);
     setAttachments([]);
     setBusy(false);
+    setQueueState({ conv: id, items: readStoredQueue(id) });
+    setQueuePaused(null);
+    setIgnoredActions(new Set());
     stickToBottomRef.current = true;
     try {
       const res = await fetch(`${API}/${encodeURIComponent(id)}`, { cache: "no-store" });
       if (res.status === 404) {
         if (activeRef.current !== id) return;
         toast.error("That conversation doesn't exist (or isn't yours).");
+        setQueueState({ conv: null, items: [] });
+        writeStoredQueue(id, []);
         activeRef.current = null;
         setConversationId(null);
         setUrl(null);
@@ -174,7 +212,12 @@ export function ChatApp() {
   useEffect(() => {
     const el = scrollRef.current;
     if (el && stickToBottomRef.current) el.scrollTop = el.scrollHeight;
-  }, [chat]);
+  }, [chat, queue]);
+
+  // Keep the queue with its conversation, so it survives a reload like the history does.
+  useEffect(() => {
+    if (queueState.conv) writeStoredQueue(queueState.conv, queueState.items);
+  }, [queueState]);
 
   function newChat() {
     abortRef.current?.abort();
@@ -187,6 +230,10 @@ export function ChatApp() {
     setAttachments([]);
     setInput("");
     setBusy(false);
+    // The old conversation's queue stays stored with it and resumes when it's reopened.
+    setQueueState({ conv: null, items: [] });
+    setQueuePaused(null);
+    setIgnoredActions(new Set());
     setSidebarOpen(false);
   }
 
@@ -199,6 +246,7 @@ export function ChatApp() {
         if (!res.ok) throw new Error(await errorMessage(res, "Couldn't start a conversation"));
         const d = (await res.json()) as ConversationDetail;
         activeRef.current = d.id;
+        setQueueState((q) => (q.conv ? q : { ...q, conv: d.id }));
         setConversationId(d.id);
         setTitle(d.title);
         setUrl(d.id);
@@ -269,8 +317,8 @@ export function ChatApp() {
     }
   }
 
-  /** Streams one turn's events into the chat; resolves when the stream ends. */
-  async function streamTurn(convId: string, request: (signal: AbortSignal) => Promise<Response>) {
+  /** Streams one turn's events into the chat; resolves when the stream ends, with how it went. */
+  async function streamTurn(convId: string, request: (signal: AbortSignal) => Promise<Response>): Promise<TurnOutcome> {
     const controller = new AbortController();
     abortRef.current = controller;
     setBusy(true);
@@ -283,18 +331,23 @@ export function ChatApp() {
       if (!res.ok || !res.body) {
         const message = await errorMessage(res, "The assistant couldn't answer.");
         apply((s) => applyEvent(s, { type: "error", message }));
-        return res;
+        return { res, failed: true, aborted: false, error: message };
       }
-      await readEventStream(res.body, (event) => apply((s) => applyEvent(s, event)));
+      const seen: { error?: string } = {};
+      await readEventStream(res.body, (event) => {
+        if (event.type === "error") seen.error = event.message;
+        apply((s) => applyEvent(s, event));
+      });
       apply((s) => finishTurn(s));
-      return res;
+      return { res, failed: seen.error !== undefined, aborted: false, error: seen.error };
     } catch (err) {
       if ((err as { name?: string }).name === "AbortError") {
         apply((s) => finishTurn(s));
-      } else {
-        apply((s) => applyEvent(s, { type: "error", message: err instanceof Error ? err.message : "Connection lost." }));
+        return { res: null, failed: false, aborted: true };
       }
-      return null;
+      const message = err instanceof Error ? err.message : "Connection lost.";
+      apply((s) => applyEvent(s, { type: "error", message }));
+      return { res: null, failed: true, aborted: false, error: message };
     } finally {
       if (abortRef.current === controller) abortRef.current = null;
       if (activeRef.current === convId) setBusy(false);
@@ -302,8 +355,18 @@ export function ChatApp() {
     }
   }
 
+  function updateQueue(fn: (items: QueuedMessage[]) => QueuedMessage[]) {
+    setQueueState((q) => ({ ...q, items: fn(q.items) }));
+  }
+
+  /** Puts a queued message the server refused back at the front of its conversation's queue. */
+  function requeue(convId: string, message: QueuedMessage) {
+    if (activeRef.current === convId) setQueueState((q) => (q.conv === convId ? { ...q, items: requeueFirst(q.items, message) } : q));
+    else writeStoredQueue(convId, requeueFirst(readStoredQueue(convId), message));
+  }
+
+  /** The composer's send: straight away when the assistant is free, otherwise into the queue. */
   async function send(textOverride?: string) {
-    if (busy) return;
     const text = (textOverride ?? input).trim();
     const ready = attachments.filter((a) => a.status === "ready" && a.attachmentId);
     if (!text && !ready.length) return;
@@ -311,41 +374,128 @@ export function ChatApp() {
       toast.error("Wait for the files to finish uploading.");
       return;
     }
-    let id: string;
-    try {
-      id = await ensureConversation();
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Couldn't start a conversation");
+    const files: ChatAttachment[] = ready.map((a) => ({ id: a.attachmentId!, name: a.name, mimeType: a.mimeType, size: a.size }));
+    // Failed uploads stay so the user sees why; sent (or queued) ones leave the composer.
+    const clearComposer = () => {
+      setInput("");
+      setAttachments((list) => list.filter((a) => a.status === "error"));
+    };
+    // Busy, or earlier messages still waiting (held or paused): join the queue, in order.
+    if (busy || sendingRef.current || queue.length > 0) {
+      updateQueue((items) => enqueueMessage(items, { id: localId(), text, attachments: files }));
+      clearComposer();
+      // Sending while the queue is paused means "carry on".
+      if (!busy && !sendingRef.current) setQueuePaused(null);
       return;
     }
-    const sentAttachments: ChatAttachment[] = ready.map((a) => ({ id: a.attachmentId!, name: a.name, mimeType: a.mimeType, size: a.size }));
-    setChat((s) => startTurn(s, { text, attachments: sentAttachments }));
-    setInput("");
-    // Failed uploads stay so the user sees why; sent ones leave the composer.
-    setAttachments((list) => list.filter((a) => a.status === "error"));
-    const res = await streamTurn(id, (signal) =>
-      fetch(`${API}/${encodeURIComponent(id)}/messages`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          content: text,
-          attachmentIds: sentAttachments.map((a) => a.id),
-          providerId: providerChoice,
-          model: modelChoice,
-          ...(effort ? { effort } : {}),
-        }),
-        signal,
-      }),
-    );
+    const sent = await sendMessage(text, files, { onStart: clearComposer });
     // Refused before anything was sent (e.g. no API connection): give the draft back.
-    if (res && !res.ok && activeRef.current === id) {
+    if (sent.refused && sent.started && activeRef.current === sent.convId) {
       setAttachments((list) => [...ready, ...list.filter((a) => !ready.some((r) => r.localId === a.localId))]);
       setInput((current) => current || text);
     }
   }
 
+  /**
+   * Sends one message as a new turn and streams the reply. A queued message (`queued`)
+   * the server refuses goes back to the front of the queue; a turn that errors or is
+   * stopped pauses the queue.
+   */
+  async function sendMessage(
+    text: string,
+    files: ChatAttachment[],
+    opts: { queued?: QueuedMessage; onStart?: () => void },
+  ): Promise<{ refused: boolean; started: boolean; convId: string | null }> {
+    const { queued } = opts;
+    sendingRef.current = true;
+    setSending(true);
+    try {
+      let id: string;
+      try {
+        id = await ensureConversation();
+      } catch (err) {
+        const message = err instanceof Error ? err.message : "Couldn't start a conversation";
+        toast.error(message);
+        if (queued) {
+          updateQueue((items) => requeueFirst(items, queued));
+          setQueuePaused(pauseReason({ failed: true, aborted: false, refused: true, error: message }));
+        }
+        return { refused: true, started: false, convId: null };
+      }
+      opts.onStart?.();
+      setChat((s) => startTurn(s, { text, attachments: files }));
+      const outcome = await streamTurn(id, (signal) =>
+        fetch(`${API}/${encodeURIComponent(id)}/messages`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            content: text,
+            attachmentIds: files.map((a) => a.id),
+            providerId: providerChoice,
+            model: modelChoice,
+            ...(effort ? { effort } : {}),
+          }),
+          signal,
+        }),
+      );
+      const refused = !!outcome.res && !outcome.res.ok;
+      if (refused && queued) {
+        // Nothing was stored (busy, no provider, …): back into the queue, not shown twice.
+        if (activeRef.current === id) setChat((s) => withdrawTurn(s));
+        requeue(id, queued);
+      }
+      // Each finished turn decides: paused (with why) or free to continue.
+      if (activeRef.current === id) setQueuePaused(pauseReason({ ...outcome, refused: refused && !!queued }));
+      return { refused, started: true, convId: id };
+    } finally {
+      sendingRef.current = false;
+      setSending(false);
+    }
+  }
+
+  // The queue's state, and sending its head whenever it's ready (one turn at a time).
+  const status = useMemo(
+    () =>
+      queueStatus({
+        queue,
+        busy: busy || sending || loadingConversation || decidingId !== null || queueState.conv !== conversationId,
+        paused: queuePaused,
+        state: chat,
+        ignoredActions,
+      }),
+    [queue, busy, sending, loadingConversation, decidingId, queueState.conv, conversationId, queuePaused, chat, ignoredActions],
+  );
+  useEffect(() => {
+    if (status.kind !== "ready" || sendingRef.current || !conversationId) return;
+    const next = status.next;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- sending is the effect: the head leaves the queue as it goes out
+    updateQueue((items) => removeQueuedMessage(items, next.id));
+    void sendMessage(next.text, next.attachments, { queued: next });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [status]);
+
+  function editQueued(id: string, text: string) {
+    const item = queue.find((m) => m.id === id);
+    if (item && !text.trim() && !item.attachments.length) {
+      removeQueued(id);
+      return;
+    }
+    updateQueue((items) => editQueuedMessage(items, id, text));
+  }
+
+  function removeQueued(id: string) {
+    const item = queue.find((m) => m.id === id);
+    updateQueue((items) => removeQueuedMessage(items, id));
+    // Its files were uploaded but never sent: remove them too.
+    if (item && conversationId) {
+      for (const a of item.attachments) {
+        void fetch(`${API}/${encodeURIComponent(conversationId)}/attachments/${encodeURIComponent(a.id)}`, { method: "DELETE" }).catch(() => {});
+      }
+    }
+  }
+
   async function decide(action: ChatAction, decision: "approve" | "reject") {
-    if (!conversationId || busy) return;
+    if (!conversationId || busy || sendingRef.current) return;
     const id = conversationId;
     setDecidingId(action.id);
     setChat((s) => ({
@@ -353,7 +503,7 @@ export function ChatApp() {
       actions: s.actions.map((a) => (a.id === action.id ? { ...a, status: decision === "approve" ? "running" : "rejected" } : a)),
     }));
     try {
-      const res = await streamTurn(id, (signal) =>
+      const outcome = await streamTurn(id, (signal) =>
         fetch(`${API}/${encodeURIComponent(id)}/actions/${encodeURIComponent(action.id)}`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -362,7 +512,8 @@ export function ChatApp() {
         }),
       );
       // Already decided elsewhere (another tab): show the real state.
-      if (res && res.status === 409) await openConversation(id);
+      if (outcome.res && outcome.res.status === 409) await openConversation(id);
+      else if (activeRef.current === id) setQueuePaused(pauseReason(outcome));
     } finally {
       setDecidingId(null);
     }
@@ -397,10 +548,11 @@ export function ChatApp() {
       return;
     }
     setConversations((list) => list.filter((x) => x.id !== id));
+    writeStoredQueue(id, []); // its queue goes with it
     if (id === conversationId) newChat();
   }
 
-  const empty = chat.messages.length === 0 && !loadingConversation;
+  const empty = chat.messages.length === 0 && queue.length === 0 && !loadingConversation;
   const composer = (
     <ChatComposer
       value={input}
@@ -412,7 +564,7 @@ export function ChatApp() {
       onStop={() => abortRef.current?.abort()}
       busy={busy}
       autoFocus
-      placeholder={empty ? "How can I help you today?" : "Reply…"}
+      placeholder={empty ? "How can I help you today?" : busy ? "Queue a message — it's sent when the reply finishes…" : "Reply…"}
       footer={
         <ChatModelPicker
           options={modelOptions}
@@ -518,6 +670,18 @@ export function ChatApp() {
                     onDecide={(a, d) => void decide(a, d)}
                     decidingId={decidingId}
                     busy={busy}
+                  />
+                )}
+                {!loadingConversation && (
+                  <ChatQueue
+                    queue={queue}
+                    status={status}
+                    onEdit={editQueued}
+                    onRemove={removeQueued}
+                    onResume={() => setQueuePaused(null)}
+                    onSendAnyway={() =>
+                      setIgnoredActions((prev) => new Set([...prev, ...chat.actions.filter((a) => a.status === "pending").map((a) => a.id)]))
+                    }
                   />
                 )}
               </div>

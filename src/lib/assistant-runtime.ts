@@ -102,6 +102,11 @@ export class AssistantBusyError extends Error {
 // append to the same history and break the tool_use/tool_result pairing.
 const busy = new Set<string>();
 
+/** Whether a turn is running in this conversation (in this process) right now. */
+export function isAssistantBusy(id: string): boolean {
+  return busy.has(id);
+}
+
 async function withConversationLock<T>(id: string, fn: () => Promise<T>): Promise<T> {
   if (busy.has(id)) throw new AssistantBusyError();
   busy.add(id);

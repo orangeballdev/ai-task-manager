@@ -1,9 +1,9 @@
 "use client";
 // The message box: a growing textarea in a rounded card, attached files above it, an
 // attach button (also drag-and-drop and paste) and send / stop. Enter sends, Shift+Enter
-// adds a line.
+// adds a line. While a reply streams, sending still works: the parent queues the message.
 import { useEffect, useRef, useState } from "react";
-import { ArrowUp, Paperclip, Square } from "lucide-react";
+import { ArrowUp, ListPlus, Paperclip, Square } from "lucide-react";
 import { ACCEPTED_ATTACHMENT_EXTENSIONS, MAX_ATTACHMENTS_PER_MESSAGE } from "@/lib/assistant-attachments";
 import { AttachmentChip } from "./ChatMessages";
 
@@ -26,7 +26,7 @@ interface Props {
   onRemoveAttachment: (localId: string) => void;
   onSend: () => void;
   onStop?: () => void;
-  /** A reply is streaming: the send button becomes stop. */
+  /** A reply is streaming: stop shows, and send (if there's a draft) queues the message. */
   busy?: boolean;
   disabled?: boolean;
   placeholder?: string;
@@ -77,7 +77,7 @@ export function ChatComposer({
   const full = attachments.length >= MAX_ATTACHMENTS_PER_MESSAGE;
 
   function submit() {
-    if (busy || !sendable) return;
+    if (!sendable) return;
     onSend();
   }
 
@@ -172,6 +172,17 @@ export function ChatComposer({
           <Paperclip className="size-4" />
         </button>
         <div className="flex min-w-0 flex-1 items-center overflow-hidden text-xs text-muted-foreground">{footer}</div>
+        {busy && sendable && (
+          <button
+            type="button"
+            onClick={submit}
+            aria-label="Queue message"
+            title="Queue this message: it's sent when the assistant finishes"
+            className="flex size-8 items-center justify-center rounded-lg border border-border text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+          >
+            <ListPlus className="size-4" />
+          </button>
+        )}
         {busy ? (
           <button
             type="button"

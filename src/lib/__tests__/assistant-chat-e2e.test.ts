@@ -45,7 +45,7 @@ const PLAN = "# Plan\n1. Rename CLAUDE.md to AGENTS.md\n2. Update links\n";
 
 type Block = { type: "text"; text: string } | { type: "tool_use"; id: string; name: string; input: unknown };
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-type Reply = (body: any) => Block[];
+type Reply = (body: any) => Block[] | Promise<Block[]>;
 
 const replies: Reply[] = [];
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -99,13 +99,16 @@ function startFakeAnthropic(): Promise<void> {
         res.end(JSON.stringify({ type: "error", error: { type: "api_error", message: "fake model ran out of replies" } }));
         return;
       }
-      try {
-        streamReply(res, reply(body));
-      } catch (err) {
-        // An assertion inside a reply failed: fail the turn loudly.
-        res.writeHead(400, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ type: "error", error: { type: "invalid_request_error", message: String(err) } }));
-      }
+      Promise.resolve()
+        .then(() => reply(body))
+        .then(
+          (blocks) => streamReply(res, blocks),
+          (err) => {
+            // An assertion inside a reply failed: fail the turn loudly.
+            res.writeHead(400, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ type: "error", error: { type: "invalid_request_error", message: String(err) } }));
+          },
+        );
     });
   });
   return new Promise((resolve) =>
@@ -428,6 +431,46 @@ describe("chat end to end", () => {
     // An empty message with no files is refused.
     const empty = await messagesRoute.POST(request(`/x`, { method: "POST", token: tokenA, json: { content: "  " } }), p({ id: convId }));
     assert.equal(empty.status, 400);
+  });
+
+  it("refuses a second message while a turn runs, before storing it or claiming its files (the chat keeps it queued)", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const seen = requests.length;
+    replies.push(async () => {
+      await gate;
+      return [{ type: "text", text: "Finally done." }];
+    });
+    const first = messagesRoute.POST(request(`/x`, { method: "POST", token: tokenA, json: { content: "slow one" } }), p({ id: convId }));
+    const firstEvents = first.then(events);
+    // The turn is waiting on the model: the conversation is busy.
+    for (let i = 0; i < 200 && requests.length === seen; i++) await new Promise((r) => setTimeout(r, 10));
+    assert.equal(requests.length, seen + 1);
+
+    const up = await upload(convId, tokenA, [{ name: "queued.txt", type: "text/plain", data: "queued" }]);
+    const [file] = (await up.json()).attachments;
+    const second = await messagesRoute.POST(
+      request(`/x`, { method: "POST", token: tokenA, json: { content: "queued one", attachmentIds: [file.id] } }),
+      p({ id: convId }),
+    );
+    assert.equal(second.status, 409);
+    assert.match((await second.json()).error, /still answering/);
+    const row = await prisma.assistantAttachment.findUnique({ where: { id: file.id } });
+    assert.equal(row.sentAt, null); // still unsent, so the retry can send it
+
+    release();
+    assert.ok((await firstEvents).some((e) => e.type === "done"));
+    const history = JSON.stringify((await prisma.assistantConversation.findUnique({ where: { id: convId } })).messages);
+    assert.doesNotMatch(history, /queued one/);
+
+    // Once the reply finished, the queued message goes through.
+    replies.push(() => [{ type: "text", text: "Got the queued one." }]);
+    const retry = await messagesRoute.POST(
+      request(`/x`, { method: "POST", token: tokenA, json: { content: "queued one", attachmentIds: [file.id] } }),
+      p({ id: convId }),
+    );
+    assert.equal(retry.status, 200);
+    assert.ok((await events(retry)).some((e) => e.type === "done"));
   });
 
   it("explains when no AI provider is enabled", async () => {

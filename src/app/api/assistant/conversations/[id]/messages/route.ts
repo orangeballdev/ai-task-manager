@@ -6,7 +6,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { assistantToolContext, callerUserId, resolveAssistantModel, sseResponse, traceAssistant } from "@/lib/assistant-http";
 import { findConversation } from "@/lib/assistant-store";
-import { AssistantBusyError, runAssistantTurn } from "@/lib/assistant-runtime";
+import { AssistantBusyError, isAssistantBusy, runAssistantTurn } from "@/lib/assistant-runtime";
 import { claimAttachmentsForMessage } from "@/lib/assistant-attachments-store";
 
 export const dynamic = "force-dynamic";
@@ -18,6 +18,10 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   const userId = await callerUserId(req);
   const conversation = await findConversation(id, userId);
   if (!conversation) return NextResponse.json({ error: "Conversation not found" }, { status: 404 });
+
+  // Refused up front (nothing stored, no files claimed) so the chat can keep the message
+  // queued and retry; the lock in runAssistantTurn() still guards the race.
+  if (isAssistantBusy(id)) return NextResponse.json({ error: new AssistantBusyError().message }, { status: 409 });
 
   const body = (await req.json().catch(() => ({}))) as { content?: unknown; providerId?: unknown; model?: unknown; effort?: unknown; attachmentIds?: unknown };
   const text = typeof body.content === "string" ? body.content.trim() : "";

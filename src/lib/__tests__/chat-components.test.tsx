@@ -9,6 +9,8 @@ import { ConfirmationCard } from "@/components/chat/ConfirmationCard";
 import { ChatComposer, canSend, type ComposerAttachment } from "@/components/chat/ChatComposer";
 import { ChatSidebar } from "@/components/chat/ChatSidebar";
 import { TaskLinks } from "@/components/chat/TaskLinks";
+import { ChatQueue } from "@/components/chat/ChatQueue";
+import type { QueuedMessage } from "@/lib/assistant-chat-queue";
 import { applyEvent, startTurn, type ChatAction, type ChatState } from "@/lib/assistant-chat";
 
 const noop = () => {};
@@ -185,6 +187,62 @@ test("composer: attachments above the box, send enabled only when there's someth
   const busy = renderToStaticMarkup(<ChatComposer value="" onChange={noop} attachments={[]} onAttachFiles={noop} onRemoveAttachment={noop} onSend={noop} busy />);
   assert.match(busy, /aria-label="Stop"/);
   assert.doesNotMatch(busy, /aria-label="Send message"/);
+  assert.doesNotMatch(busy, /aria-label="Queue message"/); // nothing typed yet
+});
+
+test("composer while busy: the box stays usable and a draft can be queued next to Stop", () => {
+  const html = renderToStaticMarkup(
+    <ChatComposer value="and then the docs" onChange={noop} attachments={[]} onAttachFiles={noop} onRemoveAttachment={noop} onSend={noop} busy />,
+  );
+  assert.match(html, /aria-label="Stop"/);
+  assert.match(html, /aria-label="Queue message"/);
+  assert.doesNotMatch(html, /<textarea[^>]*disabled/);
+});
+
+const queued: QueuedMessage[] = [
+  { id: "q1", text: "Now do the same for web", attachments: [] },
+  { id: "q2", text: "", attachments: [{ id: "att9", name: "notes.md", mimeType: "text/plain", size: 2048 }] },
+];
+
+test("queued messages show greyed out with a Queued tag, edit and remove", () => {
+  const html = renderToStaticMarkup(<ChatQueue queue={queued} status={{ kind: "busy" }} onEdit={noop} onRemove={noop} />);
+  assert.equal(count(html, 'data-testid="message-queued"'), 2);
+  assert.equal(count(html, ">Queued<"), 2);
+  assert.match(html, /Now do the same for web/);
+  assert.match(html, /text-foreground\/60/); // greyed out
+  assert.match(html, /notes\.md/);
+  assert.equal(count(html, 'aria-label="Edit queued message"'), 2);
+  assert.equal(count(html, 'aria-label="Remove queued message"'), 2);
+  assert.doesNotMatch(html, /role="status"/); // just waiting for the reply: no note
+
+  assert.equal(renderToStaticMarkup(<ChatQueue queue={[]} status={{ kind: "empty" }} onEdit={noop} onRemove={noop} />), "");
+});
+
+test("a queued message in edit mode shows its text in a box with Save / Cancel", () => {
+  const html = renderToStaticMarkup(<ChatQueue queue={queued} status={{ kind: "busy" }} onEdit={noop} onRemove={noop} editingId="q1" />);
+  assert.match(html, /<textarea[^>]*aria-label="Edit queued message"[^>]*>Now do the same for web<\/textarea>/);
+  assert.match(html, />Save</);
+  assert.match(html, />Cancel</);
+  // Only the other one still has its tag.
+  assert.equal(count(html, ">Queued<"), 1);
+});
+
+test("the queue explains a hold for approval (with Send anyway) and a pause after an error (with Resume)", () => {
+  const held = renderToStaticMarkup(
+    <ChatQueue queue={queued} status={{ kind: "confirmation", action: pendingAction() }} onEdit={noop} onRemove={noop} onSendAnyway={noop} onResume={noop} />,
+  );
+  assert.match(held, /data-queue-status="confirmation"/);
+  assert.match(held, /Your 2 queued messages wait until you approve or reject/);
+  assert.match(held, />Send anyway</);
+  assert.doesNotMatch(held, /Resume queue/);
+
+  const paused = renderToStaticMarkup(
+    <ChatQueue queue={queued} status={{ kind: "paused", reason: "The last reply failed: Overloaded" }} onEdit={noop} onRemove={noop} onSendAnyway={noop} onResume={noop} />,
+  );
+  assert.match(paused, /data-queue-status="paused"/);
+  assert.match(paused, /The last reply failed: Overloaded/);
+  assert.match(paused, /Resume queue/);
+  assert.doesNotMatch(paused, /Send anyway/);
 });
 
 test("sidebar groups conversations and marks the active one and pending approvals", () => {
