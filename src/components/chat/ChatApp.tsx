@@ -65,6 +65,16 @@ interface ConversationDetail {
   attachments: (ChatAttachment & { size: number; sent: boolean })[];
 }
 
+/**
+ * Shared width of the conversation column. The message list, composer and
+ * disclaimer all use it so they stay aligned. 768px on phones/tablets, 1024px
+ * from the `lg` breakpoint (1024px viewport) and 1088px from `2xl` (1536px),
+ * so laptop and wide screens use more of the empty space either side.
+ * Long-form prose inside messages keeps its own readable measure (see
+ * ChatMessages); code blocks, tables and cards use the full column.
+ */
+const CHAT_COLUMN_CLASS = "mx-auto w-full max-w-3xl lg:max-w-[64rem] 2xl:max-w-[68rem]";
+
 const SUGGESTIONS = [
   "What failed in the last day, and why?",
   "Rename CLAUDE.md to AGENTS.md on all my repositories",
@@ -704,8 +714,8 @@ export function ChatApp() {
               <ClaudeSpark className="size-7 sm:size-8" />
               What should we get done?
             </h2>
-            <div className="w-full max-w-2xl">{composer}</div>
-            <div className="mt-4 flex w-full max-w-2xl flex-wrap justify-center gap-2">
+            <div className="w-full max-w-2xl lg:max-w-3xl">{composer}</div>
+            <div className="mt-4 flex w-full max-w-2xl lg:max-w-3xl flex-wrap justify-center gap-2">
               {SUGGESTIONS.map((s) => (
                 <button
                   key={s}
@@ -736,7 +746,7 @@ export function ChatApp() {
               }}
               className="flex-1 overflow-y-auto"
             >
-              <div className="mx-auto w-full max-w-3xl px-4 py-6">
+              <div className={`${CHAT_COLUMN_CLASS} px-4 sm:px-6 py-6`}>
                 {loadingConversation ? (
                   <p className="text-sm text-muted-foreground">Loading conversation…</p>
                 ) : (
@@ -763,7 +773,7 @@ export function ChatApp() {
                 )}
               </div>
             </div>
-            <div className="mx-auto w-full max-w-3xl shrink-0 px-3 sm:px-4 pb-3 sm:pb-4">
+            <div className={`${CHAT_COLUMN_CLASS} shrink-0 px-3 sm:px-6 pb-3 sm:pb-4`}>
               {composer}
               <p className="mt-2 min-w-0 text-center text-[11px] text-pretty break-words text-muted-foreground" data-testid="chat-disclaimer">
                 The assistant acts on your behalf and can make mistakes — check what it prepares before approving.

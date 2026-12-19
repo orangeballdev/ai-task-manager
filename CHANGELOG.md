@@ -9,6 +9,10 @@ user-noticeable fixes. Each entry is a `## YYYY-MM-DD · Title` heading, a one-p
 summary (shown on the homepage and in the feed), then optional detail. Link docs pages
 as root paths, e.g. `/docs/teams`.
 
+## 2026-12-19 · A wider Chat column
+
+The Chat conversation and composer now use more of the screen on laptops and wide monitors: the column grows from 768px to 1024px on laptop-width screens and to 1088px on wide ones, with the message list, composer and disclaimer kept aligned. Code blocks, tables and approval cards use the full width, while running text keeps a comfortable line length. Phones and narrow windows look the same as before.
+
 ## 2026-12-19 · See what the Chat assistant costs in Analytics and OpenTelemetry
 
 Analytics has a new Chat tab showing how much the Chat assistant is used and what it costs, kept apart from task runs: tokens and cost over time, conversations and messages, tool calls, how often you approve or reject its confirmation cards, errors and response times, per provider, model and user. With OpenTelemetry on, every chat turn is also exported as traces and metrics tagged `chat`.
