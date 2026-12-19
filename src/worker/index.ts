@@ -714,7 +714,7 @@ async function settleUndeliveredMessages(taskId: string, result: ExecutionResult
 
 /**
  * Output publishing still owed for a run, keyed by task id: registered just before the agent
- * starts (file-output tasks), cleared once the success path has published. Whatever path the
+ * starts (every output type), cleared once the success path has published. Whatever path the
  * run ends on instead — cancelled, failed, timed out, rate limited, handed off, parked, or an
  * unexpected error — runTask() publishes what's in output/ as a partial version on its way out,
  * so the user never loses files the agent already wrote (src/lib/output-publish.ts).
@@ -1678,6 +1678,9 @@ async function runTaskOnce(taskId: string) {
   }
   // Publishes output/ (Files and/or the remote bucket, per the task's storage settings).
   // `partial` = the run didn't complete; that copy is replaced by the task's next publish.
+  // Every output type publishes: for file/design/video tasks output/ is the deliverable; for
+  // `result` and `repository` tasks it's incidental (published alongside the inline answer or
+  // PR when the agent wrote files there, silently skipped otherwise).
   const outputTitle = task.title;
   const publishOutputs = (partial: boolean) => publishTaskOutputs(
     {
@@ -1687,19 +1690,18 @@ async function runTaskOnce(taskId: string) {
       workspacePath: getWorkspacePath(taskId),
       output: storageSpec.output,
       partial,
+      incidental: !isFileOutput,
       log: (message: string, level: "info" | "system" | "error" = "system") => log(taskId, message, level),
     },
     { upload: uploadStorageOutputs, save: saveOutputDirToFiles },
   );
-  if (isFileOutput) {
-    pendingOutputPublish.set(taskId, async () => {
-      // A task deleted mid-run has nowhere to publish to.
-      const exists = await prisma.task.findUnique({ where: { id: taskId }, select: { id: true } }).catch(() => null);
-      if (!exists) return;
-      const published = await publishOutputs(true);
-      if (!published.ok) await log(taskId, `Some output files couldn't be published: ${published.error}`, "error").catch(() => {});
-    });
-  }
+  pendingOutputPublish.set(taskId, async () => {
+    // A task deleted mid-run has nowhere to publish to.
+    const exists = await prisma.task.findUnique({ where: { id: taskId }, select: { id: true } }).catch(() => null);
+    if (!exists) return;
+    const published = await publishOutputs(true);
+    if (!published.ok) await log(taskId, `Some output files couldn't be published: ${published.error}`, "error").catch(() => {});
+  });
   const stopFileRequestWatcher = fileRequestsPrompt
     ? startFileRequestWatcher({ prisma, workspacePath: getWorkspacePath(taskId), log: (m, level) => log(taskId, m, level ?? "system") })
     : () => {};
@@ -1964,6 +1966,14 @@ async function runTaskOnce(taskId: string) {
     const resultForPR = lastAIMessage
       ?.replace(/##\s*Test Plan\s*\n[\s\S]*?(?=\n##\s|$)/i, "")
       .trim() || undefined;
+
+    if (!isFileOutput) {
+      // Files the agent left in output/ alongside its inline result (or its PR). A problem here
+      // is logged (publishTaskOutputs' summary line) but doesn't fail a run whose real
+      // deliverable is the answer or the commits.
+      pendingOutputPublish.delete(taskId);
+      await publishOutputs(false);
+    }
 
     if (isFileOutput) {
       // Plugin hook (e.g. the video plugin reads output/manifest.json onto the task).

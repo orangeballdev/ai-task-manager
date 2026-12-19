@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import fs from "fs";
 import os from "os";
 import path from "path";
-import { hasOutputFiles, publishTaskOutputs, type PublishDeps } from "../output-publish";
+import { hasOutputFiles, needsOutputBackfill, publishTaskOutputs, type PublishDeps } from "../output-publish";
 import { saveOutputDirToFiles, subtreeRows } from "../task-files-runtime";
 
 interface Row {
@@ -150,7 +150,7 @@ describe("publishTaskOutputs", () => {
       { prisma, taskId: "t1", title: "Guide", workspacePath: workspace, output: { mode: "local" }, log: noLog, partial: true },
       realDeps,
     );
-    assert.deepEqual(res, { ok: true, saved: 1, uploaded: 0 });
+    assert.deepEqual(res, { ok: true, saved: 1, uploaded: 0, folderName: "Guide" });
     assert.equal(topFolders(prisma)[0].outputPending, true);
   });
 
@@ -218,5 +218,79 @@ describe("publishTaskOutputs", () => {
     );
     assert.deepEqual(res, { ok: true, saved: 0, uploaded: 0 });
     assert.equal(called, false);
+  });
+
+  it("a completed `result` task with files in output/ publishes them to Files (cmxtpefn9000201mvo8hqc9cm)", async () => {
+    const prisma = fakePrisma();
+    write("Calgary-Rockies-Rental-Guide.html", "<h1>guide</h1>");
+    write("Calgary-Rockies-Rental-Guide.pdf", Buffer.alloc(3 * 1024 * 1024, 7));
+    const logs: string[] = [];
+    const res = await publishTaskOutputs(
+      { prisma, taskId: "t1", title: "House hunt", workspacePath: workspace, output: { mode: "local" }, log: async (m) => { logs.push(m); }, incidental: true },
+      realDeps,
+    );
+    assert.deepEqual(res, { ok: true, saved: 2, uploaded: 0, folderName: "House hunt" });
+    const folders = topFolders(prisma);
+    assert.equal(folders.length, 1);
+    assert.equal(folders[0].outputPending, false);
+    assert.equal(folders[0].taskOutput, true);
+    assert.deepEqual(filesIn(prisma, folders[0].id), ["Calgary-Rockies-Rental-Guide.html", "Calgary-Rockies-Rental-Guide.pdf"]);
+    assert.ok(logs.includes('Published output files: 2 to Files → Task outputs → "House hunt".'), logs.join("\n"));
+  });
+
+  it("an incidental publish with an empty or missing output/ does nothing and logs nothing", async () => {
+    const logs: string[] = [];
+    let called = false;
+    const deps: PublishDeps = { upload: realDeps.upload, save: async () => { called = true; return { saved: 0, errors: 0 }; } };
+    const empty = await publishTaskOutputs(
+      { prisma: {}, taskId: "t1", title: "T", workspacePath: workspace, output: { mode: "local" }, log: async (m) => { logs.push(m); }, incidental: true },
+      deps,
+    );
+    fs.rmSync(path.join(workspace, "output"), { recursive: true });
+    const missing = await publishTaskOutputs(
+      { prisma: {}, taskId: "t1", title: "T", workspacePath: workspace, output: { mode: "local" }, log: async (m) => { logs.push(m); }, incidental: true },
+      deps,
+    );
+    // A repository cloned with the alias "output" is a checkout, not output files.
+    write(".git/HEAD", "ref: refs/heads/main");
+    write("README.md", "# repo");
+    const repo = await publishTaskOutputs(
+      { prisma: {}, taskId: "t1", title: "T", workspacePath: workspace, output: { mode: "local" }, log: async (m) => { logs.push(m); }, incidental: true },
+      deps,
+    );
+    assert.deepEqual(repo, { ok: true, saved: 0, uploaded: 0 });
+    assert.deepEqual(empty, { ok: true, saved: 0, uploaded: 0 });
+    assert.deepEqual(missing, { ok: true, saved: 0, uploaded: 0 });
+    assert.equal(called, false);
+    assert.deepEqual(logs, []);
+  });
+
+  it("logs a summary with the errors when some files couldn't be saved", async () => {
+    write("a.txt", "x");
+    const logs: { m: string; level?: string }[] = [];
+    const res = await publishTaskOutputs(
+      { prisma: {}, taskId: "t1", title: "T", workspacePath: workspace, output: { mode: "local" }, log: async (m, level) => { logs.push({ m, level }); }, incidental: true },
+      { upload: realDeps.upload, save: async () => ({ saved: 1, errors: 2, folderName: "T (v2)" }) },
+    );
+    assert.equal(res.ok, false);
+    const last = logs[logs.length - 1];
+    assert.equal(last.level, "error");
+    assert.equal(last.m, 'Published output files: 1 to Files → Task outputs → "T (v2)". Errors: 2 files couldn\'t be saved to Files');
+  });
+});
+
+describe("needsOutputBackfill", () => {
+  const base = { outputType: "result", status: "completed", savedFileCount: 0, hasOutputFiles: true };
+  it("picks finished result/repository tasks with unpublished output/ files", () => {
+    assert.equal(needsOutputBackfill(base), true);
+    assert.equal(needsOutputBackfill({ ...base, outputType: "repository", status: "killed" }), true);
+    assert.equal(needsOutputBackfill({ ...base, outputType: null }), true, "null outputType means repository");
+  });
+  it("skips file-based types, running tasks, tasks already in Files and empty output/", () => {
+    assert.equal(needsOutputBackfill({ ...base, outputType: "file" }), false);
+    assert.equal(needsOutputBackfill({ ...base, outputType: "video" }), false);
+    assert.equal(needsOutputBackfill({ ...base, status: "running" }), false);
+    assert.equal(needsOutputBackfill({ ...base, savedFileCount: 3 }), false);
+    assert.equal(needsOutputBackfill({ ...base, hasOutputFiles: false }), false);
   });
 });

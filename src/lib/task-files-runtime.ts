@@ -139,7 +139,7 @@ export async function saveOutputDirToFiles(opts: {
   mode: StorageOutputMode;
   log: StorageLog;
   partial?: boolean;
-}): Promise<{ saved: number; errors: number; folderId: string | null; replaced?: boolean }> {
+}): Promise<{ saved: number; errors: number; folderId: string | null; folderName?: string | null; replaced?: boolean }> {
   const { prisma, taskId, title, outputDir, mode, log } = opts;
   const partial = Boolean(opts.partial);
 
@@ -233,7 +233,7 @@ export async function saveOutputDirToFiles(opts: {
     try { await fsp.unlink(resolveTaskFilePath(rel)); } catch { /* already gone */ }
   }
 
-  return { saved, errors, folderId: rootFolder.id, ...(pending ? { replaced: true } : {}) };
+  return { saved, errors, folderId: rootFolder.id, folderName: rootFolder.name, ...(pending ? { replaced: true } : {}) };
 }
 
 export { getTaskFilesDir };

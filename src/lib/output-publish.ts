@@ -17,6 +17,16 @@
  * The storage mode is honoured on both paths: "local" saves everything to Files, "remote"
  * uploads everything and keeps only small sidecars in Files, "both" does both.
  *
+ * Every output type publishes, not only file/design/video: a `result` (or `repository`) task whose
+ * agent wrote files to output/ gets them in Files too, alongside its inline answer. Those tasks
+ * pass `incidental`, so a run that wrote nothing to output/ stays silent and a publish problem is
+ * reported without failing the run (task cmxtpefn9000201mvo8hqc9cm, a `result` task, completed
+ * twice with an 11 MB HTML + PDF guide in output/ that never reached Files, because the worker
+ * only published for file-based output types).
+ *
+ * Each publish ends with one summary line in the task log (how many files, where they went, any
+ * errors), so missing output can be diagnosed from the log alone.
+ *
  * The I/O is injected (`deps`), so this module is unit-tested without S3 or a database; the
  * worker passes uploadStorageOutputs() and saveOutputDirToFiles() from storage-runtime.ts.
  */
@@ -44,7 +54,7 @@ export interface PublishDeps {
     mode: StorageOutputMode;
     log: PublishLog;
     partial?: boolean;
-  }) => Promise<{ saved: number; errors: number }>;
+  }) => Promise<{ saved: number; errors: number; folderName?: string | null }>;
 }
 
 export interface PublishResult {
@@ -56,6 +66,8 @@ export interface PublishResult {
   uploaded: number;
   /** What went wrong, when `ok` is false. */
   error?: string;
+  /** Name of the Files → Task outputs folder this publish saved into, when it saved anything. */
+  folderName?: string;
 }
 
 /** True when `dir` holds at least one non-hidden file, at any depth. */
@@ -88,6 +100,11 @@ export async function publishTaskOutputs(
     log: PublishLog;
     /** The run didn't complete (failed, cancelled, timed out, interrupted). */
     partial?: boolean;
+    /**
+     * Files aren't this task's main deliverable (`result`/`repository` output types): skip
+     * quietly when output/ holds no files. Only the caller decides whether a failure matters.
+     */
+    incidental?: boolean;
   },
   deps: PublishDeps,
 ): Promise<PublishResult> {
@@ -102,7 +119,20 @@ export async function publishTaskOutputs(
     try { await log(m, level); } catch { /* ignore */ }
   };
 
+  const summarize = async () => {
+    const where: string[] = [];
+    if (result.saved > 0) where.push(`${result.saved} to Files → Task outputs${result.folderName ? ` → "${result.folderName}"` : ""}`);
+    if (result.uploaded > 0) where.push(`${result.uploaded} to remote storage`);
+    const what = where.length > 0 ? `Published output files: ${where.join(", ")}` : "No output files were published";
+    const tail = errors.length > 0 ? `. Errors: ${errors.join("; ")}` : ".";
+    await safeLog(`${what}${partial ? " (partial run)" : ""}${tail}`, errors.length > 0 ? "error" : "system");
+  };
+
   try {
+    // Nothing to publish for a task whose deliverable isn't files: stay quiet.
+    if (opts.incidental && !hasOutputFiles(outputDir)) return result;
+    // A repo cloned under the alias "output" isn't output files.
+    if (opts.incidental && fs.existsSync(path.join(outputDir, ".git"))) return result;
     if (!fs.existsSync(outputDir)) {
       if (!partial) await safeLog("Output directory not found, no files were produced.", "system");
       return result;
@@ -127,12 +157,16 @@ export async function publishTaskOutputs(
         await safeLog(`Uploading outputs to remote storage failed: ${message(err)}`, "error");
       }
       // A final run whose upload didn't land fails; don't also present a local copy as done.
-      if (!partial && errors.length > 0) return { ...result, ok: false, error: errors.join("; ") };
+      if (!partial && errors.length > 0) {
+        await summarize();
+        return { ...result, ok: false, error: errors.join("; ") };
+      }
     }
 
     try {
       const saved = await deps.save({ prisma, taskId, title, outputDir, mode: output.mode, log: safeLog, partial });
       result.saved = saved.saved;
+      if (saved.folderName) result.folderName = saved.folderName;
       if (saved.errors > 0) errors.push(`${saved.errors} file${saved.errors === 1 ? "" : "s"} couldn't be saved to Files`);
     } catch (err) {
       errors.push(message(err));
@@ -143,5 +177,28 @@ export async function publishTaskOutputs(
     await safeLog(`Publishing output files failed: ${message(err)}`, "error");
   }
 
+  await summarize();
   return errors.length > 0 ? { ...result, ok: false, error: errors.join("; ") } : result;
+}
+
+/** Run endings after which a task's output/ should have been published. */
+const FINISHED_STATUSES = new Set(["completed", "no_changes", "failed", "killed", "timedout"]);
+
+/**
+ * Whether a finished task is owed a backfill publish (scripts/backfill-task-outputs.ts): a
+ * `result` or `repository` task from before every output type published, that has nothing in
+ * Files yet but still has files in its workspace's output/. File-based tasks always published,
+ * and a task already holding output in Files is left alone so re-running the backfill is a no-op.
+ */
+export function needsOutputBackfill(task: {
+  outputType?: string | null;
+  status: string;
+  /** File rows already saved for the task. */
+  savedFileCount: number;
+  /** output/ holds publishable files (see hasOutputFiles()). */
+  hasOutputFiles: boolean;
+}): boolean {
+  const type = task.outputType ?? "repository";
+  if (type !== "result" && type !== "repository") return false;
+  return FINISHED_STATUSES.has(task.status) && task.savedFileCount === 0 && task.hasOutputFiles;
 }
