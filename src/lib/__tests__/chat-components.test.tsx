@@ -7,6 +7,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { ChatMessageList, AttachmentChip, ToolCallRow } from "@/components/chat/ChatMessages";
 import { ConfirmationCard } from "@/components/chat/ConfirmationCard";
 import { ChatComposer, canSend, type ComposerAttachment } from "@/components/chat/ChatComposer";
+import { ChatModelPicker, chatPickerLabels, type ChatModelOptions } from "@/components/chat/ChatModelPicker";
 import { ChatSidebar } from "@/components/chat/ChatSidebar";
 import { TaskLinks } from "@/components/chat/TaskLinks";
 import { ChatQueue } from "@/components/chat/ChatQueue";
@@ -197,6 +198,69 @@ test("composer while busy: the box stays usable and a draft can be queued next t
   assert.match(html, /aria-label="Stop"/);
   assert.match(html, /aria-label="Queue message"/);
   assert.doesNotMatch(html, /<textarea[^>]*disabled/);
+});
+
+const LONG_PROVIDER = "Personal Anthropic API key for the marketing team (EU region)";
+const LONG_MODEL = "claude-opus-5-5-20261201-custom-deployment-eu-west";
+const pickerOptions: ChatModelOptions = {
+  providers: [{ id: "p1", name: LONG_PROVIDER, type: "api", isEnabled: true }],
+  effective: { id: "p1", name: LONG_PROVIDER, type: "api" },
+  models: [{ id: "claude-opus-5-5", label: "Claude Opus 5.5" }],
+  defaultModel: "claude-opus-5-5",
+};
+
+test("picker labels: the full text is kept, the 'Auto · ' / 'Default · ' prefix is separable", () => {
+  const auto = chatPickerLabels(pickerOptions, "", "");
+  assert.deepEqual(auto.provider, { prefix: "Auto · ", main: LONG_PROVIDER, full: `Auto · ${LONG_PROVIDER}` });
+  assert.deepEqual(auto.model, { prefix: "Default · ", main: "Claude Opus 5.5", full: "Default · Claude Opus 5.5" });
+  const chosen = chatPickerLabels(pickerOptions, "p1", LONG_MODEL);
+  assert.equal(chosen.provider.full, LONG_PROVIDER);
+  assert.equal(chosen.provider.prefix, "");
+  assert.equal(chosen.model.full, LONG_MODEL); // an id the list doesn't know shows as itself
+  const none = chatPickerLabels({ providers: [], effective: null, models: [], defaultModel: null }, "", "");
+  assert.equal(none.provider.full, "Automatic");
+  assert.equal(none.model.full, "Default model");
+});
+
+test("picker triggers truncate the label (not the chevron), wrap the row and expose the full text", () => {
+  const html = renderToStaticMarkup(
+    <ChatModelPicker
+      options={pickerOptions}
+      providerChoice=""
+      onProviderChange={noop}
+      modelChoice={LONG_MODEL}
+      onModelChange={noop}
+      effort="medium"
+      levels={["low", "medium", "high"]}
+      onEffortChange={noop}
+    />,
+  );
+  // The row can wrap and is a size container (prefixes hide when it's narrow).
+  assert.match(html, /data-testid="chat-model-picker"[^>]*/);
+  assert.match(html, /class="[^"]*@container[^"]*flex-wrap[^"]*"[^>]*data-testid="chat-model-picker"/);
+  // Full labels in the accessible name and tooltip, even though the visible text may be cut.
+  assert.ok(html.includes(`aria-label="Provider: Auto · ${LONG_PROVIDER}"`));
+  assert.ok(html.includes(`title="AI provider: Auto · ${LONG_PROVIDER}"`));
+  assert.ok(html.includes(`aria-label="Model: ${LONG_MODEL}"`));
+  assert.ok(html.includes(`title="Model: ${LONG_MODEL}"`));
+  assert.match(html, /aria-label="Effort: Medium"/);
+  // Triggers can shrink; the label span (not the button) carries the ellipsis.
+  assert.equal(count(html, 'data-testid="picker-label"'), 3);
+  assert.match(html, /<span class="block min-w-0 truncate" data-testid="picker-label">/);
+  assert.match(html, /<button[^>]*class="[^"]*min-w-0[^"]*shrink[^"]*"/);
+  assert.doesNotMatch(html, /<button[^>]*class="[^"]*truncate/);
+  // The "Auto · " prefix is only shown when there's room.
+  assert.match(html, /<span class="hidden @\[22rem\]:inline">Auto · <\/span>/);
+});
+
+test("the composer's footer area doesn't clip the pickers", () => {
+  const html = renderToStaticMarkup(
+    <ChatComposer value="" onChange={noop} attachments={[]} onAttachFiles={noop} onRemoveAttachment={noop} onSend={noop} footer={<span>pickers</span>} />,
+  );
+  const footer = html.match(/<div class="([^"]*)"><span>pickers<\/span><\/div>/);
+  assert.ok(footer, "footer wrapper rendered");
+  assert.match(footer[1], /min-w-0/);
+  assert.doesNotMatch(footer[1], /overflow-hidden/);
 });
 
 const queued: QueuedMessage[] = [

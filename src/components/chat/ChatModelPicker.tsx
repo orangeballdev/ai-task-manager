@@ -83,28 +83,77 @@ interface Props {
   disabled?: boolean;
 }
 
+/** A trigger's label: `prefix` ("Auto · ", "Default · ") is dropped when the row is narrow; `full` is the whole text. */
+export interface PickerLabel {
+  prefix: string;
+  main: string;
+  full: string;
+}
+
+const label = (main: string, prefix = ""): PickerLabel => ({ prefix, main, full: prefix + main });
+
+/** What the provider and model triggers show for the current choice. */
+export function chatPickerLabels(
+  options: ChatModelOptions,
+  providerChoice: string,
+  modelChoice: string,
+): { provider: PickerLabel; model: PickerLabel } {
+  const { providers, effective, models, defaultModel } = options;
+  const modelLabel = (id: string) => models.find((m) => m.id === id)?.label ?? id;
+  const provider = providerChoice
+    ? label(providers.find((p) => p.id === providerChoice)?.name ?? "Provider")
+    : effective
+      ? label(effective.name, "Auto · ")
+      : label("Automatic");
+  const model = modelChoice ? label(modelLabel(modelChoice)) : defaultModel ? label(modelLabel(defaultModel), "Default · ") : label("Default model");
+  return { provider, model };
+}
+
+// The triggers shrink (down to just the chevron) and the row wraps before anything is
+// clipped; the label itself truncates with an ellipsis, so the chevron always shows.
 const triggerClass =
-  "h-7 w-auto max-w-[11rem] gap-1 border-transparent bg-transparent px-2 text-xs text-muted-foreground hover:bg-muted hover:text-foreground dark:bg-transparent dark:hover:bg-muted";
+  "h-7 w-auto min-w-0 shrink gap-1 border-transparent bg-transparent px-2 text-xs text-muted-foreground hover:bg-muted hover:text-foreground dark:bg-transparent dark:hover:bg-muted";
+const valueClass = "min-w-0 flex-1 overflow-hidden";
+// Menus grow to fit their longest name (up to the viewport) and wrap anything longer.
+const contentClass = "w-max min-w-(--anchor-width) max-w-[min(24rem,calc(100vw-2rem))]";
+const itemTextClass = "min-w-0 shrink whitespace-normal [overflow-wrap:anywhere]";
+
+function TriggerLabel({ value }: { value: PickerLabel }) {
+  return (
+    <span className="block min-w-0 truncate" data-testid="picker-label">
+      {value.prefix && <span className="hidden @[22rem]:inline">{value.prefix}</span>}
+      {value.main}
+    </span>
+  );
+}
 
 export function ChatModelPicker({ options, providerChoice, onProviderChange, modelChoice, onModelChange, effort, levels, onEffortChange, disabled }: Props) {
   const { providers, effective, models, defaultModel } = options;
   const modelLabel = (id: string) => models.find((m) => m.id === id)?.label ?? id;
   // A saved model the list doesn't have (custom deployment, older conversation) stays selectable.
   const modelItems = modelChoice && !models.some((m) => m.id === modelChoice) ? [{ id: modelChoice, label: modelChoice }, ...models] : models;
+  const labels = chatPickerLabels(options, providerChoice, modelChoice);
 
   return (
-    <div className="flex min-w-0 items-center gap-0.5" data-testid="chat-model-picker">
+    <div className="@container flex w-full min-w-0 flex-wrap items-center gap-0.5" data-testid="chat-model-picker">
       {providers.length > 0 && (
         <Select value={providerChoice || AUTO} onValueChange={(v) => onProviderChange(!v || v === AUTO ? "" : String(v))} disabled={disabled}>
-          <SelectTrigger size="sm" aria-label="Provider" title="AI provider" className={triggerClass}>
-            <SelectValue>
-              {providerChoice ? (providers.find((p) => p.id === providerChoice)?.name ?? "Provider") : effective ? `Auto · ${effective.name}` : "Automatic"}
+          <SelectTrigger
+            size="sm"
+            aria-label={`Provider: ${labels.provider.full}`}
+            title={`AI provider: ${labels.provider.full}`}
+            className={`${triggerClass} max-w-[min(100%,14rem)]`}
+          >
+            <SelectValue className={valueClass}>
+              <TriggerLabel value={labels.provider} />
             </SelectValue>
           </SelectTrigger>
-          <SelectContent>
-            <SelectItem value={AUTO}>Automatic{effective && !providerChoice ? ` (${effective.name})` : ""}</SelectItem>
+          <SelectContent className={contentClass}>
+            <SelectItem value={AUTO} textClassName={itemTextClass}>
+              Automatic{effective && !providerChoice ? ` (${effective.name})` : ""}
+            </SelectItem>
             {providers.map((p) => (
-              <SelectItem key={p.id} value={p.id}>
+              <SelectItem key={p.id} value={p.id} textClassName={itemTextClass}>
                 {p.name}
               </SelectItem>
             ))}
@@ -112,13 +161,22 @@ export function ChatModelPicker({ options, providerChoice, onProviderChange, mod
         </Select>
       )}
       <Select value={modelChoice || DEFAULT} onValueChange={(v) => onModelChange(!v || v === DEFAULT ? "" : String(v))} disabled={disabled}>
-        <SelectTrigger size="sm" aria-label="Model" title="Model" className={triggerClass}>
-          <SelectValue>{modelChoice ? modelLabel(modelChoice) : defaultModel ? `Default · ${modelLabel(defaultModel)}` : "Default model"}</SelectValue>
+        <SelectTrigger
+          size="sm"
+          aria-label={`Model: ${labels.model.full}`}
+          title={`Model: ${labels.model.full}`}
+          className={`${triggerClass} max-w-[min(100%,16rem)]`}
+        >
+          <SelectValue className={valueClass}>
+            <TriggerLabel value={labels.model} />
+          </SelectValue>
         </SelectTrigger>
-        <SelectContent>
-          <SelectItem value={DEFAULT}>Default{defaultModel ? ` (${modelLabel(defaultModel)})` : ""}</SelectItem>
+        <SelectContent className={contentClass}>
+          <SelectItem value={DEFAULT} textClassName={itemTextClass}>
+            Default{defaultModel ? ` (${modelLabel(defaultModel)})` : ""}
+          </SelectItem>
           {modelItems.map((m) => (
-            <SelectItem key={m.id} value={m.id}>
+            <SelectItem key={m.id} value={m.id} textClassName={itemTextClass}>
               {m.label}
             </SelectItem>
           ))}
@@ -126,12 +184,19 @@ export function ChatModelPicker({ options, providerChoice, onProviderChange, mod
       </Select>
       {effort && levels.length > 0 && (
         <Select value={effort} onValueChange={(v) => v && onEffortChange(v as TaskEffort)} disabled={disabled}>
-          <SelectTrigger size="sm" aria-label="Effort" title="Thinking effort" className={triggerClass}>
-            <SelectValue>{EFFORT_LABELS[effort]}</SelectValue>
+          <SelectTrigger
+            size="sm"
+            aria-label={`Effort: ${EFFORT_LABELS[effort]}`}
+            title={`Thinking effort: ${EFFORT_LABELS[effort]}`}
+            className={`${triggerClass} max-w-full`}
+          >
+            <SelectValue className={valueClass}>
+              <TriggerLabel value={label(EFFORT_LABELS[effort])} />
+            </SelectValue>
           </SelectTrigger>
-          <SelectContent>
+          <SelectContent className={contentClass}>
             {levels.map((l) => (
-              <SelectItem key={l} value={l}>
+              <SelectItem key={l} value={l} textClassName={itemTextClass}>
                 {EFFORT_LABELS[l]}
               </SelectItem>
             ))}

@@ -110,9 +110,13 @@ function SelectLabel({
 
 function SelectItem({
   className,
+  textClassName,
   children,
   ...props
-}: SelectPrimitive.Item.Props) {
+}: SelectPrimitive.Item.Props & {
+  /** Extra classes for the item's text (e.g. to let long labels wrap). */
+  textClassName?: string
+}) {
   return (
     <SelectPrimitive.Item
       data-slot="select-item"
@@ -122,7 +126,7 @@ function SelectItem({
       )}
       {...props}
     >
-      <SelectPrimitive.ItemText className="flex flex-1 shrink-0 gap-2 whitespace-nowrap">
+      <SelectPrimitive.ItemText className={cn("flex flex-1 shrink-0 gap-2 whitespace-nowrap", textClassName)}>
         {children}
       </SelectPrimitive.ItemText>
       <SelectPrimitive.ItemIndicator

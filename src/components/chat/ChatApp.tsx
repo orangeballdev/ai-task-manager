@@ -765,7 +765,7 @@ export function ChatApp() {
             </div>
             <div className="mx-auto w-full max-w-3xl shrink-0 px-3 sm:px-4 pb-3 sm:pb-4">
               {composer}
-              <p className="mt-2 text-center text-[11px] text-muted-foreground">
+              <p className="mt-2 min-w-0 text-center text-[11px] text-pretty break-words text-muted-foreground" data-testid="chat-disclaimer">
                 The assistant acts on your behalf and can make mistakes — check what it prepares before approving.
               </p>
             </div>

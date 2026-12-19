@@ -171,7 +171,7 @@ export function ChatComposer({
         >
           <Paperclip className="size-4" />
         </button>
-        <div className="flex min-w-0 flex-1 items-center overflow-hidden text-xs text-muted-foreground">{footer}</div>
+        <div className="flex min-w-0 flex-1 items-center text-xs text-muted-foreground">{footer}</div>
         {busy && sendable && (
           <button
             type="button"
