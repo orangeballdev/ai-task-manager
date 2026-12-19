@@ -319,8 +319,8 @@ export const SETTINGS_INDEX: SettingsIndexEntry[] = [
     href: "/settings/integrations",
     section: "Integrations",
     anchor: "github-integration",
-    description: "Review open GitHub pull requests on a schedule and post the review with inline comments.",
-    keywords: ["github", "pull request", "pr review", "code review", "integration", "inline comments"],
+    description: "Review open GitHub pull requests on a schedule, and turn labelled GitHub issues into tasks that open a pull request and comment back on the issue.",
+    keywords: ["github", "pull request", "pr review", "code review", "integration", "inline comments", "issues", "issue", "issues to tasks", "label"],
   },
   {
     title: "GitLab",

@@ -9,6 +9,14 @@ user-noticeable fixes. Each entry is a `## YYYY-MM-DD · Title` heading, a one-p
 summary (shown on the homepage and in the feed), then optional detail. Link docs pages
 as root paths, e.g. `/docs/teams`.
 
+## 2026-12-19 · Turn GitHub issues into tasks that open a pull request
+
+The GitHub integration can now pick up issues: label an open issue (`ai-task` by default) and the task manager creates a task for it, does the work, opens a pull request that closes the issue, and comments on the issue with the pull request and a summary of the change.
+
+- Turn it on in Settings → Integrations → GitHub → Issues → tasks. It watches the same repositories as pull request review, on the same schedule, and needs no webhooks.
+- Only labelled issues are picked up, so people who can't label issues can't queue work. Each issue gets one task, shown with its status in the integration's list.
+- The issue gets a comment when its task starts (optional) and when it ends: the pull request, or why there isn't one. Add your own instructions for every issue task, such as "always add tests".
+
 ## 2026-12-19 · A wider Chat column
 
 The Chat conversation and composer now use more of the screen on laptops and wide monitors: the column grows from 768px to 1024px on laptop-width screens and to 1088px on wide ones, with the message list, composer and disclaimer kept aligned. Code blocks, tables and approval cards use the full width, while running text keeps a comfortable line length. Phones and narrow windows look the same as before.
