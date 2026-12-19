@@ -155,6 +155,14 @@ export const SETTINGS_INDEX: SettingsIndexEntry[] = [
     keywords: ["compact", "compaction", "tokens", "cost", "context", "autocompact"],
   },
   {
+    title: "Background task grace period",
+    href: "/settings/ai",
+    section: "AI Providers",
+    anchor: "background-grace",
+    description: "How long a task waits for background commands the agent left running before stopping them.",
+    keywords: ["background", "grace", "timeout", "hang", "stuck", "kill", "process", "chromium"],
+  },
+  {
     title: "Health Checks",
     href: "/settings/ai",
     section: "AI Providers",

@@ -9,6 +9,14 @@ user-noticeable fixes. Each entry is a `## YYYY-MM-DD · Title` heading, a one-p
 summary (shown on the homepage and in the feed), then optional detail. Link docs pages
 as root paths, e.g. `/docs/teams`.
 
+## 2026-12-19 · Tasks no longer hang on stuck background jobs, and output files are kept when a task stops early
+
+A task whose agent left a background command running (a headless browser render, a dev server) no longer sits In Progress until the task timeout: after a grace period, 10 minutes by default, the leftover processes are stopped and the task finishes on the agent's result. Files the agent already wrote to its output folder now show up under Files → Task outputs even when the task is cancelled, fails or times out.
+
+- Change the grace period in Settings → AI → "Background task grace period".
+- Cancelling or timing out a task now stops everything the agent started, including child processes such as browser renderers.
+- An unfinished run's output is replaced by the next run's output instead of being saved as another copy.
+
 ## 2026-12-19 · Smart provider tasks move off a rate-limited provider straight away
 
 When a provider hits its rate limit, tasks using the Smart Provider Picker now go to the provider it ranks next, not just the oldest connection that's free. That covers new tasks, retried tasks and team pipelines, and it now holds even when Auto-Switch Provider is turned off. If every provider is rate-limited, smart tasks wait and then start as soon as any provider frees up, without waiting for the reset they were scheduled for.

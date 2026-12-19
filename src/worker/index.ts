@@ -95,6 +95,9 @@ import { buildFileRequestsSection } from "../lib/file-refs";
 import { workloadPluginOrDefault } from "../plugins/registry";
 import { formatBytes, readStoredStorageSpec } from "../lib/storage";
 import { stageStorageInputs, uploadStorageOutputs, saveOutputDirToFiles } from "../lib/storage-runtime";
+import { BACKGROUND_GRACE_ENV, BACKGROUND_GRACE_SETTING_KEY, resolveBackgroundGraceMinutes } from "../lib/providers/cli-background";
+import { publishTaskOutputs } from "../lib/output-publish";
+import { LONG_RUNNING_COMMANDS_GUIDANCE } from "../plugins/shared-prompts";
 import { teamStageFilesNote } from "../lib/stage-files";
 import { collectStageFiles } from "../lib/stage-files-runtime";
 import { syncDueSkillRepos } from "../lib/skills-sync";
@@ -709,7 +712,33 @@ async function settleUndeliveredMessages(taskId: string, result: ExecutionResult
   }
 }
 
+/**
+ * Output publishing still owed for a run, keyed by task id: registered just before the agent
+ * starts (file-output tasks), cleared once the success path has published. Whatever path the
+ * run ends on instead — cancelled, failed, timed out, rate limited, handed off, parked, or an
+ * unexpected error — runTask() publishes what's in output/ as a partial version on its way out,
+ * so the user never loses files the agent already wrote (src/lib/output-publish.ts).
+ */
+const pendingOutputPublish = new Map<string, () => Promise<void>>();
+
 async function runTask(taskId: string) {
+  try {
+    await runTaskOnce(taskId);
+  } finally {
+    const publish = pendingOutputPublish.get(taskId);
+    pendingOutputPublish.delete(taskId);
+    if (publish) {
+      try {
+        await publish();
+      } catch (err) {
+        // Never let a publish problem change how the run ended.
+        console.error(`Publishing partial output for task ${taskId} failed:`, err);
+      }
+    }
+  }
+}
+
+async function runTaskOnce(taskId: string) {
   const task = await prisma.task.findUnique({
     where: { id: taskId },
     include: {
@@ -1383,6 +1412,10 @@ async function runTask(taskId: string) {
   const autoCompactWindow = resolveAutoCompactWindow(autoCompactSetting?.value);
   Object.assign(agentTools.env.set, autoCompactEnv(autoCompactSetting?.value));
   await log(taskId, describeCompactionPlan(providerMode, autoCompactWindow, liveEffectiveModel), "system");
+  // How long a Claude CLI run stays open for background work the agent left running when it
+  // ended its turn, before those processes are killed (src/lib/providers/cli-background.ts).
+  const backgroundGraceSetting = await prisma.setting.findUnique({ where: { key: BACKGROUND_GRACE_SETTING_KEY } }).catch(() => null);
+  const backgroundGraceMs = resolveBackgroundGraceMinutes(backgroundGraceSetting?.value, process.env[BACKGROUND_GRACE_ENV]) * 60_000;
   if (agentTools.summary.length > 0) await log(taskId, `Tool access — ${agentTools.summary.join(" | ")}`, "system");
   if (agentTools.promptSection) prompt.system = `${prompt.system}\n\n${agentTools.promptSection}`;
 
@@ -1441,7 +1474,7 @@ async function runTask(taskId: string) {
   // Where output/ ends up, and how to keep something for later tasks (.library-save.json,
   // saved after the run by saveRequestedLibraryFiles()).
   const librarySavePrompt = isRebaseOnly || isReviewPr ? "" : buildLibrarySaveSection();
-  for (const section of [toolsPrompt, libraryPrompt, skillsPrompt, fileRequestsPrompt, librarySavePrompt, ...toolRequestSections]) {
+  for (const section of [toolsPrompt, libraryPrompt, skillsPrompt, fileRequestsPrompt, librarySavePrompt, ...toolRequestSections, LONG_RUNNING_COMMANDS_GUIDANCE]) {
     if (section) prompt.system = `${prompt.system}\n\n${section}`;
   }
 
@@ -1473,6 +1506,7 @@ async function runTask(taskId: string) {
     effort,
     customPricing,
     autoCompactWindow,
+    backgroundGraceMs,
   });
   const provider = makeProvider(runModel, runEffort);
   // A run interrupted by a usage limit or a login hand-off re-opens its own Claude session
@@ -1641,6 +1675,30 @@ async function runTask(taskId: string) {
       where: { id: taskId },
       data: { lastRunModel: runModel || null, lastRunEffort: runEffort || null },
     }).catch(() => {});
+  }
+  // Publishes output/ (Files and/or the remote bucket, per the task's storage settings).
+  // `partial` = the run didn't complete; that copy is replaced by the task's next publish.
+  const outputTitle = task.title;
+  const publishOutputs = (partial: boolean) => publishTaskOutputs(
+    {
+      prisma,
+      taskId,
+      title: outputTitle,
+      workspacePath: getWorkspacePath(taskId),
+      output: storageSpec.output,
+      partial,
+      log: (message: string, level: "info" | "system" | "error" = "system") => log(taskId, message, level),
+    },
+    { upload: uploadStorageOutputs, save: saveOutputDirToFiles },
+  );
+  if (isFileOutput) {
+    pendingOutputPublish.set(taskId, async () => {
+      // A task deleted mid-run has nowhere to publish to.
+      const exists = await prisma.task.findUnique({ where: { id: taskId }, select: { id: true } }).catch(() => null);
+      if (!exists) return;
+      const published = await publishOutputs(true);
+      if (!published.ok) await log(taskId, `Some output files couldn't be published: ${published.error}`, "error").catch(() => {});
+    });
   }
   const stopFileRequestWatcher = fileRequestsPrompt
     ? startFileRequestWatcher({ prisma, workspacePath: getWorkspacePath(taskId), log: (m, level) => log(taskId, m, level ?? "system") })
@@ -1916,44 +1974,14 @@ async function runTask(taskId: string) {
           await log(taskId, `Workload afterRun hook failed: ${err instanceof Error ? err.message : String(err)}`, "error");
         }
       }
-      const outputDir = path.join(getWorkspacePath(taskId), "output");
-      if (!fs.existsSync(outputDir)) {
-        await log(taskId, "Output directory not found, no files were produced.", "system");
-      } else {
-        // Remote destination first: an upload that doesn't land (verified per object, like
-        // verifyBranchPushed()) fails the task rather than letting it pass as completed.
-        if (storageSpec.output.mode !== "local") {
-          const uploaded = await uploadStorageOutputs({
-            prisma,
-            taskId,
-            title: task.title,
-            workspacePath: getWorkspacePath(taskId),
-            output: storageSpec.output,
-            log: (message: string, level: "info" | "system" | "error" = "system") => log(taskId, message, level),
-          });
-          if (!uploaded.ok) {
-            await log(taskId, `Uploading outputs to remote storage failed: ${uploaded.error}`, "error");
-            hasErrors = true;
-          }
-        }
-        // Local Files section: everything for "local"/"both"; for remote-only outputs just
-        // the small sidecars (transcripts, XML, thumbnails) — big media stays in the bucket
-        // and is served through presigned URLs.
-        if (!hasErrors) {
-          const saved = await saveOutputDirToFiles({
-            prisma,
-            taskId,
-            title: task.title,
-            outputDir,
-            mode: storageSpec.output.mode,
-            log: (message: string, level: "info" | "system" | "error" = "system") => log(taskId, message, level),
-          });
-          if (saved.errors > 0) hasErrors = true;
-          if (saved.saved === 0 && storageSpec.output.mode === "local") {
-            await log(taskId, "No output files found in output/ directory.", "system");
-          }
-        }
-      }
+      // Remote destination first: an upload that doesn't land (verified per object, like
+      // verifyBranchPushed()) fails the task rather than letting it pass as completed. Then the
+      // local Files section: everything for "local"/"both"; for remote-only outputs just the
+      // small sidecars (transcripts, XML, thumbnails) — big media stays in the bucket and is
+      // served through presigned URLs. Replaces a partial copy an earlier unfinished run left.
+      pendingOutputPublish.delete(taskId);
+      const published = await publishOutputs(false);
+      if (!published.ok) hasErrors = true;
     } else if (!isReadOnly && task.repos.length > 0) {
       const gitCreds = await loadGitCredentials({ taskId });
       const commitShaMap: Record<string, string> = {};

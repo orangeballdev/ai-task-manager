@@ -21,6 +21,13 @@ import { defaultTierModels, effectiveTierModels, type StageModelTier, type TierM
 import { pricingToRows, rowsToPricing, type CustomPriceRow } from "@/lib/custom-pricing";
 import { SMART_MODEL_PICKER_SETTING, parseSmartModelSettings } from "@/lib/smart-model";
 import { AUTOCOMPACT_SETTING_KEY, DEFAULT_AUTOCOMPACT_WINDOW, MAX_AUTOCOMPACT_WINDOW, MIN_AUTOCOMPACT_WINDOW, formatCompactWindow, resolveAutoCompactWindow } from "@/lib/auto-compact";
+import {
+  BACKGROUND_GRACE_SETTING_KEY,
+  DEFAULT_BACKGROUND_GRACE_MINUTES,
+  MAX_BACKGROUND_GRACE_MINUTES,
+  MIN_BACKGROUND_GRACE_MINUTES,
+  resolveBackgroundGraceMinutes,
+} from "@/lib/providers/cli-background";
 
 async function saveSetting(key: string, value: string) {
   await fetch("/api/settings", {
@@ -939,6 +946,70 @@ function ContextCompactionSettings() {
             </p>
           </div>
         )}
+      </CardContent>
+    </Card>
+  );
+}
+
+function BackgroundGraceSettings() {
+  const [value, setValue] = useState("");
+  const [loaded, setLoaded] = useState(false);
+  const savedRef = useRef("");
+
+  useEffect(() => {
+    fetch("/api/settings")
+      .then((r) => r.json())
+      .then((data: Record<string, string>) => {
+        const raw = data[BACKGROUND_GRACE_SETTING_KEY] ?? "";
+        const shown = raw ? String(resolveBackgroundGraceMinutes(raw)) : "";
+        setValue(shown);
+        savedRef.current = shown;
+        setLoaded(true);
+      })
+      .catch(() => setLoaded(true));
+  }, []);
+
+  async function commit() {
+    const next = value.trim() ? String(resolveBackgroundGraceMinutes(value)) : "";
+    setValue(next);
+    if (savedRef.current === next) return;
+    try {
+      await saveSetting(BACKGROUND_GRACE_SETTING_KEY, next);
+      savedRef.current = next;
+      toast.success("Saved");
+    } catch {
+      toast.error("Failed to save");
+    }
+  }
+
+  if (!loaded) return <div className="h-24 bg-muted rounded animate-pulse" />;
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle id="background-grace" className="text-base scroll-mt-24">Background task grace period</CardTitle>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-4">
+        <p className="text-sm text-muted-foreground">
+          When a Claude agent ends its turn while a command it started in the background is still running, the task waits for
+          that command so the agent can pick up its result. If it&apos;s still running after this many minutes, the leftover
+          processes (and everything they started) are stopped and the task finishes on the agent&apos;s final result, instead of
+          staying In Progress until the task timeout.
+        </p>
+        <div className="flex flex-col gap-2 max-w-xs">
+          <Label htmlFor="background-grace-minutes">Wait at most (minutes)</Label>
+          <Input
+            id="background-grace-minutes"
+            inputMode="numeric"
+            placeholder={String(DEFAULT_BACKGROUND_GRACE_MINUTES)}
+            value={value}
+            onChange={(e) => setValue(e.target.value)}
+            onBlur={() => void commit()}
+          />
+          <p className="text-xs text-muted-foreground">
+            {MIN_BACKGROUND_GRACE_MINUTES}–{MAX_BACKGROUND_GRACE_MINUTES} minutes. Default {DEFAULT_BACKGROUND_GRACE_MINUTES}. Applies from the next run.
+          </p>
+        </div>
       </CardContent>
     </Card>
   );
@@ -1877,6 +1948,7 @@ export default function AISettingsPage() {
       <SmartProviderSettings onEnabledChange={setSmartPickerEnabled} />
       <SmartModelSettings />
       <ContextCompactionSettings />
+      <BackgroundGraceSettings />
 
       <HealthCheckSettings />
       <WorkersSection />

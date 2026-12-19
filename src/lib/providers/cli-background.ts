@@ -90,13 +90,66 @@ function label(task: BackgroundTask): string {
   return task.description ? `"${task.description.length > 80 ? `${task.description.slice(0, 77)}…` : task.description}"` : task.id;
 }
 
+// ── Grace period ─────────────────────────────────────────────────────────────────────────────
+//
+// Keeping the session open for background work must not mean "forever": a background shell
+// whose grandchildren never exit (a headless Chromium behind a wrapper script that survived a
+// pkill, task cmxtpefn9000201mvo8hqc9cm) never reports completion, and the task sat `running`
+// until someone cancelled it. So the wait is bounded: once the agent has ended its turn and the
+// background work is still running after this long, the provider kills the leftover processes
+// (whole process tree, see src/lib/process-tree.ts) and finishes the run on the agent's final
+// result. Settings → AI → "Background task grace period"; the env var is the fallback when the
+// setting isn't set.
+
+export const BACKGROUND_GRACE_SETTING_KEY = "background_task_grace_minutes";
+export const BACKGROUND_GRACE_ENV = "BACKGROUND_TASK_GRACE_MINUTES";
+export const DEFAULT_BACKGROUND_GRACE_MINUTES = 10;
+export const MIN_BACKGROUND_GRACE_MINUTES = 1;
+export const MAX_BACKGROUND_GRACE_MINUTES = 240;
+
+function parseGraceMinutes(raw: string | null | undefined): number | null {
+  const value = (raw ?? "").trim();
+  if (!value) return null;
+  const n = Number(value);
+  if (!Number.isFinite(n) || n <= 0) return null;
+  return Math.min(MAX_BACKGROUND_GRACE_MINUTES, Math.max(MIN_BACKGROUND_GRACE_MINUTES, Math.round(n)));
+}
+
+/**
+ * The grace period in minutes: the Setting when it holds a positive number, else the env var,
+ * else the default. Clamped to 1–240 minutes.
+ */
+export function resolveBackgroundGraceMinutes(setting: string | null | undefined, env?: string | null): number {
+  return parseGraceMinutes(setting) ?? parseGraceMinutes(env) ?? DEFAULT_BACKGROUND_GRACE_MINUTES;
+}
+
+function formatMinutes(ms: number): string {
+  const minutes = ms / 60_000;
+  if (minutes >= 1) {
+    const whole = Math.round(minutes);
+    return `${whole} minute${whole === 1 ? "" : "s"}`;
+  }
+  const seconds = Math.max(1, Math.round(ms / 1000));
+  return `${seconds} second${seconds === 1 ? "" : "s"}`;
+}
+
 /** Activity-log line for a turn that ended with background work still running. */
-export function describeWaitingForBackground(tasks: BackgroundTask[]): string {
+export function describeWaitingForBackground(tasks: BackgroundTask[], graceMs?: number): string {
   const names = tasks.slice(0, 3).map(label).join(", ");
   const more = tasks.length > 3 ? ` and ${tasks.length - 3} more` : "";
+  const limit = graceMs && graceMs > 0 ? ` (at most ${formatMinutes(graceMs)})` : "";
   return tasks.length === 1
-    ? `The agent ended its turn while a background task is still running (${names}). Keeping the session open until it finishes.`
-    : `The agent ended its turn while ${tasks.length} background tasks are still running (${names}${more}). Keeping the session open until they finish.`;
+    ? `The agent ended its turn while a background task is still running (${names}). Keeping the session open until it finishes${limit}.`
+    : `The agent ended its turn while ${tasks.length} background tasks are still running (${names}${more}). Keeping the session open until they finish${limit}.`;
+}
+
+/** Activity-log line for the grace period running out with background work still running. */
+export function describeBackgroundGraceExpired(tasks: BackgroundTask[], graceMs: number): string {
+  const names = tasks.slice(0, 3).map(label).join(", ");
+  const more = tasks.length > 3 ? ` and ${tasks.length - 3} more` : "";
+  const what = tasks.length === 1 ? `a background task (${names}) was` : `${tasks.length} background tasks (${names}${more}) were`;
+  return `The agent finished its turn ${formatMinutes(graceMs)} ago and ${what} still running. ` +
+    "Stopping the leftover background processes and finishing the task on the agent's final result.";
 }
 
 /**

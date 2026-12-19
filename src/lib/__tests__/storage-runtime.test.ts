@@ -348,6 +348,41 @@ describe("stageStorageInputs / uploadStorageOutputs", () => {
     assert.equal(saved.prefix, "out/");
   });
 
+  it("marks an unfinished run's upload pending, and the next upload reuses that prefix", async () => {
+    await writeOutput("guide.html", "12345");
+    s3.on(PutObjectCommand).resolves({ ETag: '"put"' });
+    s3.on(HeadObjectCommand).resolves({ ContentLength: 5, ETag: '"m"' });
+
+    // The cancelled run: manifest saved as pending.
+    const first = fakePrisma(conn());
+    const partial = await uploadStorageOutputs({
+      prisma: first, taskId: "t1", title: "Cut", workspacePath: workspace,
+      output: { mode: "remote", connectionId: "conn1", prefix: "first/" }, log: noLog, partial: true,
+    });
+    assert.ok(partial.ok, !partial.ok ? partial.error : "");
+    assert.equal(partial.manifest.pending, true);
+
+    // The resumed run renders a different prefix (e.g. a new {date}) but reuses the pending one.
+    const pendingManifest = (first.updates[0] as { data: { remoteOutputs: string } }).data.remoteOutputs;
+    const secondUpdates: unknown[] = [];
+    const second = {
+      storageConnection: { findUnique: async () => conn() },
+      task: {
+        update: async (args: unknown) => { secondUpdates.push(args); return {}; },
+        findUnique: async () => ({ remoteOutputs: pendingManifest }),
+      },
+    };
+    s3.resetHistory();
+    const final = await uploadStorageOutputs({
+      prisma: second, taskId: "t1", title: "Cut", workspacePath: workspace,
+      output: { mode: "remote", connectionId: "conn1", prefix: "second/" }, log: noLog,
+    });
+    assert.ok(final.ok, !final.ok ? final.error : "");
+    assert.equal(final.manifest.prefix, "first/");
+    assert.equal(final.manifest.pending, undefined);
+    assert.deepEqual(s3.commandCalls(PutObjectCommand).map((c) => c.args[0].input.Key), ["first/guide.html"]);
+  });
+
   it("fails when the bucket's size doesn't match what was uploaded", async () => {
     await writeOutput("a.txt", "12345");
     s3.on(PutObjectCommand).resolves({});

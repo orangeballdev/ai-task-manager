@@ -78,6 +78,11 @@ model File {
   // True on a task's top-level output folder. Kept when the task is deleted (taskId is then
   // nulled), so the folder stays under Files → Task outputs instead of dropping to the root.
   taskOutput Boolean @default(false)
+  // True on a task's top-level output folder saved from a run that didn't finish (failed,
+  // cancelled, timed out, or interrupted and resumed later). The task's next output save
+  // replaces this folder in place instead of adding another version (see
+  // saveOutputDirToFiles() in src/lib/task-files-runtime.ts).
+  outputPending Boolean @default(false)
   // When a user (opened/downloaded it) or an agent (staged into a workspace, read over MCP)
   // last accessed it — see src/lib/file-access.ts. Recording it never bumps updatedAt.
   lastAccessedAt DateTime?

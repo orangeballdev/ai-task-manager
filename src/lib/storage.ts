@@ -363,6 +363,11 @@ export interface RemoteOutputManifest {
   prefix: string;
   uploadedAt: string;
   files: RemoteOutputFile[];
+  /**
+   * Uploaded from a run that didn't finish. The task's next upload reuses this prefix (so the
+   * same keys are overwritten rather than copied under a second prefix) and replaces the manifest.
+   */
+  pending?: boolean;
 }
 
 export function parseRemoteOutputs(raw: string | null | undefined): RemoteOutputManifest | null {

@@ -29,6 +29,7 @@ export const FILES_DOC = {
   outputsPoints: [
     "**View files** on the task page and on board cards opens the **latest** version.",
     "**Implement this design** (on a design task) hands the latest version to the coding task.",
+    "A run that stops early (cancelled, failed, timed out, or paused to resume later) still saves the files it had written so far. When the task runs again, that run's folder is replaced by the new output instead of adding another version.",
     "A task whose output went to a storage bucket keeps only small sidecar files here (transcripts, subtitles, thumbnails, notes); the large media stays in the bucket. See [Storage connections](/docs/storage).",
     "An output folder stays in Task outputs after its task is deleted, marked **Task deleted**, until you clean it up (below).",
   ],

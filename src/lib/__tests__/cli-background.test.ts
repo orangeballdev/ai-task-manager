@@ -1,6 +1,13 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { BackgroundTaskTracker, backgroundFinishedMessage, describeWaitingForBackground } from "../providers/cli-background";
+import {
+  BackgroundTaskTracker,
+  DEFAULT_BACKGROUND_GRACE_MINUTES,
+  backgroundFinishedMessage,
+  describeBackgroundGraceExpired,
+  describeWaitingForBackground,
+  resolveBackgroundGraceMinutes,
+} from "../providers/cli-background";
 
 const started = (id: string, task_type = "local_bash", description = `render ${id}`) =>
   ({ type: "system", subtype: "task_started", task_id: id, task_type, description });
@@ -39,5 +46,30 @@ describe("BackgroundTaskTracker", () => {
     const msg = backgroundFinishedMessage([{ id: "a", description: "layer renders", status: "completed" }]);
     assert.match(msg, /- "layer renders": completed/);
     assert.match(msg, /completion marker/);
+  });
+
+  it("says how long it will wait, and why it stopped", () => {
+    assert.match(describeWaitingForBackground([{ id: "a", description: "pdf" }], 10 * 60_000), /until it finishes \(at most 10 minutes\)\.$/);
+    assert.match(describeWaitingForBackground([{ id: "a", description: "pdf" }]), /until it finishes\.$/);
+    const expired = describeBackgroundGraceExpired([{ id: "a", description: "chromium --print-to-pdf" }], 5 * 60_000);
+    assert.match(expired, /5 minutes ago and a background task \("chromium --print-to-pdf"\) was still running/);
+    assert.match(expired, /agent's final result/);
+  });
+});
+
+describe("resolveBackgroundGraceMinutes", () => {
+  it("prefers the setting, then the env var, then the default", () => {
+    assert.equal(resolveBackgroundGraceMinutes(undefined, undefined), DEFAULT_BACKGROUND_GRACE_MINUTES);
+    assert.equal(resolveBackgroundGraceMinutes("", "7"), 7);
+    assert.equal(resolveBackgroundGraceMinutes("3", "7"), 3);
+  });
+
+  it("ignores junk and clamps to 1–240 minutes", () => {
+    assert.equal(resolveBackgroundGraceMinutes("abc", "nope"), DEFAULT_BACKGROUND_GRACE_MINUTES);
+    assert.equal(resolveBackgroundGraceMinutes("0", undefined), DEFAULT_BACKGROUND_GRACE_MINUTES);
+    assert.equal(resolveBackgroundGraceMinutes("-5", undefined), DEFAULT_BACKGROUND_GRACE_MINUTES);
+    assert.equal(resolveBackgroundGraceMinutes("0.2", undefined), 1);
+    assert.equal(resolveBackgroundGraceMinutes("100000", undefined), 240);
+    assert.equal(resolveBackgroundGraceMinutes(" 12 ", undefined), 12);
   });
 });
