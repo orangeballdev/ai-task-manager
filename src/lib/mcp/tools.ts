@@ -981,7 +981,8 @@ const createTask: Tool = {
     "autoStart: true to queue it right away (the worker then picks it up within seconds unless it's scheduled). Repos saved on the Repositories page " +
     "supply defaults for every argument you leave out — branch per repo, afterCompletion/targetBranch, priority, effort, " +
     "model, provider, labels, budgets, team, workload, allowSubtasks, createValidationTask — and their default context is " +
-    "added to the prompt at run time; an argument you pass always wins. Call list_repositories to see them. " +
+    "added to the prompt at run time; an argument you pass always wins. Call list_repositories to see them; its " +
+    "recentRepositories are recently used repos that aren't saved — their URLs work here too, but they supply no defaults. " +
     "Write the description as instructions to the agent. " +
     "reviewOnly: true instead creates a review-only ticket — a reminder to review work done elsewhere (a hand-pushed " +
     "commit, another session): it goes straight to In Review, never runs an agent and spends no tokens. Its description " +
@@ -1776,7 +1777,9 @@ export const MCP_INSTRUCTIONS = [
     "this MCP server), read its docs with get_docs instead of guessing.",
   "Repositories saved on the Repositories page carry per-repo task defaults (branch, after-completion mode, " +
     "priority, team, …): list_repositories reads them, and add_repository, update_repository and remove_repository " +
-    "manage them. Removing a repository only removes the saved entry, never task history.",
+    "manage them. Removing a repository only removes the saved entry, never task history. list_repositories also " +
+    "returns recentRepositories: repos recent tasks used that were never saved (saved: false, no per-repo defaults) — " +
+    "look there when the user names a repo that isn't saved, before asking for its URL.",
   "Agent teams are ordered pipelines of agents (e.g. Planner → Coder → Tester) a task can run through (teamId): " +
     "list_teams/get_team read them, and create_team (optionally with its members, in order), update_team, " +
     "delete_team, add_team_member, update_team_member, remove_team_member and reorder_team_members create and edit " +

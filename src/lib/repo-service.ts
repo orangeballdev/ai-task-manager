@@ -27,6 +27,12 @@ import {
 import { isKnownWorkload } from "../plugins/registry";
 import { prisma } from "./db";
 import { defaultTeamForNewRepo } from "./repo-new-defaults";
+import {
+  RECENT_REPO_DAYS,
+  RECENT_REPO_LIMIT,
+  buildRecentRepositories,
+  type RecentRepository,
+} from "./recent-repos";
 
 export type RepoServiceErrorCode = "invalid_request" | "repo_exists" | "repo_not_found";
 
@@ -260,4 +266,33 @@ export async function removeRepository(body: { url?: unknown }): Promise<RepoSer
 /** Every saved repo, serialised with all setting keys (null when unset). */
 export async function listRepositories(): Promise<PublicSavedRepo[]> {
   return (await getSavedRepos()).map(serializeSavedRepo);
+}
+
+/** Task-repo rows scanned for recent use (newest tasks first), to keep the lookup cheap. */
+const RECENT_REPO_SCAN_ROWS = 2000;
+
+/**
+ * Repositories used by tasks created in the last `days` days that aren't saved (matched by
+ * normalised URL, so SSH/HTTPS forms and `.git` don't matter), most recently used first,
+ * at most `limit`. They carry no per-repo defaults. Pass `savedUrls` when the caller has
+ * already loaded the saved repos.
+ */
+export async function listRecentRepositories(
+  opts: { savedUrls?: string[]; limit?: number; days?: number; now?: Date } = {},
+): Promise<RecentRepository[]> {
+  const days = opts.days ?? RECENT_REPO_DAYS;
+  const since = new Date((opts.now ?? new Date()).getTime() - days * 24 * 60 * 60 * 1000);
+  const savedUrls = opts.savedUrls ?? (await getSavedRepos()).map((r) => r.url);
+  const rows: { url: string; alias: string; branch: string | null; task: { createdAt: Date } }[] =
+    await prisma.taskRepo.findMany({
+      where: { task: { createdAt: { gte: since } } },
+      select: { url: true, alias: true, branch: true, task: { select: { createdAt: true } } },
+      orderBy: { task: { createdAt: "desc" } },
+      take: RECENT_REPO_SCAN_ROWS,
+    });
+  return buildRecentRepositories(
+    rows.map((r) => ({ url: r.url, alias: r.alias, branch: r.branch, usedAt: r.task.createdAt })),
+    savedUrls,
+    opts.limit ?? RECENT_REPO_LIMIT,
+  );
 }

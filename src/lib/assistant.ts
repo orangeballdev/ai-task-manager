@@ -124,6 +124,7 @@ export const ASSISTANT_SYSTEM_PROMPT = `You are the assistant built into AI Task
 Working out what to do:
 - Turn a natural-language request into concrete, well-configured tasks. Each task's description is the agent's instructions: specific, actionable, and self-contained (the agent sees nothing of this chat).
 - Create tasks with create_tasks (one task, a list, or a template fanned out over repositories); where another tool's description says create_task, use create_tasks — it takes the same fields. When a request spans repositories ("on all my repos", "in every backend service"), call list_repositories first, decide which repos apply, then make ONE create_tasks call with a template and the repositories — never one call per repo. Use "all" only when the user really means every saved repository.
+- list_repositories also returns recentRepositories: repos used by recent tasks but never saved (saved: false). When the user names a repo that isn't saved, look there before asking for its URL; create_tasks accepts their names too. They have no saved defaults, so set what the task needs (e.g. branch) yourself.
 - In a template, {repo} is replaced by each repository's name and {repoUrl} by its URL, in the title, description and context.
 - Leave out fields the user didn't ask for: saved repositories supply defaults (branch, after-completion mode, priority, model, team, budgets…) and an explicit value overrides them.
 - Tasks are created in the backlog without running unless you pass autoStart: true — do that only when the user asks for them to run now.
@@ -170,11 +171,17 @@ function looksLikeGitUrl(s: string): boolean {
 
 /**
  * Resolves the `repositories` argument against the saved repositories: "all" (every saved
- * repo), or a list of saved repo URLs (SSH/HTTPS forms match) / aliases (case-insensitive).
- * A Git URL that isn't saved is used as given, like MCP create_task allows; an unknown
- * alias is an error naming the saved ones. Duplicates are dropped.
+ * repo — never the recent unsaved ones), or a list of repo URLs (SSH/HTTPS forms match) /
+ * aliases (case-insensitive). Each entry is looked up in the saved repos first, then in
+ * `recent` (recently used unsaved repos, see src/lib/recent-repos.ts). A Git URL that
+ * matches neither is used as given, like MCP create_task allows; an unknown alias is an
+ * error naming the known ones. Duplicates are dropped.
  */
-export function resolveRepositories(arg: unknown, saved: FanOutRepo[]): { ok: true; repos: FanOutRepo[] } | { ok: false; message: string } {
+export function resolveRepositories(
+  arg: unknown,
+  saved: FanOutRepo[],
+  recent: FanOutRepo[] = [],
+): { ok: true; repos: FanOutRepo[] } | { ok: false; message: string } {
   if (arg === "all" || (Array.isArray(arg) && arg.length === 1 && arg[0] === "all")) {
     if (saved.length === 0) {
       return { ok: false, message: "There are no saved repositories. Add one on the Repositories page (or pass Git URLs)." };
@@ -182,7 +189,7 @@ export function resolveRepositories(arg: unknown, saved: FanOutRepo[]): { ok: tr
     return { ok: true, repos: saved.map((r) => ({ url: r.url, alias: r.alias })) };
   }
   if (!Array.isArray(arg) || arg.length === 0) {
-    return { ok: false, message: "'repositories' must be \"all\" or a non-empty list of saved repository URLs or names." };
+    return { ok: false, message: "'repositories' must be \"all\" or a non-empty list of repository URLs or names (saved or recently used)." };
   }
   const out: FanOutRepo[] = [];
   const seen = new Set<string>();
@@ -193,10 +200,11 @@ export function resolveRepositories(arg: unknown, saved: FanOutRepo[]): { ok: tr
     }
     const wanted = item.trim();
     const scope = normalizeScope(wanted);
-    const match =
-      saved.find((r) => r.url === wanted) ??
-      saved.find((r) => normalizeScope(r.url) === scope) ??
-      saved.find((r) => r.alias.toLowerCase() === wanted.toLowerCase());
+    const find = (list: FanOutRepo[]) =>
+      list.find((r) => r.url === wanted) ??
+      list.find((r) => normalizeScope(r.url) === scope) ??
+      list.find((r) => r.alias.toLowerCase() === wanted.toLowerCase());
+    const match = find(saved) ?? find(recent);
     const repo = match ? { url: match.url, alias: match.alias } : looksLikeGitUrl(wanted) ? { url: wanted, alias: deriveAlias(wanted) } : null;
     if (!repo) {
       unknown.push(wanted);
@@ -209,7 +217,11 @@ export function resolveRepositories(arg: unknown, saved: FanOutRepo[]): { ok: tr
   }
   if (unknown.length) {
     const names = saved.map((r) => r.alias).join(", ") || "none";
-    return { ok: false, message: `Unknown repositor${unknown.length === 1 ? "y" : "ies"}: ${unknown.join(", ")}. Saved repositories: ${names}. Call list_repositories for their URLs.` };
+    const recentNames = recent.length ? ` Recently used (unsaved): ${recent.map((r) => r.alias).join(", ")}.` : "";
+    return {
+      ok: false,
+      message: `Unknown repositor${unknown.length === 1 ? "y" : "ies"}: ${unknown.join(", ")}. Saved repositories: ${names}.${recentNames} Call list_repositories for their URLs, or pass the Git URL.`,
+    };
   }
   return { ok: true, repos: out };
 }
@@ -221,7 +233,7 @@ export function resolveRepositories(arg: unknown, saved: FanOutRepo[]): { ok: tr
  * template's {repo}/{repoUrl} placeholders filled; a title without {repo} gets the repo
  * name appended so the tasks are told apart on the board.
  */
-export function expandCreateTasks(args: Record<string, unknown>, saved: FanOutRepo[]): Expansion {
+export function expandCreateTasks(args: Record<string, unknown>, saved: FanOutRepo[], recent: FanOutRepo[] = []): Expansion {
   const hasTasks = args.tasks !== undefined;
   const hasTemplate = args.template !== undefined;
   if (hasTasks === hasTemplate) {
@@ -245,7 +257,7 @@ export function expandCreateTasks(args: Record<string, unknown>, saved: FanOutRe
       if (template.repos !== undefined) {
         return { ok: false, message: "Don't set 'template.repos' together with 'repositories' — each fanned-out task gets its own repository." };
       }
-      const resolved = resolveRepositories(args.repositories, saved);
+      const resolved = resolveRepositories(args.repositories, saved, recent);
       if (!resolved.ok) return resolved;
       fanOut = true;
       tasks = resolved.repos.map((repo) => {

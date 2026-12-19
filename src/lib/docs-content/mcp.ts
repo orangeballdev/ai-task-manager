@@ -121,7 +121,10 @@ export const MCP_USE_CASES: { id: string; title: string; intro: string; prompts:
       "list_repositories returns every saved repo with all of its task defaults (null when unset). add_repository " +
       "saves a new one (the alias defaults to the repo name) and refuses a repo that's already saved, even in its " +
       "other SSH/HTTPS form; update_repository changes only the fields you name, and null clears one; " +
-      "remove_repository drops the saved entry but never touches tasks or their history.",
+      "remove_repository drops the saved entry but never touches tasks or their history. list_repositories also " +
+      "returns recentRepositories — repos used by tasks in the last 90 days that were never saved (saved: false, " +
+      "with lastUsedAt and lastBranch, the 20 most recent) — so a repo you've worked on before can be found by name; " +
+      "they have no task defaults until you save them.",
     prompts: [
       "Save git@github.com:acme/api.git as a repository; tasks on it should open a PR against develop.",
       "Cap acme/web at one task running at a time and give its tasks the label \"frontend\".",

@@ -68,6 +68,45 @@ test("an unsaved Git URL is used as given; an unknown name is an error naming th
   assert.match(!bad.ok ? bad.message : "", /Unknown repository: mobile\. Saved repositories: api, web, Infra/);
 });
 
+const RECENT = [
+  { url: "git@github.com:joe/whosfreewhen-app.git", alias: "whosfreewhen-app" },
+  { url: "https://github.com/acme/api", alias: "api-old-name" }, // same repo as a saved one
+];
+
+test("names and URLs resolve against recently used unsaved repos after the saved ones", () => {
+  const r = resolveRepositories(["WhosFreeWhen-App", "api"], SAVED, RECENT);
+  assert.ok(r.ok);
+  assert.deepEqual(r.repos, [
+    { url: "git@github.com:joe/whosfreewhen-app.git", alias: "whosfreewhen-app" },
+    { url: SAVED[0].url, alias: "api" },
+  ]);
+  // A recent repo's other URL form maps to its recorded URL and name.
+  const byUrl = resolveRepositories(["https://github.com/joe/whosfreewhen-app"], SAVED, RECENT);
+  assert.ok(byUrl.ok);
+  assert.deepEqual(byUrl.repos, [RECENT[0]]);
+  // Saved wins when both lists know the URL.
+  const both = resolveRepositories(["https://github.com/acme/api"], SAVED, RECENT);
+  assert.ok(both.ok);
+  assert.equal(both.repos[0].alias, "api");
+});
+
+test("an unknown name lists the recent repos too; 'all' never includes them", () => {
+  const bad = resolveRepositories(["mobile"], SAVED, RECENT);
+  assert.equal(bad.ok, false);
+  assert.match(!bad.ok ? bad.message : "", /Recently used \(unsaved\): whosfreewhen-app, api-old-name/);
+
+  const all = expandCreateTasks({ template: { description: "x" }, repositories: "all" }, SAVED, RECENT);
+  assert.ok(all.ok);
+  assert.equal(all.tasks.length, SAVED.length);
+  assert.equal(resolveRepositories("all", [], RECENT).ok, false);
+});
+
+test("create_tasks fans a template out over a recently used unsaved repo by name", () => {
+  const r = expandCreateTasks({ template: { title: "{repo}: fix login", description: "Fix login in {repo}" }, repositories: ["whosfreewhen-app"] }, SAVED, RECENT);
+  assert.ok(r.ok);
+  assert.deepEqual(r.tasks, [{ title: "whosfreewhen-app: fix login", description: "Fix login in whosfreewhen-app", repos: [RECENT[0].url] }]);
+});
+
 test("'all' with no saved repositories is an error", () => {
   const r = resolveRepositories("all", []);
   assert.equal(r.ok, false);

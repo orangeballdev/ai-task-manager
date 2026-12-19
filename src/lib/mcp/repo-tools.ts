@@ -1,11 +1,13 @@
-// MCP tools for the saved repositories (the Repositories page): list them, and add,
-// update or remove one. They go through src/lib/repo-service.ts — the same functions
+// MCP tools for the saved repositories (the Repositories page): list them (plus recently
+// used unsaved repos, see src/lib/recent-repos.ts), and add, update or remove one. They go through src/lib/repo-service.ts — the same functions
 // behind /api/repos (UI) and /api/v1/repos — so validation, SSH/HTTPS duplicate
 // detection and the "omitted = unchanged, null = clear" update rule match exactly.
 import { McpToolError, type McpToolDefinition } from "./protocol";
 import { repoSettingSchemaProperties } from "@/lib/repo-fields";
+import { RECENT_REPO_DAYS, RECENT_REPO_LIMIT } from "@/lib/recent-repos";
 import {
   addRepository,
+  listRecentRepositories,
   listRepositories,
   removeRepository,
   updateRepository,
@@ -36,16 +38,33 @@ const URL_ARG = {
 
 const listRepositoriesTool: Tool = {
   name: "list_repositories",
-  title: "List saved repositories",
+  title: "List repositories",
   access: "read",
   annotations: { readOnlyHint: true },
   description:
-    "Repositories saved on the Repositories page, with their per-repo task defaults (branch, after-completion mode, " +
-    "priority, labels, team, …) and concurrency cap. Every setting is present, null when unset, so you can change " +
-    "one and pass it to update_repository. Use the URL from here when creating a task.",
-  inputSchema: { type: "object", properties: {}, additionalProperties: false },
-  async handler() {
-    return { repositories: await listRepositories() };
+    "Repositories saved on the Repositories page (`repositories`), with their per-repo task defaults (branch, " +
+    "after-completion mode, priority, labels, team, …) and concurrency cap. Every setting is present, null when " +
+    "unset, so you can change one and pass it to update_repository. Also lists `recentRepositories`: repos used by " +
+    `tasks in the last ${RECENT_REPO_DAYS} days that were never saved (saved: false; the ${RECENT_REPO_LIMIT} most ` +
+    "recently used, newest first, with lastUsedAt, lastBranch — the branch the newest task used, null for the " +
+    "default — and recentTaskCount). Unsaved repos have no per-repo defaults: tasks on them get only what you pass " +
+    "(and update_repository doesn't apply until they're saved with add_repository). Use the URL from either list " +
+    "when creating a task. Pass includeRecent: false to list only saved repositories.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      includeRecent: {
+        type: "boolean",
+        description: "Include recentRepositories (recently used, unsaved). Default true.",
+      },
+    },
+    additionalProperties: false,
+  },
+  async handler(args) {
+    const repositories = await listRepositories();
+    if (args.includeRecent === false) return { repositories };
+    const recentRepositories = await listRecentRepositories({ savedUrls: repositories.map((r) => r.url) });
+    return { repositories, recentRepositories };
   },
 };
 

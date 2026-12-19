@@ -294,6 +294,55 @@ describe("MCP repository tools", () => {
   });
 });
 
+describe("recently used unsaved repositories", () => {
+  beforeEach(async () => {
+    await prisma.task.deleteMany({});
+  });
+
+  async function taskOn(url: string, alias: string, createdAt: Date, branch: string | null = null) {
+    await prisma.task.create({
+      data: { title: `t ${alias}`, description: "d", createdAt, repos: { create: [{ url, alias, branch }] } },
+    });
+  }
+
+  it("list_repositories returns them separately, deduped by normalised URL, newest first, without defaults", async () => {
+    const now = Date.now();
+    const ago = (days: number) => new Date(now - days * 24 * 60 * 60 * 1000);
+    await service.addRepository({ url: "https://github.com/acme/api.git" });
+    await taskOn("git@github.com:acme/api.git", "api", ago(1)); // saved, other URL form → not recent
+    await taskOn("https://github.com/joe/whosfreewhen-app.git", "whosfreewhen-app", ago(5), "main");
+    await taskOn("git@github.com:joe/whosfreewhen-app.git", "whosfreewhen-app", ago(2), "feature/x"); // same repo, newer
+    await taskOn("https://github.com/joe/blog", "blog", ago(3));
+    await taskOn("https://github.com/joe/ancient.git", "ancient", ago(400)); // too old
+
+    const listed = await call("list_repositories", {}, "read");
+    assert.equal(listed.isError, false, listed.text);
+    assert.deepEqual(listed.data.repositories.map((r: { alias: string }) => r.alias), ["api"]);
+    assert.ok(!("saved" in listed.data.repositories[0]), "saved repos keep their shape");
+    const recent = listed.data.recentRepositories;
+    assert.deepEqual(recent.map((r: { alias: string }) => r.alias), ["whosfreewhen-app", "blog"]);
+    assert.equal(recent[0].saved, false);
+    assert.equal(recent[0].url, "git@github.com:joe/whosfreewhen-app.git");
+    assert.equal(recent[0].lastBranch, "feature/x");
+    assert.equal(recent[0].recentTaskCount, 2);
+    assert.equal(recent[0].lastUsedAt, ago(2).toISOString());
+    assert.equal(recent[1].lastBranch, null);
+    assert.ok(!("defaultBranch" in recent[0]), "no faked defaults");
+
+    const savedOnly = await call("list_repositories", { includeRecent: false }, "read");
+    assert.equal(savedOnly.data.recentRepositories, undefined);
+  });
+
+  it("caps the list at the most recent ones", async () => {
+    for (let i = 0; i < 25; i++) await taskOn(`https://github.com/joe/r${i}.git`, `r${i}`, new Date(Date.now() - i * 60_000));
+    const recent = await service.listRecentRepositories({ savedUrls: [] });
+    assert.equal(recent.length, 20);
+    assert.equal(recent[0].alias, "r0");
+    assert.equal(recent[19].alias, "r19");
+    assert.equal((await service.listRecentRepositories({ savedUrls: [], limit: 3 })).length, 3);
+  });
+});
+
 describe("internal /api/repos", () => {
   it("shares the service: 409 on duplicates, 404 when updating an unknown repo", async () => {
     const ok = await internal.POST(req("/api/repos", "POST", { url: "https://github.com/acme/api.git" }, null));

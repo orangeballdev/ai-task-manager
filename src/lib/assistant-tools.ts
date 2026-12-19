@@ -11,7 +11,7 @@ import type Anthropic from "@anthropic-ai/sdk";
 import { MCP_TOOLS, type McpToolContext } from "./mcp/tools";
 import { McpToolError, type McpToolDefinition } from "./mcp/protocol";
 import { withEnabledWorkloads } from "./mcp/task-update";
-import { listRepositories } from "./repo-service";
+import { listRecentRepositories, listRepositories } from "./repo-service";
 import { resolveRepoDefaults } from "./repos";
 import { normalizeOutputType } from "./output-type";
 import { resolveTaskWorkload } from "./task-actions";
@@ -81,8 +81,9 @@ export function assistantToolDefinitions(enabledPlugins: Record<string, boolean>
     name: CREATE_TASKS_TOOL,
     description:
       "Create one or more tasks. Either pass 'tasks' (a list of individual tasks), or a 'template' plus " +
-      "'repositories' to create one task per repository: \"all\" for every saved repository, or a list of saved " +
-      "repository URLs or names (see list_repositories). In a template, {repo} becomes each repository's name and " +
+      "'repositories' to create one task per repository: \"all\" for every saved repository, or a list of " +
+      "repository URLs or names (see list_repositories) — saved ones, or recently used unsaved ones from its " +
+      "recentRepositories (those have no saved defaults; \"all\" never includes them). In a template, {repo} becomes each repository's name and " +
       "{repoUrl} its URL. Each task is validated and created exactly like create_task: saved-repository defaults fill " +
       "every field you leave out, and tasks start disabled in the backlog unless autoStart is true. Creating more than " +
       "one task waits for the user's confirmation (the result says awaiting_confirmation). " +
@@ -97,7 +98,7 @@ export function assistantToolDefinitions(enabledPlugins: Record<string, boolean>
             { type: "string", enum: ["all"] },
             { type: "array", items: { type: "string" }, minItems: 1, maxItems: MAX_BULK_TASKS },
           ],
-          description: "With 'template': \"all\" (every saved repository) or saved repository URLs / names.",
+          description: "With 'template': \"all\" (every saved repository) or repository URLs / names — saved or recently used (list_repositories' recentRepositories).",
         },
         tasks: { type: "array", items: taskSchema, minItems: 1, maxItems: MAX_BULK_TASKS, description: "Explicit list of tasks to create." },
       },
@@ -159,7 +160,9 @@ export async function prepareToolCall(name: string, rawInput: unknown, ctx: Assi
   try {
     if (name === CREATE_TASKS_TOOL) {
       const saved = await listRepositories();
-      const expansion = expandCreateTasks(input, saved);
+      // Names can also match recently used repos that were never saved ("all" stays saved-only).
+      const recent = input.repositories !== undefined ? await listRecentRepositories({ savedUrls: saved.map((r) => r.url) }) : [];
+      const expansion = expandCreateTasks(input, saved, recent);
       if (!expansion.ok) return { kind: "result", result: { error: expansion.message }, isError: true };
       const problems = await preflightTasks(expansion.tasks);
       if (problems.length) {
