@@ -20,10 +20,33 @@ export function parseIntegrationConfig(raw: string | null | undefined): Record<s
  * carry their own token. It only ever goes to git and the host's API, never to the agent.
  */
 export async function integrationTokenForTask(taskId: string): Promise<string | null> {
-  const track = await prisma.prReviewTrack.findFirst({
-    where: { OR: [{ pendingTaskId: taskId }, { lastTaskId: taskId }] },
-    select: { integration: { select: { config: true } } },
-  });
+  const track =
+    (await prisma.prReviewTrack.findFirst({
+      where: { OR: [{ pendingTaskId: taskId }, { lastTaskId: taskId }] },
+      select: { integration: { select: { config: true } } },
+    })) ??
+    // A task the GitHub integration created from an issue clones, pushes and opens its PR
+    // with that integration's token too.
+    (await prisma.issueTaskTrack.findFirst({
+      where: { taskId },
+      select: { integration: { select: { config: true } } },
+    }));
   if (!track) return null;
   return normalizePrReviewConfig(parseIntegrationConfig(track.integration?.config)).token ?? null;
+}
+
+/** The token a Git host integration calls its API with: its own, else Settings → Git. */
+export async function hostIntegrationToken(rawConfig: string | null | undefined): Promise<string | null> {
+  const own = normalizePrReviewConfig(parseIntegrationConfig(rawConfig)).token;
+  if (own) return own;
+  const row = await prisma.setting.findUnique({ where: { key: "git_access_token" } });
+  return row?.value?.trim() || null;
+}
+
+/**
+ * The GitHub issue a task was created for (Settings → Integrations → GitHub → Issues →
+ * tasks), so the worker can add "Closes #N" to the pull request it opens in that repo.
+ */
+export async function issueForTask(taskId: string): Promise<{ repoUrl: string; issueNumber: number } | null> {
+  return prisma.issueTaskTrack.findFirst({ where: { taskId }, select: { repoUrl: true, issueNumber: true } });
 }

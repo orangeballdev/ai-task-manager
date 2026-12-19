@@ -21,6 +21,9 @@ import { parsePRUrls } from "../lib/git-urls";
 import { decidePrAction } from "../lib/pr-decision";
 import { REVIEW_PR_MARKER } from "../lib/review-pr";
 import { pollPrReviewIntegrations, postPolledReview } from "../lib/pr-review-runtime";
+import { reportIssueTaskOutcomes } from "../lib/issue-tasks-runtime";
+import { issueForTask } from "../lib/pr-review-store";
+import { closingLine } from "../lib/issue-tasks";
 import { buildPrompt, extractTestPlan } from "../lib/prompt-builder";
 import { isFileBasedOutput, isReadOnlyOutput } from "../lib/output-type";
 import { getRepoDest, getWorkspacePath, ensureWorkspace } from "../lib/workspace";
@@ -2115,10 +2118,13 @@ async function runTaskOnce(taskId: string) {
             const token = gitCreds.token as string;
             const findExisting = () => findOpenPullRequest(prHost, { repoUrl: repo.url, branch, token });
             try {
+              // A task the GitHub integration created from an issue closes it when merged.
+              const issue = await issueForTask(taskId).catch(() => null);
               const prBody = [
                 `This PR was created automatically by Claude Task Manager.\n\nTask: ${task.title}\n\n${task.description}`,
                 resultForPR ? `## Result\n\n${resultForPR}` : "",
                 prTestPlan ? `## Test Plan\n\n${prTestPlan}` : "",
+                issue && issue.repoUrl === repo.url ? closingLine(issue.issueNumber) : "",
               ].filter(Boolean).join("\n\n");
 
               // Adopt an already-open PR for this branch (a retry, or the agent opened
@@ -3235,8 +3241,11 @@ async function main() {
     if (!prReviewPollRunning && Date.now() - lastPrReviewPollAt >= PR_REVIEW_POLL_TICK_MS) {
       lastPrReviewPollAt = Date.now();
       prReviewPollRunning = true;
+      // Then comment on GitHub issues whose task has ended (Issues → tasks).
       pollPrReviewIntegrations()
         .catch((err) => console.error("PR review poll error:", err))
+        .then(() => reportIssueTaskOutcomes())
+        .catch((err) => console.error("Issue task report error:", err))
         .finally(() => { prReviewPollRunning = false; });
     }
 

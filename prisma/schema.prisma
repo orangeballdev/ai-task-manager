@@ -610,6 +610,7 @@ model Integration {
   lastPolledAt  DateTime?
   lastPollError String?
   prReviews     PrReviewTrack[]
+  issueTasks    IssueTaskTrack[]
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 }
@@ -638,6 +639,29 @@ model PrReviewTrack {
 
   @@unique([integrationId, repoUrl, prNumber])
   @@index([pendingTaskId])
+}
+
+// One GitHub issue a Git host integration turned into a task (src/lib/issue-tasks-runtime.ts):
+// the task working on it and the outcome last reported back on the issue. One task per
+// issue; retrying that task reports again when it ends differently.
+model IssueTaskTrack {
+  id             String      @id @default(cuid())
+  integrationId  String
+  integration    Integration @relation(fields: [integrationId], references: [id], onDelete: Cascade)
+  repoUrl        String
+  issueNumber    Int
+  issueUrl       String      @default("")
+  title          String      @default("")
+  taskId         String?
+  // The outcome last commented on the issue (issueOutcomeKey()); null = nothing reported yet.
+  reportedState  String?
+  reportedAt     DateTime?
+  lastError      String?
+  createdAt      DateTime    @default(now())
+  updatedAt      DateTime    @updatedAt
+
+  @@unique([integrationId, repoUrl, issueNumber])
+  @@index([taskId])
 }
 
 model KnowledgeEntry {
