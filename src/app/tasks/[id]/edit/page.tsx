@@ -8,6 +8,7 @@ import type { Task, TaskAttachment, TaskContextFile } from "@/lib/types";
 import { TaskFormContent, deriveAlias, type Repo, type RepoTestState, type RepoHistory } from "@/components/TaskFormContent";
 import type { OutputType } from "@/components/OutputTypeSelector";
 import { normalizeOutputType } from "@/lib/output-type";
+import { NotFoundState } from "@/components/NotFoundState";
 import { PromptBuilderModal } from "@/components/PromptBuilderModal";
 import { DEFAULT_PRIORITY, normalizePriority } from "@/lib/priority";
 import { normalizeEffortChoice } from "@/lib/effort";
@@ -109,8 +110,18 @@ function EditTaskPageContent({ id }: { id: string }) {
 
   useEffect(() => {
     fetch(`/api/tasks/${id}`)
-      .then((r) => r.json())
-      .then((t: Task) => {
+      .then(async (r) => {
+        // A deleted/unknown task 404s with `{ error }` — show the not-found state
+        // instead of feeding that body into the form as if it were a task.
+        if (r.status === 404) return null;
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        return (await r.json()) as Task;
+      })
+      .then((t: Task | null) => {
+        if (!t) {
+          setLoading(false);
+          return;
+        }
         setTask(t);
         setForm({
           title: t.title,
@@ -323,12 +334,7 @@ function EditTaskPageContent({ id }: { id: string }) {
   }
 
   if (!task) {
-    return (
-      <div className="w-full">
-        <p className="text-muted-foreground">Task not found.</p>
-        <Link href="/tasks" className={buttonVariants({ variant: "outline" }) + " mt-4"}>Back</Link>
-      </div>
-    );
+    return <NotFoundState kind="task" />;
   }
 
   // Review-only tickets never run, so they get the review form (ticket fields +
