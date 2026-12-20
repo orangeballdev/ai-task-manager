@@ -61,13 +61,13 @@ export async function POST(req: NextRequest) {
   // the public REST contract.
   const {
     title, description, context, repos, outputType, priority, effort, model, labels,
-    pushToMain, createPR, targetBranch, tokenBudget, costBudget, autoStart, toolAccess, allowSubtasks,
+    pushToMain, createPR, targetBranch, tokenBudget, costBudget, autoStart, toolAccess, connectors, allowSubtasks,
     reviewOnly, reviewMetadata, notes, workload, workloadOptions, storageInputs, storageOutput,
   } = body as CreateTaskInput;
 
   const result = await createTaskFromInput({
     title, description, context, repos, outputType, priority, effort, model, labels,
-    pushToMain, createPR, targetBranch, tokenBudget, costBudget, autoStart, toolAccess, allowSubtasks,
+    pushToMain, createPR, targetBranch, tokenBudget, costBudget, autoStart, toolAccess, connectors, allowSubtasks,
     reviewOnly: reviewOnly === true, reviewMetadata, notes: typeof notes === "string" ? notes : undefined,
     // Omitted workload = today's behaviour (inferred from outputType + repos).
     workload, workloadOptions, storageInputs, storageOutput,

@@ -2,6 +2,7 @@
 // place means every v1 route returns the same task shape, and internal-only columns
 // (workspacePath, systemPrompt, prompt-builder internals, etc.) never leak into the
 // public contract just because a new field got added to the Task model.
+import { normalizeConnectorSelection } from "./connectors/registry";
 import type { Task, TaskRepo } from "@/generated/prisma/client";
 import { readReviewMetadata, type ReviewMetadata } from "@/lib/review-only";
 
@@ -34,6 +35,8 @@ export interface PublicTask {
   effort: string | null;
   /** Explicit per-task tool grants/denials; tools absent follow the global default. */
   toolAccess: Record<string, boolean> | null;
+  /** Connector types the task may use (Settings → Connectors), e.g. ["gmail"]. */
+  connectors: string[];
   /** Whether the agent may queue subtasks of its own. */
   allowSubtasks: boolean;
   /** Set on tasks that were created as a subtask of another task. */
@@ -91,6 +94,7 @@ export function serializeTask(task: Task & { repos?: TaskRepo[] }): PublicTask {
     priority: task.priority,
     effort: task.effort,
     toolAccess: safeJsonParse<Record<string, boolean>>(task.toolAccess),
+    connectors: normalizeConnectorSelection(task.connectors),
     allowSubtasks: task.allowSubtasks,
     parentTaskId: task.parentTaskId,
     repos: (task.repos ?? []).map((r) => ({ alias: r.alias, url: r.url, branch: r.branch ?? null })),

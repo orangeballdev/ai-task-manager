@@ -4,6 +4,7 @@
 // Pure data — no I/O, safe to import from client components.
 import { PRIORITY_LEVELS } from "./priority";
 import { EFFORT_LEVELS, SMART_CHOICE } from "./effort";
+import { CONNECTOR_TYPE_IDS } from "./connectors/registry";
 
 const GIT_MODES = ["branch", "target", "main", "pr"] as const;
 
@@ -33,6 +34,7 @@ export const REPO_SETTING_FIELDS: RepoFieldSpec[] = [
   { name: "defaultAllowSubtasks", type: "boolean", schema: { type: "boolean" }, description: "Let agents create subtasks of their own." },
   { name: "defaultTeamId", type: "string", schema: { type: "string" }, description: "Team id (see list_teams) that runs this repo's tasks as a pipeline instead of a single agent. When adding a repo, omitting it uses the default team (if it suits the repo's workload); pass null to save the repo without a team." },
   { name: "defaultWorkload", type: "string", schema: { type: "string" }, description: "Workload plugin id for tasks that name none, e.g. 'design'. Unset = coding." },
+  { name: "defaultConnectors", type: "array", schema: { type: "array", items: { type: "string", enum: [...CONNECTOR_TYPE_IDS] } }, description: "Connectors (connected accounts, Settings → Connectors) new tasks for this repo may use when they name none, e.g. ['gmail', 'notion']." },
   { name: "maxConcurrentTasks", type: "number", schema: { type: "integer", minimum: 1 }, description: "Max tasks running against this repo at the same time. Unset = unlimited (only the global limit applies). Applies to already-queued tasks too." },
 ];
 

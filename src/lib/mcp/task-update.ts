@@ -8,6 +8,7 @@
 // client never has to fall back to the UI to change, say, the "After task
 // completes" mode or a repo's base branch.
 import { McpToolError, argBoolean, argEnum, argNumber, argString, argStringList } from "./protocol";
+import { parseConnectorsInput, serializeConnectors } from "@/lib/connectors/registry";
 import { PRIORITY_LEVELS, normalizePriority } from "@/lib/priority";
 import { normalizeEffortChoice } from "@/lib/effort";
 import { REPO_GIT_MODES, deriveAlias, gitFieldsForMode, type RepoGitMode } from "@/lib/repos";
@@ -395,6 +396,12 @@ export function planTaskEdit(task: EditableTask, args: Record<string, unknown>):
   if (allowSubtasks !== undefined) data.allowSubtasks = allowSubtasks;
   if (has("tokenBudget")) data.tokenBudget = clearableNumber(args, "tokenBudget", { integer: true });
   if (has("costBudget")) data.costBudget = clearableNumber(args, "costBudget", {});
+
+  if (has("connectors")) {
+    const parsed = parseConnectorsInput(args.connectors);
+    if (!parsed.ok) throw new McpToolError(parsed.message);
+    data.connectors = serializeConnectors(parsed.value);
+  }
 
   if (has("toolAccess")) {
     const raw = args.toolAccess;

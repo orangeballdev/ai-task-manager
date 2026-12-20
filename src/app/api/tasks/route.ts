@@ -1,3 +1,4 @@
+import { resolveConnectorsForNewTask } from "@/lib/connectors/defaults-runtime";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { releaseTaskResourcesInBackground, resourcesOfTasks } from "@/lib/task-cleanup-store";
@@ -111,7 +112,7 @@ export async function DELETE() {
 
 export async function POST(req: NextRequest) {
   const body = await req.json();
-  const { title, description, context, repos = [], scheduledFor, cronExpression, maxRuns, isRecurringTemplate = false, pushToMain, targetBranch, createPR, isEnabled = true, tokenBudget, costBudget, attachments, attachmentsFolder, contextFiles, aiProviderId, useSmartProvider, model, dependsOnTaskId, teamId, labels, systemPrompt, createValidationTask, allowSubtasks, outputType, priority, effort, toolAccess, workload, workloadOptions, storageInputs, storageOutput, sourceTaskId } = body;
+  const { title, description, context, repos = [], scheduledFor, cronExpression, maxRuns, isRecurringTemplate = false, pushToMain, targetBranch, createPR, isEnabled = true, tokenBudget, costBudget, attachments, attachmentsFolder, contextFiles, aiProviderId, useSmartProvider, model, dependsOnTaskId, teamId, labels, systemPrompt, createValidationTask, allowSubtasks, outputType, priority, effort, toolAccess, connectors, workload, workloadOptions, storageInputs, storageOutput, sourceTaskId } = body;
 
   if (!description) {
     return NextResponse.json({ error: "description is required" }, { status: 400 });
@@ -185,6 +186,10 @@ export async function POST(req: NextRequest) {
   const resolvedTeamId = d.teamFromDefault ? await existingTeamId(d.teamId) : d.teamId;
   // A repo the caller didn't give a branch is cloned at its saved default branch.
   const resolvedRepos = await resolveRepoBranches(repos as { alias: string; url: string; branch?: string }[]);
+  // Connectors: the form always sends its choice; headless callers that omit it get the
+  // repo's / workload's default (src/lib/connectors/defaults-runtime.ts).
+  const conn = await resolveConnectorsForNewTask(connectors, repoDefaults.defaultConnectors, wl.value.workload);
+  if (!conn.ok) return NextResponse.json({ error: conn.message }, { status: 400 });
 
   const task = await prisma.task.create({
     data: {
@@ -198,6 +203,7 @@ export async function POST(req: NextRequest) {
       // Per-task tool grants/denials (e.g. {"github-cli": true}). Anything left out
       // follows Settings → Agent Tools at run time — see src/lib/agent-tools.ts.
       toolAccess: serializeToolAccess(toolAccess),
+      connectors: conn.value,
       scheduledFor: scheduledFor ? new Date(scheduledFor) : null,
       cronExpression: isRecurringTemplate ? (cronExpression ?? null) : null,
       // Only meaningful for recurring templates; null == unlimited runs.

@@ -1,3 +1,4 @@
+import { parseConnectorsInput, serializeConnectors } from "@/lib/connectors/registry";
 import { deleteTask, resolveTaskWorkload, workloadColumns } from "@/lib/task-actions";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
@@ -24,7 +25,14 @@ export async function GET(_: NextRequest, { params }: { params: Promise<{ id: st
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const body = await req.json();
-  const { status, position, priority, effort, nextRetryAt, retryCount, isEnabled, isHailMary, title, description, context, cronExpression, maxRuns, resetRunCount, scheduledFor, repos, pushToMain, targetBranch, createPR, tokenBudget, costBudget, attachments, attachmentsFolder, contextFiles, aiProviderId, useSmartProvider, model, dependsOnTaskId, teamId, notes, labels, systemPrompt, createValidationTask, allowSubtasks, reviewStatus, outputType, resetLastScheduledAt, toolAccess, reviewMetadata, hiddenOnBoard, workload, workloadOptions, storageInputs, storageOutput } = body;
+  const { status, position, priority, effort, nextRetryAt, retryCount, isEnabled, isHailMary, title, description, context, cronExpression, maxRuns, resetRunCount, scheduledFor, repos, pushToMain, targetBranch, createPR, tokenBudget, costBudget, attachments, attachmentsFolder, contextFiles, aiProviderId, useSmartProvider, model, dependsOnTaskId, teamId, notes, labels, systemPrompt, createValidationTask, allowSubtasks, reviewStatus, outputType, resetLastScheduledAt, toolAccess, connectors, reviewMetadata, hiddenOnBoard, workload, workloadOptions, storageInputs, storageOutput } = body;
+  // Per-task connector selection (src/lib/connectors/registry.ts): validated strictly here.
+  let connectorsColumn: string | null | undefined;
+  if (connectors !== undefined) {
+    const parsed = parseConnectorsInput(connectors);
+    if (!parsed.ok) return NextResponse.json({ error: parsed.message }, { status: 400 });
+    connectorsColumn = serializeConnectors(parsed.value);
+  }
 
   // Review-only tickets (src/lib/review-only.ts) never run: refuse anything that
   // would queue one, and validate their review metadata.
@@ -128,6 +136,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     ...(priority !== undefined && { priority: normalizePriority(priority) }),
     ...(effort !== undefined && { effort: normalizeEffortChoice(effort) }),
     ...(toolAccess !== undefined && { toolAccess: serializeToolAccess(toolAccess) }),
+    ...(connectorsColumn !== undefined && { connectors: connectorsColumn }),
     ...(nextRetryAt !== undefined && { nextRetryAt: nextRetryAt === null ? null : new Date(nextRetryAt) }),
     ...(retryCount !== undefined && { retryCount }),
     ...(isEnabled !== undefined && { isEnabled }),

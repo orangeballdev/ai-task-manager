@@ -25,6 +25,7 @@ import {
   type SavedRepo,
 } from "./repos";
 import { isKnownWorkload } from "../plugins/registry";
+import { CONNECTOR_TYPE_IDS, parseConnectorsInput } from "./connectors/registry";
 import { prisma } from "./db";
 import { defaultTeamForNewRepo } from "./repo-new-defaults";
 import {
@@ -116,6 +117,9 @@ export function parseRepoSettingsInput(body: Record<string, unknown>): { ok: tru
       if (!Array.isArray(v) || !v.every((l) => typeof l === "string")) error = "must be a list of strings";
     } else if (key === "defaultWorkload") {
       if (!isKnownWorkload(v)) error = "must be a known workload id (e.g. coding, general, design, video)";
+    } else if (key === "defaultConnectors") {
+      const parsed = parseConnectorsInput(v);
+      if (!parsed.ok) error = `must be a list of connector types: ${CONNECTOR_TYPE_IDS.join(", ")}`;
     }
     if (error) return { ok: false, message: `'${key}' ${error}.` };
     out[key] = v;

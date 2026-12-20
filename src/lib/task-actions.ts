@@ -6,6 +6,8 @@
 // tools behave exactly like the buttons and endpoints they mirror. Every function
 // returns a result object instead of an HTTP response so each caller can shape its own
 // error envelope.
+import { resolveConnectorsForNewTask } from "@/lib/connectors/defaults-runtime";
+import { parseConnectorsInput, serializeConnectors } from "@/lib/connectors/registry";
 import { recordTaskReview } from "./task-evaluation";
 import { buildFollowUpContext } from "./follow-up-context";
 import { latestRunStart } from "./run-history-runtime";
@@ -128,6 +130,11 @@ export interface CreateTaskInput extends WorkloadFieldsInput {
   costBudget?: number;
   autoStart?: boolean;
   toolAccess?: Record<string, boolean>;
+  /**
+   * Connector types the task may use (e.g. ["gmail","notion"]). Omitted = the saved
+   * repo's / workload's default; [] or null = none. See src/lib/connectors/registry.ts.
+   */
+  connectors?: unknown;
   allowSubtasks?: boolean;
   /** Spawn a follow-up validation task once this one completes. Omit for the repo default. */
   createValidationTask?: boolean;
@@ -233,6 +240,8 @@ export async function createTaskFromInput(input: CreateTaskInput): Promise<Actio
     repoDefaults,
   );
   const resolvedRepos = await resolveRepoBranches(cleanRepos.map((r) => ({ ...r, branch: r.branch?.trim() })));
+  const conn = await resolveConnectorsForNewTask(input.connectors, repoDefaults.defaultConnectors, wl.value.workload);
+  if (!conn.ok) return fail(400, "invalid_request", conn.message);
   // A default team deleted since it was saved is dropped (the task runs as a single agent).
   const resolvedTeamId = d.teamFromDefault ? await existingTeamId(d.teamId) : d.teamId;
 
@@ -249,6 +258,7 @@ export async function createTaskFromInput(input: CreateTaskInput): Promise<Actio
       priority: d.priority,
       effort: d.effort,
       toolAccess: serializeToolAccess(toolAccess),
+      connectors: conn.value,
       allowSubtasks: d.allowSubtasks,
       createValidationTask: d.createValidationTask,
       ...workloadColumns(wl.value),
@@ -752,6 +762,8 @@ export interface UpdateTaskInput {
   priority?: string;
   labels?: string[] | null;
   notes?: string | null;
+  /** Connector types the task may use; [] or null = none. Takes effect from the next run. */
+  connectors?: unknown;
   /** Review-only tasks: { repo?, branch?, commits?, prUrl? } — only the keys passed change. */
   reviewMetadata?: unknown;
 }
@@ -781,6 +793,11 @@ export async function updateTaskFromInput(id: string, input: UpdateTaskInput): P
   }
 
   const data: Record<string, unknown> = { ...meta.columns };
+  if (input.connectors !== undefined) {
+    const parsed = parseConnectorsInput(input.connectors);
+    if (!parsed.ok) return fail(400, "invalid_request", parsed.message);
+    data.connectors = serializeConnectors(parsed.value);
+  }
   if (input.title !== undefined) {
     const t = typeof input.title === "string" ? input.title.trim() : "";
     // Same default as create: an empty title falls back to the description.

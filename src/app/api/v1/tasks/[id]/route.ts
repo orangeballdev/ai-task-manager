@@ -49,7 +49,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
 }
 
 // Public API — edit a task's ticket fields (title, description, context, priority,
-// labels, notes) and, on a review-only task, its review metadata. Only the fields
+// labels, notes), its connectors, and, on a review-only task, its review metadata. Only the fields
 // sent change; `reviewMetadata` keys set to null / "" / [] are cleared.
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const auth = await authenticateApiRequest(req);
@@ -59,8 +59,8 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   if (!body || typeof body !== "object") return apiError(400, "Request body must be valid JSON.", "invalid_request");
 
   const { id } = await params;
-  const { title, description, context, priority, labels, notes, reviewMetadata } = body as UpdateTaskInput;
-  const result = await updateTaskFromInput(id, { title, description, context, priority, labels, notes, reviewMetadata });
+  const { title, description, context, priority, labels, notes, connectors, reviewMetadata } = body as UpdateTaskInput;
+  const result = await updateTaskFromInput(id, { title, description, context, priority, labels, notes, connectors, reviewMetadata });
   if (!result.ok) return apiError(result.status, result.message, result.code);
 
   return NextResponse.json({ data: serializeTask(result.value) });

@@ -144,6 +144,7 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
       { name: "effort", type: "string", description: "'low' | 'medium' | 'high' | 'xhigh' | 'max'. Omit to use the repo's default, else the provider default." },
       { name: "model", type: "string", description: "Override model id. Omit to use the repo's default, else the configured default." },
       { name: "toolAccess", type: "object", description: "Per-task external tool access, e.g. { \"github-cli\": true } to let the agent use the GitHub CLI, or false to deny it. Tools left out follow Settings → Agent Tools." },
+      { name: "connectors", type: "array", description: "Connected accounts the agent may use as tools: any of 'google-calendar', 'gmail', 'google-drive', 'notion' (connect them in Settings → Connectors). Omit to use the saved repo's or workload's default; [] = none. Write actions also need write access enabled on the connector." },
       { name: "labels", type: "array", description: "Freeform string labels, e.g. [\"bug\", \"backend\"]. Omit to use the repo's default labels." },
       { name: "pushToMain", type: "boolean", description: "Push directly to the default branch instead of opening a PR." },
       { name: "createPR", type: "boolean", description: "Open a pull request when the task finishes." },
@@ -249,7 +250,7 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     path: "/api/v1/tasks/{id}",
     summary: "Update a task",
     description:
-      "Edits a task's ticket fields — title, description, context, priority, labels and notes — and, on a " +
+      "Edits a task's ticket fields — title, description, context, priority, labels and notes — its `connectors`, and, on a " +
       "review-only ticket, its `reviewMetadata`. Only the fields you send change; inside `reviewMetadata` only the " +
       "keys you send change, and `null`, `\"\"` or `[]` clears one. Description and context can't change while the " +
       "task is running. Run settings (repos, provider, schedule, …) are edited from the UI or the MCP update_task tool.",
@@ -261,6 +262,7 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
       { name: "priority", type: "string", description: "'low' | 'normal' | 'high' | 'urgent'." },
       { name: "labels", type: "array", description: "Replaces the labels; null or [] clears them." },
       { name: "notes", type: "string", description: "Replaces the notes; null clears them." },
+      { name: "connectors", type: "array", description: "Replaces the connectors the task may use (e.g. [\"gmail\", \"notion\"]); null or [] = none. Applies from the next run." },
       { name: "reviewMetadata", type: "object", description: "Review-only tickets: { repo?, branch?, commits?, prUrl? } — same rules as on create." },
     ],
     bodyExample: JSON.stringify(

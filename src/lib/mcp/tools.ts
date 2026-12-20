@@ -12,6 +12,7 @@ import { parseToolRequestState } from "@/lib/agent-packages";
 import { recordTaskReview } from "@/lib/task-evaluation";
 import { buildTeamProgressView, parseTeamProgress } from "@/lib/team-progress";
 import { prisma } from "@/lib/db";
+import { CONNECTOR_TYPES, CONNECTOR_TYPE_IDS, normalizeConnectorSelection } from "@/lib/connectors/registry";
 import { WORKLOAD_PLUGINS } from "@/plugins/registry";
 import { publicStorageConnection } from "@/lib/storage";
 import { createUpload, SUGGESTED_UPLOAD_CHUNK_BYTES } from "@/lib/local-uploads";
@@ -490,6 +491,7 @@ const getTask: Tool = {
       }),
       recurringTemplate: task.recurringTemplate,
       allowSubtasks: task.allowSubtasks,
+      connectors: normalizeConnectorSelection(task.connectors),
       dependsOn: task.dependsOn,
       dependents: task.dependents,
       parentTask: task.parentTask,
@@ -1032,6 +1034,13 @@ const createTask: Tool = {
       dependsOnTaskId: { type: "string", description: "Don't run until this task has finished." },
       teamId: { type: "string", description: "Run through an agent team (see list_teams) instead of a single agent. Omit to use the repo's default team (defaultTeamId in list_repositories), if it has one; \"\" = run as a single agent anyway." },
       allowSubtasks: { type: "boolean", description: "Let the agent queue follow-up subtasks of its own. Omit to use the repo's default." },
+      connectors: {
+        type: "array",
+        items: { type: "string", enum: [...CONNECTOR_TYPE_IDS] },
+        description: "Connected accounts the agent may use as tools (Settings → Connectors): " +
+          CONNECTOR_TYPES.map((t) => `${t.id} (${t.name})`).join(", ") +
+          ". Read-only unless write access is enabled on the connector. Omit to use the repo's or workload's default; [] = none.",
+      },
       createValidationTask: { type: "boolean", description: "Spawn a follow-up validation task once this one completes. Omit to use the repo's default." },
       tokenBudget: { type: "integer", minimum: 1, description: "Max total tokens. Omit to use the repo's default." },
       costBudget: { type: "number", description: "Max spend in USD. Omit to use the repo's default." },
@@ -1133,6 +1142,7 @@ const createTask: Tool = {
       dependsOnTaskId: argString(args, "dependsOnTaskId"),
       teamId: clearableArg(args, "teamId"),
       allowSubtasks: argBoolean(args, "allowSubtasks"),
+      connectors: args.connectors,
       createValidationTask: argBoolean(args, "createValidationTask"),
       tokenBudget: argNumber(args, "tokenBudget", { min: 1, integer: true }),
       costBudget: argNumber(args, "costBudget", { min: 0 }),
@@ -1232,6 +1242,11 @@ const updateTask: Tool = {
       dependsOnTaskId: { type: "string", description: "Don't run until this task has finished. Empty string removes the dependency." },
       teamId: { type: "string", description: "Run through an agent team (see list_teams). Empty string = single agent." },
       allowSubtasks: { type: "boolean", description: "Let the agent queue follow-up subtasks of its own." },
+      connectors: {
+        type: ["array", "null"],
+        items: { type: "string", enum: [...CONNECTOR_TYPE_IDS] },
+        description: "Replaces the connectors the task may use (" + CONNECTOR_TYPE_IDS.join(", ") + "); [] or null = none. Applies from the next run.",
+      },
       tokenBudget: { type: ["integer", "null"], minimum: 0, description: "Max tokens; 0 or null removes the budget." },
       costBudget: { type: ["number", "null"], minimum: 0, description: "Max spend in USD; 0 or null removes the budget." },
       provider: {

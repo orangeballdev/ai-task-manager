@@ -44,6 +44,7 @@ import { prisma } from "./db";
 import { normalizeScope } from "./knowledge";
 import { isTaskPriority, priorityWeight, type TaskPriority } from "./priority";
 import { normalizeEffortChoice, type TaskEffortChoice } from "./effort";
+import { normalizeConnectorSelection } from "./connectors/registry";
 
 /**
  * What happens to the agent's work once a task completes — the "After task
@@ -137,6 +138,11 @@ export interface RepoTaskDefaults {
    * e.g. "design" for a repo that's mainly used as design reference.
    */
   defaultWorkload?: string;
+  /**
+   * Connector types (src/lib/connectors/registry.ts) new tasks for this repo may use
+   * when the caller names none. Copied onto the task at creation.
+   */
+  defaultConnectors?: string[];
 }
 
 export interface SavedRepo extends RepoTaskDefaults {
@@ -234,6 +240,10 @@ function normalizeDefaults(rec: Record<string, unknown>): RepoTaskDefaults {
     defaultAllowSubtasks: normalizeFlag(rec.defaultAllowSubtasks),
     defaultTeamId: normalizeText(rec.defaultTeamId),
     defaultWorkload: isKnownWorkload(rec.defaultWorkload) ? rec.defaultWorkload : undefined,
+    defaultConnectors: (() => {
+      const list = normalizeConnectorSelection(rec.defaultConnectors);
+      return list.length > 0 ? list : undefined;
+    })(),
   };
   // A target branch only means something for "push to branch", and "push to
   // branch" means nothing without one — so neither survives without the other.
@@ -351,6 +361,7 @@ export interface RepoDefaultsInput {
   defaultAllowSubtasks?: boolean | null;
   defaultTeamId?: string | null;
   defaultWorkload?: string | null;
+  defaultConnectors?: string[] | null;
 }
 
 /**
@@ -379,6 +390,7 @@ export const REPO_DEFAULT_KEYS = [
   "defaultAllowSubtasks",
   "defaultTeamId",
   "defaultWorkload",
+  "defaultConnectors",
 ] as const satisfies readonly (keyof RepoTaskDefaults)[];
 
 /**
