@@ -76,6 +76,8 @@ import { listTaskOutputFiles } from "@/lib/design-handoff-runtime";
 import { RemoteFilesPanel } from "@/components/storage/RemoteFilesPanel";
 import { FileReviewPanel } from "@/components/FileReviewPanel";
 import { ImplementDesignButton } from "@/components/ImplementDesignButton";
+import { TaskOutputViewer } from "@/components/TaskOutputViewer";
+import { listTaskOutputViewer } from "@/lib/task-output-viewer-runtime";
 
 function getNextRunDates(cronExpression: string, lastScheduledAt: Date | null, count = 5): Date[] {
   try {
@@ -291,7 +293,10 @@ export default async function TaskDetailPage({ params, searchParams }: { params:
   const showImplementDesign = !task.isRecurringTemplate && isDesignTask(task)
     && (task.status === "completed" || task.status === "no_changes");
 
-  const [waitingReason, storageConnections, sourceTask, implementedTasks, outputFiles] = await Promise.all([
+  // The sidebar's output-files viewer (hidden while there are none; it re-reads the listing
+  // itself while the task runs). Templates and review-only tickets never produce output.
+  const showOutputViewer = !reviewOnly && !task.isRecurringTemplate;
+  const [waitingReason, storageConnections, sourceTask, implementedTasks, outputFiles, outputViewerListing] = await Promise.all([
     task.isRecurringTemplate
       ? Promise.resolve(null)
       : (async () => {
@@ -315,6 +320,7 @@ export default async function TaskDetailPage({ params, searchParams }: { params:
     // (video sidecars, every design file) can be previewed/downloaded without hitting remote
     // storage — see listTaskOutputFiles() in src/lib/design-handoff-runtime.ts.
     outputManifest && outputManifest.deliverables.length > 0 ? listTaskOutputFiles(prisma, id) : Promise.resolve([]),
+    showOutputViewer ? listTaskOutputViewer(id).catch(() => null) : Promise.resolve(null),
   ]);
   const storageConnectionById = new Map<string, { id: string; name: string; bucket: string }>(
     storageConnections.map((c: { id: string; name: string; bucket: string }) => [c.id, c]),
@@ -982,6 +988,10 @@ export default async function TaskDetailPage({ params, searchParams }: { params:
               </div>
             )}
           </SidebarCard>
+
+          {showOutputViewer && (
+            <TaskOutputViewer taskId={task.id} status={task.status} initial={outputViewerListing} />
+          )}
 
           {(storageSpec.inputs.length > 0 || storageSpec.output.mode !== "local") && (
             <SidebarCard title="Storage" icon={<Database className="size-4" />}>

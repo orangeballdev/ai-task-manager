@@ -9,6 +9,14 @@ user-noticeable fixes. Each entry is a `## YYYY-MM-DD · Title` heading, a one-p
 summary (shown on the homepage and in the feed), then optional detail. Link docs pages
 as root paths, e.g. `/docs/teams`.
 
+## 2026-12-20 · Preview a task's output files on its page
+
+Tasks that write files now show an Output files panel beside the task details, so you can browse the output folder and preview a file (documents, data, images, video, audio, PDFs and HTML designs) without leaving the task.
+
+- Expand a preview for comfortable reading, download any file, or jump to the folder in Files.
+- While a task is running, the panel lists what the agent has written so far and keeps itself up to date.
+- See [Files](/docs/files).
+
 ## 2026-12-20 · Steadier subscription usage figures
 
 Claude subscription usage in Provider Health now stays up to date far more reliably: the app checks Anthropic's usage service much less often, backs off properly when it's told to slow down, and shows each connection's own "updated 4 min ago · next update in 3 min" line instead of a rate-limit error.

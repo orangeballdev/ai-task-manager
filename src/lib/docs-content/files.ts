@@ -28,6 +28,7 @@ export const FILES_DOC = {
     "compare runs or go back to an earlier one.",
   outputsPoints: [
     "**View files** on the task page and on board cards opens the **latest** version.",
+    "The task page also shows the latest version's files in an **Output files** panel under Details: click a file to preview it there (text, Markdown, JSON, CSV, images, video, audio, PDFs and HTML pages), expand the preview for a bigger view, or download it. While the task is still running, the panel lists what the agent has written to `output/` so far and refreshes as it goes.",
     "**Implement this design** (on a design task) hands the latest version to the coding task.",
     "A run that stops early (cancelled, failed, timed out, or paused to resume later) still saves the files it had written so far. When the task runs again, that run's folder is replaced by the new output instead of adding another version.",
     "A task whose output went to a storage bucket keeps only small sidecar files here (transcripts, subtitles, thumbnails, notes); the large media stays in the bucket. See [Storage connections](/docs/storage).",
