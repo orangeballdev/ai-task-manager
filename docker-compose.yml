@@ -82,6 +82,13 @@ services:
       AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
       AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
       AWS_REGION: ${AWS_REGION:-}
+      # Connectors (Settings -> Connectors): OAuth apps for Google and Notion. Optional;
+      # they can also be entered in the app. Both the app and the worker need them.
+      CONNECTORS_GOOGLE_CLIENT_ID: ${CONNECTORS_GOOGLE_CLIENT_ID:-}
+      CONNECTORS_GOOGLE_CLIENT_SECRET: ${CONNECTORS_GOOGLE_CLIENT_SECRET:-}
+      CONNECTORS_NOTION_CLIENT_ID: ${CONNECTORS_NOTION_CLIENT_ID:-}
+      CONNECTORS_NOTION_CLIENT_SECRET: ${CONNECTORS_NOTION_CLIENT_SECRET:-}
+      CONNECTORS_ENCRYPTION_KEY: ${CONNECTORS_ENCRYPTION_KEY:-}
     ports:
       # AI_TASK_MANAGER_PORT picks another host port (the installer passes it through).
       - "${AI_TASK_MANAGER_PORT:-3000}:3000"
@@ -127,6 +134,13 @@ services:
       AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
       AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
       AWS_REGION: ${AWS_REGION:-}
+      # Connectors (Settings -> Connectors): OAuth apps for Google and Notion. Optional;
+      # they can also be entered in the app. Both the app and the worker need them.
+      CONNECTORS_GOOGLE_CLIENT_ID: ${CONNECTORS_GOOGLE_CLIENT_ID:-}
+      CONNECTORS_GOOGLE_CLIENT_SECRET: ${CONNECTORS_GOOGLE_CLIENT_SECRET:-}
+      CONNECTORS_NOTION_CLIENT_ID: ${CONNECTORS_NOTION_CLIENT_ID:-}
+      CONNECTORS_NOTION_CLIENT_SECRET: ${CONNECTORS_NOTION_CLIENT_SECRET:-}
+      CONNECTORS_ENCRYPTION_KEY: ${CONNECTORS_ENCRYPTION_KEY:-}
 
     volumes:
       - workspaces:/workspaces

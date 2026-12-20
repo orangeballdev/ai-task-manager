@@ -4,6 +4,7 @@ import { API_ENDPOINTS } from "@/lib/api-endpoints";
 import { buildDocsSearchIndex, type DocsSearchEntry } from "@/lib/docs-search";
 import { WORKLOAD_PLUGINS } from "@/plugins/registry";
 import { apiDocsMarkdown } from "./api";
+import { connectorsDocsMarkdown } from "./connectors";
 import { designWorkflowDocsMarkdown } from "./design-workflow";
 import { filesDocsMarkdown } from "./files";
 import { llmGatewayMarkdown } from "./llm-gateway";
@@ -122,6 +123,24 @@ export const DOCS_TOPICS: DocsTopic[] = [
       "Using storage on a task": "using",
       "Prefixes and placeholders": "prefixes",
       Security: "security",
+      Troubleshooting: "troubleshooting",
+    },
+  },
+  {
+    id: "connectors",
+    title: "Connectors",
+    path: "/docs/connectors",
+    summary: "Connect Google Calendar, Gmail, Google Drive and Notion so agents can use them as tools: OAuth app setup and env vars, read-only by default with opt-in write access, selecting connectors per task (form, REST `connectors`, MCP), the tools and their size limits, the audit log, and an example weekly-report recurring task.",
+    render: (origin) => connectorsDocsMarkdown(origin),
+    anchors: {
+      "": "overview",
+      "Setting up the OAuth apps": "setup",
+      "Connecting an account": "connecting",
+      "Write access": "write",
+      "Using connectors on a task": "using",
+      Tools: "tools",
+      "Example: a weekly report": "example",
+      "Security and audit": "security",
       Troubleshooting: "troubleshooting",
     },
   },

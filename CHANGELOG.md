@@ -9,6 +9,15 @@ user-noticeable fixes. Each entry is a `## YYYY-MM-DD · Title` heading, a one-p
 summary (shown on the homepage and in the feed), then optional detail. Link docs pages
 as root paths, e.g. `/docs/teams`.
 
+## 2026-12-20 · Connect Gmail, Google Calendar, Google Drive and Notion
+
+Agents can now work with your own accounts: connect Gmail, Google Calendar, Google Drive and Notion in Settings → Connectors, pick which ones a task may use, and agents can search and read your mail, events, files and pages — handy for research digests, competitor monitoring and weekly reports.
+
+- Read-only by default. Creating drafts, sending email, adding calendar events, uploading to Drive and editing Notion pages each need their own opt-in.
+- Choose connectors per task in the form, the REST API or MCP (`connectors`), with defaults per workload and per saved repository.
+- Every call the agent makes is recorded in the task's log, with write actions highlighted. Your tokens are stored encrypted and never handed to the agent.
+- See [Connectors](/docs/connectors) for setup and an example weekly report.
+
 ## 2026-12-20 · Preview a task's output files on its page
 
 Tasks that write files now show an Output files panel beside the task details, so you can browse the output folder and preview a file (documents, data, images, video, audio, PDFs and HTML designs) without leaving the task.

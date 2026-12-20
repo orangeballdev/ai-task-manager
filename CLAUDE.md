@@ -56,7 +56,7 @@ Detailed design notes are split by area so an agent only loads what it needs. **
 | Observability | `docs/architecture/observability.md` | OTel destinations, hot reload, GenAI spans/metrics, prompts, evaluations, naming |
 | Storage & Files | `docs/architecture/storage-and-files.md` | S3 connections, uploads, task deletion cleanup, Files layout, last accessed, Library |
 | Saved repositories | `docs/architecture/repo-defaults.md` | per-repo task/git/team defaults, concurrency limits, repo Q&A |
-| Agent environment | `docs/architecture/agent-environment.md` | external CLI tool access, external MCP servers, Skills Library |
+| Agent environment | `docs/architecture/agent-environment.md` | external CLI tool access, external MCP servers, connectors (Gmail/Calendar/Drive/Notion), Skills Library |
 | Review-only tickets | `docs/architecture/review-only.md` | tickets that never run |
 | Email | `docs/architecture/email.md` | SMTP/SES transport and every outgoing email |
 | Platform assistant | `docs/architecture/assistant.md` | `/api/assistant` tool-calling chat, the `/chat` page, chat file attachments, bulk task fan-out, confirmation of bulk/destructive actions, conversation history |
@@ -85,7 +85,7 @@ When you change behaviour an area's notes describe, update those notes in the sa
 
 ### Database
 
-SQLite at `prisma/dev.db`. Schema: `Task` (with self-referential relation for recurring templates), `TaskRepo`, `TaskLog`, `TaskMessage`, `Setting`, `Team`/`TeamMember`, `ApiKey`, `McpToken`, `OAuthClient`/`OAuthAuthCode`, `McpServer`, `LlmGatewayUsage`, `StorageConnection`, `WorkerHeartbeat`, `LibraryFile`, `Skill`/`SkillRepo`, `User`/`Passkey`/`Session`/`SignInEvent`/`AuthChallenge`, `AuthProvider`/`UserIdentity` (Google/GitHub/OIDC sign-in), `UserSshKey` (per-account SSH keys), `AssistantConversation`/`AssistantAction`/`AssistantAttachment` (platform assistant). Prisma client is generated into `src/generated/prisma/` — run `db:generate` after any schema change.
+SQLite at `prisma/dev.db`. Schema: `Task` (with self-referential relation for recurring templates), `TaskRepo`, `TaskLog`, `TaskMessage`, `Setting`, `Team`/`TeamMember`, `ApiKey`, `McpToken`, `OAuthClient`/`OAuthAuthCode`, `McpServer`, `LlmGatewayUsage`, `StorageConnection`, `WorkerHeartbeat`, `LibraryFile`, `Skill`/`SkillRepo`, `User`/`Passkey`/`Session`/`SignInEvent`/`AuthChallenge`, `AuthProvider`/`UserIdentity` (Google/GitHub/OIDC sign-in), `UserSshKey` (per-account SSH keys), `Connector` (connected Google/Notion accounts, encrypted tokens), `AssistantConversation`/`AssistantAction`/`AssistantAttachment` (platform assistant). Prisma client is generated into `src/generated/prisma/` — run `db:generate` after any schema change.
 
 Settings are stored as key/value rows: `provider_mode`, `anthropic_api_key`, `anthropic_base_url`, `anthropic_model`.
 

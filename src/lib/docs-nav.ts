@@ -63,6 +63,7 @@ export const DOCS_NAV: DocsNavSection[] = [
     items: [
       { title: "Workload plugins", href: "/docs/workloads" },
       { title: "Storage connections", href: "/docs/storage" },
+      { title: "Connectors", href: "/docs/connectors" },
       { title: "Files", href: "/docs/files" },
       { title: "Design workflow", href: "/docs/design-workflow", plugin: "design" },
       { title: "Video workflow", href: "/docs/video-workflow", plugin: "video" },
