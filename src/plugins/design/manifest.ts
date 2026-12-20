@@ -50,7 +50,7 @@ export const designManifest: WorkloadManifest = {
   outputTypes: ["design"],
   defaultOutputType: "design",
   repoMode: () => "context",
-  sections: ["outputType", "workloadFields", "repos", "attachments", "contextFiles", "team", "toolAccess"],
+  sections: ["outputType", "workloadFields", "repos", "attachments", "contextFiles", "team", "toolAccess", "connectors"],
   fields: [
     { key: "fidelity", label: "Fidelity", type: "select", options: DESIGN_FIDELITIES, default: "hi-fi" },
     { key: "variants", label: "Variants", type: "number", min: 1, max: 5, default: 1, help: "How many distinct design directions to explore." },

@@ -16,6 +16,7 @@ import {
   type AdvancedOptionsValues,
 } from "@/components/AdvancedOptions";
 import { ToolAccessPicker } from "@/components/ToolAccessPicker";
+import { ConnectorsPicker } from "@/components/ConnectorsPicker";
 import type { ToolAccessMap } from "@/lib/agent-tools";
 import { isReadOnlyOutput } from "@/lib/output-type";
 import { FolderSelector } from "@/components/FolderSelector";
@@ -76,6 +77,8 @@ export interface RepoHistory {
   // Prefills the workload picker when this repo is picked, unless the user
   // already chose a workload for this task.
   defaultWorkload?: string;
+  // Connector types saved as this repo's default (Settings → Connectors accounts).
+  defaultConnectors?: string[];
 }
 
 export function deriveAlias(url: string): string {
@@ -361,6 +364,10 @@ export interface TaskFormContentProps {
   // from the map follow Settings → Agent Tools. See src/lib/agent-tools.ts.
   toolAccess?: ToolAccessMap;
   onToolAccessChange?: (v: ToolAccessMap) => void;
+
+  // Connected accounts (Settings → Connectors) the agent may use. See src/lib/connectors/registry.ts.
+  connectors?: string[];
+  onConnectorsChange?: (v: string[]) => void;
 
   // Follow-up validation task
   createValidationTask?: boolean;
@@ -878,6 +885,8 @@ export function TaskFormContent({
   onAllowSubtasksChange,
   toolAccess,
   onToolAccessChange,
+  connectors,
+  onConnectorsChange,
   isRecurringTemplate = false,
   showRecurringToggle = false,
   showTokenBudget = false,
@@ -1692,6 +1701,7 @@ export function TaskFormContent({
               contextFiles.length > 0 && "context files",
               dependsOnTaskId && "depends on",
               toolAccess && Object.keys(toolAccess).length > 0 && "tool access",
+              connectors && connectors.length > 0 && `connectors (${connectors.length})`,
             ].filter(Boolean) as string[]}
             onSuggestBudget={() => void suggestBudget()}
             suggestingBudget={suggestingBudget}
@@ -1820,6 +1830,10 @@ export function TaskFormContent({
                   {/* Per-task tool access (GitHub CLI, …) */}
                   {onToolAccessChange && showsSection("toolAccess") && (
                     <ToolAccessPicker value={toolAccess ?? {}} onChange={onToolAccessChange} />
+                  )}
+                  {/* Connected accounts (Gmail, Notion, …) */}
+                  {onConnectorsChange && showsSection("connectors") && (
+                    <ConnectorsPicker value={connectors ?? []} onChange={onConnectorsChange} />
                   )}
                   {/* Split into subtasks */}
                   {onSubtaskPreviewChange && showsSection("subtasks") && (

@@ -77,7 +77,13 @@ function HighlightText({ text, query }: { text: string; query: string }) {
 const SYSTEM_WARNING_RE = /^(warning\b|.*\b(couldn't|could not|failed|error)\b)/i;
 
 function isSystemWarning(content: string): boolean {
-  return SYSTEM_WARNING_RE.test(content.split("\n", 1)[0]);
+  return !isConnectorWrite(content) && SYSTEM_WARNING_RE.test(content.split("\n", 1)[0]);
+}
+
+// Connector audit lines for write actions (src/lib/connectors/mcp.ts formatAuditLine()):
+// highlighted so actions on the user's real accounts stand out.
+function isConnectorWrite(content: string): boolean {
+  return content.startsWith("Connector write");
 }
 
 function formatTimestamp(iso: string): string {
@@ -121,6 +127,7 @@ function AgentTurn({ logs, isStreaming, searchQuery, filterMode = "all" }: { log
   const systemLogs = logs.filter((l) => l.level === "system");
   const errorLogs = logs.filter((l) => l.level === "error");
   const systemWarnings = systemLogs.filter((l) => isSystemWarning(l.content)).length;
+  const connectorWrites = systemLogs.filter((l) => isConnectorWrite(l.content)).length;
 
   // Each tab shows ONLY its own category. "All" shows everything. This is the
   // core fix: previously the tabs filtered whole turns but every turn still
@@ -216,17 +223,24 @@ function AgentTurn({ logs, isStreaming, searchQuery, filterMode = "all" }: { log
                 <span className="tabular-nums">{systemWarnings}</span> warning{systemWarnings !== 1 ? "s" : ""}
               </span>
             )}
+            {connectorWrites > 0 && (
+              <span className="inline-flex items-center gap-1 text-violet-600 dark:text-violet-400">
+                <span className="size-1.5 rounded-full bg-current" />
+                <span className="tabular-nums">{connectorWrites}</span> connector write{connectorWrites !== 1 ? "s" : ""}
+              </span>
+            )}
             {detailsOpen ? <ChevronDown className="size-3" /> : <ChevronRight className="size-3" />}
           </button>
           {detailsOpen && (
             <ol className="rounded-lg border border-border bg-muted/30 divide-y divide-border/60 overflow-hidden">
               {visibleSystem.map((log) => {
                 const warn = isSystemWarning(log.content);
+                const write = isConnectorWrite(log.content);
                 return (
                   <li
                     key={log.id}
                     className={`flex gap-3 px-3 py-1.5 text-xs leading-relaxed border-l-2 hover:bg-muted/60 transition-colors ${
-                      warn ? "border-l-amber-500/70 bg-amber-500/5" : "border-l-transparent"
+                      write ? "border-l-violet-500/70 bg-violet-500/5" : warn ? "border-l-amber-500/70 bg-amber-500/5" : "border-l-transparent"
                     }`}
                   >
                     <time
@@ -242,7 +256,12 @@ function AgentTurn({ logs, isStreaming, searchQuery, filterMode = "all" }: { log
                           {log.member}
                         </span>
                       )}
-                      <span className={`min-w-0 flex-1 whitespace-pre-wrap break-words ${warn ? "text-amber-700 dark:text-amber-300" : "text-foreground/80"}`}>
+                      {write && (
+                        <span className="shrink-0 mt-px rounded border border-violet-500/40 px-1.5 text-[10px] font-semibold uppercase tracking-wide text-violet-600 dark:text-violet-300">
+                          write
+                        </span>
+                      )}
+                      <span className={`min-w-0 flex-1 whitespace-pre-wrap break-words ${write ? "text-violet-700 dark:text-violet-300" : warn ? "text-amber-700 dark:text-amber-300" : "text-foreground/80"}`}>
                         {searchQuery ? <HighlightText text={log.content} query={searchQuery} /> : log.content}
                       </span>
                     </div>

@@ -431,6 +431,31 @@ export const SETTINGS_INDEX: SettingsIndexEntry[] = [
     description: "Connect external MCP servers (stdio commands or remote HTTP/SSE) whose tools agents can use while running tasks.",
     keywords: ["mcp", "model context protocol", "server", "connection", "connector", "agent", "tools", "stdio", "http", "sse", "integration"],
   },
+  // ---- Connectors ----
+  {
+    title: "Connected Accounts",
+    href: "/settings/connectors",
+    section: "Connectors",
+    anchor: "connected-accounts",
+    description: "Connect Google Calendar, Gmail, Google Drive and Notion so tasks that select them can use them as tools.",
+    keywords: ["connector", "google", "gmail", "email", "calendar", "drive", "notion", "oauth", "account", "integration"],
+  },
+  {
+    title: "Connector Defaults Per Workload",
+    href: "/settings/connectors",
+    section: "Connectors",
+    anchor: "connector-defaults",
+    description: "Connectors new tasks of each workload get pre-selected.",
+    keywords: ["connector", "default", "workload", "general"],
+  },
+  {
+    title: "Connector OAuth Apps",
+    href: "/settings/connectors",
+    section: "Connectors",
+    anchor: "oauth-apps",
+    description: "Google and Notion OAuth client id/secret and the redirect URI to register.",
+    keywords: ["oauth", "client id", "client secret", "redirect uri", "google cloud", "notion integration"],
+  },
   // ---- MCP ----
   {
     title: "MCP Access Tokens",

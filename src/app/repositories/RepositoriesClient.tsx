@@ -2,6 +2,7 @@
 import { copyToClipboard } from "@/lib/clipboard";
 import { useState, useEffect, useCallback, useId, useMemo } from "react";
 import Link from "next/link";
+import { CONNECTOR_TYPES } from "@/lib/connectors/registry";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -59,6 +60,7 @@ interface RepoItem {
   defaultAllowSubtasks?: boolean;
   defaultTeamId?: string;
   defaultWorkload?: string;
+  defaultConnectors?: string[];
   maxConcurrentTasks?: number;
 }
 
@@ -496,6 +498,7 @@ function SavedRepoRow({ repo, onSaved, defaultBaseBranch, teams, teamsLoaded }: 
   const [git, setGit] = useState<GitDefaultsValues>(() => toGitValues(repo));
   const [teamId, setTeamId] = useState(repo.defaultTeamId ?? "");
   const [workload, setWorkload] = useState(repo.defaultWorkload ?? "");
+  const [connectorDefaults, setConnectorDefaults] = useState<string[]>(repo.defaultConnectors ?? []);
   const [saving, setSaving] = useState(false);
   const [removing, setRemoving] = useState(false);
   const panelId = useId();
@@ -508,6 +511,7 @@ function SavedRepoRow({ repo, onSaved, defaultBaseBranch, teams, teamsLoaded }: 
     parseConcurrency(concurrency) !== (repo.maxConcurrentTasks ?? null) ||
     teamId !== (repo.defaultTeamId ?? "") ||
     workload !== (repo.defaultWorkload ?? "") ||
+    connectorDefaults.join(",") !== (repo.defaultConnectors ?? []).join(",") ||
     JSON.stringify(toDefaultsPayload(advanced)) !== JSON.stringify(toDefaultsPayload(savedAdvanced)) ||
     JSON.stringify(toGitPayload(git)) !== JSON.stringify(toGitPayload(toGitValues(repo)));
   const gitSummary = [
@@ -544,6 +548,7 @@ function SavedRepoRow({ repo, onSaved, defaultBaseBranch, teams, teamsLoaded }: 
     setGit(toGitValues(repo));
     setTeamId(repo.defaultTeamId ?? "");
     setWorkload(repo.defaultWorkload ?? "");
+    setConnectorDefaults(repo.defaultConnectors ?? []);
   }
 
   async function save() {
@@ -576,6 +581,8 @@ function SavedRepoRow({ repo, onSaved, defaultBaseBranch, teams, teamsLoaded }: 
           defaultTeamId: teamId || null,
           // null clears it (tasks for this repo are coding tasks unless they say otherwise).
           defaultWorkload: workload || null,
+          // null clears it (tasks follow the workload's default connectors).
+          defaultConnectors: connectorDefaults.length ? connectorDefaults : null,
         }),
       });
       if (!res.ok) {
@@ -603,6 +610,7 @@ function SavedRepoRow({ repo, onSaved, defaultBaseBranch, teams, teamsLoaded }: 
     setGit(toGitValues(repo));
     setTeamId(repo.defaultTeamId ?? "");
     setWorkload(repo.defaultWorkload ?? "");
+    setConnectorDefaults(repo.defaultConnectors ?? []);
   }
 
   async function remove() {
@@ -897,6 +905,31 @@ function SavedRepoRow({ repo, onSaved, defaultBaseBranch, teams, teamsLoaded }: 
               placeholder="e.g. Always run `npm run lint` before finishing. Use the existing design tokens in src/theme. The default base branch is develop."
               className="min-h-24"
             />
+          </div>
+
+          <div className="flex flex-col gap-1.5">
+            <Label className="text-xs">Default connectors</Label>
+            <p className="text-xs text-muted-foreground">
+              Connected accounts (
+              <Link href="/settings/connectors" className="underline">Settings → Connectors</Link>
+              ) new tasks for this repo may use unless the task picks its own.
+            </p>
+            <div className="flex flex-wrap gap-x-4 gap-y-1.5">
+              {CONNECTOR_TYPES.map((t) => (
+                <label key={t.id} className="flex items-center gap-1.5 text-sm cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={connectorDefaults.includes(t.id)}
+                    onChange={(e) =>
+                      setConnectorDefaults((cur) =>
+                        CONNECTOR_TYPES.map((x) => x.id).filter((id) => (id === t.id ? e.target.checked : cur.includes(id))),
+                      )
+                    }
+                  />
+                  {t.name}
+                </label>
+              ))}
+            </div>
           </div>
 
           {/* The same accordion the new-task form uses, wired to this repo's

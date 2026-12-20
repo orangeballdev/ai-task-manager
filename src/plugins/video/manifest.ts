@@ -171,7 +171,7 @@ export const videoManifest: WorkloadManifest = {
   outputTypes: ["video"],
   defaultOutputType: "video",
   repoMode: () => "hidden",
-  sections: ["detailsFields", "storageInput", "storageOutput", "attachments", "team", "toolAccess"],
+  sections: ["detailsFields", "storageInput", "storageOutput", "attachments", "team", "toolAccess", "connectors"],
   fields: [
     {
       key: "creativeNotes",

@@ -13,6 +13,7 @@ import { PromptBuilderModal } from "@/components/PromptBuilderModal";
 import { DEFAULT_PRIORITY, normalizePriority } from "@/lib/priority";
 import { normalizeEffortChoice } from "@/lib/effort";
 import { normalizeToolAccess, type ToolAccessMap } from "@/lib/agent-tools";
+import { normalizeConnectorSelection } from "@/lib/connectors/registry";
 import { ReviewTaskForm, reviewFormValuesFromTask } from "@/components/ReviewTaskForm";
 import { workloadPluginOrDefault } from "@/plugins/registry";
 import type { WorkloadOptions } from "@/plugins/types";
@@ -59,6 +60,7 @@ function EditTaskPageContent({ id }: { id: string }) {
   const [priority, setPriority] = useState<string>(DEFAULT_PRIORITY);
   const [effort, setEffort] = useState<string | null>(null);
   const [toolAccess, setToolAccess] = useState<ToolAccessMap>({});
+  const [connectors, setConnectors] = useState<string[]>([]);
   const [systemPrompt, setSystemPrompt] = useState<string | null>(null);
   const [createValidationTask, setCreateValidationTask] = useState(false);
   const [allowSubtasks, setAllowSubtasks] = useState(false);
@@ -174,6 +176,7 @@ function EditTaskPageContent({ id }: { id: string }) {
         setPriority(normalizePriority((t as { priority?: string | null }).priority));
         setEffort(normalizeEffortChoice((t as { effort?: string | null }).effort));
         setToolAccess(normalizeToolAccess((t as { toolAccess?: string | null }).toolAccess));
+        setConnectors(normalizeConnectorSelection((t as { connectors?: string | null }).connectors));
         setSystemPrompt((t as { systemPrompt?: string | null }).systemPrompt ?? null);
         setCreateValidationTask(Boolean((t as { createValidationTask?: boolean }).createValidationTask));
         setAllowSubtasks(Boolean((t as { allowSubtasks?: boolean }).allowSubtasks));
@@ -301,6 +304,7 @@ function EditTaskPageContent({ id }: { id: string }) {
           priority,
           effort: effort || null,
           toolAccess,
+          connectors,
           systemPrompt: systemPrompt || null,
           createValidationTask: createValidationTask || false,
           allowSubtasks: allowSubtasks || false,
@@ -429,6 +433,8 @@ function EditTaskPageContent({ id }: { id: string }) {
           onEffortChange={setEffort}
           toolAccess={toolAccess}
           onToolAccessChange={setToolAccess}
+          connectors={connectors}
+          onConnectorsChange={setConnectors}
           systemPrompt={systemPrompt}
           onSystemPromptChange={setSystemPrompt}
           createValidationTask={createValidationTask}

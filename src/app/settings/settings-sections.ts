@@ -70,6 +70,11 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
         label: "MCP Servers",
         description: "MCP servers attached to every agent run.",
       },
+      {
+        href: "/settings/connectors",
+        label: "Connectors",
+        description: "Google Calendar, Gmail, Google Drive and Notion accounts agents can use, read-only by default.",
+      },
     ],
   },
   {

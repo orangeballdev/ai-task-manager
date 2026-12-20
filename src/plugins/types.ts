@@ -93,6 +93,8 @@ export type FormSection =
   | "team"
   | "subtasks"
   | "toolAccess"
+  /** Connected accounts (Settings → Connectors) the agent may use. */
+  | "connectors"
   | "validationTask";
 
 /** One plugin-specific form field (stored in Task.workloadOptions). */

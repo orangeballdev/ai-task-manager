@@ -15,6 +15,7 @@ import type { StorageInputSpec, StorageOutputSpec } from "@/lib/storage";
 import { DEFAULT_PRIORITY, normalizePriority } from "@/lib/priority";
 import { normalizeEffort, normalizeEffortChoice } from "@/lib/effort";
 import { normalizeToolAccess, type ToolAccessMap } from "@/lib/agent-tools";
+import { normalizeConnectorSelection } from "@/lib/connectors/registry";
 import { getAnalytics } from "@/components/WebAnalytics";
 import { ReviewTaskForm } from "@/components/ReviewTaskForm";
 
@@ -44,6 +45,7 @@ interface DraftState {
   priority: string;
   effort: string | null;
   toolAccess?: ToolAccessMap;
+  connectors?: string[];
   aiProviderId: string | null;
   useSmartProvider: boolean;
   taskModel: string | null;
@@ -103,6 +105,16 @@ function NewTaskPageContent() {
   const [effort, setEffort] = useState<string | null>(null);
   // Explicit per-task tool grants/denials; tools left out follow Settings → Agent Tools.
   const [toolAccess, setToolAccess] = useState<ToolAccessMap>({});
+  // Connected accounts the agent may use. Prefilled from the repo's / workload's default
+  // until the user changes it; always sent explicitly so the server never overrides it.
+  const [connectors, setConnectorsState] = useState<string[]>([]);
+  const connectorsTouchedRef = useRef(false);
+  const repoConnectorsRef = useRef(false);
+  const [connectorWorkloadDefaults, setConnectorWorkloadDefaults] = useState<Record<string, string[]>>({});
+  const setConnectors = (v: string[]) => {
+    connectorsTouchedRef.current = true;
+    setConnectorsState(v);
+  };
   const [systemPrompt, setSystemPrompt] = useState<string | null>(null);
   const [createValidationTask, setCreateValidationTask] = useState(false);
   const [allowSubtasks, setAllowSubtasks] = useState(false);
@@ -130,6 +142,19 @@ function NewTaskPageContent() {
     if (!next.storage?.output) setStorageOutput({ mode: "local" });
   }
   const [draftRestored, setDraftRestored] = useState(false);
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/connectors")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: { workloadDefaults?: Record<string, string[]> } | null) => { if (!cancelled && d?.workloadDefaults) setConnectorWorkloadDefaults(d.workloadDefaults); })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, []);
+  // The workload's default connectors (Settings → Connectors), until the user or a repo default chose.
+  useEffect(() => {
+    if (connectorsTouchedRef.current || repoConnectorsRef.current) return;
+    setConnectorsState(normalizeConnectorSelection(connectorWorkloadDefaults[workload] ?? []));
+  }, [workload, connectorWorkloadDefaults]);
   // Files items this task was seeded from (?fromFile / ?attachFile). Each remembers
   // what it put into the form so "Remove" on the form's "Linked from Files" card can take it out again.
   const [fromFile, setFromFile] = useState<{ name: string; content: string } | null>(null);
@@ -223,6 +248,7 @@ function NewTaskPageContent() {
         if (draft.priority) setPriority(normalizePriority(draft.priority));
         if (draft.effort) setEffort(normalizeEffortChoice(draft.effort));
         if (draft.toolAccess) setToolAccess(normalizeToolAccess(draft.toolAccess));
+        if (draft.connectors) setConnectors(normalizeConnectorSelection(draft.connectors));
         if (draft.aiProviderId) setAiProviderId(draft.aiProviderId);
         if (draft.useSmartProvider) setUseSmartProvider(draft.useSmartProvider);
         if (draft.taskModel) setTaskModel(draft.taskModel);
@@ -271,6 +297,7 @@ function NewTaskPageContent() {
         priority,
         effort,
         toolAccess,
+        connectors,
         aiProviderId,
         useSmartProvider,
         taskModel,
@@ -303,6 +330,7 @@ function NewTaskPageContent() {
     priority,
     effort,
     toolAccess,
+    connectors,
     aiProviderId,
     useSmartProvider,
     taskModel,
@@ -334,7 +362,7 @@ function NewTaskPageContent() {
     if (!fromId) return;
     fetch(`/api/tasks/${fromId}`)
       .then((r) => r.json())
-      .then((task: { title: string; description: string; context?: string | null; repos?: { url: string; branch?: string | null }[]; cronExpression?: string | null; maxRuns?: number | null; isRecurringTemplate?: boolean; pushToMain?: boolean; targetBranch?: string | null; createPR?: boolean; aiProviderId?: string | null; useSmartProvider?: boolean; model?: string | null; tokenBudget?: number | null; costBudget?: number | null; contextFiles?: string | null; priority?: string | null; effort?: string | null; toolAccess?: string | null; allowSubtasks?: boolean }) => {
+      .then((task: { title: string; description: string; context?: string | null; repos?: { url: string; branch?: string | null }[]; cronExpression?: string | null; maxRuns?: number | null; isRecurringTemplate?: boolean; pushToMain?: boolean; targetBranch?: string | null; createPR?: boolean; aiProviderId?: string | null; useSmartProvider?: boolean; model?: string | null; tokenBudget?: number | null; costBudget?: number | null; contextFiles?: string | null; priority?: string | null; effort?: string | null; toolAccess?: string | null; connectors?: string | null; allowSubtasks?: boolean }) => {
         setForm({
           title: task.title,
           description: task.description,
@@ -362,6 +390,7 @@ function NewTaskPageContent() {
         setPriority(normalizePriority(task.priority));
         setEffort(normalizeEffortChoice(task.effort));
         setToolAccess(normalizeToolAccess(task.toolAccess));
+        setConnectors(normalizeConnectorSelection(task.connectors));
         setAllowSubtasks(Boolean(task.allowSubtasks));
         // Carry over context-file selection when cloning
         if (task.contextFiles) {
@@ -575,6 +604,11 @@ function NewTaskPageContent() {
     // Default workload: prefills the workload picker when this repo is picked, unless
     // the user already chose one for this task.
     if (entry.defaultWorkload && !workloadTouchedRef.current) applyWorkload(entry.defaultWorkload, false);
+    // Default connectors: prefilled unless the user already picked some for this task.
+    if (entry.defaultConnectors?.length && !connectorsTouchedRef.current) {
+      repoConnectorsRef.current = true;
+      setConnectorsState(normalizeConnectorSelection(entry.defaultConnectors));
+    }
   }
 
   // Fired by the "Use previous run settings" button: prepopulate the branch
@@ -651,6 +685,7 @@ function NewTaskPageContent() {
           priority,
           effort,
           toolAccess,
+          connectors,
         }),
       });
       if (!res.ok) throw new Error(await res.text());
@@ -792,6 +827,7 @@ function NewTaskPageContent() {
           priority,
           effort: clearedIfTouched("effort", effort || undefined),
           toolAccess,
+          connectors: (plugin.sections as string[]).includes("connectors") ? connectors : [],
           systemPrompt: systemPrompt || undefined,
           createValidationTask: clearedIfTouched("createValidationTask", createValidationTask || undefined),
           allowSubtasks: clearedIfTouched("allowSubtasks", allowSubtasks || undefined),
@@ -875,6 +911,9 @@ function NewTaskPageContent() {
               setPriority(DEFAULT_PRIORITY);
               setEffort(null);
               setToolAccess({});
+              setConnectorsState([]);
+              connectorsTouchedRef.current = false;
+              repoConnectorsRef.current = false;
               setAiProviderId(null);
               setUseSmartProvider(false);
               setTaskModel(null);
@@ -1008,6 +1047,8 @@ function NewTaskPageContent() {
             onEffortChange={setEffort}
             toolAccess={toolAccess}
             onToolAccessChange={setToolAccess}
+            connectors={connectors}
+            onConnectorsChange={setConnectors}
             onSubtaskPreviewChange={setSubtaskPreview}
             systemPrompt={systemPrompt}
             onSystemPromptChange={setSystemPrompt}

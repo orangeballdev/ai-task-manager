@@ -24,7 +24,7 @@ export const codingManifest: WorkloadManifest = {
   outputTypes: ["repository", "file", "result"],
   defaultOutputType: "repository",
   repoMode: (outputType) => (outputType === "repository" ? "required" : "context"),
-  sections: ["outputType", "repos", "gitMode", "attachments", "contextFiles", "team", "subtasks", "toolAccess", "validationTask"],
+  sections: ["outputType", "repos", "gitMode", "attachments", "contextFiles", "team", "subtasks", "toolAccess", "connectors", "validationTask"],
   fields: [],
   systemPrompt: ({ outputType, hasRepos }) =>
     outputType === "result"

@@ -18,7 +18,7 @@ export const generalManifest: WorkloadManifest = {
   outputTypes: ["result", "file"],
   defaultOutputType: "result",
   repoMode: () => "hidden",
-  sections: ["outputType", "attachments", "storageInput", "storageOutput", "team", "subtasks", "toolAccess"],
+  sections: ["outputType", "attachments", "storageInput", "storageOutput", "team", "subtasks", "toolAccess", "connectors"],
   fields: [],
   storage: { inputs: true, output: true },
   systemPrompt: ({ outputType }) => (outputType === "file" ? FILE_OUTPUT_SYSTEM_PROMPT : RESULT_OUTPUT_SYSTEM_PROMPT),
