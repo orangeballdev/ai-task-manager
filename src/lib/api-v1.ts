@@ -3,6 +3,7 @@
 // (workspacePath, systemPrompt, prompt-builder internals, etc.) never leak into the
 // public contract just because a new field got added to the Task model.
 import { taskMemoryStats } from "./repo-memory";
+import { taskPreferenceStats } from "./user-preferences";
 import { normalizeConnectorSelection } from "./connectors/registry";
 import type { Task, TaskRepo } from "@/generated/prisma/client";
 import { readReviewMetadata, type ReviewMetadata } from "@/lib/review-only";
@@ -56,6 +57,7 @@ export interface PublicTask {
   estimatedCost: number | null;
   /** Repo memory overhead: lesson tokens injected into the latest run, extraction calls. Null when unused. */
   memory: ReturnType<typeof taskMemoryStats>;
+  preferences: ReturnType<typeof taskPreferenceStats>;
   retryCount: number;
   labels: string[] | null;
   notes: string | null;
@@ -112,6 +114,7 @@ export function serializeTask(task: Task & { repos?: TaskRepo[] }): PublicTask {
     cacheCreationTokens: task.cacheCreationTokens,
     estimatedCost: task.estimatedCost,
     memory: taskMemoryStats(task),
+    preferences: taskPreferenceStats(task),
     retryCount: task.retryCount,
     labels: safeJsonParse(task.labels),
     notes: task.notes,

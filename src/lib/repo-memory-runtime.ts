@@ -33,7 +33,7 @@ import {
 import { memoryEnabledRepoKeys, saveExtractedLessons } from "./repo-memory-store";
 
 /** Reply cap: three one-line lessons as JSON fit comfortably. */
-const MAX_OUTPUT_TOKENS = 300;
+const DEFAULT_MAX_OUTPUT_TOKENS = 300;
 const CLI_TIMEOUT_MS = 90_000;
 
 export type MemoryEvent =
@@ -93,7 +93,7 @@ async function runExtraction(taskId: string, event: MemoryEvent, extra: { failed
       diffStat: await diffStat(task.id, task.repos),
       errors: trigger === "fixed_after_failure" ? await recentErrors(task.id) : null,
     });
-    const result = await callFastModel(userMessage, task.aiProviderId, task.useSmartProvider);
+    const result = await callFastModel(userMessage, task.aiProviderId, task.useSmartProvider, { system: EXTRACTION_SYSTEM_PROMPT, feature: "repo-memory-extract" });
     if (!result) return;
     const lessons = parseExtractionReply(result.text);
 
@@ -165,16 +165,26 @@ async function recentErrors(taskId: string): Promise<string | null> {
   return rows.reverse().map((r) => r.content.replace(/\s+/g, " ").slice(0, 160)).join("\n");
 }
 
-interface ModelResult { text: string; usage: GenAiUsage; model: string; cost: number | null }
+export interface ModelResult { text: string; usage: GenAiUsage; model: string; cost: number | null }
 
-/** One call on the light model of the task's provider (or the default one). Null when none is usable. */
-async function callFastModel(userMessage: string, aiProviderId: string | null, useSmartProvider: boolean): Promise<ModelResult | null> {
+/**
+ * One call on the light model of the task's provider (or the default one). Null when none is
+ * usable. Shared by repo-memory and user-preference extraction (src/lib/user-preferences-runtime.ts).
+ */
+export async function callFastModel(
+  userMessage: string,
+  aiProviderId: string | null,
+  useSmartProvider: boolean,
+  opts: { system: string; feature: string; maxOutputTokens?: number },
+): Promise<ModelResult | null> {
+  const system = opts.system;
+  const maxTokens = opts.maxOutputTokens ?? DEFAULT_MAX_OUTPUT_TOKENS;
   const { provider } = await getProvider({ explicitProviderId: aiProviderId, useSmartProvider });
   if (!provider) return null;
   const model = lightHelperModel(provider.type, provider.model);
   let usage: GenAiUsage = {};
-  const text = await traceLlmCall({ feature: "repo-memory-extract", provider, model }, async () => {
-    reportTextPrompt(EXTRACTION_SYSTEM_PROMPT, userMessage);
+  const text = await traceLlmCall({ feature: opts.feature, provider, model }, async () => {
+    reportTextPrompt(system, userMessage);
     let reply: string;
     if (provider.type === "api") {
       const apiKey = provider.apiKey || process.env.ANTHROPIC_API_KEY;
@@ -182,8 +192,8 @@ async function callFastModel(userMessage: string, aiProviderId: string | null, u
       const client = new Anthropic({ apiKey, ...(provider.baseUrl ? { baseURL: provider.baseUrl } : {}) });
       const response = await client.messages.create({
         model,
-        ...assistantRequestOptions(model, MAX_OUTPUT_TOKENS),
-        system: EXTRACTION_SYSTEM_PROMPT,
+        ...assistantRequestOptions(model, maxTokens),
+        system,
         messages: [{ role: "user", content: userMessage }],
       });
       reportAnthropicUsage(response);
@@ -194,17 +204,17 @@ async function callFastModel(userMessage: string, aiProviderId: string | null, u
       const client = new OpenAI({ apiKey, ...(provider.baseUrl ? { baseURL: provider.baseUrl } : {}) });
       const response = await client.chat.completions.create({
         model,
-        max_tokens: MAX_OUTPUT_TOKENS,
-        messages: [{ role: "system", content: EXTRACTION_SYSTEM_PROMPT }, { role: "user", content: userMessage }],
+        max_tokens: maxTokens,
+        messages: [{ role: "system", content: system }, { role: "user", content: userMessage }],
       });
       reportOpenAIUsage(response);
       reply = response.choices[0]?.message.content ?? "";
     } else if (provider.type === "codex-cli") {
-      reply = await runCodexText(`${EXTRACTION_SYSTEM_PROMPT}\n\n${userMessage}`, {
+      reply = await runCodexText(`${system}\n\n${userMessage}`, {
         configDir: provider.configDir ?? undefined, model, credentialsJson: provider.credentialsJson ?? undefined,
       });
     } else {
-      reply = await runClaudeCli(`${EXTRACTION_SYSTEM_PROMPT}\n\n${userMessage}`, model, provider.configDir ?? undefined, provider.credentialsJson ?? undefined);
+      reply = await runClaudeCli(`${system}\n\n${userMessage}`, model, provider.configDir ?? undefined, provider.credentialsJson ?? undefined);
     }
     usage = { ...(llmCallStorage.getStore()?.usage ?? {}) };
     return reply;

@@ -186,6 +186,17 @@ model Task {
   memoryExtractionInputTokens  Int?
   memoryExtractionOutputTokens Int?
   memoryExtractionCost         Float?
+  /// User preference memory (src/lib/user-preferences.ts): estimated tokens of the "Output
+  /// preferences" section injected into the latest run, and the ids injected (JSON array).
+  preferenceTokens      Int?
+  preferenceIds         String?
+  /// Preference extraction calls made from this task's style signals, metered apart from the run.
+  preferenceExtractionInputTokens  Int?
+  preferenceExtractionOutputTokens Int?
+  preferenceExtractionCost         Float?
+  /// The PR title + body hash the worker opened (JSON PrSnapshot), so a later edit by the user
+  /// on the Git host is noticed once as a style signal.
+  prSnapshot            String?
   /// Times a review requested changes on this task — an approval after one is a learning moment.
   changeRequestCount    Int       @default(0)
   branchName            String?
@@ -1152,9 +1163,9 @@ model AssistantAttachment {
   @@index([conversationId, createdAt])
 }
 
-// Learned memory (src/lib/repo-memory.ts). scope "repo" = per repository, keyed by the
-// normalized repo scope (normalizeScope()); scope "user" is reserved for user-preference
-// memory, keyed by user id. One short sentence per row.
+// Learned memory (src/lib/repo-memory.ts, src/lib/user-preferences.ts). scope "repo" = per repository, keyed by the
+// normalized repo scope (normalizeScope()); scope "user" = user-preference
+// memory, keyed by user id ("local" when sign-in is off). One short sentence per row.
 model Memory {
   id            String    @id @default(cuid())
   scope         String    @default("repo")

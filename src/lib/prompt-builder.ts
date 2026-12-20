@@ -300,6 +300,12 @@ export interface BuildPromptOptions {
    * within its token budget by selectLessonsForTask(). Empty / omitted = nothing added.
    */
   repoLessonsSection?: string;
+  /**
+   * The "Output preferences" section (user preference memory, src/lib/user-preferences.ts):
+   * the owner's style for commit messages / PRs / the final summary, already filtered to the
+   * task's outputs and within its token budget by selectPreferencesForTask(). Empty = nothing.
+   */
+  userPreferencesSection?: string;
 }
 
 /** Instead of the inlined CLAUDE.md: where each repo's instructions are, for the agent to follow. */
@@ -354,9 +360,10 @@ export async function buildPrompt(task: Task, isResume = false, priorLogs?: stri
   }
 
   // Build global instructions section (if provided)
-  const globalInstructionsSection = globalInstructions?.trim()
+  // The user's output preferences ride along with the global instructions in every branch.
+  const globalInstructionsSection = `${globalInstructions?.trim()
     ? `### Global Instructions\n${globalInstructions.trim()}\n\n`
-    : "";
+    : ""}${options.userPreferencesSection ?? ""}`;
 
   // Parse labels from JSON string and build a labels section
   let labelList: string[] = [];

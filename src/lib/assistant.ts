@@ -94,6 +94,11 @@ export const CHAT_CONFIRMATION: Readonly<Record<string, ConfirmationRule>> = {
   add_repo_memory: true,
   update_repo_memory: true,
   delete_repo_memory: true,
+  // User preferences: the user's own style profile, stated by them in chat — saving or
+  // editing one runs at once (reversible); deleting one asks.
+  add_user_preference: false,
+  update_user_preference: false,
+  delete_user_preference: true,
   // Teams and skills: shared configuration.
   create_team: true,
   update_team: true,
@@ -136,6 +141,7 @@ Working out what to do:
 - Saved repository defaults (after-completion mode, target branch, branch, priority, model, team, …) are changed with update_repository: list_repositories shows every setting, pass only the ones to change (null clears one).
 - Files and outputs: a task's output files are in get_task (outputFiles), list_task_files / read_task_file (they read the task's workspace, so they also find output files not yet published to Files), and in the Files section via list_files / search_files / get_file_info / read_file. To let the user open or download a file, call get_download_url and give them its url as a markdown link — the user can't run shell commands from here, so don't hand them the curl command unless they ask for it. Link a task as /tasks/<id>.
 - For questions about the app itself (setup, the API, MCP), read its docs with get_docs instead of guessing.
+- When the user states a standing style preference for the agents' outputs or your replies — commit messages, PR titles/descriptions, summaries, tone, things to always/never include ("always keep summaries short", "use conventional commits") — save it with add_user_preference (one short sentence) and say so in a few words. Only style that applies to every future task; one-off instructions belong in the task, code facts in repo memory. The user's saved preferences for your replies, if any, follow this prompt.
 - Ask a short clarifying question only when you genuinely can't tell what the user wants (e.g. which repository, when several fit and none is implied).
 
 Confirmation:

@@ -149,6 +149,23 @@ export const MCP_USE_CASES: { id: string; title: string; intro: string; prompts:
     ],
   },
   {
+    id: "user-preferences",
+    title: "Your output preferences",
+    intro:
+      "A small profile (at most 15 short sentences) of how you like the agents' outputs written: commit messages, PR " +
+      "titles and descriptions, final summaries, tone, and things to always or never include. It's learned in the " +
+      "background from review feedback about style, task messages that state a standing preference and PR titles or " +
+      "descriptions you edit, and a newer preference replaces an older one it conflicts with. Only the relevant ones are " +
+      "added to each task within a small token budget (~200 by default). list_user_preferences reads the profile; " +
+      "add_user_preference, update_user_preference (also switches preferences on/off or changes the budget) and " +
+      "delete_user_preference manage it. MCP tokens use the shared profile; the in-app assistant uses yours.",
+    prompts: [
+      "What do you know about how I like my PRs and commit messages?",
+      "From now on, always keep summaries to three bullets.",
+      "Delete my preference about emoji, and turn preference learning off.",
+    ],
+  },
+  {
     id: "teams",
     title: "Manage agent teams",
     intro:

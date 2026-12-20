@@ -10,6 +10,8 @@ import {
 import { parsePRUrls, type TaskPRInfo } from "./git-urls";
 import { recordTaskReview } from "./task-evaluation";
 import { triggerMemoryExtraction } from "./repo-memory-runtime";
+import { triggerPreferenceLearning } from "./user-preferences-runtime";
+import { detectPrEdit, parsePrSnapshot } from "./user-preferences";
 
 const CI_RANK: Record<CiStatus, number> = { none: 0, passing: 1, pending: 2, failing: 3 };
 
@@ -65,6 +67,7 @@ export async function syncTaskPRStatuses(
     prUrls: string | null;
     mergeableState: string | null;
     ciStatus: string | null;
+    prSnapshot?: string | null;
     repos: Array<{ alias: string; url: string }>;
   }>) {
     try {
@@ -108,7 +111,16 @@ export async function syncTaskPRStatuses(
         // PR as merged, nor abort evaluating the rest of this task's repos.
         try {
           const prHost = resolvePrHost(repo.url, providerSettings);
-          const { merged, noChanges } = await getPullRequestStatus(prHost, { repoUrl: repo.url, number: entry.number, token: gitCreds.token });
+          const { merged, noChanges, title, body } = await getPullRequestStatus(prHost, { repoUrl: repo.url, number: entry.number, token: gitCreds.token });
+
+          // User preferences: the user edited the title/description the agent wrote on the
+          // PR we opened → one style signal, learned once (the snapshot is marked learned).
+          const snapshot = entry.number === task.prNumber ? parsePrSnapshot(task.prSnapshot) : null;
+          const edit = detectPrEdit(snapshot, { title, body });
+          if (edit && snapshot) {
+            await prisma.task.update({ where: { id: task.id }, data: { prSnapshot: JSON.stringify({ ...snapshot, learned: true }) } });
+            triggerPreferenceLearning(edit, { taskId: task.id });
+          }
 
           if (merged) {
             entry.merged = true;

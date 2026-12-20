@@ -5,6 +5,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { MIN_ASSISTANT_MAX_TOKENS, ModelRefusalError } from "./anthropic-reply";
 import type { TaskEffort } from "./effort";
 import { reportAnthropicPrompt, reportAnthropicUsage } from "./llm-usage-context";
+import { preferencesForChat } from "./user-preferences-store";
 import {
   ASSISTANT_SYSTEM_PROMPT,
   MAX_TOOL_ITERATIONS,
@@ -178,7 +179,13 @@ async function runLoop(
     if (!cancel.aborted) opts.emit(event);
   };
   const tools = assistantToolDefinitions(ctx.enabledPlugins);
-  const system: Anthropic.TextBlockParam[] = [{ type: "text", text: ASSISTANT_SYSTEM_PROMPT, cache_control: { type: "ephemeral" } }];
+  // The user's reply-style preferences (summary, tone, always/never; ≤ the preference budget)
+  // go in a second block after the cached prompt, so the shared prefix stays cacheable.
+  const replyPrefs = (await preferencesForChat(ctx.userId)).section.trim();
+  const system: Anthropic.TextBlockParam[] = [
+    { type: "text", text: ASSISTANT_SYSTEM_PROMPT, cache_control: { type: "ephemeral" } },
+    ...(replyPrefs ? [{ type: "text" as const, text: replyPrefs }] : []),
+  ];
   const save = (h: Anthropic.MessageParam[]) => {
     if (cancel.aborted) throw new ConversationClearedError();
     telemetry.setMessageCount(h.length);

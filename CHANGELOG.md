@@ -9,6 +9,14 @@ user-noticeable fixes. Each entry is a `## YYYY-MM-DD · Title` heading, a one-p
 summary (shown on the homepage and in the feed), then optional detail. Link docs pages
 as root paths, e.g. `/docs/teams`.
 
+## 2026-12-20 · Agents learn how you like PRs, commits and summaries
+
+Agents now remember your style — "use conventional commits", "keep the summary to three bullets", "no emoji" — learned from your feedback, and apply it to every later task in every repo, so you stop correcting the same formatting.
+
+- Learned in the background only when your review feedback or a message is about style, when you tell the assistant a preference, or when you edit a PR title or description the agent wrote. Code feedback is ignored and costs nothing.
+- A small profile of at most 15 preferences: a newer one replaces an older one it conflicts with. Each task gets only the relevant ones (commit and PR preferences only when it pushes code), in about 200 tokens at most.
+- View, edit, add or delete preferences, or switch them off, in Settings → Preferences, the REST API, MCP or the in-app assistant. Each task's page shows the tokens injected and what learning cost.
+
 ## 2026-12-20 · Repo memory: agents learn from your reviews
 
 Agents now remember short lessons about each repository — "run pnpm lint before committing", "the UI uses shadcn, don't add MUI" — learned from your reviews, and later tasks on that repo get the relevant ones automatically, so you stop repeating the same feedback.

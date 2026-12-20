@@ -10,6 +10,8 @@ import { resolveConnectorsForNewTask } from "@/lib/connectors/defaults-runtime";
 import { parseConnectorsInput, serializeConnectors } from "@/lib/connectors/registry";
 import { recordTaskReview } from "./task-evaluation";
 import { triggerMemoryExtraction } from "./repo-memory-runtime";
+import { triggerPreferenceLearning } from "./user-preferences-runtime";
+import { isExplicitPreferenceStatement } from "./user-preferences";
 import { buildFollowUpContext } from "./follow-up-context";
 import { latestRunStart } from "./run-history-runtime";
 import { prisma } from "@/lib/db";
@@ -439,6 +441,9 @@ export async function sendTaskMessage(
     include: { team: { include: { members: { orderBy: { position: "asc" }, select: { id: true, name: true, requiresApproval: true } } } } },
   });
   if (!task) return fail(404, "not_found", `No task found with id '${id}'.`);
+  // A standing style preference stated in a message ("from now on keep summaries short") is
+  // learned in the background; ordinary messages cost nothing (regex gate, no model call).
+  if (typed && isExplicitPreferenceStatement(typed)) triggerPreferenceLearning({ kind: "chat_statement", text: typed }, { taskId: id });
 
   const members: { id: string; name: string; requiresApproval: boolean }[] = task.team?.members ?? [];
   const wanted = options.member?.trim();
@@ -655,6 +660,9 @@ export async function requestTaskChanges(id: string, description: string): Promi
   recordTaskReview(id, "changes_requested");
   // Repo memory: review feedback is the strongest signal (background, never blocks).
   triggerMemoryExtraction(id, { kind: "changes_requested", feedback: text, previous: { title: task.title, prSummary: task.prSummary } });
+  // User preferences: only the style part of the feedback (commit/PR/summary format, tone)
+  // is learned; code feedback is dropped before any model call.
+  triggerPreferenceLearning({ kind: "review_feedback", text }, { taskId: id });
   return { ok: true, value: updated };
 }
 
@@ -870,6 +878,7 @@ export async function reviewTaskFiles(
   if (requeue) {
     recordTaskReview(id, "changes_requested");
     triggerMemoryExtraction(id, { kind: "changes_requested", feedback: fileChangesContext(result.changes), previous: { title: task.title, prSummary: task.prSummary } });
+    triggerPreferenceLearning({ kind: "review_feedback", text: result.changes.map((c) => c.comment).join("\n") }, { taskId: id });
   } else if (result.allApproved && task.reviewStatus !== "done") {
     recordTaskReview(id, "approved");
     triggerMemoryExtraction(id, { kind: "approved" });

@@ -3,6 +3,8 @@ import { buildPrompt, GENERAL_SYSTEM_PROMPT, CODING_SYSTEM_PROMPT, FILE_OUTPUT_S
 import { isDesignOutput, isFileBasedOutput, isResultOutput, normalizeOutputType } from "@/lib/output-type";
 import { prisma } from "@/lib/db";
 import { selectLessonsForTask } from "@/lib/repo-memory-store";
+import { selectPreferencesForTask } from "@/lib/user-preferences-store";
+import { getCurrentSession } from "@/lib/auth/session";
 
 /**
  * POST /api/tasks/preview-prompt
@@ -24,6 +26,7 @@ export async function POST(req: NextRequest) {
     contextFiles?: Array<{ repoAlias: string; path: string }>;
     retryCount?: number;
     outputType?: string;
+    createPR?: boolean;
   };
 
   const { title, description, context, labels, systemPrompt, repos = [], contextFiles, retryCount = 0 } = body;
@@ -69,7 +72,16 @@ export async function POST(req: NextRequest) {
 
   // Repo lessons the worker would inject (read-only: nothing is marked as used).
   const lessons = await selectLessonsForTask(fakeTask);
-  const { system, user } = await buildPrompt(fakeTask, retryCount > 0, undefined, globalInstructions, enableAgentDelegation, [], [], { repoLessonsSection: lessons.section });
+  // The signed-in user's output preferences, filtered to this task's outputs (read-only too).
+  const session = await getCurrentSession().catch(() => null);
+  const preferences = await selectPreferencesForTask({
+    id: "preview",
+    ownerUserId: session?.user.id ?? null,
+    hasRepos: repos.length > 0,
+    outputType,
+    createPR: body.createPR === true,
+  });
+  const { system, user } = await buildPrompt(fakeTask, retryCount > 0, undefined, globalInstructions, enableAgentDelegation, [], [], { repoLessonsSection: lessons.section, userPreferencesSection: preferences.section });
 
   const hasRepos = repos.length > 0;
   const defaultSystem = isResultOutput(outputType)

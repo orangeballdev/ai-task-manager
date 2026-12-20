@@ -308,7 +308,8 @@ export async function addRepoMemory(body: Record<string, unknown>): Promise<Memo
 export async function updateRepoMemory(id: unknown, body: Record<string, unknown>): Promise<MemoryServiceResult<PublicMemory>> {
   if (typeof id !== "string" || !id) return fail(400, "invalid_request", "'id' is required.");
   const existing: MemoryRow | null = await prisma.memory.findUnique({ where: { id } });
-  if (!existing) return fail(404, "not_found", `No lesson with id '${id}'.`);
+  // User preferences share the table (scope "user"); they're managed by user-preferences-store.ts.
+  if (!existing || existing.scope !== "repo") return fail(404, "not_found", `No lesson with id '${id}'.`);
   const f = parseLessonFields(body, false);
   if (!f.ok) return f;
   // An edited lesson is the user's now: an extraction won't replace it.
@@ -323,7 +324,7 @@ export async function updateRepoMemory(id: unknown, body: Record<string, unknown
 export async function deleteRepoMemory(id: unknown): Promise<MemoryServiceResult<{ id: string }>> {
   if (typeof id !== "string" || !id) return fail(400, "invalid_request", "'id' is required.");
   const existing = await prisma.memory.findUnique({ where: { id } });
-  if (!existing) return fail(404, "not_found", `No lesson with id '${id}'.`);
+  if (!existing || existing.scope !== "repo") return fail(404, "not_found", `No lesson with id '${id}'.`);
   await prisma.memory.delete({ where: { id } });
   return { ok: true, value: { id } };
 }

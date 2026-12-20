@@ -8,9 +8,10 @@ import {
   AlertTriangle, Bot, CalendarClock, CheckCircle2, ClipboardList, Clock, ExternalLink, FileText, FolderOpen,
   GitBranch, GitCommitHorizontal, GitPullRequest, Info, MinusCircle, Pencil, PlayCircle, Repeat, ScrollText,
   ListTree, SquareTerminal, Tag, Users, Eye, StickyNote, Clapperboard, Database,
-  Package, Settings2, Brain,
+  Package, Settings2, Brain, SlidersHorizontal,
 } from "lucide-react";
 import { taskMemoryStats } from "@/lib/repo-memory";
+import { taskPreferenceStats } from "@/lib/user-preferences";
 import { formatCost, formatTokens } from "@/lib/token-cost";
 import { CronExpressionParser } from "cron-parser";
 import { prisma } from "@/lib/db";
@@ -912,6 +913,26 @@ export default async function TaskDetailPage({ params, searchParams }: { params:
                     {mem.extraction.estimatedCostUsd != null && ` · ${formatCost(mem.extraction.estimatedCostUsd)}`}
                   </DetailRow>
                 )}
+              </SidebarCard>
+            );
+          })()}
+
+          {/* User preference overhead: the style section injected into the prompt + background extraction. */}
+          {(() => {
+            const pref = taskPreferenceStats(task);
+            if (!pref || (pref.injectedTokens === 0 && !pref.extraction)) return null;
+            return (
+              <SidebarCard title="Your preferences" icon={<SlidersHorizontal className="size-4" />}>
+                <DetailRow label="Preferences injected">
+                  {pref.injectedPreferenceIds.length} (~{formatTokens(pref.injectedTokens)} tokens)
+                </DetailRow>
+                {pref.extraction && (
+                  <DetailRow label="Preference extraction">
+                    {formatTokens(pref.extraction.inputTokens + pref.extraction.outputTokens)} tokens
+                    {pref.extraction.estimatedCostUsd != null && ` · ${formatCost(pref.extraction.estimatedCostUsd)}`}
+                  </DetailRow>
+                )}
+                <Link href="/settings/preferences" className="text-xs text-sky-400 hover:underline">Manage preferences</Link>
               </SidebarCard>
             );
           })()}

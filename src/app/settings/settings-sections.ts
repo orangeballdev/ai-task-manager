@@ -111,6 +111,11 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
         description: "Your password, passkeys and active sessions.",
       },
       {
+        href: "/settings/preferences",
+        label: "Preferences",
+        description: "How you like commit messages, pull requests, summaries and tone written — learned from your feedback.",
+      },
+      {
         href: "/settings/security",
         label: "Security",
         description: "Sign-in requirement, sign-ups, accounts and the sign-in log.",

@@ -28,6 +28,9 @@ import { buildPrompt, extractTestPlan } from "../lib/prompt-builder";
 import { recordInjection, selectLessonsForTask } from "../lib/repo-memory-store";
 import { injectionLogLine } from "../lib/repo-memory";
 import { triggerMemoryExtraction } from "../lib/repo-memory-runtime";
+import { recordPreferenceInjection, selectPreferencesForTask } from "../lib/user-preferences-store";
+import { PR_TITLE_INSTRUCTION, bodyHash, extractPrTitle, preferenceInjectionLogLine, stripPrTitleLine } from "../lib/user-preferences";
+import { resolveTaskOwnerId } from "../lib/ssh-keys-store";
 import { isFileBasedOutput, isReadOnlyOutput } from "../lib/output-type";
 import { getRepoDest, getWorkspacePath, ensureWorkspace } from "../lib/workspace";
 import { runCleanup } from "../lib/cleanup";
@@ -374,7 +377,7 @@ async function runTeamPipeline(
     // later stages are always a fresh forward pass within this same run. A stage that
     // starts fresh after an approval decision isn't a resume either.
     const stageIsResume = i === startIndex && isResume && !(resume?.freshStage);
-    const prompt = await buildPrompt(stageTask, stageIsResume, stageIsResume ? priorLogs : undefined, globalInstructions, enableAgentDelegation, promptTask.stagedInputs ?? [], promptTask.referencedFiles ?? [], { inlineClaudeMd: !(provider instanceof CliProvider), repoLessonsSection: promptTask.repoLessonsSection ?? "" });
+    const prompt = await buildPrompt(stageTask, stageIsResume, stageIsResume ? priorLogs : undefined, globalInstructions, enableAgentDelegation, promptTask.stagedInputs ?? [], promptTask.referencedFiles ?? [], { inlineClaudeMd: !(provider instanceof CliProvider), repoLessonsSection: promptTask.repoLessonsSection ?? "", userPreferencesSection: promptTask.userPreferencesSection ?? "" });
     prompt.system = `${prompt.system}\n\nA team of agents is handling this task in sequence. You are currently playing the "${member.name}" role (stage ${i + 1} of ${members.length}). Do the work described in your instructions, then stop — do not attempt later stages.`;
     if (toolAccessPrompt) prompt.system = `${prompt.system}\n\n${toolAccessPrompt}`;
 
@@ -1180,10 +1183,31 @@ async function runTaskOnce(taskId: string) {
     }
   }
   const repoLessonsSection = memorySelection.section;
+  // User preferences: the owner's style profile, only the categories this run's outputs need
+  // (commit/PR ones only when it pushes / opens a PR), within the ~200-token budget. One
+  // settings read when off; recorded on the task (tokens + ids) and logged as one line.
+  const preferenceSelection = await selectPreferencesForTask({
+    id: taskId,
+    ownerUserId: await resolveTaskOwnerId(taskId).catch(() => null),
+    hasRepos: task.repos.length > 0,
+    outputType: task.outputType,
+    createPR: task.createPR && !workOnExistingBranch,
+    reviewOnly: task.reviewOnly,
+    readOnly: isReadOnly,
+  });
+  if (preferenceSelection.ids.length > 0 || task.preferenceTokens != null) {
+    try {
+      await recordPreferenceInjection(taskId, preferenceSelection);
+      if (preferenceSelection.ids.length > 0) await log(taskId, preferenceInjectionLogLine(preferenceSelection, preferenceSelection.budget), "system");
+    } catch (err) {
+      console.error("User preference bookkeeping failed (non-fatal):", err);
+    }
+  }
+  const userPreferencesSection = preferenceSelection.section;
   // The Claude CLI loads each repo's CLAUDE.md itself, so CLI runs get a pointer, not a copy.
-  const prompt = await buildPrompt(promptTask, isResume, priorLogs, globalInstructions, enableAgentDelegation, stagedInputs, referencedFiles, { inlineClaudeMd: preflightProvider?.type !== "cli", repoLessonsSection });
+  const prompt = await buildPrompt(promptTask, isResume, priorLogs, globalInstructions, enableAgentDelegation, stagedInputs, referencedFiles, { inlineClaudeMd: preflightProvider?.type !== "cli", repoLessonsSection, userPreferencesSection });
   // Team stages build their own prompts from promptTask (runTeamPipeline()).
-  Object.assign(promptTask, { stagedInputs, referencedFiles, repoLessonsSection });
+  Object.assign(promptTask, { stagedInputs, referencedFiles, repoLessonsSection, userPreferencesSection });
 
   // Surface the verification carry-over so it's visible why a resumed run skips
   // a rebuild (or why it doesn't).
@@ -2003,9 +2027,14 @@ async function runTaskOnce(taskId: string) {
     // Same message, but with any "## Test Plan" section it contains stripped out — that
     // section is already surfaced separately (via extractTestPlan below) in the PR body,
     // so keep the "## Result" section from duplicating it.
-    const resultForPR = lastAIMessage
+    // User preferences with PR rules ask the agent for a `PR title:` line (PR_TITLE_INSTRUCTION):
+    // it becomes the PR's title and is left out of the body.
+    const askedForPrTitle = !!userPreferencesSection && userPreferencesSection.includes(PR_TITLE_INSTRUCTION);
+    const preferredPrTitle = askedForPrTitle ? extractPrTitle(lastAIMessage) : null;
+    const resultForPR = (preferredPrTitle && lastAIMessage ? stripPrTitleLine(lastAIMessage) : lastAIMessage)
       ?.replace(/##\s*Test Plan\s*\n[\s\S]*?(?=\n##\s|$)/i, "")
       .trim() || undefined;
+    const prTitle = preferredPrTitle ?? task.title;
 
     if (!isFileOutput) {
       // Files the agent left in output/ alongside its inline result (or its PR). A problem here
@@ -2170,7 +2199,7 @@ async function runTaskOnce(taskId: string) {
               let adopted = !!pr;
               if (!pr) {
                 try {
-                  pr = await createPullRequest(prHost, { repoUrl: repo.url, branch, title: task.title, body: prBody, token, base: prBaseBranch });
+                  pr = await createPullRequest(prHost, { repoUrl: repo.url, branch, title: prTitle, body: prBody, token, base: prBaseBranch });
                 } catch (createErr) {
                   // Lost a race with another creator — fall back to whatever is open now.
                   pr = await findExisting().catch(() => null);
@@ -2184,6 +2213,9 @@ async function runTaskOnce(taskId: string) {
                 data: {
                   prUrls: JSON.stringify(prUrlsMap),
                   prError: null,
+                  // What we wrote, so a later edit by the user is noticed once as a style
+                  // signal (pr-sync.ts → user preferences). Only for a PR we opened ourselves.
+                  ...(!adopted && Object.keys(prUrlsMap).length === 1 ? { prSnapshot: JSON.stringify({ title: prTitle, bodyHash: bodyHash(prBody.replace(/\r\n/g, "\n").trim()) }) } : {}),
                   // Only mirror into the legacy single-PR fields the first time — later
                   // repos in this loop must not clobber the first PR's url/number.
                   ...(Object.keys(prUrlsMap).length === 1 ? { prUrl: pr.url, prNumber: pr.number } : {}),

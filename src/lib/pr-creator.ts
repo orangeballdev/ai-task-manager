@@ -138,7 +138,7 @@ export async function getGitHubPRStatus(opts: {
   repoUrl: string;
   number: number;
   token: string;
-}): Promise<{ merged: boolean; state: string; noChanges: boolean }> {
+}): Promise<PullRequestStatus> {
   const repoPath = parseRepoPath(opts.repoUrl);
   const res = await httpFetch(`https://api.github.com/repos/${repoPath}/pulls/${opts.number}`, {
     headers: {
@@ -151,11 +151,11 @@ export async function getGitHubPRStatus(opts: {
     const text = await res.text();
     throw new Error(`GitHub PR status check failed (${res.status}): ${text}`);
   }
-  const data = await res.json() as { merged: boolean; state: string; additions?: number; deletions?: number; changed_files?: number };
+  const data = await res.json() as { merged: boolean; state: string; additions?: number; deletions?: number; changed_files?: number; title?: string; body?: string | null };
   // additions/deletions/changed_files are all 0 when the branch has no diff
   // against the base — i.e. this is a "no change" PR with nothing to release.
   const noChanges = (data.additions ?? 0) === 0 && (data.deletions ?? 0) === 0 && (data.changed_files ?? 0) === 0;
-  return { merged: data.merged, state: data.state, noChanges };
+  return { merged: data.merged, state: data.state, noChanges, title: data.title, body: data.body ?? "" };
 }
 
 export async function getGitLabMRStatus(opts: {
@@ -163,7 +163,7 @@ export async function getGitLabMRStatus(opts: {
   number: number;
   token: string;
   baseUrl: string;
-}): Promise<{ merged: boolean; state: string; noChanges: boolean }> {
+}): Promise<PullRequestStatus> {
   const apiBase = opts.baseUrl.replace(/\/$/, "");
   const projectPath = encodeURIComponent(parseRepoPath(opts.repoUrl));
   const res = await httpFetch(`${apiBase}/api/v4/projects/${projectPath}/merge_requests/${opts.number}`, {
@@ -173,10 +173,10 @@ export async function getGitLabMRStatus(opts: {
     const text = await res.text();
     throw new Error(`GitLab MR status check failed (${res.status}): ${text}`);
   }
-  const data = await res.json() as { state: string; changes_count?: string | null };
+  const data = await res.json() as { state: string; changes_count?: string | null; title?: string; description?: string | null };
   // changes_count is a string like "0", "5", or "1000+" — "0" means an empty diff.
   const noChanges = data.changes_count === "0";
-  return { merged: data.state === "merged", state: data.state, noChanges };
+  return { merged: data.state === "merged", state: data.state, noChanges, title: data.title, body: data.description ?? "" };
 }
 
 /** Post a comment on a GitHub PR (uses the "issues" comment endpoint — PRs are issues in the GitHub API). */
@@ -444,7 +444,13 @@ export async function commentOnPullRequest(host: PrHost, opts: { repoUrl: string
   return createGitLabMRComment({ ...opts, baseUrl: host.baseUrl });
 }
 
-export async function getPullRequestStatus(host: PrHost, opts: { repoUrl: string; number: number; token: string }): Promise<{ merged: boolean; state: string; noChanges: boolean }> {
+/**
+ * A PR/MR's state. `title`/`body` are what the host has now (when it returns them, from the same
+ * request), so pr-sync can notice the user edited what the agent wrote (user preferences).
+ */
+export interface PullRequestStatus { merged: boolean; state: string; noChanges: boolean; title?: string; body?: string }
+
+export async function getPullRequestStatus(host: PrHost, opts: { repoUrl: string; number: number; token: string }): Promise<PullRequestStatus> {
   if (host.provider === "github") return getGitHubPRStatus(opts);
   if (host.provider === "bitbucket") return getBitbucketPRStatus({ ...opts, baseUrl: host.baseUrl });
   return getGitLabMRStatus({ ...opts, baseUrl: host.baseUrl });

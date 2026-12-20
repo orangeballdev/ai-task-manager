@@ -135,6 +135,22 @@ const MEMORY_FIELD_PARAMS: ApiParam[] = [
   { name: "confidence", type: "number", description: "0–1. Higher ranks first when choosing what fits the budget." },
 ];
 
+const PREFERENCE_EXAMPLE = {
+  id: "cmpref0001",
+  text: "Use Conventional Commits (feat:, fix:) in the imperative mood.",
+  category: "commit",
+  source: "auto",
+  sourceTaskIds: ["cmabc123"],
+  timesConfirmed: 1,
+  createdAt: "2026-12-20T10:00:00.000Z",
+  updatedAt: "2026-12-20T12:00:00.000Z",
+};
+
+const PREFERENCE_FIELD_PARAMS: ApiParam[] = [
+  { name: "text", type: "string", description: "The preference: one short sentence, at most 140 characters." },
+  { name: "category", type: "string", description: "One of commit, pr, summary, tone, general (always/never include). Guessed from the text when left out." },
+];
+
 export const API_ENDPOINTS: ApiEndpoint[] = [
   {
     id: "create-task",
@@ -715,6 +731,68 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     pathParams: [{ name: "id", type: "string", required: true, description: "Lesson id." }],
     successStatus: 200,
     responseExample: JSON.stringify({ data: { id: MEMORY_EXAMPLE.id } }, null, 2),
+  },
+  {
+    id: "get-preferences",
+    method: "GET",
+    path: "/api/v1/preferences",
+    summary: "Get your output preferences",
+    description:
+      "The style profile of the account that created the API key (the shared `local` profile for a key without one): how " +
+      "it likes commit messages, PR titles/bodies, final summaries and tone written. Learned in the background from " +
+      "review feedback about style, task messages that state a standing preference, and PR titles/descriptions edited " +
+      "after the agent wrote them; plus any added by hand. At most `maxPreferences` (15); a newer preference replaces an " +
+      "older conflicting one. The relevant ones are added to each task's prompt within `tokenBudget` (commit/PR ones only " +
+      "when the task pushes or opens a PR). `enabled: false` = nothing learned or injected.",
+    successStatus: 200,
+    responseExample: JSON.stringify({ data: { user: "local", enabled: true, tokenBudget: 200, maxPreferences: 15, categories: ["commit", "pr", "summary", "tone", "general"], preferences: [PREFERENCE_EXAMPLE] } }, null, 2),
+  },
+  {
+    id: "add-preference",
+    method: "POST",
+    path: "/api/v1/preferences",
+    summary: "Add an output preference",
+    description: "Adds a preference (source `user`). A re-statement of an existing one merges into it; an older conflicting one is replaced (listed in `replaced`).",
+    bodyParams: [{ ...PREFERENCE_FIELD_PARAMS[0], required: true }, PREFERENCE_FIELD_PARAMS[1]],
+    bodyExample: JSON.stringify({ text: "Keep the final summary under 5 bullet points.", category: "summary" }, null, 2),
+    successStatus: 201,
+    responseExample: JSON.stringify({ data: { preference: { ...PREFERENCE_EXAMPLE, text: "Keep the final summary under 5 bullet points.", category: "summary", source: "user", sourceTaskIds: [], timesConfirmed: 0 }, replaced: [] } }, null, 2),
+  },
+  {
+    id: "update-preference-settings",
+    method: "PATCH",
+    path: "/api/v1/preferences",
+    summary: "Turn preferences on/off or change the budget",
+    description: "`enabled` is this profile's switch (off = nothing learned, nothing injected). `tokenBudget` is the global cap on the injected section (0–1000 tokens, 0 = inject nothing; default 200).",
+    bodyParams: [
+      { name: "enabled", type: "boolean", description: "Learn and inject preferences for this profile." },
+      { name: "tokenBudget", type: "number", description: "Tokens the preference section may use per task (0–1000)." },
+    ],
+    bodyExample: JSON.stringify({ enabled: false }, null, 2),
+    successStatus: 200,
+    responseExample: JSON.stringify({ data: { enabled: false, tokenBudget: 200 } }, null, 2),
+  },
+  {
+    id: "update-preference",
+    method: "PATCH",
+    path: "/api/v1/preferences/{id}",
+    summary: "Edit an output preference",
+    description: "Changes a preference's text or category. Fields left out are unchanged.",
+    pathParams: [{ name: "id", type: "string", required: true, description: "Preference id." }],
+    bodyParams: PREFERENCE_FIELD_PARAMS,
+    bodyExample: JSON.stringify({ text: "Use Conventional Commits; keep the subject under 60 characters." }, null, 2),
+    successStatus: 200,
+    responseExample: JSON.stringify({ data: { ...PREFERENCE_EXAMPLE, text: "Use Conventional Commits; keep the subject under 60 characters.", source: "user" } }, null, 2),
+  },
+  {
+    id: "delete-preference",
+    method: "DELETE",
+    path: "/api/v1/preferences/{id}",
+    summary: "Delete an output preference",
+    description: "Deletes a preference permanently.",
+    pathParams: [{ name: "id", type: "string", required: true, description: "Preference id." }],
+    successStatus: 200,
+    responseExample: JSON.stringify({ data: { id: PREFERENCE_EXAMPLE.id } }, null, 2),
   },
   {
     id: "list-teams",

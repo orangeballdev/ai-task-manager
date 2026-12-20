@@ -11,6 +11,7 @@
 import { parseToolRequestState } from "@/lib/agent-packages";
 import { recordTaskReview } from "@/lib/task-evaluation";
 import { triggerMemoryExtraction } from "@/lib/repo-memory-runtime";
+import { triggerPreferenceLearning } from "@/lib/user-preferences-runtime";
 import { buildTeamProgressView, parseTeamProgress } from "@/lib/team-progress";
 import { prisma } from "@/lib/db";
 import { CONNECTOR_TYPES, CONNECTOR_TYPE_IDS, normalizeConnectorSelection } from "@/lib/connectors/registry";
@@ -86,7 +87,9 @@ import {
 import { SKILL_TOOLS } from "./skill-tools";
 import { REPO_TOOLS } from "./repo-tools";
 import { MEMORY_TOOLS } from "./memory-tools";
+import { PREFERENCE_TOOLS } from "./preference-tools";
 import { sumMemoryStats, taskMemoryStats } from "@/lib/repo-memory";
+import { sumPreferenceStats, taskPreferenceStats } from "@/lib/user-preferences";
 import { TEAM_TOOLS } from "./team-tools";
 import { FILES_TOOLS } from "./files-tools";
 import { FILES_WRITE_TOOLS } from "./files-write-tools";
@@ -478,6 +481,8 @@ const getTask: Tool = {
       testPlan: task.testPlan,
       // Repo memory overhead (injected lesson tokens + background extraction), apart from the run's tokens.
       ...(taskMemoryStats(task) && { memory: taskMemoryStats(task) }),
+      // User preference overhead (injected preference tokens + background extraction), likewise apart.
+      ...(taskPreferenceStats(task) && { preferences: taskPreferenceStats(task) }),
       inputTokens: task.inputTokens,
       outputTokens: task.outputTokens,
       cacheReadTokens: task.cacheReadTokens,
@@ -659,6 +664,7 @@ const getTaskStats: Tool = {
         id: true, title: true, status: true, reviewStatus: true, prUrl: true, prUrls: true,
         inputTokens: true, outputTokens: true, estimatedCost: true, isEnabled: true,
         memoryTokens: true, memoryExtractionInputTokens: true, memoryExtractionOutputTokens: true, memoryExtractionCost: true,
+        preferenceTokens: true, preferenceExtractionInputTokens: true, preferenceExtractionOutputTokens: true, preferenceExtractionCost: true,
         createdAt: true, updatedAt: true,
       },
       orderBy: { updatedAt: "desc" },
@@ -693,6 +699,8 @@ const getTaskStats: Tool = {
       // Repo memory overhead: lesson tokens injected into prompts (part of `tokens`) and the
       // background extraction calls (not part of `tokens`/`estimatedCostUsd`).
       memory: sumMemoryStats(tasks),
+      // User preference overhead, reported the same way.
+      preferences: sumPreferenceStats(tasks),
       ...(!repo && !label && { chat: await chatSpendStats(since, until) }),
       recentFailures,
     };
@@ -1638,6 +1646,7 @@ const reviewTask: Tool = {
     if (decision === "approve" && task.reviewStatus !== "done") {
       recordTaskReview(id, "approved");
       triggerMemoryExtraction(id, { kind: "approved", feedback });
+      if (typeof feedback === "string" && feedback.trim()) triggerPreferenceLearning({ kind: "review_feedback", text: feedback }, { taskId: id });
     }
     return {
       ok: true,
@@ -1694,6 +1703,9 @@ export const MCP_TOOLS: Tool[] = [
   ...REPO_TOOLS,
   // Repo memory: list_repo_memory (read); add_repo_memory, update_repo_memory, delete_repo_memory (write).
   ...MEMORY_TOOLS,
+  // User preferences: list_user_preferences (read); add_user_preference, update_user_preference,
+  // delete_user_preference (write).
+  ...PREFERENCE_TOOLS,
   // Agent teams: list_teams, get_team (read); create_team, update_team, delete_team, add_team_member,
   // update_team_member, remove_team_member, reorder_team_members (write).
   ...TEAM_TOOLS,
