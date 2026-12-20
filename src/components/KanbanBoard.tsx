@@ -164,12 +164,16 @@ interface KanbanSettings {
   // Whether To Do cards the user hid ("not now" tasks, Task.hiddenOnBoard) are shown,
   // dimmed with a "Hidden" badge. Off by default — hiding them is the point.
   showHiddenTasks: boolean;
+  // Whether To Do cards queued for a future time (Task.scheduledFor) are shown.
+  // Off by default — they aren't actionable until their time comes.
+  showScheduledTasks: boolean;
 }
 
 const DEFAULT_SETTINGS: KanbanSettings = {
   swimLanesEnabled: false,
   swimLaneField: "repo",
   showHiddenTasks: false,
+  showScheduledTasks: false,
 };
 
 const SETTINGS_KEY = "kanban-settings";
@@ -349,6 +353,28 @@ function KanbanSettingsModal({
           />
           <Label htmlFor="show-hidden-toggle" className="cursor-pointer">
             {settings.showHiddenTasks ? "Show hidden tasks" : "Hide hidden tasks"}
+          </Label>
+        </div>
+      </div>
+
+      {/* Future-scheduled To Do cards */}
+      <div className="flex flex-col gap-3">
+        <div>
+          <h3 className="text-sm font-semibold">Scheduled Tasks</h3>
+          <p className="text-xs text-muted-foreground mt-0.5">
+            To Do cards queued to run at a later time. They still run on schedule when hidden, and appear on the board once their time comes.
+          </p>
+        </div>
+        <div className="flex items-center gap-3">
+          <Switch
+            id="show-scheduled-toggle"
+            checked={settings.showScheduledTasks}
+            onCheckedChange={(checked) =>
+              onSettingsChange({ ...settings, showScheduledTasks: checked })
+            }
+          />
+          <Label htmlFor="show-scheduled-toggle" className="cursor-pointer">
+            {settings.showScheduledTasks ? "Show scheduled tasks" : "Hide scheduled tasks"}
           </Label>
         </div>
       </div>
@@ -2020,9 +2046,11 @@ export function KanbanBoard({ tasks: initialTasks }: { tasks: Task[] }) {
     }
     return true;
   });
-  // Hidden To Do cards are dropped unless Board Settings → "Show hidden tasks" is on.
+  // Hidden To Do cards are dropped unless Board Settings → "Show hidden tasks" is on,
+  // and future-scheduled ones unless "Show scheduled tasks" is on.
   const showHidden = settings.showHiddenTasks;
-  const filteredTasks = visibleOnBoard(matchingTasks, showHidden);
+  const boardVisibility = { showHidden, showScheduled: settings.showScheduledTasks };
+  const filteredTasks = visibleOnBoard(matchingTasks, boardVisibility);
   const hiddenTodoCount = matchingTasks.filter(isHiddenOnBoard).length;
 
   const grouped: Record<ColumnKey, Task[]> = { todo: [], in_progress: [], in_review: [], done: [] };
@@ -2452,7 +2480,7 @@ export function KanbanBoard({ tasks: initialTasks }: { tasks: Task[] }) {
             <div className="flex flex-col gap-6">
               {(() => {
                 const laneSource = tasks.filter((t) => columnFor(t) !== null);
-                const allVisibleTasks = visibleOnBoard(laneSource, showHidden);
+                const allVisibleTasks = visibleOnBoard(laneSource, boardVisibility);
                 const lanes = groupBySwimLane(allVisibleTasks, settings.swimLaneField);
                 if (lanes.length === 0) {
                   return (

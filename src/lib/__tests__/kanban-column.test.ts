@@ -12,7 +12,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 
-import { columnFor, isAwaitingApproval, isHiddenOnBoard, visibleOnBoard } from "../kanban-column";
+import { columnFor, isAwaitingApproval, isHiddenOnBoard, isScheduledOnBoard, visibleOnBoard } from "../kanban-column";
 import type { Task } from "../types";
 
 function makeTask(overrides: Partial<Task> = {}): Task {
@@ -183,5 +183,31 @@ describe("hidden To Do cards", () => {
     const shown = makeTask({ id: "s", status: "pending" });
     assert.deepEqual(visibleOnBoard([hidden, shown], false).map((t) => t.id), ["s"]);
     assert.deepEqual(visibleOnBoard([hidden, shown], true).map((t) => t.id), ["h", "s"]);
+  });
+});
+
+describe("scheduled tasks on the board", () => {
+  const now = new Date("2026-06-01T12:00:00Z");
+  const future = "2026-06-02T12:00:00Z";
+  const past = "2026-05-31T12:00:00Z";
+
+  it("treats only pending tasks with a future scheduledFor as scheduled", () => {
+    assert.equal(isScheduledOnBoard(makeTask({ status: "pending", scheduledFor: future }), now), true);
+    assert.equal(isScheduledOnBoard(makeTask({ status: "pending", scheduledFor: past }), now), false);
+    assert.equal(isScheduledOnBoard(makeTask({ status: "pending", scheduledFor: null }), now), false);
+    assert.equal(isScheduledOnBoard(makeTask({ status: "running", scheduledFor: future }), now), false);
+    assert.equal(isScheduledOnBoard(makeTask({ status: "completed", scheduledFor: future }), now), false);
+  });
+
+  it("filters scheduled cards only when showScheduled is off", () => {
+    const scheduled = makeTask({ id: "sc", status: "pending", scheduledFor: future });
+    const hidden = makeTask({ id: "h", status: "pending", hiddenOnBoard: true });
+    const plain = makeTask({ id: "p", status: "pending" });
+    const all = [scheduled, hidden, plain];
+    const ids = (v: { showHidden: boolean; showScheduled: boolean }) => visibleOnBoard(all, v, now).map((t) => t.id);
+    assert.deepEqual(ids({ showHidden: false, showScheduled: false }), ["p"]);
+    assert.deepEqual(ids({ showHidden: false, showScheduled: true }), ["sc", "p"]);
+    assert.deepEqual(ids({ showHidden: true, showScheduled: false }), ["h", "p"]);
+    assert.deepEqual(ids({ showHidden: true, showScheduled: true }), ["sc", "h", "p"]);
   });
 });
