@@ -46,6 +46,7 @@ import { enforceUsageCap, describeUsageCapHit } from "../lib/usage-cap";
 import { comparePriorityThenPosition } from "../lib/priority";
 import { hasReachedRunLimit } from "../lib/max-runs";
 import { getSavedRepos } from "../lib/repos";
+import { runSuggestionScanCycle } from "../lib/task-suggestions-store";
 import {
   buildRepoConcurrencyLimits,
   countTasksPerRepo,
@@ -3272,6 +3273,11 @@ async function main() {
   let lastPrReviewPollAt = 0;
   const PR_REVIEW_POLL_TICK_MS = 30 * 1000;
   const RESTART_WARN_INTERVAL_MS = 60 * 1000;
+  // Suggested tasks: finish ended scans and start due scheduled ones (cron precision is a
+  // minute, so a 30s cadence is plenty). One pass at a time.
+  let suggestionCycleRunning = false;
+  let lastSuggestionCycleAt = 0;
+  const SUGGESTION_CYCLE_INTERVAL_MS = 30 * 1000;
 
   while (true) {
     // Shutting down: stop heart-beating and picking up work until the process exits.
@@ -3307,6 +3313,18 @@ async function main() {
     }
 
     await triggerRecurringTasks();
+
+    if (!suggestionCycleRunning && Date.now() - lastSuggestionCycleAt >= SUGGESTION_CYCLE_INTERVAL_MS) {
+      lastSuggestionCycleAt = Date.now();
+      suggestionCycleRunning = true;
+      runSuggestionScanCycle()
+        .then(({ finalized, started }) => {
+          if (finalized > 0) console.log(`Suggested tasks: finished ${finalized} scan(s).`);
+          if (started.length > 0) console.log(`Suggested tasks: started scheduled scan(s) of ${started.join(", ")}.`);
+        })
+        .catch((err) => console.error("Suggested tasks scan cycle failed:", err))
+        .finally(() => { suggestionCycleRunning = false; });
+    }
 
     if (Date.now() - lastOrphanSweepAt >= ORPHAN_SWEEP_INTERVAL_MS) {
       lastOrphanSweepAt = Date.now();

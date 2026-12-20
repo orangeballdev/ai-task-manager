@@ -104,6 +104,11 @@ export const CHAT_CONFIRMATION: Readonly<Record<string, ConfirmationRule>> = {
   accept_rule_suggestion: true,
   dismiss_rule_suggestion: false,
   snooze_rule_suggestion: (args) => args.id === undefined,
+  // Suggested tasks: accepting one into the backlog or dismissing one is a single reversible
+  // decision; several at once, or starting the task (it spends), asks. A scan is one agent run.
+  accept_task_proposal: (args) => isBulk("ids")(args) || args.start === true,
+  dismiss_task_proposal: isBulk("ids"),
+  scan_repository_for_tasks: false,
   // Teams and skills: shared configuration.
   create_team: true,
   update_team: true,

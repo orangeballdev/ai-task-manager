@@ -45,6 +45,7 @@ import { normalizeScope } from "./knowledge";
 import { isTaskPriority, priorityWeight, type TaskPriority } from "./priority";
 import { normalizeEffortChoice, type TaskEffortChoice } from "./effort";
 import { normalizeConnectorSelection } from "./connectors/registry";
+import { DEFAULT_SUGGESTIONS_MAX_PROPOSALS, DEFAULT_SUGGESTIONS_SCHEDULE, MAX_SUGGESTIONS_MAX_PROPOSALS } from "./task-suggestions";
 
 /**
  * What happens to the agent's work once a task completes — the "After task
@@ -165,6 +166,47 @@ export interface SavedRepo extends RepoTaskDefaults {
    * injected into this repo's tasks. On by default — only `false` (switched off) is stored.
    */
   memoryEnabled?: false;
+  /**
+   * Suggested tasks (src/lib/task-suggestions.ts): a scheduled read-only agent scan of the repo
+   * proposes to-do tasks for the Suggested inbox. Off by default — only `true` is stored.
+   */
+  suggestionsEnabled?: true;
+  /** Cron expression for the scan. Absent = DEFAULT_SUGGESTIONS_SCHEDULE (Monday 06:00). */
+  suggestionsSchedule?: string;
+  /** Most proposals one scan may add. Absent = DEFAULT_SUGGESTIONS_MAX_PROPOSALS. */
+  suggestionsMaxProposals?: number;
+  /**
+   * When suggestions were last switched on (ISO). Internal — the schedule counts from here so
+   * opting in doesn't fire a scan at once; set by upsertSavedRepo(), never by callers.
+   */
+  suggestionsEnabledAt?: string;
+}
+
+export { DEFAULT_SUGGESTIONS_SCHEDULE, DEFAULT_SUGGESTIONS_MAX_PROPOSALS, MAX_SUGGESTIONS_MAX_PROPOSALS };
+
+/** 1..MAX_SUGGESTIONS_MAX_PROPOSALS whole number, or undefined (= the default). */
+export function normalizeSuggestionsMaxProposals(v: unknown): number | undefined {
+  if (v === null || v === undefined || v === "") return undefined;
+  const n = typeof v === "number" ? v : Number(String(v).trim());
+  if (!Number.isFinite(n)) return undefined;
+  const i = Math.floor(n);
+  return i >= 1 && i <= MAX_SUGGESTIONS_MAX_PROPOSALS ? i : undefined;
+}
+
+/** A saved repo's suggested-task settings with the defaults filled in. */
+export function repoSuggestionSettings(repo: Pick<SavedRepo, "suggestionsEnabled" | "suggestionsSchedule" | "suggestionsMaxProposals" | "suggestionsEnabledAt">): {
+  enabled: boolean;
+  schedule: string;
+  maxProposals: number;
+  enabledAt: Date | null;
+} {
+  const at = repo.suggestionsEnabledAt ? new Date(repo.suggestionsEnabledAt) : null;
+  return {
+    enabled: repo.suggestionsEnabled === true,
+    schedule: repo.suggestionsSchedule?.trim() || DEFAULT_SUGGESTIONS_SCHEDULE,
+    maxProposals: normalizeSuggestionsMaxProposals(repo.suggestionsMaxProposals) ?? DEFAULT_SUGGESTIONS_MAX_PROPOSALS,
+    enabledAt: at && Number.isFinite(at.getTime()) ? at : null,
+  };
 }
 
 /** Whether repo memory is on for a saved repo (on unless switched off). */
@@ -291,9 +333,44 @@ function sanitize(raw: unknown): SavedRepo[] {
       ...compact(normalizeDefaults(rec)),
       ...(maxConcurrentTasks !== undefined ? { maxConcurrentTasks } : {}),
       ...(rec.memoryEnabled === false ? { memoryEnabled: false as const } : {}),
+      ...suggestionFields(rec),
     });
   }
   return out;
+}
+
+/** The stored suggested-task fields of a raw preset (only what differs from the defaults). */
+function suggestionFields(rec: Record<string, unknown>): Pick<SavedRepo, "suggestionsEnabled" | "suggestionsSchedule" | "suggestionsMaxProposals" | "suggestionsEnabledAt"> {
+  const out: Pick<SavedRepo, "suggestionsEnabled" | "suggestionsSchedule" | "suggestionsMaxProposals" | "suggestionsEnabledAt"> = {};
+  if (rec.suggestionsEnabled === true) out.suggestionsEnabled = true;
+  const schedule = normalizeText(rec.suggestionsSchedule);
+  if (schedule && schedule !== DEFAULT_SUGGESTIONS_SCHEDULE) out.suggestionsSchedule = schedule;
+  const max = normalizeSuggestionsMaxProposals(rec.suggestionsMaxProposals);
+  if (max !== undefined && max !== DEFAULT_SUGGESTIONS_MAX_PROPOSALS) out.suggestionsMaxProposals = max;
+  if (out.suggestionsEnabled && typeof rec.suggestionsEnabledAt === "string" && rec.suggestionsEnabledAt) {
+    out.suggestionsEnabledAt = rec.suggestionsEnabledAt;
+  }
+  return out;
+}
+
+/**
+ * Merge a caller's suggested-task settings over the stored ones (tri-state: undefined keeps,
+ * null clears, a value sets). Switching suggestions on stamps `suggestionsEnabledAt` with
+ * `now` so the schedule counts from then.
+ */
+export function mergeSuggestionFields(
+  existing: SavedRepo | undefined,
+  input: Pick<RepoSettingsInput, "suggestionsEnabled" | "suggestionsSchedule" | "suggestionsMaxProposals">,
+  now: Date = new Date(),
+): ReturnType<typeof suggestionFields> {
+  const wasOn = existing?.suggestionsEnabled === true;
+  const on = input.suggestionsEnabled === undefined ? wasOn : input.suggestionsEnabled === true;
+  return suggestionFields({
+    suggestionsEnabled: on,
+    suggestionsSchedule: input.suggestionsSchedule === undefined ? existing?.suggestionsSchedule : input.suggestionsSchedule,
+    suggestionsMaxProposals: input.suggestionsMaxProposals === undefined ? existing?.suggestionsMaxProposals : input.suggestionsMaxProposals,
+    suggestionsEnabledAt: on ? (wasOn && existing?.suggestionsEnabledAt ? existing.suggestionsEnabledAt : now.toISOString()) : undefined,
+  });
 }
 
 export function deriveAlias(url: string): string {
@@ -384,6 +461,12 @@ export interface RepoSettingsInput extends RepoDefaultsInput {
   maxConcurrentTasks?: number | string | null;
   /** Repo memory on/off; `null` = back to the default (on). */
   memoryEnabled?: boolean | null;
+  /** Suggested-task scans on/off; `null` = back to the default (off). */
+  suggestionsEnabled?: boolean | null;
+  /** Cron expression for the scan; `null` = the default (Monday 06:00). */
+  suggestionsSchedule?: string | null;
+  /** Most proposals per scan; `null` = the default (5). */
+  suggestionsMaxProposals?: number | string | null;
 }
 
 export const REPO_DEFAULT_KEYS = [
@@ -411,7 +494,14 @@ export const REPO_DEFAULT_KEYS = [
  * alias: the task defaults plus the concurrency cap. Shared by the Repositories
  * page route, /api/v1/repos and the MCP repository tools (src/lib/repo-service.ts).
  */
-export const REPO_SETTING_KEYS = [...REPO_DEFAULT_KEYS, "maxConcurrentTasks", "memoryEnabled"] as const satisfies readonly (keyof RepoSettingsInput)[];
+export const REPO_SETTING_KEYS = [
+  ...REPO_DEFAULT_KEYS,
+  "maxConcurrentTasks",
+  "memoryEnabled",
+  "suggestionsEnabled",
+  "suggestionsSchedule",
+  "suggestionsMaxProposals",
+] as const satisfies readonly (keyof RepoSettingsInput)[];
 
 /**
  * Apply a partial update to a repo's stored defaults. Keys the caller left
@@ -491,6 +581,7 @@ export async function upsertSavedRepo(
       ...compact(mergeDefaults({}, input)),
       ...(maxConcurrentTasks !== undefined ? { maxConcurrentTasks } : {}),
       ...(memoryOff(undefined) ? { memoryEnabled: false as const } : {}),
+      ...mergeSuggestionFields(undefined, input),
     });
   } else {
     const existing = repos[idx];
@@ -501,6 +592,7 @@ export async function upsertSavedRepo(
       ...compact(mergeDefaults(existing, input)),
       ...(maxConcurrentTasks !== undefined ? { maxConcurrentTasks } : {}),
       ...(memoryOff(existing) ? { memoryEnabled: false as const } : {}),
+      ...mergeSuggestionFields(existing, input),
     };
   }
   await setSavedRepos(repos, client);

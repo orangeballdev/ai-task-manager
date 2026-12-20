@@ -89,6 +89,7 @@ import { REPO_TOOLS } from "./repo-tools";
 import { MEMORY_TOOLS } from "./memory-tools";
 import { PREFERENCE_TOOLS } from "./preference-tools";
 import { SUGGESTION_TOOLS } from "./suggestion-tools";
+import { TASK_PROPOSAL_TOOLS } from "./task-proposal-tools";
 import { sumMemoryStats, taskMemoryStats } from "@/lib/repo-memory";
 import { sumPreferenceStats, taskPreferenceStats } from "@/lib/user-preferences";
 import { TEAM_TOOLS } from "./team-tools";
@@ -1710,6 +1711,9 @@ export const MCP_TOOLS: Tool[] = [
   // Rule suggestions (repeated review feedback → a permanent rule): list_rule_suggestions (read);
   // accept_rule_suggestion, dismiss_rule_suggestion, snooze_rule_suggestion (write).
   ...SUGGESTION_TOOLS,
+  // Suggested tasks (scheduled read-only repo scans → proposed to-dos): list_task_proposals (read);
+  // accept_task_proposal, dismiss_task_proposal, scan_repository_for_tasks (write).
+  ...TASK_PROPOSAL_TOOLS,
   // Agent teams: list_teams, get_team (read); create_team, update_team, delete_team, add_team_member,
   // update_team_member, remove_team_member, reorder_team_members (write).
   ...TEAM_TOOLS,
@@ -1829,6 +1833,10 @@ export const MCP_INSTRUCTIONS = [
   "Each saved repository has a memory: short lessons learned from reviews (and ones the user adds), injected into " +
     "its later tasks within a token budget. list_repo_memory reads them; add_repo_memory, update_repo_memory " +
     "(edit, pin, archive) and delete_repo_memory manage them; update_repository memoryEnabled switches it per repo.",
+  "Saved repositories can opt in to suggested tasks (update_repository suggestionsEnabled, suggestionsSchedule, " +
+    "suggestionsMaxProposals): a scheduled read-only scan proposes to-do tasks. list_task_proposals reads them; " +
+    "accept_task_proposal turns one into a task (backlog by default, start: true to run it), dismiss_task_proposal " +
+    "declines it with an optional reason, and scan_repository_for_tasks scans a repo now.",
   "Agent teams are ordered pipelines of agents (e.g. Planner → Coder → Tester) a task can run through (teamId): " +
     "list_teams/get_team read them, and create_team (optionally with its members, in order), update_team, " +
     "delete_team, add_team_member, update_team_member, remove_team_member and reorder_team_members create and edit " +

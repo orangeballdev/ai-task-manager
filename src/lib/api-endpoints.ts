@@ -109,6 +109,44 @@ const SAVED_REPO_EXAMPLE = {
   defaultWorkload: null,
   maxConcurrentTasks: 2,
   memoryEnabled: true,
+  suggestionsEnabled: true,
+  suggestionsSchedule: null,
+  suggestionsMaxProposals: null,
+};
+
+const PROPOSAL_EXAMPLE = {
+  id: "cmprop0001",
+  status: "pending",
+  repoUrl: "https://github.com/acme/api.git",
+  repoAlias: "api",
+  title: "Replace deprecated request library with fetch",
+  description: "In src/http/client.ts the deprecated `request` package is used for all outbound calls. Replace it with the built-in fetch, keep the retry behaviour, remove `request` from package.json and run the test suite.",
+  rationale: "`request` has been deprecated since 2020 and pulls in two packages with known advisories.",
+  size: "m",
+  category: "dependencies",
+  dismissReason: null,
+  taskId: null,
+  scanId: "cmscan0001",
+  createdAt: "2026-12-21T06:04:10.000Z",
+  decidedAt: null,
+};
+
+const SCAN_EXAMPLE = {
+  id: "cmscan0001",
+  repoUrl: "https://github.com/acme/api.git",
+  repoAlias: "api",
+  trigger: "schedule",
+  status: "completed",
+  taskId: "clt9scan0000",
+  maxProposals: 5,
+  proposalCount: 3,
+  duplicateCount: 1,
+  inputTokens: 182000,
+  outputTokens: 4100,
+  estimatedCost: 0.41,
+  error: null,
+  createdAt: "2026-12-21T06:00:02.000Z",
+  finishedAt: "2026-12-21T06:04:10.000Z",
 };
 
 const MEMORY_EXAMPLE = {
@@ -900,6 +938,90 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     bodyExample: JSON.stringify({ days: 14 }, null, 2),
     successStatus: 200,
     responseExample: JSON.stringify({ data: { ...SUGGESTION_EXAMPLE, status: "snoozed", snoozedUntil: "2027-01-03T12:00:00.000Z" } }, null, 2),
+  },
+  {
+    id: "list-task-proposals",
+    method: "GET",
+    path: "/api/v1/task-proposals",
+    summary: "List suggested tasks",
+    description:
+      "To-do tasks proposed by repository scans. A saved repo with `suggestionsEnabled` is scanned on its " +
+      "`suggestionsSchedule` (default Mondays 06:00) by a read-only agent run that never commits or pushes; it proposes " +
+      "up to `suggestionsMaxProposals` tasks (default 5) — TODO/FIXME work, outdated dependencies, missing tests, bugs, " +
+      "security issues, dead code, docs, small UX fixes — each with a title, agent-ready description, rationale, size " +
+      "(xs/s/m/l) and category. Proposals that repeat an open task, a pending or accepted proposal, or one dismissed in " +
+      "the last 90 days are dropped. Also returns the pending count and each saved repo's scan status (last scan with its " +
+      "tokens and cost, next scheduled scan).",
+    queryParams: [
+      { name: "status", type: "string", description: "pending (default), accepted, dismissed or all." },
+      { name: "repoUrl", type: "string", description: "Only this repository's proposals (any URL form)." },
+      { name: "limit", type: "number", description: "At most this many (1–200, default 50)." },
+    ],
+    successStatus: 200,
+    responseExample: JSON.stringify({ data: { pendingCount: 1, proposals: [PROPOSAL_EXAMPLE], repos: [{ url: PROPOSAL_EXAMPLE.repoUrl, alias: "api", enabled: true, schedule: "0 6 * * 1", maxProposals: 5, nextScanAt: "2026-12-28T06:00:00.000Z", lastScan: SCAN_EXAMPLE }] } }, null, 2),
+  },
+  {
+    id: "accept-task-proposal",
+    method: "POST",
+    path: "/api/v1/task-proposals/{id}/accept",
+    summary: "Accept a suggested task",
+    description:
+      "Creates a real task on the proposal's repository with the repo's saved defaults (priority, effort, budgets, " +
+      "provider/model, labels, team, git mode). By default it's parked in the backlog (To Do, not started); `start: true` " +
+      "queues it at once. Pass `title` / `description` to edit it first. 409 if the proposal was already decided.",
+    pathParams: [{ name: "id", type: "string", required: true, description: "Proposal id." }],
+    bodyParams: [
+      { name: "start", type: "boolean", description: "Start the task immediately (default false: backlog)." },
+      { name: "title", type: "string", description: "Edited title." },
+      { name: "description", type: "string", description: "Edited description (the agent's instructions)." },
+    ],
+    bodyExample: JSON.stringify({ start: true }, null, 2),
+    successStatus: 200,
+    responseExample: JSON.stringify({ data: { proposal: { ...PROPOSAL_EXAMPLE, status: "accepted", taskId: "clt9task0001", decidedAt: "2026-12-21T09:00:00.000Z" }, task: { id: "clt9task0001", title: PROPOSAL_EXAMPLE.title, status: "pending", isEnabled: true } } }, null, 2),
+  },
+  {
+    id: "dismiss-task-proposal",
+    method: "POST",
+    path: "/api/v1/task-proposals/{id}/dismiss",
+    summary: "Dismiss a suggested task",
+    description:
+      "Dismisses a proposal. The optional `reason` is shown to later scans of the repo, and look-alike proposals are " +
+      "dropped for 90 days.",
+    pathParams: [{ name: "id", type: "string", required: true, description: "Proposal id." }],
+    bodyParams: [{ name: "reason", type: "string", description: "Why not (≤ 300 chars), e.g. \"we're replacing this module next quarter\"." }],
+    bodyExample: JSON.stringify({ reason: "We pin this dependency on purpose." }, null, 2),
+    successStatus: 200,
+    responseExample: JSON.stringify({ data: { ...PROPOSAL_EXAMPLE, status: "dismissed", dismissReason: "We pin this dependency on purpose.", decidedAt: "2026-12-21T09:00:00.000Z" } }, null, 2),
+  },
+  {
+    id: "bulk-task-proposals",
+    method: "POST",
+    path: "/api/v1/task-proposals/bulk",
+    summary: "Accept or dismiss several suggested tasks",
+    description: "Runs accept or dismiss on each id (at most 100); each succeeds or fails on its own.",
+    bodyParams: [
+      { name: "ids", type: "string[]", required: true, description: "Proposal ids." },
+      { name: "action", type: "string", required: true, description: "accept or dismiss." },
+      { name: "start", type: "boolean", description: "accept: start the tasks at once." },
+      { name: "reason", type: "string", description: "dismiss: the reason, for all of them." },
+    ],
+    bodyExample: JSON.stringify({ ids: ["cmprop0001", "cmprop0002"], action: "dismiss", reason: "Not now" }, null, 2),
+    successStatus: 200,
+    responseExample: JSON.stringify({ data: { results: [{ id: "cmprop0001", ok: true }, { id: "cmprop0002", ok: false, error: "That suggestion was already accepted." }] } }, null, 2),
+  },
+  {
+    id: "scan-repository-for-tasks",
+    method: "POST",
+    path: "/api/v1/task-proposals/scan",
+    summary: "Scan a repository for suggested tasks now",
+    description:
+      "Starts a scan of a saved repository now (opted in or not): a read-only agent task labelled `suggestion-scan`, run " +
+      "with the repo's provider/model/effort and cost/token budget defaults. Its proposals appear in the list once it " +
+      "finishes; its tokens and cost are on the scan and in stats. 409 while a scan of the repo is already queued or running.",
+    bodyParams: [{ name: "repoUrl", type: "string", required: true, description: "The saved repository (any URL form)." }],
+    bodyExample: JSON.stringify({ repoUrl: "https://github.com/acme/api.git" }, null, 2),
+    successStatus: 201,
+    responseExample: JSON.stringify({ data: { scan: { ...SCAN_EXAMPLE, trigger: "manual", status: "running", proposalCount: 0, duplicateCount: 0, inputTokens: null, outputTokens: null, estimatedCost: null, finishedAt: null }, task: { id: "clt9scan0000", title: "Suggest tasks: api" } } }, null, 2),
   },
   {
     id: "list-teams",

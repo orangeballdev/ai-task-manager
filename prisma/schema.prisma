@@ -1237,3 +1237,63 @@ model RuleSuggestion {
 
   @@index([status, updatedAt])
 }
+
+// Suggested tasks (src/lib/task-suggestions.ts): a scheduled, read-only agent scan of a saved
+// repo that opted in (`suggestionsEnabled`) proposes to-do tasks. One row per scan run; the
+// run itself is an ordinary Task (`taskId`, outputType "result") so it gets the repo's
+// provider/budget defaults and its cost lands in stats like any other task.
+model SuggestionScan {
+  id             String    @id @default(cuid())
+  repoUrl        String
+  // normalizeScope(repoUrl) — SSH and HTTPS forms of one repo share it
+  repoKey        String
+  repoAlias      String
+  // schedule | manual
+  trigger        String    @default("schedule")
+  // running | completed | failed
+  status         String    @default("running")
+  taskId         String?
+  maxProposals   Int       @default(5)
+  // Proposals stored / candidates dropped as duplicates of open work or earlier proposals
+  proposalCount  Int       @default(0)
+  duplicateCount Int       @default(0)
+  inputTokens    Int?
+  outputTokens   Int?
+  estimatedCost  Float?
+  error          String?
+  createdAt      DateTime  @default(now())
+  finishedAt     DateTime?
+  proposals      TaskProposal[]
+
+  @@index([repoKey, createdAt])
+  @@index([taskId])
+}
+
+// A to-do task an agent proposed (not a real Task until accepted).
+model TaskProposal {
+  id            String    @id @default(cuid())
+  scanId        String?
+  scan          SuggestionScan? @relation(fields: [scanId], references: [id], onDelete: SetNull)
+  repoUrl       String
+  repoKey       String
+  repoAlias     String
+  title         String
+  // Self-contained agent instructions — becomes the task description on accept
+  description   String
+  rationale     String
+  // xs | s | m | l
+  size          String    @default("s")
+  // todo | dependencies | tests | bug | security | dead_code | docs | ux | other
+  category      String    @default("other")
+  // pending | accepted | dismissed
+  status        String    @default("pending")
+  dismissReason String?
+  decidedAt     DateTime?
+  // The Task created on accept
+  taskId        String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@index([status, createdAt])
+  @@index([repoKey, status])
+}

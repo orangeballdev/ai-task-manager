@@ -8,9 +8,11 @@ interface MobileNavProps {
   taskBoardEnabled?: boolean;
   /** Rule suggestions waiting for a decision; the link shows only when > 0. */
   pendingSuggestions?: number;
+  /** Suggested tasks from repository scans waiting for a decision; the link shows only when > 0. */
+  pendingProposals?: number;
 }
 
-export function MobileNav({ taskBoardEnabled = true, pendingSuggestions = 0 }: MobileNavProps) {
+export function MobileNav({ taskBoardEnabled = true, pendingSuggestions = 0, pendingProposals = 0 }: MobileNavProps) {
   const [open, setOpen] = useState(false);
 
   return (
@@ -99,6 +101,15 @@ export function MobileNav({ taskBoardEnabled = true, pendingSuggestions = 0 }: M
               >
                 Skills
               </Link>
+              {pendingProposals > 0 && (
+                <Link
+                  href="/suggested-tasks"
+                  onClick={() => setOpen(false)}
+                  className="px-3 py-2 rounded-md hover:bg-muted text-sm transition-colors"
+                >
+                  Suggested tasks ({pendingProposals})
+                </Link>
+              )}
               {pendingSuggestions > 0 && (
                 <Link
                   href="/suggestions"

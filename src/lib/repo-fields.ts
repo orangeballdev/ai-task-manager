@@ -36,6 +36,9 @@ export const REPO_SETTING_FIELDS: RepoFieldSpec[] = [
   { name: "defaultWorkload", type: "string", schema: { type: "string" }, description: "Workload plugin id for tasks that name none, e.g. 'design'. Unset = coding." },
   { name: "defaultConnectors", type: "array", schema: { type: "array", items: { type: "string", enum: [...CONNECTOR_TYPE_IDS] } }, description: "Connectors (connected accounts, Settings → Connectors) new tasks for this repo may use when they name none, e.g. ['gmail', 'notion']." },
   { name: "memoryEnabled", type: "boolean", schema: { type: "boolean" }, description: "Repo memory: learn short lessons from this repo's reviews and inject the relevant ones (within the global token budget) into its tasks. On by default; false switches it off (no extraction, nothing injected)." },
+  { name: "suggestionsEnabled", type: "boolean", schema: { type: "boolean" }, description: "Suggested tasks: scan this repo on suggestionsSchedule with a read-only agent (no commits or pushes, the repo's provider and budget defaults) that proposes to-do tasks for the Suggested inbox. Off by default." },
+  { name: "suggestionsSchedule", type: "string", schema: { type: "string" }, description: "Cron expression (minute hour day-of-month month day-of-week, worker time) for the suggested-task scan. Unset = weekly, Mondays at 06:00 (\"0 6 * * 1\")." },
+  { name: "suggestionsMaxProposals", type: "number", schema: { type: "integer", minimum: 1, maximum: 20 }, description: "Most proposals one scan adds (1–20). Unset = 5." },
   { name: "maxConcurrentTasks", type: "number", schema: { type: "integer", minimum: 1 }, description: "Max tasks running against this repo at the same time. Unset = unlimited (only the global limit applies). Applies to already-queued tasks too." },
 ];
 

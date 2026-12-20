@@ -23,6 +23,7 @@ import {
 import { RepoBranchInput } from "@/components/TaskFormContent";
 import { WORKLOAD_PLUGINS } from "@/plugins/registry";
 import { RepoMemorySection } from "./RepoMemorySection";
+import { RepoSuggestionsEditor, type SuggestionValues } from "./RepoSuggestionsEditor";
 import {
   Trash2,
   Plus,
@@ -40,6 +41,7 @@ import {
   MessageSquare,
   Gauge,
   Users,
+  Lightbulb,
 } from "lucide-react";
 
 interface RepoItem {
@@ -64,6 +66,27 @@ interface RepoItem {
   defaultConnectors?: string[];
   maxConcurrentTasks?: number;
   memoryEnabled?: boolean;
+  suggestionsEnabled?: boolean;
+  suggestionsSchedule?: string;
+  suggestionsMaxProposals?: number;
+}
+
+function toSuggestionValues(repo: RepoItem): SuggestionValues {
+  return {
+    enabled: repo.suggestionsEnabled === true,
+    schedule: repo.suggestionsSchedule ?? "",
+    maxProposals: repo.suggestionsMaxProposals != null ? String(repo.suggestionsMaxProposals) : "",
+  };
+}
+
+/** Suggested-task settings → PATCH /api/repos body ("" / blank = back to the default). */
+function toSuggestionPayload(v: SuggestionValues) {
+  const max = v.maxProposals.trim() ? Number(v.maxProposals) : null;
+  return {
+    suggestionsEnabled: v.enabled,
+    suggestionsSchedule: v.schedule.trim() || null,
+    suggestionsMaxProposals: max,
+  };
 }
 
 /** A team as returned by GET /api/teams (only the fields this page needs). */
@@ -501,6 +524,7 @@ function SavedRepoRow({ repo, onSaved, defaultBaseBranch, teams, teamsLoaded }: 
   const [teamId, setTeamId] = useState(repo.defaultTeamId ?? "");
   const [workload, setWorkload] = useState(repo.defaultWorkload ?? "");
   const [connectorDefaults, setConnectorDefaults] = useState<string[]>(repo.defaultConnectors ?? []);
+  const [suggestions, setSuggestions] = useState<SuggestionValues>(() => toSuggestionValues(repo));
   const [saving, setSaving] = useState(false);
   const [removing, setRemoving] = useState(false);
   const panelId = useId();
@@ -514,6 +538,7 @@ function SavedRepoRow({ repo, onSaved, defaultBaseBranch, teams, teamsLoaded }: 
     teamId !== (repo.defaultTeamId ?? "") ||
     workload !== (repo.defaultWorkload ?? "") ||
     connectorDefaults.join(",") !== (repo.defaultConnectors ?? []).join(",") ||
+    JSON.stringify(toSuggestionPayload(suggestions)) !== JSON.stringify(toSuggestionPayload(toSuggestionValues(repo))) ||
     JSON.stringify(toDefaultsPayload(advanced)) !== JSON.stringify(toDefaultsPayload(savedAdvanced)) ||
     JSON.stringify(toGitPayload(git)) !== JSON.stringify(toGitPayload(toGitValues(repo)));
   const gitSummary = [
@@ -551,6 +576,7 @@ function SavedRepoRow({ repo, onSaved, defaultBaseBranch, teams, teamsLoaded }: 
     setTeamId(repo.defaultTeamId ?? "");
     setWorkload(repo.defaultWorkload ?? "");
     setConnectorDefaults(repo.defaultConnectors ?? []);
+    setSuggestions(toSuggestionValues(repo));
   }
 
   async function save() {
@@ -585,14 +611,15 @@ function SavedRepoRow({ repo, onSaved, defaultBaseBranch, teams, teamsLoaded }: 
           defaultWorkload: workload || null,
           // null clears it (tasks follow the workload's default connectors).
           defaultConnectors: connectorDefaults.length ? connectorDefaults : null,
+          ...toSuggestionPayload(suggestions),
         }),
       });
       if (!res.ok) {
+        const body = await res.json().catch(() => null) as { error?: string } | null;
         if (res.status === 409) {
-          const body = await res.json().catch(() => null) as { error?: string } | null;
           toast.error(body?.error || "Another saved repository already uses that clone URL");
         } else {
-          toast.error("Failed to save");
+          toast.error(body?.error || "Failed to save");
         }
         return;
       }
@@ -613,6 +640,7 @@ function SavedRepoRow({ repo, onSaved, defaultBaseBranch, teams, teamsLoaded }: 
     setTeamId(repo.defaultTeamId ?? "");
     setWorkload(repo.defaultWorkload ?? "");
     setConnectorDefaults(repo.defaultConnectors ?? []);
+    setSuggestions(toSuggestionValues(repo));
   }
 
   async function remove() {
@@ -737,6 +765,13 @@ function SavedRepoRow({ repo, onSaved, defaultBaseBranch, teams, teamsLoaded }: 
               className="size-3.5 shrink-0 text-muted-foreground sm:hidden"
               aria-label={`Default team: ${teamLabel}`}
             />
+          )}
+
+          {repo.suggestionsEnabled && (
+            <Badge variant="secondary" className="hidden shrink-0 sm:inline-flex" title="Scanned on a schedule for suggested tasks">
+              <Lightbulb />
+              Suggestions
+            </Badge>
           )}
 
           {hasContext && (
@@ -933,6 +968,14 @@ function SavedRepoRow({ repo, onSaved, defaultBaseBranch, teams, teamsLoaded }: 
               ))}
             </div>
           </div>
+
+          {/* Scheduled scans that propose tasks; the settings save with "Save changes". */}
+          <RepoSuggestionsEditor
+            id={panelId}
+            repoUrl={repo.url}
+            values={suggestions}
+            onChange={(patch) => setSuggestions((v) => ({ ...v, ...patch }))}
+          />
 
           {/* Lessons learned from reviews; saves on its own, not with "Save changes". */}
           <RepoMemorySection repoUrl={repo.url} />

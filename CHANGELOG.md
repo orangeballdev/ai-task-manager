@@ -9,6 +9,16 @@ user-noticeable fixes. Each entry is a `## YYYY-MM-DD · Title` heading, a one-p
 summary (shown on the homepage and in the feed), then optional detail. Link docs pages
 as root paths, e.g. `/docs/teams`.
 
+## 2026-12-20 · Suggested tasks: agents propose work for your repositories
+
+Opt a repository in and an agent scans it every week, read-only, then suggests a few worthwhile to-dos: TODO comments, outdated dependencies, missing tests, bugs, security issues, dead code, missing docs or small UX fixes. Accept the ones you want and they go straight into your backlog.
+
+- Switch on **Suggest tasks** for a repository on the Repositories page. You can change the schedule (weekly on Monday mornings by default) and the most suggestions per scan (5 by default), or click **Scan now** to run one straight away.
+- Each suggestion comes with ready-to-run instructions, why it's worth doing, a rough size and a category. Accept it to add it to the backlog, accept and start it, edit it first, or dismiss it with a reason that later scans take into account.
+- Work that's already a task, already suggested or recently dismissed isn't suggested again.
+- Scans never commit or push. They use the repository's provider and budget defaults, and their cost shows up in your stats.
+- Manage suggestions on the new Suggested tasks page, through the REST API, over MCP or in the chat assistant.
+
 ## 2026-12-20 · Repeated review feedback becomes a permanent rule
 
 When you ask for the same kind of change on three different tasks, it's offered as a permanent rule, with your original comments and a suggested home. Accept it, and the agents follow it from then on without being told again.

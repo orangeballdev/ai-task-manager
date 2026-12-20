@@ -183,6 +183,27 @@ export const MCP_USE_CASES: { id: string; title: string; intro: string; prompts:
     ],
   },
   {
+    id: "suggested-tasks",
+    title: "Suggested tasks from repository scans",
+    intro:
+      "Opt a saved repository in with update_repository suggestionsEnabled: true and it's scanned on a schedule " +
+      "(suggestionsSchedule, a cron expression — weekly on Mondays at 06:00 by default) by a read-only agent that never " +
+      "commits or pushes. It looks for worthwhile work — TODO/FIXME comments, outdated or deprecated dependencies, " +
+      "missing or failing tests, obvious bugs, security issues, dead code, missing docs, small UX fixes — and proposes " +
+      "up to suggestionsMaxProposals tasks (default 5), each with a title, agent-ready instructions, why it's worth " +
+      "doing, a size (XS–L) and a category. Anything already an open task, already proposed, or dismissed in the last " +
+      "90 days is skipped. The scan runs as a task labelled suggestion-scan with the repo's provider, model and budget " +
+      "defaults, so its cost shows up in stats. list_task_proposals reads the inbox; accept_task_proposal turns one into " +
+      "a backlog task (start: true runs it at once, title/description edit it first); dismiss_task_proposal declines it " +
+      "with an optional reason later scans take into account; scan_repository_for_tasks scans a repo now.",
+    prompts: [
+      "Turn on weekly suggested tasks for acme/api, at most 3 per scan.",
+      "What tasks has the scan suggested this week?",
+      "Accept the dependency upgrade suggestion and start it; dismiss the docs one — we're rewriting the README.",
+      "Scan acme/web for suggested tasks now.",
+    ],
+  },
+  {
     id: "teams",
     title: "Manage agent teams",
     intro:

@@ -18,7 +18,9 @@ import {
   deriveAlias,
   getSavedRepos,
   isRepoGitMode,
+  MAX_SUGGESTIONS_MAX_PROPOSALS,
   normalizeMaxConcurrentTasks,
+  normalizeSuggestionsMaxProposals,
   removeSavedRepo,
   upsertSavedRepo,
   type RepoSettingsInput,
@@ -28,6 +30,7 @@ import { isKnownWorkload } from "../plugins/registry";
 import { CONNECTOR_TYPE_IDS, parseConnectorsInput } from "./connectors/registry";
 import { prisma } from "./db";
 import { defaultTeamForNewRepo } from "./repo-new-defaults";
+import { cronExpressionError } from "./task-suggestions-schedule";
 import {
   RECENT_REPO_DAYS,
   RECENT_REPO_LIMIT,
@@ -51,10 +54,12 @@ function fail(status: 400 | 404 | 409, code: RepoServiceErrorCode, message: stri
  * a field and send it straight back to update.
  */
 export type PublicSavedRepo = { url: string; alias: string } & {
-  [K in Exclude<(typeof REPO_SETTING_KEYS)[number], "memoryEnabled">]: NonNullable<SavedRepo[K]> | null;
+  [K in Exclude<(typeof REPO_SETTING_KEYS)[number], "memoryEnabled" | "suggestionsEnabled">]: NonNullable<SavedRepo[K]> | null;
 } & {
   /** Repo memory on/off — always a boolean (on unless switched off). */
   memoryEnabled: boolean;
+  /** Suggested-task scans on/off — always a boolean (off unless switched on). */
+  suggestionsEnabled: boolean;
 };
 
 export function serializeSavedRepo(repo: SavedRepo): PublicSavedRepo {
@@ -62,6 +67,7 @@ export function serializeSavedRepo(repo: SavedRepo): PublicSavedRepo {
   for (const key of REPO_SETTING_KEYS) out[key] = repo[key] ?? null;
   // On unless switched off — always a boolean, never null.
   out.memoryEnabled = repo.memoryEnabled !== false;
+  out.suggestionsEnabled = repo.suggestionsEnabled === true;
   return out as PublicSavedRepo;
 }
 
@@ -81,7 +87,7 @@ export function findSavedRepo(repos: SavedRepo[], url: string): SavedRepo | unde
 const STRING_KEYS = new Set([
   "defaultContext", "defaultAiProviderId", "defaultModel", "defaultBranch", "defaultTargetBranch", "defaultTeamId",
 ]);
-const FLAG_KEYS = new Set(["defaultUseSmartProvider", "defaultCreateValidationTask", "defaultAllowSubtasks", "memoryEnabled"]);
+const FLAG_KEYS = new Set(["defaultUseSmartProvider", "defaultCreateValidationTask", "defaultAllowSubtasks", "memoryEnabled", "suggestionsEnabled"]);
 const BUDGET_KEYS = new Set(["defaultCostBudget", "defaultTokenBudget"]);
 
 /**
@@ -111,6 +117,16 @@ export function parseRepoSettingsInput(body: Record<string, unknown>): { ok: tru
     } else if (key === "maxConcurrentTasks") {
       if ((typeof v !== "number" && typeof v !== "string") || normalizeMaxConcurrentTasks(v) === undefined) {
         error = "must be a whole number of at least 1";
+      }
+    } else if (key === "suggestionsSchedule") {
+      if (typeof v !== "string") error = "must be a string";
+      else {
+        const cronError = cronExpressionError(v);
+        if (cronError) error = `isn't a valid cron expression (${cronError}). Use five fields — minute hour day-of-month month day-of-week — e.g. "0 6 * * 1" for Mondays at 06:00`;
+      }
+    } else if (key === "suggestionsMaxProposals") {
+      if ((typeof v !== "number" && typeof v !== "string") || normalizeSuggestionsMaxProposals(v) === undefined) {
+        error = `must be a whole number from 1 to ${MAX_SUGGESTIONS_MAX_PROPOSALS}`;
       }
     } else if (key === "defaultPriority") {
       if (!isTaskPriority(v)) error = "must be one of: low, normal, high, urgent";
