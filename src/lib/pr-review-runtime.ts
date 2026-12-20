@@ -10,6 +10,8 @@
 // When a review task finishes, the worker calls postPolledReview(): the agent's
 // .pr-review.json becomes a summary comment plus inline comments on the diff lines.
 // Pure rules live in pr-review-integrations.ts, the HTTP in pr-review-hosts.ts.
+// The GitHub integration's other capability, "Issues → tasks", is polled in the same pass
+// over the same repositories (issue-tasks-runtime.ts).
 import fs from "fs";
 import path from "path";
 import { prisma } from "@/lib/db";
@@ -40,6 +42,8 @@ import {
 } from "./pr-review-integrations";
 import { fetchPullRequestDiff, listOpenPullRequests, postInlineComments, type PrDiff } from "./pr-review-hosts";
 import { parseIntegrationConfig } from "./pr-review-store";
+import { ISSUE_TASK_INTEGRATION_ID, pollIssueTasks } from "./issue-tasks-runtime";
+import { normalizeIssueTaskConfig, type IssueTaskConfig } from "./issue-tasks";
 
 const INTEGRATION_IDS = GIT_HOST_INTEGRATIONS.map((i) => i.id);
 
@@ -68,8 +72,11 @@ function errorText(err: unknown): string {
 export async function pollPrReviewIntegrations(now = new Date()): Promise<void> {
   const rows = await prisma.integration.findMany({ where: { id: { in: INTEGRATION_IDS }, isEnabled: true } });
   for (const row of rows) {
-    const config = normalizePrReviewConfig(parseIntegrationConfig(row.config));
-    if (!config.prReview || config.repos.length === 0) continue;
+    const raw = parseIntegrationConfig(row.config);
+    const config = normalizePrReviewConfig(raw);
+    const issues = row.id === ISSUE_TASK_INTEGRATION_ID ? normalizeIssueTaskConfig(raw) : null;
+    if (!config.prReview && !issues?.issueTasks) continue;
+    if (config.repos.length === 0) continue;
     if (!isPollDue(row.lastPolledAt, config.pollMinutes, now)) continue;
     // Claim this poll: only the worker whose update matched the old timestamp goes ahead.
     const claimed = await prisma.integration.updateMany({
@@ -79,7 +86,7 @@ export async function pollPrReviewIntegrations(now = new Date()): Promise<void> 
     if (claimed.count !== 1) continue;
     let errors: string[];
     try {
-      errors = await pollIntegration(row.id as GitHostIntegrationId, config);
+      errors = await pollIntegration(row.id as GitHostIntegrationId, config, issues?.issueTasks ? issues : null);
     } catch (err) {
       errors = [errorText(err)];
     }
@@ -92,8 +99,8 @@ export async function pollPrReviewIntegrations(now = new Date()): Promise<void> 
 }
 
 /** One integration's poll. Returns the problems to show on its card (empty when all went well). */
-async function pollIntegration(id: GitHostIntegrationId, config: PrReviewIntegrationConfig): Promise<string[]> {
-  await settleFinishedReviews(id);
+async function pollIntegration(id: GitHostIntegrationId, config: PrReviewIntegrationConfig, issues: IssueTaskConfig | null): Promise<string[]> {
+  if (config.prReview) await settleFinishedReviews(id);
   const token = await integrationToken(config);
   if (!token) return ["No access token: add one here or in Settings → Git."];
   const errors: string[] = [];
@@ -103,10 +110,19 @@ async function pollIntegration(id: GitHostIntegrationId, config: PrReviewIntegra
       errors.push(resolved.error);
       continue;
     }
-    try {
-      await pollRepo(id, config, resolved.host, repoUrl, token);
-    } catch (err) {
-      errors.push(`${repoUrl}: ${errorText(err)}`);
+    if (config.prReview) {
+      try {
+        await pollRepo(id, config, resolved.host, repoUrl, token);
+      } catch (err) {
+        errors.push(`${repoUrl}: ${errorText(err)}`);
+      }
+    }
+    if (issues) {
+      try {
+        errors.push(...(await pollIssueTasks({ integrationId: id, config: issues, repoUrl, token, ownerUserId: config.ownerUserId })));
+      } catch (err) {
+        errors.push(`${repoUrl} (issues): ${errorText(err)}`);
+      }
     }
   }
   return errors;

@@ -9,6 +9,7 @@ import {
   isGitHostIntegrationId,
   parseRepoList,
 } from "@/lib/pr-review-integrations";
+import { normalizeIssueLabel } from "@/lib/issue-tasks";
 
 // Third-party credentials that should never be echoed back in full. `inboundToken`
 // is deliberately excluded — it's a token *we* generate solely to build the
@@ -69,6 +70,10 @@ export async function PATCH(
     }
     mergedConfig.repos = repos;
     if (mergedConfig.pollMinutes !== undefined) mergedConfig.pollMinutes = clampPollMinutes(mergedConfig.pollMinutes);
+    // GitHub's "Issues → tasks": always store a usable label.
+    if (gitHost.id === "github" && mergedConfig.issueTasks !== undefined) {
+      mergedConfig.issueLabel = normalizeIssueLabel(mergedConfig.issueLabel);
+    }
     if (!mergedConfig.ownerUserId) {
       const userId = await currentUserId();
       if (userId) mergedConfig.ownerUserId = userId;

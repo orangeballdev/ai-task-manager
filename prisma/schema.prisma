@@ -317,6 +317,7 @@ model Task {
   @@index([dependsOnTaskId])
   @@index([parentTaskId])
   @@index([sourceTaskId])
+  @@index([updatedAt])
 }
 
 // A reusable, ordered pipeline of specialized agents (e.g. Planner -> Coder -> Tester ->
@@ -610,6 +611,8 @@ model Integration {
   lastPolledAt  DateTime?
   lastPollError String?
   prReviews     PrReviewTrack[]
+  issueTasks    IssueTaskTrack[]
+  issueBlocks   IssueLabelBlock[]
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 }
@@ -638,6 +641,52 @@ model PrReviewTrack {
 
   @@unique([integrationId, repoUrl, prNumber])
   @@index([pendingTaskId])
+}
+
+// One GitHub issue a Git host integration turned into a task (src/lib/issue-tasks-runtime.ts):
+// the task working on it and the outcome last reported back on the issue. One task per
+// issue; retrying that task reports again when it ends differently.
+model IssueTaskTrack {
+  id             String      @id @default(cuid())
+  integrationId  String
+  integration    Integration @relation(fields: [integrationId], references: [id], onDelete: Cascade)
+  repoUrl        String
+  issueNumber    Int
+  issueUrl       String      @default("")
+  title          String      @default("")
+  taskId         String?
+  // The outcome last commented on the issue (issueOutcomeKey()); null = nothing reported yet.
+  reportedState  String?
+  reportedAt     DateTime?
+  lastError      String?
+  createdAt      DateTime    @default(now())
+  updatedAt      DateTime    @updatedAt
+
+  @@unique([integrationId, repoUrl, issueNumber])
+  @@index([taskId])
+}
+
+// A labelled GitHub issue on a public repository that wasn't turned into a task because its
+// label approval failed (decideIssueApproval() in src/lib/issue-tasks.ts): the label came from
+// someone without write access, or the issue was edited after it was labelled. It is checked
+// again on every poll; the "not picked up" comment is posted once per label event
+// (labelEventKey). Deleted once the issue gets a task or is no longer open and labelled.
+model IssueLabelBlock {
+  id             String      @id @default(cuid())
+  integrationId  String
+  integration    Integration @relation(fields: [integrationId], references: [id], onDelete: Cascade)
+  repoUrl        String
+  issueNumber    Int
+  issueUrl       String      @default("")
+  title          String      @default("")
+  reason         String      // IssueBlockReason
+  labelEventKey  String      // the label event the comment was (or is being) posted for
+  commentedAt    DateTime?
+  lastError      String?
+  createdAt      DateTime    @default(now())
+  updatedAt      DateTime    @updatedAt
+
+  @@unique([integrationId, repoUrl, issueNumber])
 }
 
 model KnowledgeEntry {
