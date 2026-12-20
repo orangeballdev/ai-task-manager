@@ -39,7 +39,7 @@
     "@dnd-kit/sortable": "^10.0.0",
     "@dnd-kit/utilities": "^3.2.2",
     "@grpc/grpc-js": "^1.14.7",
-    "@obistack/user-analytics": "https://api.obistack.com/v1/user-analytics/sdk/obistack-user-analytics-0.11.0.tgz",
+    "@obistack/user-analytics": "^1.0.0",
     "@opentelemetry/api": "^1.9.1",
     "@opentelemetry/api-logs": "^0.222.0",
     "@opentelemetry/context-async-hooks": "^2.12.1",
