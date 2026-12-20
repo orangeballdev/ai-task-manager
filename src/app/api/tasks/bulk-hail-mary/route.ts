@@ -49,6 +49,7 @@ export async function POST() {
         priority: template.priority,
         effort: template.effort,
         toolAccess: template.toolAccess ?? null,
+        connectors: template.connectors ?? null,
         allowSubtasks: Boolean(template.allowSubtasks),
         recurringTemplateId: template.id,
         ...templateWorkloadFields(template),

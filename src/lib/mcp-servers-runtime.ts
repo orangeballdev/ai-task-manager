@@ -59,7 +59,12 @@ export async function loadEnabledMcpServers(): Promise<{ servers: McpServerConfi
   return { servers, unavailable };
 }
 
-export async function prepareMcpServers(taskId: string, providerType: string): Promise<PreparedMcpServers> {
+/**
+ * `extraServers` are servers the worker itself provides for this run (the connectors
+ * server, src/lib/connectors/mcp-host-runtime.ts). They're attached alongside the
+ * user's servers but listed in the prompt by their own section, not this one.
+ */
+export async function prepareMcpServers(taskId: string, providerType: string, extraServers: McpServerConfig[] = []): Promise<PreparedMcpServers> {
   const empty = { mcp: undefined, promptSection: "", serverNames: [], summary: "", cleanup: NOOP };
   if (!providerSupportsMcp(providerType)) {
     const names = (await prisma.mcpServer.findMany({ where: { enabled: true }, orderBy: { name: "asc" }, select: { name: true } }))
@@ -71,22 +76,31 @@ export async function prepareMcpServers(taskId: string, providerType: string): P
     };
   }
 
-  const { servers, unavailable } = await loadEnabledMcpServers();
+  const loaded = await loadEnabledMcpServers();
+  // A user server that happens to use the same name as one of ours is left out.
+  const extraNames = new Set(extraServers.map((s) => s.name));
+  const userServers = loaded.servers.filter((s) => !extraNames.has(s.name));
+  const unavailable = [
+    ...loaded.unavailable,
+    ...loaded.servers.filter((s) => extraNames.has(s.name)).map((s) => ({ name: s.name, reason: "name is reserved for a built-in server" })),
+  ];
   const unavailableNote = unavailable.length > 0
-    ? `not attached (OAuth): ${unavailable.map((u) => `${u.name} — ${u.reason}`).join("; ")}`
+    ? `not attached: ${unavailable.map((u) => `${u.name} — ${u.reason}`).join("; ")}`
     : "";
+  const servers = [...userServers, ...extraServers];
   if (servers.length === 0) return { ...empty, summary: unavailableNote };
-  const names = servers.map((s) => s.name).join(", ");
+  const names = userServers.map((s) => s.name).join(", ");
 
   if (providerType === "codex-cli") {
     const { args, skipped } = buildCodexMcpArgs(servers);
     const used = servers.filter((s) => !skipped.includes(s.name));
+    const usedUser = used.filter((s) => !extraNames.has(s.name));
     return {
       mcp: args.length > 0 ? { codexArgs: args } : undefined,
-      promptSection: buildMcpServersPrompt(used),
+      promptSection: buildMcpServersPrompt(usedUser),
       serverNames: used.map((s) => s.name),
       summary: [
-        used.length > 0 ? `MCP servers: ${used.map((s) => s.name).join(", ")}` : "",
+        usedUser.length > 0 ? `MCP servers: ${usedUser.map((s) => s.name).join(", ")}` : "",
         skipped.length > 0 ? `skipped (Codex doesn't support SSE servers): ${skipped.join(", ")}` : "",
         unavailableNote,
       ].filter(Boolean).join(" | "),
@@ -99,9 +113,9 @@ export async function prepareMcpServers(taskId: string, providerType: string): P
   await fs.writeFile(file, JSON.stringify(buildClaudeMcpConfig(servers), null, 2), { mode: 0o600 });
   return {
     mcp: { claudeConfigPath: file },
-    promptSection: buildMcpServersPrompt(servers),
+    promptSection: buildMcpServersPrompt(userServers),
     serverNames: servers.map((s) => s.name),
-    summary: [`MCP servers: ${names}`, unavailableNote].filter(Boolean).join(" | "),
+    summary: [names ? `MCP servers: ${names}` : "", unavailableNote].filter(Boolean).join(" | "),
     cleanup: async () => {
       await fs.rm(root, { recursive: true, force: true }).catch(() => {});
     },

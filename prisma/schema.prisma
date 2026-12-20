@@ -266,6 +266,11 @@ model Task {
   // from Settings -> Agent Tools (`agent_tool_defaults`). Null = all defaults.
   // See src/lib/agent-tools.ts; applied by the worker via src/lib/agent-tools-runtime.ts.
   toolAccess            String?
+  // Connectors (Settings -> Connectors) this task may use, as a JSON array of connector
+  // type ids, e.g. ["gmail","notion"]. Only these are exposed to the agent, and only the
+  // task owner's connected accounts. Defaults (workload / saved repo) are copied in at
+  // creation time, never at run time. Null = none. See src/lib/connectors/registry.ts.
+  connectors            String?
   // "Allow subtasks" (Advanced Options). When true the agent is told it may queue
   // follow-up tasks by writing `.subtasks.json` at its workspace root; after a
   // successful run the worker turns each entry into a new Task with
@@ -709,6 +714,44 @@ model KnowledgeEntry {
 // UI and the internal API off the open internet, not to partition data.
 // ---------------------------------------------------------------------------
 
+// A connected external account (Settings -> Connectors): Google Calendar, Gmail, Google
+// Drive, Notion, … that agents can use through the worker's connectors MCP server.
+// One per (type, owner). Tokens are AES-256-GCM encrypted (src/lib/connectors/crypto.ts)
+// and never leave the app/worker processes. See src/lib/connectors/.
+model Connector {
+  id            String    @id @default(cuid())
+  /// Connector type id from CONNECTOR_TYPES ("google-calendar" | "gmail" | "google-drive" | "notion").
+  type          String
+  /// Display name (defaults to the type's name).
+  name          String
+  /// Account that owns it; null when sign-in is off (shared by everyone on the install).
+  ownerUserId   String?
+  owner         User?     @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
+  /// The external account it's signed in as (e.g. an email address or a Notion workspace).
+  accountLabel  String?
+  /// "pending" (sign-in not finished) | "connected" | "expired" | "error".
+  status        String    @default("pending")
+  statusMessage String?
+  /// Encrypted JSON { accessToken, refreshToken?, expiresAt? }.
+  credentials   String?
+  /// JSON array of the OAuth scopes the provider granted.
+  scopes        String    @default("[]")
+  /// JSON array of opted-in write capability ids (e.g. ["drafts"]). Empty = read-only.
+  capabilities  String    @default("[]")
+  /// Pending sign-in: random state, PKCE verifier, the capabilities asked for, expiry.
+  oauthState          String?   @unique
+  oauthCodeVerifier   String?
+  oauthPendingCapabilities String?
+  oauthStateExpiresAt DateTime?
+  connectedAt   DateTime?
+  lastUsedAt    DateTime?
+  lastTestedAt  DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@index([ownerUserId])
+}
+
 model User {
   id           String   @id @default(cuid())
   email        String   @unique // always stored lower-cased (normalizeEmail())
@@ -730,6 +773,7 @@ model User {
   identities   UserIdentity[]
   sshKeys      UserSshKey[]
   webhooks     Webhook[]
+  connectors   Connector[]
 }
 
 // A sign-in provider (Settings → Security → Sign-in providers): Google, GitHub or any

@@ -295,6 +295,7 @@ export async function runProviderBurst(
           priority: tpl.priority ?? "normal",
           effort: tpl.effort ?? null,
           toolAccess: tpl.toolAccess ?? null,
+          connectors: tpl.connectors ?? null,
           allowSubtasks: Boolean(tpl.allowSubtasks),
           position: (maxPos._max.position ?? -1) + 1 + created,
           recurringTemplateId: tpl.id,

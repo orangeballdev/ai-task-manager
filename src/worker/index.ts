@@ -66,6 +66,7 @@ import { integrationsInWorker } from "../lib/deployment";
 import { modelFitsProvider } from "../lib/slack-provider";
 import { prepareAgentTools, type PreparedAgentTools } from "../lib/agent-tools-runtime";
 import { prepareMcpServers, type PreparedMcpServers } from "../lib/mcp-servers-runtime";
+import { prepareConnectors, type PreparedConnectors } from "../lib/connectors/mcp-host-runtime";
 import { initTelemetry } from "../lib/otel";
 import { registerDbSizeGauges, withDbTelemetry } from "../lib/db-telemetry";
 import { agentRunErrorType } from "../lib/gen-ai-telemetry";
@@ -548,6 +549,7 @@ async function createRequestedSubtasks(task: any): Promise<void> {
           priority: task.priority,
           effort: task.effort,
           toolAccess: task.toolAccess ?? null,
+          connectors: task.connectors ?? null,
           teamId: task.teamId ?? null,
           labels: task.labels ?? null,
           systemPrompt: task.systemPrompt ?? null,
@@ -1426,9 +1428,28 @@ async function runTaskOnce(taskId: string) {
   // External MCP servers (Settings → MCP Servers): every enabled server is handed to
   // the agent CLI. A broken config is logged and skipped rather than failing the task —
   // unlike tool access, leaving MCP servers out never widens what the agent can do.
+  // Connectors (Settings → Connectors): only the ones this task selected (Task.connectors),
+  // for the task owner's connected accounts, served by the worker's localhost connectors
+  // MCP server under a per-run token — the OAuth tokens never reach the agent. Like MCP
+  // servers, a failure is logged and the run continues without them.
+  let connectors: PreparedConnectors = { server: undefined, promptSection: "", summary: "", cleanup: async () => {} };
+  try {
+    connectors = await prepareConnectors({
+      taskId,
+      selection: task.connectors,
+      providerType: providerMode,
+      workspaceRoot: getWorkspacePath(taskId),
+      log: (line) => log(taskId, line, "system"),
+    });
+  } catch (err) {
+    await log(taskId, `Failed to prepare connectors, continuing without them: ${err instanceof Error ? err.message : String(err)}`, "error");
+  }
+  if (connectors.summary) await log(taskId, connectors.summary, "system");
+  if (connectors.promptSection) prompt.system = `${prompt.system}\n\n${connectors.promptSection}`;
+
   let mcpServers: PreparedMcpServers = { mcp: undefined, promptSection: "", serverNames: [], summary: "", cleanup: async () => {} };
   try {
-    mcpServers = await prepareMcpServers(taskId, providerMode);
+    mcpServers = await prepareMcpServers(taskId, providerMode, connectors.server ? [connectors.server] : []);
   } catch (err) {
     await log(taskId, `Failed to prepare MCP servers, continuing without them: ${err instanceof Error ? err.message : String(err)}`, "error");
   }
@@ -1732,7 +1753,7 @@ async function runTaskOnce(taskId: string) {
         getNextMessage,
         isCancelled,
         onTokenUpdate,
-        [agentTools.promptSection, mcpServers.promptSection, toolsPrompt, libraryPrompt, skillsPrompt, fileRequestsPrompt, librarySavePrompt, subtasksPrompt].filter(Boolean).join("\n\n"),
+        [agentTools.promptSection, mcpServers.promptSection, connectors.promptSection, toolsPrompt, libraryPrompt, skillsPrompt, fileRequestsPrompt, librarySavePrompt, subtasksPrompt].filter(Boolean).join("\n\n"),
         agentSpan,
         parseTeamProgress(task.teamProgress),
         teamStageProvider,
@@ -1747,7 +1768,7 @@ async function runTaskOnce(taskId: string) {
         }, getNextMessage, getWorkspacePath(taskId), isCancelled, onTokenUpdate))
   ).finally(() => {
     stopFileRequestWatcher();
-    return Promise.all([agentTools.cleanup(), mcpServers.cleanup()]);
+    return Promise.all([agentTools.cleanup(), mcpServers.cleanup(), connectors.cleanup()]);
   });
 
   await settleUndeliveredMessages(taskId, result);
@@ -2923,6 +2944,7 @@ async function triggerRecurringTasks() {
           priority: t.priority,
           effort: t.effort,
           toolAccess: t.toolAccess ?? null,
+          connectors: t.connectors ?? null,
           allowSubtasks: Boolean(t.allowSubtasks),
           position: (maxPos._max.position ?? -1) + 1,
           recurringTemplateId: t.id,

@@ -40,6 +40,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         createPR: template.createPR,
         position: pos++,
         toolAccess: template.toolAccess ?? null,
+        connectors: template.connectors ?? null,
         allowSubtasks: Boolean(template.allowSubtasks),
         recurringTemplateId: template.id,
         ...templateWorkloadFields(template),
