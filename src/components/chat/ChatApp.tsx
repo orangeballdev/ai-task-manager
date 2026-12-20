@@ -43,6 +43,7 @@ import {
   type QueuedMessage,
 } from "@/lib/assistant-chat-queue";
 import { clearConversation, createChatEpoch } from "@/lib/assistant-chat-clear";
+import { afterDeletion, bulkDeleteConfirmation, conversationsOlderThan, describeDays } from "@/lib/assistant-history";
 import { ChatQueue } from "./ChatQueue";
 import { ChatSidebar } from "./ChatSidebar";
 import { ChatMessageList } from "./ChatMessages";
@@ -103,6 +104,9 @@ async function errorMessage(res: Response, fallback: string): Promise<string> {
   }
 }
 
+/** How many conversations GET /api/assistant/conversations returns (listConversations()). */
+const LIST_LIMIT = 50;
+
 function setUrl(id: string | null) {
   const url = id ? `/chat?c=${encodeURIComponent(id)}` : "/chat";
   if (typeof window !== "undefined" && window.location.pathname + window.location.search !== url) {
@@ -114,6 +118,8 @@ export function ChatApp() {
   const searchParams = useSearchParams();
   const [conversations, setConversations] = useState<ConversationListItem[]>([]);
   const [listLoading, setListLoading] = useState(true);
+  // "Manage history" → Auto-delete chats: days, or null for never (the default).
+  const [autoDeleteDays, setAutoDeleteDays] = useState<number | null>(null);
   const [conversationId, setConversationId] = useState<string | null>(searchParams.get("c"));
   const [title, setTitle] = useState<string>("");
   const [chat, setChat] = useState<ChatState>(EMPTY);
@@ -183,13 +189,26 @@ export function ChatApp() {
     try {
       const res = await fetch(API, { cache: "no-store" });
       if (!res.ok) throw new Error(await errorMessage(res, "Couldn't load conversations"));
-      const body = (await res.json()) as { conversations: ConversationListItem[] };
+      const body = (await res.json()) as {
+        conversations: ConversationListItem[];
+        autoDeleteDays?: number | null;
+        autoDeleted?: number;
+        autoDeletedIds?: string[];
+      };
       setConversations(body.conversations);
+      setAutoDeleteDays(body.autoDeleteDays ?? null);
+      if (body.autoDeletedIds?.length) {
+        const n = body.autoDeletedIds.length;
+        toast.message(`Auto-deleted ${n} chat${n === 1 ? "" : "s"} not used in ${describeDays(body.autoDeleteDays ?? null)}.`);
+        dropDeleted(body.autoDeletedIds); // the open chat may have been one of them
+      }
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Couldn't load conversations");
     } finally {
       setListLoading(false);
     }
+    // dropDeleted() only uses refs and state setters (through newChat()/resetView()).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const openConversation = useCallback(async (id: string) => {
@@ -608,6 +627,72 @@ export function ChatApp() {
     if (id === conversationId) setTitle(newTitle);
   }
 
+  /** Forgets deleted conversations here: their stored queues, and the open one (→ a new chat). */
+  function dropDeleted(ids: readonly string[]) {
+    for (const id of ids) writeStoredQueue(id, []);
+    const open = activeRef.current;
+    setConversations((list) => afterDeletion(list, ids, open).conversations);
+    if (afterDeletion([], ids, open).activeDeleted) newChat();
+  }
+
+  /** "Manage history" → Delete all chats / Delete chats older than…: confirm, delete, refresh the list. */
+  async function bulkDelete(scope: { kind: "all" } | { kind: "olderThan"; days: number }) {
+    const matching = scope.kind === "all" ? conversations.length : conversationsOlderThan(conversations, scope.days).length;
+    // (The list holds the latest LIST_LIMIT chats; when it's full, older ones may exist beyond it.)
+    if (scope.kind === "olderThan" && matching === 0 && conversations.length < LIST_LIMIT) {
+      toast.message(`No chats older than ${describeDays(scope.days)}.`);
+      return;
+    }
+    const ok = await confirm({ ...bulkDeleteConfirmation(scope, matching), variant: "destructive" });
+    if (!ok) return;
+    const res = await fetch(API, {
+      method: "DELETE",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(scope.kind === "all" ? { all: true } : { olderThanDays: scope.days }),
+    });
+    if (!res.ok) {
+      toast.error(await errorMessage(res, "Couldn't delete the chats"));
+      return;
+    }
+    const { deleted, ids } = (await res.json()) as { deleted: number; ids: string[] };
+    dropDeleted(ids);
+    toast.success(deleted === 0 ? "No chats to delete." : deleted === 1 ? "Deleted 1 chat." : `Deleted ${deleted} chats.`);
+    void loadList(); // the list only shows the latest 50: fetch what's left
+  }
+
+  /** "Manage history" → Auto-delete chats: saved per user and applied at once. */
+  async function changeAutoDelete(days: number | null) {
+    const previous = autoDeleteDays;
+    if (days === previous) return;
+    if (days !== null) {
+      const matching = conversationsOlderThan(conversations, days).length;
+      if (matching > 0) {
+        const ok = await confirm({
+          title: `Auto-delete chats older than ${describeDays(days)}?`,
+          description: `Chats you haven't used for ${describeDays(days)} will be deleted automatically from now on, starting with ${matching === 1 ? "1 chat" : `${matching} chats`} right away. Tasks they created are kept.`,
+          confirmLabel: "Turn on",
+          variant: "destructive",
+        });
+        if (!ok) return;
+      }
+    }
+    setAutoDeleteDays(days);
+    const res = await fetch(`/api/assistant/settings`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ autoDeleteDays: days }),
+    });
+    if (!res.ok) {
+      setAutoDeleteDays(previous);
+      toast.error(await errorMessage(res, "Couldn't save the auto-delete setting"));
+      return;
+    }
+    const { autoDeletedIds } = (await res.json()) as { autoDeletedIds?: string[] };
+    if (autoDeletedIds?.length) dropDeleted(autoDeletedIds);
+    toast.success(days === null ? "Chats are no longer deleted automatically." : `Chats not used for ${describeDays(days)} are deleted automatically.`);
+    void loadList();
+  }
+
   async function remove(id: string) {
     const c = conversations.find((x) => x.id === id);
     const ok = await confirm({
@@ -622,9 +707,7 @@ export function ChatApp() {
       toast.error(await errorMessage(res, "Couldn't delete the conversation"));
       return;
     }
-    setConversations((list) => list.filter((x) => x.id !== id));
-    writeStoredQueue(id, []); // its queue goes with it
-    if (id === conversationId) newChat();
+    dropDeleted([id]); // its queue goes with it; the open chat switches to a new one
   }
 
   const empty = chat.messages.length === 0 && queue.length === 0 && !loadingConversation;
@@ -669,6 +752,10 @@ export function ChatApp() {
         onNew={newChat}
         onRename={(id, t) => void rename(id, t)}
         onDelete={(id) => void remove(id)}
+        onDeleteAll={() => void bulkDelete({ kind: "all" })}
+        onDeleteOlderThan={(days) => void bulkDelete({ kind: "olderThan", days })}
+        autoDeleteDays={autoDeleteDays}
+        onAutoDeleteChange={(days) => void changeAutoDelete(days)}
         open={sidebarOpen}
         onClose={() => setSidebarOpen(false)}
       />

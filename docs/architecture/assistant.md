@@ -23,6 +23,8 @@ saved repository.
 | `src/lib/assistant-chat.ts` | Pure client state for the Chat page: `messagesFromTranscript()`, `applyEvent()` (SSE events → messages), `parseSseBuffer()`, `groupConversations()`, tool labels. Unit-tested in `assistant-chat.test.ts`. |
 | `src/lib/assistant-chat-queue.ts` | Pure: the Chat page's message queue — `queueStatus()` (send the head now, or why not), edit / remove / requeue helpers, `awaitingConfirmation()`, `pauseReason()`, localStorage persistence. Unit-tested in `assistant-chat-queue.test.ts`. |
 | `src/lib/assistant-chat-clear.ts` | Pure-ish: the Chat page's half of clearing a conversation — `clearConversation()` (reset the view, empty the stored queue, `DELETE …/messages`) and `createChatEpoch()`, the guard that drops a stale turn's late events. Unit-tested in `assistant-chat-clear.test.ts`. |
+| `src/lib/assistant-history.ts` | Pure: chat history management — `parseBulkDelete()` (`{ all }` / `{ olderThanDays }` / `{ before }`), `cutoffForDays()`, the per-user auto-delete setting (`autoDeleteSettingKey()`, `parseAutoDeleteSetting()`), and the sidebar's `afterDeletion()` / `conversationsOlderThan()` / `bulkDeleteConfirmation()`. Unit-tested in `assistant-history.test.ts`. |
+| `src/lib/assistant-history-store.ts` | `deleteConversations()` (bulk, owner-scoped), `get/setAutoDeleteDays()`, `applyAutoDelete()`. Route-tested in `assistant-history-routes.test.ts`. |
 | `src/components/chat/*` | The Chat page UI (`/chat`, `ChatApp`): sidebar, message list, tool rows, `TaskLinks`, `ConfirmationCard`, `ChatComposer`, `ChatQueue`. Rendered to HTML in `chat-components.test.tsx`. |
 | `src/app/api/assistant/**` | Routes (below). End-to-end test: `assistant-chat-e2e.test.ts` (route handlers + the real SDK against a local fake Messages API). |
 
@@ -66,6 +68,13 @@ While a reply streams (text, tool calls, waiting on tool results) the composer s
 - **Errors:** a turn that ends with an error (stream `error`, failed request, lost connection) or that the user stopped **pauses** the queue with the reason; nothing is dropped. A queued message the server refused before storing it (non-2xx, e.g. 409 busy or no provider) has its optimistic bubbles withdrawn and goes back to the front. "Resume queue", sending another message, or the next turn that finishes cleanly (e.g. an approval) continues. A message whose turn started and then failed isn't re-sent (it's in the history), so nothing is duplicated.
 - **Persistence:** the queue belongs to its conversation and is kept in `localStorage` (`ctm.chat.queue.<id>`), like the history it belongs to: it survives a reload and switching conversations, and resumes when the conversation is opened (if the reply is still running server-side, the 409 pauses it). Deleting or clearing the conversation clears it.
 
+### Managing the history (deleting chats)
+
+- **One chat:** its row's ⋯ menu → Delete (confirmed). Deleting the open chat switches to a new one (`dropDeleted()` in `ChatApp`, which also empties the deleted chats' stored queues).
+- **Bulk:** the history icon beside "New chat" (`ManageHistoryMenu` in `ChatSidebar`) → "Delete chats older than…" (7 / 30 / 90 days, `HISTORY_AGE_CHOICES`) or "Delete all chats", each behind a destructive `confirm()`. They call `DELETE /api/assistant/conversations`, drop the returned ids from the list and then reload it (the list shows only the latest 50). "Older" means **last active** (`updatedAt`) before the cutoff, so a chat started long ago but used yesterday stays.
+- **Auto-delete:** the same menu's "Auto-delete chats" radio (Never — the default — 7, 30, 90, 180, 365 days). Stored per user in the `Setting` table under `chat_auto_delete_days:<userId>` (`chat_auto_delete_days` while sign-in is off; "never" = no row) through `PUT /api/assistant/settings`, which also applies it at once. It's applied again on every `GET /api/assistant/conversations` (loading the chat list), which reports `autoDeleteDays` and what it removed (`autoDeleted` / `autoDeletedIds`: a toast, and the open chat switches to a new one if it went). Auto-delete skips a conversation whose reply is running right now; a manual bulk delete cancels it (`cancelAssistantTurn()`) first.
+- Every deletion goes through `conversationOwnerFilter()`, so only the caller's chats are touched, and removes the conversation's messages (they're on the row), `AssistantAction` and `AssistantAttachment` rows (deleted explicitly in the same transaction as well as by cascade) and its attachment folder on disk.
+
 ### Clearing the history
 
 The header's eraser button ("Clear history", shown once the conversation has content) empties the open conversation after a destructive `confirm()`. The history lives in three places and all three are emptied:
@@ -90,9 +99,11 @@ Sending: `POST …/messages { content, attachmentIds }` (text or files, or both)
 
 | Method & path | |
 |---|---|
-| `GET /api/assistant/conversations` | The caller's conversations (`pendingActions` count each). |
+| `GET /api/assistant/conversations` | The caller's conversations (`pendingActions` count each), after applying their auto-delete setting → `{ conversations, autoDeleteDays, autoDeleted, autoDeletedIds }`. |
 | `POST /api/assistant/conversations` | `{ title? }` → new conversation (201). |
 | `GET /api/assistant/conversations/[id]` | `{ messages: DisplayMessage[], actions[], attachments[] }`. The display transcript hides thinking and raw tool results; each tool call carries a `result` summary (error, created/changed tasks, pending action id) and user messages their `attachments`. |
+| `DELETE /api/assistant/conversations` | Bulk delete the caller's conversations: exactly one of `{ all: true }`, `{ olderThanDays: n }` or `{ before: "<ISO>" }` (last active before it; 400 otherwise) → `{ deleted, ids }`. |
+| `GET` / `PUT /api/assistant/settings` | The caller's `{ autoDeleteDays: number \| null }` (null = never). `PUT` saves and applies it → `{ autoDeleteDays, autoDeleted, autoDeletedIds }`. |
 | `PATCH` / `DELETE …/[id]` | Rename / delete (actions and attachments cascade; the files are removed from disk). |
 | `POST …/[id]/messages` | `{ content?, attachmentIds?, providerId?, model?, effort? }` (text, files or both) → `text/event-stream`. `providerId: ""` means automatic and `model: ""` the connection's own model; left out, each falls back to the conversation's. |
 | `DELETE …/[id]/messages` | Clear the history (cancels a running reply; removes messages, actions and attachments; bumps `generation`) → the emptied conversation. |

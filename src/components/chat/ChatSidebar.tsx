@@ -1,15 +1,25 @@
 "use client";
-// The conversation list: "New chat", then the caller's conversations grouped by date,
-// each with rename / delete. On small screens it's a drawer over the chat.
+// The conversation list: "New chat" and the "Manage history" menu (delete all / older
+// chats, auto-delete), then the caller's conversations grouped by date, each with rename /
+// delete. On small screens it's a drawer over the chat.
 import { useState } from "react";
-import { MessageSquarePlus, MoreHorizontal, Pencil, Trash2, X } from "lucide-react";
+import { History, MessageSquarePlus, MoreHorizontal, Pencil, Trash2, X } from "lucide-react";
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { groupConversations, type ConversationListItem } from "@/lib/assistant-chat";
+import { AUTO_DELETE_CHOICES, HISTORY_AGE_CHOICES, describeDays } from "@/lib/assistant-history";
 
 interface Props {
   conversations: ConversationListItem[];
@@ -19,6 +29,11 @@ interface Props {
   onNew: () => void;
   onRename: (id: string, title: string) => void;
   onDelete: (id: string) => void;
+  /** "Manage history": delete every chat / chats not active for `days`, and the auto-delete setting. */
+  onDeleteAll?: () => void;
+  onDeleteOlderThan?: (days: number) => void;
+  autoDeleteDays?: number | null;
+  onAutoDeleteChange?: (days: number | null) => void;
   /** Small screens: whether the drawer is open. */
   open?: boolean;
   onClose?: () => void;
@@ -108,7 +123,100 @@ function ConversationRow({
   );
 }
 
-export function ChatSidebar({ conversations, activeId, loading, onSelect, onNew, onRename, onDelete, open, onClose, now }: Props) {
+/** The sidebar's "Manage history" menu (the history icon beside "New chat"). */
+export function ManageHistoryMenu({
+  hasConversations,
+  onDeleteAll,
+  onDeleteOlderThan,
+  autoDeleteDays,
+  onAutoDeleteChange,
+}: {
+  hasConversations: boolean;
+  onDeleteAll?: () => void;
+  onDeleteOlderThan?: (days: number) => void;
+  autoDeleteDays?: number | null;
+  onAutoDeleteChange?: (days: number | null) => void;
+}) {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        aria-label="Manage history"
+        title="Manage history"
+        data-testid="manage-history"
+        className="flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+      >
+        <History className="size-4" />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="min-w-52">
+        <DropdownMenuGroup>
+          <DropdownMenuLabel>Manage history</DropdownMenuLabel>
+          {onDeleteOlderThan && (
+            <DropdownMenuSub>
+              <DropdownMenuSubTrigger>
+                <Trash2 className="size-3.5" /> Delete chats older than…
+              </DropdownMenuSubTrigger>
+              <DropdownMenuSubContent>
+                {HISTORY_AGE_CHOICES.map((days) => (
+                  <DropdownMenuItem key={days} onClick={() => onDeleteOlderThan(days)}>
+                    {describeDays(days)}
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuSubContent>
+            </DropdownMenuSub>
+          )}
+          {onDeleteAll && (
+            <DropdownMenuItem variant="destructive" disabled={!hasConversations} onClick={onDeleteAll}>
+              <Trash2 className="size-3.5" /> Delete all chats
+            </DropdownMenuItem>
+          )}
+        </DropdownMenuGroup>
+        {onAutoDeleteChange && (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuSub>
+              <DropdownMenuSubTrigger>
+                <span className="flex-1">Auto-delete chats</span>
+                <span className="text-xs text-muted-foreground">{autoDeleteDays ? `> ${describeDays(autoDeleteDays)}` : "Never"}</span>
+              </DropdownMenuSubTrigger>
+              <DropdownMenuSubContent className="min-w-44">
+                <DropdownMenuGroup>
+                  <DropdownMenuLabel>Delete chats inactive for</DropdownMenuLabel>
+                  <DropdownMenuRadioGroup
+                    value={autoDeleteDays ? String(autoDeleteDays) : "never"}
+                    onValueChange={(v) => onAutoDeleteChange(v === "never" ? null : Number(v))}
+                  >
+                    {AUTO_DELETE_CHOICES.map((days) => (
+                      <DropdownMenuRadioItem key={days ?? "never"} value={days ? String(days) : "never"}>
+                        {days ? describeDays(days) : "Never"}
+                      </DropdownMenuRadioItem>
+                    ))}
+                  </DropdownMenuRadioGroup>
+                </DropdownMenuGroup>
+              </DropdownMenuSubContent>
+            </DropdownMenuSub>
+          </>
+        )}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+export function ChatSidebar({
+  conversations,
+  activeId,
+  loading,
+  onSelect,
+  onNew,
+  onRename,
+  onDelete,
+  onDeleteAll,
+  onDeleteOlderThan,
+  autoDeleteDays,
+  onAutoDeleteChange,
+  open,
+  onClose,
+  now,
+}: Props) {
   const groups = groupConversations(conversations, now);
   return (
     <>
@@ -130,6 +238,15 @@ export function ChatSidebar({ conversations, activeId, loading, onSelect, onNew,
             </span>
             New chat
           </button>
+          {(onDeleteAll || onDeleteOlderThan || onAutoDeleteChange) && (
+            <ManageHistoryMenu
+              hasConversations={conversations.length > 0}
+              onDeleteAll={onDeleteAll}
+              onDeleteOlderThan={onDeleteOlderThan}
+              autoDeleteDays={autoDeleteDays}
+              onAutoDeleteChange={onAutoDeleteChange}
+            />
+          )}
           {onClose && (
             <button type="button" onClick={onClose} aria-label="Close conversations" className="rounded-md p-1.5 text-muted-foreground hover:bg-muted md:hidden">
               <X className="size-4" />

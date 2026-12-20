@@ -9,6 +9,14 @@ user-noticeable fixes. Each entry is a `## YYYY-MM-DD · Title` heading, a one-p
 summary (shown on the homepage and in the feed), then optional detail. Link docs pages
 as root paths, e.g. `/docs/teams`.
 
+## 2026-12-20 · Manage your chat history
+
+You can now clean up the Chat page's history: delete every chat at once, delete chats you haven't used in 7, 30 or 90 days, or have old chats deleted automatically.
+
+- Open the history menu beside "New chat" in the chat sidebar. Every deletion asks for confirmation first and removes the chats' messages and attached files; tasks they created are kept.
+- "Auto-delete chats" is off ("Never") by default. When you pick a number of days, chats you haven't used for that long are deleted whenever the chat list loads. The setting is per account.
+- Single chats can still be deleted from their ⋯ menu; deleting the chat you have open switches to a new one.
+
 ## 2026-12-19 · Turn GitHub issues into tasks that open a pull request
 
 The GitHub integration can now pick up issues: label an open issue (`ai-task` by default) and the task manager creates a task for it, does the work, opens a pull request that closes the issue, and comments on the issue with the pull request and a summary of the change.

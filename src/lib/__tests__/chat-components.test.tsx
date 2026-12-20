@@ -328,3 +328,25 @@ test("sidebar groups conversations and marks the active one and pending approval
   const empty = renderToStaticMarkup(<ChatSidebar conversations={[]} activeId={null} onSelect={noop} onNew={noop} onRename={noop} onDelete={noop} />);
   assert.match(empty, /No conversations yet/);
 });
+
+test("sidebar shows the Manage history menu only when its actions are wired", () => {
+  const conversations = [{ id: "c1", title: "Old chat", model: null, pendingActions: 0, createdAt: "", updatedAt: new Date("2026-01-01T00:00:00").toISOString() }];
+  const plain = renderToStaticMarkup(<ChatSidebar conversations={conversations} activeId={null} onSelect={noop} onNew={noop} onRename={noop} onDelete={noop} />);
+  assert.doesNotMatch(plain, /data-testid="manage-history"/);
+  const html = renderToStaticMarkup(
+    <ChatSidebar
+      conversations={conversations}
+      activeId={null}
+      onSelect={noop}
+      onNew={noop}
+      onRename={noop}
+      onDelete={noop}
+      onDeleteAll={noop}
+      onDeleteOlderThan={noop}
+      autoDeleteDays={30}
+      onAutoDeleteChange={noop}
+    />,
+  );
+  assert.equal(count(html, 'data-testid="manage-history"'), 1);
+  assert.match(html, /aria-label="Manage history"/);
+});

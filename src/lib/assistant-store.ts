@@ -116,8 +116,15 @@ export async function saveConversation(
   if (saved.count === 0) throw new ConversationClearedError();
 }
 
+/** Deletes a conversation with its messages (on the row), actions and attachment rows. */
 export async function deleteConversation(id: string) {
-  await prisma.assistantConversation.delete({ where: { id } });
+  // Children explicitly as well as by cascade, so nothing is orphaned whatever the
+  // database's foreign-key enforcement.
+  await prisma.$transaction([
+    prisma.assistantAction.deleteMany({ where: { conversationId: id } }),
+    prisma.assistantAttachment.deleteMany({ where: { conversationId: id } }),
+    prisma.assistantConversation.deleteMany({ where: { id } }),
+  ]);
 }
 
 /**
