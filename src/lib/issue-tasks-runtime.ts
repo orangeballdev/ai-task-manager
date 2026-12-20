@@ -68,20 +68,24 @@ async function githubGet(url: string, token: string): Promise<Response> {
   return httpFetch(url, { headers: githubHeaders(token) });
 }
 
-async function listLabelledIssues(repoUrl: string, label: string, token: string): Promise<OpenIssue[]> {
+/**
+ * The open issues carrying the label, most recently updated first, so that on a repository
+ * with more than we read a newly labelled issue is still seen. `complete` is false then.
+ */
+async function listLabelledIssues(repoUrl: string, label: string, token: string): Promise<{ issues: OpenIssue[]; complete: boolean }> {
   const repoPath = parseRepoPath(repoUrl);
   const out: OpenIssue[] = [];
   for (let page = 1; page <= MAX_PAGES; page++) {
     const res = await githubGet(
-      `https://api.github.com/repos/${repoPath}/issues?state=open&labels=${encodeURIComponent(label)}&sort=created&direction=asc&per_page=100&page=${page}`,
+      `https://api.github.com/repos/${repoPath}/issues?state=open&labels=${encodeURIComponent(label)}&sort=updated&direction=desc&per_page=100&page=${page}`,
       token,
     );
     if (!res.ok) throw new Error(`GitHub issue list failed (${res.status}): ${(await res.text()).slice(0, 300)}`);
     const body = (await res.json()) as unknown[];
     out.push(...parseGitHubIssues(body));
-    if (!Array.isArray(body) || body.length < 100) break;
+    if (!Array.isArray(body) || body.length < 100) return { issues: out, complete: true };
   }
-  return out;
+  return { issues: out, complete: false };
 }
 
 /** GET /repos/{owner}/{repo} → its visibility, or "unknown" (fail closed) with why. */
@@ -230,15 +234,21 @@ export async function pollIssueTasks(opts: {
   ownerUserId?: string;
 }): Promise<string[]> {
   const { integrationId, config, repoUrl, token } = opts;
-  const open = await listLabelledIssues(repoUrl, config.issueLabel, token);
-  // Forget issues that were waiting for approval but are no longer open and labelled.
-  await prisma.issueLabelBlock.deleteMany({
-    where: { integrationId, repoUrl, issueNumber: { notIn: open.map((i) => i.number) } },
-  });
+  const { issues: open, complete } = await listLabelledIssues(repoUrl, config.issueLabel, token);
+  // Forget issues that were waiting for approval but are no longer open and labelled. With a
+  // partial list we can't tell, and forgetting one would repeat its "not picked up" comment.
+  if (complete) {
+    await prisma.issueLabelBlock.deleteMany({
+      where: { integrationId, repoUrl, issueNumber: { notIn: open.map((i) => i.number) } },
+    });
+  }
   const tracked = await prisma.issueTaskTrack.findMany({ where: { integrationId, repoUrl }, select: { issueNumber: true } });
+  // Every check of a blocked issue saves its row, so updatedAt is when it was last checked.
+  const blocked = await prisma.issueLabelBlock.findMany({ where: { integrationId, repoUrl }, select: { issueNumber: true, updatedAt: true } });
   const candidates = planIssueTasks(open, tracked.map((t: { issueNumber: number }) => t.issueNumber), {
     label: config.issueLabel,
     limit: MAX_ISSUE_CHECKS_PER_POLL,
+    blocked: blocked.map((b: { issueNumber: number; updatedAt: Date }) => ({ issueNumber: b.issueNumber, checkedAt: b.updatedAt })),
   });
   if (candidates.length === 0) return [];
 

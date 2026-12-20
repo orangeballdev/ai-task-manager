@@ -39,6 +39,7 @@ const issue = (number: number, labels = ["ai-task"], extra: Partial<OpenIssue> =
   body: "Fix the thing",
   author: "octo",
   labels,
+  updatedAt: "2026-01-01T00:00:00Z",
   ...extra,
 });
 
@@ -60,13 +61,13 @@ test("normalizeIssueTaskConfig: off by default, default label, pickup comment on
 
 test("parseGitHubIssues drops pull requests and keeps label names", () => {
   const parsed = parseGitHubIssues([
-    { number: 1, html_url: "u1", title: "A", body: "b", user: { login: "x" }, labels: [{ name: "ai-task" }, "bug"], state: "open" },
+    { number: 1, html_url: "u1", title: "A", body: "b", user: { login: "x" }, labels: [{ name: "ai-task" }, "bug"], state: "open", updated_at: "2026-01-02T00:00:00Z" },
     { number: 2, html_url: "u2", title: "PR", pull_request: { url: "…" }, labels: [] },
     { number: "3", title: "bad number" },
     { number: 4, title: "no body", body: null, labels: [] },
   ]);
   assert.equal(parsed.length, 2);
-  assert.deepEqual(parsed[0], { number: 1, url: "u1", title: "A", body: "b", author: "x", labels: ["ai-task", "bug"] });
+  assert.deepEqual(parsed[0], { number: 1, url: "u1", title: "A", body: "b", author: "x", labels: ["ai-task", "bug"], updatedAt: "2026-01-02T00:00:00Z" });
   assert.equal(parsed[1].number, 4);
   assert.equal(parsed[1].body, "");
   assert.deepEqual(parseGitHubIssues({ message: "Not Found" }), []);
@@ -79,6 +80,20 @@ test("planIssueTasks: labelled, untracked, oldest first, capped", () => {
   const many = Array.from({ length: 20 }, (_, i) => issue(i + 1));
   assert.equal(planIssueTasks(many, [], { label: "ai-task" }).length, MAX_ISSUE_TASKS_PER_POLL);
   assert.equal(planIssueTasks(many, [], { label: "ai-task", limit: 2 }).length, 2);
+});
+
+test("planIssueTasks: blocked issues never keep newer ones waiting, and take turns", () => {
+  const checkedAt = (min: number) => new Date(Date.UTC(2026, 0, 10, 12, min));
+  const open = Array.from({ length: 31 }, (_, i) => issue(i + 1));
+  const blocked = Array.from({ length: 30 }, (_, i) => ({ issueNumber: i + 1, checkedAt: checkedAt(i < 20 ? 5 : 0) }));
+  const plan = (issues: OpenIssue[]) => planIssueTasks(issues, [], { label: "ai-task", limit: 20, blocked }).map((i) => i.number);
+  // #31 was never checked: first. Then #21-30, checked longest ago, then the others.
+  assert.deepEqual(plan(open), [31, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+  // #20 changed since its check (say, relabelled): ahead of the other blocked ones.
+  const changed = open.map((i) => (i.number === 20 ? { ...i, updatedAt: "2026-01-10T12:06:00Z" } : i));
+  assert.deepEqual(plan(changed).slice(0, 3), [31, 20, 21]);
+  // An unreadable update time still gets its turn.
+  assert.deepEqual(plan([issue(1, ["ai-task"], { updatedAt: "" })]), [1]);
 });
 
 test("task title, description and context", () => {
@@ -194,6 +209,9 @@ test("hasWriteAccess: write, maintain and admin count; triage, read and none don
   assert.equal(hasWriteAccess({ permission: "read", role_name: "triage" }), false);
   assert.equal(hasWriteAccess({ permission: "read", role_name: "read" }), false);
   assert.equal(hasWriteAccess({ permission: "none" }), false);
+  // Custom roles: the base permission decides, not the name.
+  assert.equal(hasWriteAccess({ permission: "write", role_name: "release-manager" }), true);
+  assert.equal(hasWriteAccess({ permission: "read", role_name: "release-manager" }), false);
   assert.equal(hasWriteAccess({ permission: "write" }), true);
   assert.equal(hasWriteAccess(null), false);
 });

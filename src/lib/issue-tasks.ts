@@ -56,6 +56,8 @@ export interface OpenIssue {
   body: string;
   author: string;
   labels: string[];
+  /** When anything on the issue last changed (labels, text, comments); "" if GitHub didn't say. */
+  updatedAt: string;
 }
 
 type Obj = Record<string, unknown>;
@@ -78,6 +80,7 @@ export function parseGitHubIssues(body: unknown): OpenIssue[] {
       body: s(item.body),
       author: s(obj(item.user).login),
       labels: arr(item.labels).map((l) => (typeof l === "string" ? l : s(obj(l).name))).filter(Boolean),
+      updatedAt: s(item.updated_at),
     }))
     .filter((issue) => Number.isFinite(issue.number) && issue.number > 0);
 }
@@ -87,19 +90,42 @@ function hasLabel(issue: OpenIssue, label: string): boolean {
   return issue.labels.some((l) => l.toLowerCase() === want);
 }
 
+/** A labelled issue that failed its label approval, and when that was last checked. */
+export interface BlockedIssue {
+  issueNumber: number;
+  checkedAt: Date;
+}
+
 /**
- * The labelled open issues that don't have a task yet, oldest first, at most `limit`.
+ * The labelled open issues that don't have a task yet, at most `limit`.
  * An issue is only ever turned into one task: to run it again, retry that task.
+ *
+ * Issues never turned away come first, oldest first. `blocked` ones (see decideIssueApproval())
+ * follow, so a pile of them can't use up the limit and keep newer issues waiting: first those
+ * changed since their last check (perhaps relabelled), then the rest, each least recently
+ * checked first so that all of them get their turn.
  */
 export function planIssueTasks(
   open: OpenIssue[],
   trackedNumbers: Iterable<number>,
-  opts: { label: string; limit?: number },
+  opts: { label: string; limit?: number; blocked?: Iterable<BlockedIssue> },
 ): OpenIssue[] {
   const tracked = new Set(trackedNumbers);
+  const checkedAt = new Map<number, number>();
+  for (const b of opts.blocked ?? []) checkedAt.set(b.issueNumber, b.checkedAt.getTime());
+  const rank = (issue: OpenIssue): number => {
+    const checked = checkedAt.get(issue.number);
+    if (checked === undefined) return 0;
+    return Date.parse(issue.updatedAt) >= checked ? 1 : 2;
+  };
   return open
     .filter((issue) => !tracked.has(issue.number) && hasLabel(issue, opts.label))
-    .sort((a, b) => a.number - b.number)
+    .sort(
+      (a, b) =>
+        rank(a) - rank(b) ||
+        (checkedAt.get(a.number) ?? 0) - (checkedAt.get(b.number) ?? 0) ||
+        a.number - b.number,
+    )
     .slice(0, opts.limit ?? MAX_ISSUE_TASKS_PER_POLL);
 }
 
@@ -169,12 +195,12 @@ export function summarizeIssueEvents(events: unknown, label: string): IssueEvent
 /**
  * GET /repos/{owner}/{repo}/collaborators/{user}/permission → whether the user has write,
  * maintain or admin access. Null (404: not a collaborator, or a bot/app that isn't one) → false.
+ * `permission` is the base access level (maintain → write, triage → read), so it also covers
+ * custom roles, whose `role_name` can be anything.
  */
 export function hasWriteAccess(body: unknown): boolean {
   const p = obj(body);
-  const role = s(p.role_name).toLowerCase();
-  if (role) return role === "write" || role === "maintain" || role === "admin";
-  const permission = s(p.permission).toLowerCase();
+  const permission = s(p.permission || p.role_name).toLowerCase();
   return permission === "write" || permission === "maintain" || permission === "admin";
 }
 
