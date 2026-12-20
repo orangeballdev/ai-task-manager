@@ -1,6 +1,6 @@
 "use client";
 import { copyToClipboard } from "@/lib/clipboard";
-import { useState, useEffect, useCallback, useSyncExternalStore } from "react";
+import { useState, useEffect, useCallback, useSyncExternalStore, type Dispatch, type SetStateAction } from "react";
 import { fetchJson } from "@/lib/fetch-json";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -32,11 +32,41 @@ interface Webhook {
   repoBranch: string | null;
   mode: WebhookMode;
   reviewOnUpdate: boolean;
+  // Assistant mode (src/lib/webhook-assistant.ts).
+  assistantInstructions: string | null;
+  runAsUserId: string | null;
+  allowedActions: string[] | null;
+  effectiveAllowedActions: string[];
+  maxTasksPerEvent: number;
+  rateLimitPerHour: number;
   isEnabled: boolean;
   createdAt: string;
 }
 
-type WebhookMode = "task" | "pr_review";
+type WebhookMode = "task" | "pr_review" | "assistant";
+
+interface ActionOptions {
+  actions: string[];
+  defaults: string[];
+  destructive: string[];
+  defaultMaxTasksPerEvent: number;
+  defaultRateLimitPerHour: number;
+}
+
+interface AppUser {
+  id: string;
+  email: string;
+  name: string | null;
+  current?: boolean;
+}
+
+const FALLBACK_ACTION_OPTIONS: ActionOptions = {
+  actions: ["create_tasks", "start_task", "send_task_message", "update_task"],
+  defaults: ["create_tasks", "start_task", "send_task_message", "update_task"],
+  destructive: ["delete_task", "delete_file", "remove_repository", "delete_team", "delete_skill"],
+  defaultMaxTasksPerEvent: 5,
+  defaultRateLimitPerHour: 30,
+};
 
 interface FormState {
   name: string;
@@ -49,6 +79,12 @@ interface FormState {
   repoBranch: string;
   mode: WebhookMode;
   reviewOnUpdate: boolean;
+  assistantInstructions: string;
+  // "" = the webhook's owner.
+  runAsUserId: string;
+  allowedActions: string[];
+  maxTasksPerEvent: number;
+  rateLimitPerHour: number;
   isEnabled: boolean;
 }
 
@@ -62,6 +98,25 @@ interface Template {
 // itself (src/lib/pr-webhook.ts) and posts the review back on the PR, so these only pick
 // the mode and clear the templates (blank = built from the PR).
 const TEMPLATES: Template[] = [
+  {
+    label: "Assistant: Sentry errors → fix task",
+    fields: {
+      mode: "assistant",
+      assistantInstructions:
+        "For new Sentry errors, find the repository the error comes from (match the Sentry project to a saved repository), " +
+        "create one fix task with the error, the stack trace and the link to the issue in its description, and start it. " +
+        "Ignore resolved or ignored issues.",
+    },
+  },
+  {
+    label: "Assistant: GitHub issues → triage",
+    fields: {
+      mode: "assistant",
+      assistantInstructions:
+        "For newly opened GitHub issues labelled bug, create a task on that repository to reproduce and fix it, and start it. " +
+        "For other issues, do nothing and say why.",
+    },
+  },
   {
     label: "Pull request review (GitHub, GitLab, Bitbucket)",
     fields: { mode: "pr_review", taskTitle: "", taskDescription: "", taskContext: "", repoUrl: "", repoBranch: "" },
@@ -128,15 +183,70 @@ const emptyForm = (): FormState => ({
   repoBranch: "",
   mode: "task",
   reviewOnUpdate: true,
+  assistantInstructions: "",
+  runAsUserId: "",
+  allowedActions: [...FALLBACK_ACTION_OPTIONS.defaults],
+  maxTasksPerEvent: FALLBACK_ACTION_OPTIONS.defaultMaxTasksPerEvent,
+  rateLimitPerHour: FALLBACK_ACTION_OPTIONS.defaultRateLimitPerHour,
   isEnabled: true,
 });
+
+type WebhookLogEntry = { at: string; type: string; tool?: string; error?: string; isError?: boolean; denied?: boolean; title?: string; text?: string; message?: string; status?: string; reason?: string };
 
 interface WebhookEvent {
   id: string;
   status: string;
   taskId: string | null;
+  taskIds?: string[];
   errorMessage: string | null;
+  eventType?: string | null;
+  conversationId?: string | null;
+  log?: WebhookLogEntry[];
   createdAt: string;
+}
+
+/** One line of an assistant run's audit log. */
+function logLine(e: WebhookLogEntry): string {
+  switch (e.type) {
+    case "tool_call": return `→ ${e.tool}`;
+    case "tool_result": return e.denied ? `✕ ${e.tool} denied: ${e.error}` : e.isError ? `✕ ${e.tool}: ${e.error ?? "error"}` : `✓ ${e.tool}`;
+    case "confirmation_required": return `… ${e.tool} needs approval: ${e.title}`;
+    case "auto_approved": return `✓ auto-approved ${e.tool}: ${e.title}`;
+    case "action_result": return `${e.status === "executed" ? "✓" : "✕"} ${e.tool} ${e.status}${e.error ? `: ${e.error}` : ""}`;
+    case "left_pending": return `… ${e.tool} left pending: ${e.reason}`;
+    case "error": return `✕ ${e.message}`;
+    case "reply": return `“${e.text}”`;
+    default: return e.type;
+  }
+}
+
+function AssistantEventDetails({ event }: { event: WebhookEvent }) {
+  const [open, setOpen] = useState(false);
+  const log = event.log ?? [];
+  return (
+    <div className="flex flex-col gap-1 min-w-0">
+      <div className="flex items-center gap-2 min-w-0">
+        {event.eventType && <span className="font-mono text-muted-foreground truncate">{event.eventType}</span>}
+        {event.conversationId && (
+          <Link href={`/chat?c=${event.conversationId}`} className="text-blue-400 hover:underline shrink-0">conversation</Link>
+        )}
+        {(event.taskIds ?? []).map((id) => (
+          <Link key={id} href={`/tasks/${id}`} className="text-blue-400 hover:underline shrink-0">task/{id.slice(0, 8)}</Link>
+        ))}
+        {log.length > 0 && (
+          <button type="button" onClick={() => setOpen((o) => !o)} className="text-muted-foreground hover:text-foreground shrink-0">
+            {open ? "hide log" : `log (${log.length})`}
+          </button>
+        )}
+      </div>
+      {event.errorMessage && <span className="text-muted-foreground truncate" title={event.errorMessage}>{event.errorMessage}</span>}
+      {open && (
+        <ol className="flex flex-col gap-0.5 font-mono text-[11px] text-muted-foreground border-l border-border pl-2">
+          {log.map((e, i) => <li key={i} className="break-words">{logLine(e)}</li>)}
+        </ol>
+      )}
+    </div>
+  );
 }
 
 // window.location.origin never changes for the lifetime of the page.
@@ -166,6 +276,10 @@ const statusColors: Record<string, string> = {
   unauthorized: "text-yellow-500",
   error: "text-red-500",
   ignored: "text-muted-foreground",
+  accepted: "text-blue-400",
+  running: "text-blue-400",
+  duplicate: "text-muted-foreground",
+  rate_limited: "text-yellow-500",
 };
 
 function WebhookRow({
@@ -218,6 +332,8 @@ function WebhookRow({
               </Badge>
               {webhook.mode === "pr_review" ? (
                 <Badge variant="outline" className="text-xs">PR review</Badge>
+              ) : webhook.mode === "assistant" ? (
+                <Badge variant="outline" className="text-xs">Assistant</Badge>
               ) : (
                 <span className="text-xs text-muted-foreground font-mono">{webhook.secretHeader}</span>
               )}
@@ -244,7 +360,9 @@ function WebhookRow({
             <p className="text-xs text-muted-foreground truncate">
               {webhook.mode === "pr_review"
                 ? webhook.taskTitle || "Reviews opened and updated pull requests, posts the review as a PR comment"
-                : webhook.taskTitle}
+                : webhook.mode === "assistant"
+                  ? webhook.assistantInstructions || "Each signed delivery starts an assistant chat that decides what to do"
+                  : webhook.taskTitle}
             </p>
           </div>
           <div className="flex items-center gap-1 shrink-0">
@@ -300,7 +418,9 @@ function WebhookRow({
                     <span className={`shrink-0 w-20 font-medium ${statusColors[event.status] ?? "text-muted-foreground"}`}>
                       {event.status}
                     </span>
-                    {event.taskId ? (
+                    {webhook.mode === "assistant" && (event.conversationId || event.log?.length) ? (
+                      <AssistantEventDetails event={event} />
+                    ) : event.taskId ? (
                       <Link href={`/tasks/${event.taskId}`} className="text-blue-400 hover:underline truncate" title={event.errorMessage ?? undefined}>
                         task/{event.taskId.slice(0, 8)}
                       </Link>
@@ -320,6 +440,109 @@ function WebhookRow({
   );
 }
 
+/** Assistant mode's settings: instructions, run-as account and guardrails. */
+function AssistantSettings({
+  form,
+  setForm,
+  options,
+  users,
+}: {
+  form: FormState;
+  setForm: Dispatch<SetStateAction<FormState>>;
+  options: ActionOptions;
+  users: AppUser[];
+}) {
+  const toggle = (action: string, on: boolean) =>
+    setForm((f) => ({ ...f, allowedActions: on ? [...new Set([...f.allowedActions, action])] : f.allowedActions.filter((a) => a !== action) }));
+  const ordered = [...options.actions].sort((a, b) => {
+    const rank = (x: string) => (options.defaults.includes(x) ? 0 : options.destructive.includes(x) ? 2 : 1);
+    return rank(a) - rank(b) || a.localeCompare(b);
+  });
+  return (
+    <div className="rounded-md border border-border bg-muted/30 p-3 flex flex-col gap-3">
+      <p className="text-xs text-muted-foreground">
+        Each signed delivery starts a conversation with the chat assistant (same tools as the{" "}
+        <Link href="/chat" className="text-blue-400 hover:underline">Chat</Link> page), with the event&apos;s type, headers and
+        payload as the message. Nobody is asked anything: actions that would wait for Approve run automatically when they&apos;re
+        allowed below, and the rest come back to the assistant as errors. The conversation shows on the Chat page of the
+        account it runs as; tasks it creates are labelled <code className="bg-muted px-1 rounded">webhook</code>.
+      </p>
+      <div>
+        <Label htmlFor="wh-instructions">Instructions <span className="text-muted-foreground font-normal">(optional)</span></Label>
+        <Textarea
+          id="wh-instructions"
+          rows={4}
+          value={form.assistantInstructions}
+          onChange={(e) => setForm((f) => ({ ...f, assistantInstructions: e.target.value }))}
+          placeholder="e.g. For Sentry errors in logs-saas, create a fix task and start it. Ignore warnings."
+          className="mt-1 text-sm"
+        />
+      </div>
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div>
+          <Label htmlFor="wh-run-as">Runs as</Label>
+          <select
+            id="wh-run-as"
+            value={form.runAsUserId}
+            onChange={(e) => setForm((f) => ({ ...f, runAsUserId: e.target.value }))}
+            className="mt-1 h-9 w-full rounded-md border border-input bg-background px-2 text-sm"
+          >
+            <option value="">The webhook&apos;s owner</option>
+            {users.map((u) => (
+              <option key={u.id} value={u.id}>{u.name ? `${u.name} (${u.email})` : u.email}{u.current ? " — you" : ""}</option>
+            ))}
+          </select>
+        </div>
+        <div>
+          <Label htmlFor="wh-max-tasks">Max tasks per event</Label>
+          <Input
+            id="wh-max-tasks"
+            type="number"
+            min={0}
+            max={100}
+            value={form.maxTasksPerEvent}
+            onChange={(e) => setForm((f) => ({ ...f, maxTasksPerEvent: Math.max(0, Math.min(100, Math.floor(Number(e.target.value) || 0))) }))}
+            className="mt-1"
+          />
+        </div>
+        <div>
+          <Label htmlFor="wh-rate">Deliveries per hour</Label>
+          <Input
+            id="wh-rate"
+            type="number"
+            min={1}
+            max={1000}
+            value={form.rateLimitPerHour}
+            onChange={(e) => setForm((f) => ({ ...f, rateLimitPerHour: Math.max(1, Math.min(1000, Math.floor(Number(e.target.value) || 1))) }))}
+            className="mt-1"
+          />
+        </div>
+      </div>
+      <div>
+        <Label>Allowed actions</Label>
+        <p className="text-xs text-muted-foreground mt-0.5 mb-2">Read tools (list, get, search) are always allowed. Destructive actions are off unless you tick them.</p>
+        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-1">
+          {ordered.map((action) => {
+            const destructive = options.destructive.includes(action);
+            return (
+              <label key={action} className="flex items-center gap-2 text-xs cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={form.allowedActions.includes(action)}
+                  onChange={(e) => toggle(action, e.target.checked)}
+                  className="size-3.5 accent-primary"
+                />
+                <span className={`font-mono ${destructive ? "text-destructive" : ""}`}>{action}</span>
+                {destructive && <span className="text-[10px] text-destructive">destructive</span>}
+              </label>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export default function WebhooksPage() {
   const [webhooks, setWebhooks] = useState<Webhook[]>([]);
   const [loading, setLoading] = useState(true);
@@ -329,6 +552,8 @@ export default function WebhooksPage() {
   const [saving, setSaving] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [templateOpen, setTemplateOpen] = useState(false);
+  const [actionOptions, setActionOptions] = useState<ActionOptions>(FALLBACK_ACTION_OPTIONS);
+  const [users, setUsers] = useState<AppUser[]>([]);
   // Read from the list so a regenerated URL shows up after the reload.
   const editingPublicId = editingId ? webhooks.find((w) => w.id === editingId)?.publicId : undefined;
 
@@ -348,12 +573,15 @@ export default function WebhooksPage() {
       .then((data) => { if (!cancelled) setWebhooks(data); })
       .catch(() => { if (!cancelled) toast.error("Failed to load webhooks"); })
       .finally(() => { if (!cancelled) setLoading(false); });
+    // Assistant-mode choices; the users list needs sign-in (empty while it's off).
+    fetchJson<ActionOptions>("/api/webhooks/options").then((o) => { if (!cancelled) setActionOptions(o); }).catch(() => {});
+    fetchJson<AppUser[]>("/api/auth/users").then((u) => { if (!cancelled && Array.isArray(u)) setUsers(u); }).catch(() => {});
     return () => { cancelled = true; };
   }, []);
 
   function openCreate() {
     setEditingId(null);
-    setForm(emptyForm());
+    setForm({ ...emptyForm(), allowedActions: [...actionOptions.defaults], maxTasksPerEvent: actionOptions.defaultMaxTasksPerEvent, rateLimitPerHour: actionOptions.defaultRateLimitPerHour });
     setShowForm(true);
     setTemplateOpen(false);
   }
@@ -369,8 +597,13 @@ export default function WebhooksPage() {
       taskContext: webhook.taskContext ?? "",
       repoUrl: webhook.repoUrl ?? "",
       repoBranch: webhook.repoBranch ?? "",
-      mode: webhook.mode === "pr_review" ? "pr_review" : "task",
+      mode: webhook.mode === "pr_review" || webhook.mode === "assistant" ? webhook.mode : "task",
       reviewOnUpdate: webhook.reviewOnUpdate !== false,
+      assistantInstructions: webhook.assistantInstructions ?? "",
+      runAsUserId: webhook.runAsUserId ?? "",
+      allowedActions: [...(webhook.effectiveAllowedActions ?? actionOptions.defaults)],
+      maxTasksPerEvent: webhook.maxTasksPerEvent ?? actionOptions.defaultMaxTasksPerEvent,
+      rateLimitPerHour: webhook.rateLimitPerHour ?? actionOptions.defaultRateLimitPerHour,
       isEnabled: webhook.isEnabled,
     });
     setShowForm(true);
@@ -452,6 +685,15 @@ export default function WebhooksPage() {
         reviewOnUpdate: form.reviewOnUpdate,
         isEnabled: form.isEnabled,
       };
+      if (form.mode === "assistant") {
+        Object.assign(payload, {
+          assistantInstructions: form.assistantInstructions.trim() || null,
+          runAsUserId: form.runAsUserId || null,
+          allowedActions: form.allowedActions,
+          maxTasksPerEvent: form.maxTasksPerEvent,
+          rateLimitPerHour: form.rateLimitPerHour,
+        });
+      }
       if (!editingId) payload.secretToken = form.secretToken.trim();
       else if (form.secretToken.trim()) payload.secretToken = form.secretToken.trim();
 
@@ -500,7 +742,7 @@ export default function WebhooksPage() {
         <div>
           <h1 className="text-2xl font-bold">Webhooks</h1>
           <p className="text-sm text-muted-foreground mt-0.5">
-            Configure HTTP endpoints that trigger tasks when called by external services.
+            Configure HTTP endpoints that trigger tasks — or hand the event to the assistant — when called by external services.
           </p>
         </div>
         {!showForm && (
@@ -573,10 +815,11 @@ export default function WebhooksPage() {
 
             <div className="flex flex-col gap-2">
               <Label>What it does</Label>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 {([
                   { value: "task", title: "Create a task", hint: "Every call creates a task from the templates below." },
                   { value: "pr_review", title: "Review pull requests", hint: "GitHub, GitLab and Bitbucket PR events queue a review that's posted back on the PR." },
+                  { value: "assistant", title: "Ask the assistant", hint: "The event goes to the chat assistant, which decides what to do: write and start tasks, fan out over repos." },
                 ] as const).map((opt) => (
                   <label
                     key={opt.value}
@@ -597,6 +840,10 @@ export default function WebhooksPage() {
                 ))}
               </div>
             </div>
+
+            {form.mode === "assistant" && (
+              <AssistantSettings form={form} setForm={setForm} options={actionOptions} users={users} />
+            )}
 
             {form.mode === "pr_review" && (
               <div className="rounded-md border border-border bg-muted/30 p-3 flex flex-col gap-3 text-xs text-muted-foreground">
@@ -630,6 +877,16 @@ export default function WebhooksPage() {
             )}
 
             <div className="grid grid-cols-2 gap-3">
+              {form.mode === "assistant" ? (
+                <div className="text-xs text-muted-foreground">
+                  <Label>Signature</Label>
+                  <p className="mt-1">
+                    Deliveries must be signed: HMAC-SHA256 of the raw body with this secret, sent as{" "}
+                    <code className="bg-muted px-1 rounded">X-Webhook-Signature: sha256=&lt;hex&gt;</code>. GitHub&apos;s{" "}
+                    <code className="bg-muted px-1 rounded">X-Hub-Signature-256</code> and Sentry&apos;s signature work as is.
+                  </p>
+                </div>
+              ) : (
               <div>
                 <Label htmlFor="wh-secret-header">Secret Header</Label>
                 <Input
@@ -644,6 +901,7 @@ export default function WebhooksPage() {
                   (X-Hub-Signature from GitHub and Bitbucket) are accepted too.
                 </p>
               </div>
+              )}
               <div>
                 <Label htmlFor="wh-secret">Secret Token {editingId && <span className="text-muted-foreground font-normal">(blank = keep current)</span>}</Label>
                 <div className="flex gap-2 mt-1">
@@ -677,6 +935,7 @@ export default function WebhooksPage() {
               </div>
             </div>
 
+            {form.mode !== "assistant" && (<>
             <div className="border-t border-border pt-4">
               <p className="text-xs text-muted-foreground mb-3">
                 Task template: use <code className="bg-muted px-1 py-0.5 rounded">{"{{body.field.path}}"}</code> or <code className="bg-muted px-1 py-0.5 rounded">{"{{headers.header-name}}"}</code> to inject values from the incoming payload.
@@ -720,6 +979,7 @@ export default function WebhooksPage() {
                 </div>
               </div>
             </div>
+            </>)}
 
             <div className="flex items-center justify-between pt-1">
               <label className="flex items-center gap-2 cursor-pointer">

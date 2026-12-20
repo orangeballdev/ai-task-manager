@@ -85,7 +85,7 @@ export function ConfirmationCard({ action, onDecide, deciding, disabled }: Props
             {action.status === "executed" && <Check className="size-3" />}
             {action.status === "rejected" && <CircleSlash className="size-3" />}
             {action.status === "running" && <Loader2 className="size-3 animate-spin" />}
-            {action.status === "executed" ? "Approved" : action.status === "rejected" ? "Rejected" : action.status === "running" ? "Running" : "Failed"}
+            {action.status === "executed" ? (action.autoApproved ? "Auto-approved" : "Approved") : action.status === "rejected" ? "Rejected" : action.status === "running" ? "Running" : "Failed"}
           </span>
         )}
       </div>

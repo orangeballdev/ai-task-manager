@@ -52,6 +52,51 @@ const TEAM_EXAMPLE = {
   updatedAt: "2026-08-01T12:00:00.000Z",
 };
 
+const WEBHOOK_EXAMPLE = {
+  id: "clw0hook0000",
+  name: "Sentry → fix tasks",
+  publicId: "3f2b8c1e-5d4a-4f7b-9c2e-8a1d6b0e4f21",
+  triggerPath: "/api/webhooks/receive/3f2b8c1e-5d4a-4f7b-9c2e-8a1d6b0e4f21",
+  triggerUrl: "https://tasks.example.com/api/webhooks/receive/3f2b8c1e-5d4a-4f7b-9c2e-8a1d6b0e4f21",
+  mode: "assistant",
+  secretToken: "***",
+  assistantInstructions: "For Sentry errors in logs-saas, create a fix task and start it.",
+  runAsUserId: null,
+  allowedActions: null,
+  effectiveAllowedActions: ["create_tasks", "start_task", "send_task_message", "update_task"],
+  maxTasksPerEvent: 5,
+  rateLimitPerHour: 30,
+  isEnabled: true,
+  createdByUserId: "clu0user0000",
+  createdAt: "2026-12-21T09:00:00.000Z",
+  updatedAt: "2026-12-21T09:00:00.000Z",
+};
+
+const WEBHOOK_ID_PARAM: ApiParam = { name: "id", type: "string", required: true, description: "Webhook id (from GET /api/v1/webhooks).", example: "clw0hook0000" };
+
+const WEBHOOK_BODY_PARAMS: ApiParam[] = [
+  { name: "name", type: "string", required: true, description: "Webhook name." },
+  { name: "secretToken", type: "string", required: true, description: "The signing secret. Write-only: responses show `***`." },
+  { name: "mode", type: "string", description: "`assistant` (the payload starts an assistant chat), `task` (a task from the templates, the default) or `pr_review`." },
+  { name: "assistantInstructions", type: "string", description: "Assistant mode: what to do with events, put in front of the payload." },
+  { name: "runAsUserId", type: "string", description: "Assistant mode: the account the chat runs as (owns its tasks). null = the webhook's owner." },
+  { name: "allowedActions", type: "string[]", description: "Assistant mode: write tools the assistant may use, e.g. `[\"create_tasks\", \"start_task\"]`. null = the defaults (create_tasks, start_task, send_task_message, update_task). Destructive tools (delete_task, delete_file, remove_repository, delete_team, delete_skill) only when listed. Read tools are always allowed." },
+  { name: "maxTasksPerEvent", type: "integer", description: "Assistant mode: most tasks one delivery may create (0–100, default 5)." },
+  { name: "rateLimitPerHour", type: "integer", description: "Assistant mode: deliveries accepted per hour (1–1000, default 30); more get 429." },
+  { name: "taskTitle", type: "string", description: "Task mode: title template (`{{body.field}}`, `{{headers.name}}`). Required in task mode." },
+  { name: "taskDescription", type: "string", description: "Task mode: description template. Required in task mode." },
+  { name: "isEnabled", type: "boolean", description: "Default true." },
+];
+
+const ASSISTANT_WEBHOOK_CURL = `BODY='{"action":"created","data":{"error":{"title":"TypeError in logs-saas"}}}'
+SIG=$(printf '%s' "$BODY" | openssl dgst -sha256 -hmac "$WEBHOOK_SECRET" | sed 's/^.* //')
+curl -X POST "$TRIGGER_URL" \\
+  -H "Content-Type: application/json" \\
+  -H "X-Webhook-Signature: sha256=$SIG" \\
+  -H "X-Delivery-Id: evt-1234" \\
+  -d "$BODY"
+# → 202 {"accepted":true,"eventId":"…","conversationId":"…","conversationUrl":"…/chat?c=…"}`;
+
 const TEAM_ID_PARAM: ApiParam = { name: "id", type: "string", required: true, description: "Team id (from GET /api/v1/teams).", example: "clt9team0000" };
 const MEMBER_ID_PARAM: ApiParam = { name: "memberId", type: "string", required: true, description: "Member id (from the team's `members`).", example: "cltm0002" };
 const MEMBER_PARAMS: ApiParam[] = [
@@ -1177,6 +1222,127 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     successStatus: 200,
     responseExample: JSON.stringify(
       { data: { ...TEAM_EXAMPLE, members: [1, 0, 2].map((i, position) => ({ ...TEAM_EXAMPLE.members[i], position })) } },
+      null,
+      2
+    ),
+  },
+  {
+    id: "list-webhooks",
+    method: "GET",
+    path: "/api/v1/webhooks",
+    summary: "List webhooks",
+    description:
+      "The key's account's webhooks (plus unowned ones), oldest first. Secrets are never returned. " +
+      "`effectiveAllowedActions` is the allowlist an assistant-mode webhook runs with (`allowedActions: null` = the defaults).",
+    successStatus: 200,
+    responseExample: JSON.stringify({ data: [WEBHOOK_EXAMPLE] }, null, 2),
+  },
+  {
+    id: "create-webhook",
+    method: "POST",
+    path: "/api/v1/webhooks",
+    summary: "Create a webhook",
+    description:
+      "Creates a webhook with a generated, unguessable trigger URL (`triggerUrl`). In **assistant** mode each signed " +
+      "delivery to it starts a conversation with the platform assistant (the Chat page's assistant, with its tools) " +
+      "instead of a fixed task: the assistant reads the event and decides what to do — find the repo, write a task, " +
+      "fan out over repos, start it. Nobody is asked anything: actions that would wait for Approve are approved " +
+      "automatically within the webhook's guardrails (`allowedActions`, `maxTasksPerEvent`, `rateLimitPerHour`), and " +
+      "denied ones come back to the assistant as errors.\n\n" +
+      "Calling it: sign the raw body with HMAC-SHA256 keyed with `secretToken` and send it as " +
+      "`X-Webhook-Signature: sha256=<hex>` (GitHub's `X-Hub-Signature-256` and Sentry's `Sentry-Hook-Signature` work as is). " +
+      "Unsigned or wrongly signed deliveries get 401. A valid delivery answers **202** with `eventId` and `conversationId` " +
+      "while the chat runs in the background. Send a stable delivery id (`X-Delivery-Id`, `Idempotency-Key`, or the " +
+      "sender's own such as `X-GitHub-Delivery`) so a retry answers 200 `{ duplicate: true }` instead of running twice. " +
+      "The conversation (source `webhook`) shows on the Chat page of the account it runs as, and tasks it creates are " +
+      "labelled `webhook` and `webhook:<name>`.",
+    bodyParams: WEBHOOK_BODY_PARAMS,
+    bodyExample: JSON.stringify(
+      {
+        name: "Sentry → fix tasks",
+        mode: "assistant",
+        secretToken: "a-long-random-secret",
+        assistantInstructions: "For Sentry errors in logs-saas, create a fix task and start it.",
+        maxTasksPerEvent: 3,
+      },
+      null,
+      2
+    ),
+    successStatus: 201,
+    responseExample: JSON.stringify({ data: WEBHOOK_EXAMPLE }, null, 2),
+    codeExample: { title: "Send a signed delivery", language: "bash", code: ASSISTANT_WEBHOOK_CURL },
+  },
+  {
+    id: "get-webhook",
+    method: "GET",
+    path: "/api/v1/webhooks/{id}",
+    summary: "Get a webhook",
+    description: "One webhook. Another account's webhook is a 404, like a missing one.",
+    pathParams: [WEBHOOK_ID_PARAM],
+    successStatus: 200,
+    responseExample: JSON.stringify({ data: WEBHOOK_EXAMPLE }, null, 2),
+  },
+  {
+    id: "update-webhook",
+    method: "PATCH",
+    path: "/api/v1/webhooks/{id}",
+    summary: "Update a webhook",
+    description:
+      "Changes only the fields you pass (any field of Create a webhook). `secretToken` rotates the secret; " +
+      "`regeneratePublicId: true` issues a new trigger URL (the old one stops working at once).",
+    pathParams: [WEBHOOK_ID_PARAM],
+    bodyParams: [...WEBHOOK_BODY_PARAMS.map((p) => ({ ...p, required: false })), { name: "regeneratePublicId", type: "boolean", description: "Issue a new trigger URL." }],
+    bodyExample: JSON.stringify({ allowedActions: ["create_tasks", "start_task"], rateLimitPerHour: 10 }, null, 2),
+    successStatus: 200,
+    responseExample: JSON.stringify({ data: { ...WEBHOOK_EXAMPLE, allowedActions: ["create_tasks", "start_task"], effectiveAllowedActions: ["create_tasks", "start_task"], rateLimitPerHour: 10 } }, null, 2),
+  },
+  {
+    id: "delete-webhook",
+    method: "DELETE",
+    path: "/api/v1/webhooks/{id}",
+    summary: "Delete a webhook",
+    description: "Deletes the webhook and its event log. Conversations and tasks it started stay.",
+    pathParams: [WEBHOOK_ID_PARAM],
+    successStatus: 200,
+    responseExample: JSON.stringify({ data: { id: "clw0hook0000" } }, null, 2),
+  },
+  {
+    id: "list-webhook-events",
+    method: "GET",
+    path: "/api/v1/webhooks/{id}/events",
+    summary: "List a webhook's deliveries",
+    description:
+      "Recent deliveries, newest first. `status` is `accepted` / `running` (the chat is still going), `success`, `error`, " +
+      "`duplicate` (a retry of an earlier delivery), `rate_limited`, `unauthorized` or `ignored`. Assistant-mode events " +
+      "carry `conversationId`, the sanitised `payload` the prompt was built from, `taskIds` and `log`: every tool call " +
+      "and result, each auto-approved action, denied actions (`denied: true`), errors and the assistant's replies.",
+    pathParams: [WEBHOOK_ID_PARAM],
+    queryParams: [{ name: "limit", type: "integer", description: "Up to 200 (default 50)." }],
+    successStatus: 200,
+    responseExample: JSON.stringify(
+      {
+        data: [
+          {
+            id: "clwe0evt0001",
+            webhookId: "clw0hook0000",
+            status: "success",
+            eventType: "error.created",
+            conversationId: "clc0conv0001",
+            taskId: "clt0task0001",
+            taskIds: ["clt0task0001"],
+            payload: { headers: { "content-type": "application/json" }, body: "{ … }", truncated: false },
+            log: [
+              { at: "2026-12-21T09:00:02.000Z", type: "tool_call", id: "toolu_1", tool: "list_repositories", input: {} },
+              { at: "2026-12-21T09:00:05.000Z", type: "tool_call", id: "toolu_2", tool: "create_tasks", input: { template: { title: "Fix TypeError in logs-saas", autoStart: true }, repositories: ["logs-saas"] } },
+              { at: "2026-12-21T09:00:06.000Z", type: "tool_result", id: "toolu_2", tool: "create_tasks", isError: false },
+              { at: "2026-12-21T09:00:09.000Z", type: "reply", text: "Created and started “Fix TypeError in logs-saas”." },
+            ],
+            errorMessage: null,
+            createdAt: "2026-12-21T09:00:00.000Z",
+            finishedAt: "2026-12-21T09:00:09.000Z",
+          },
+        ],
+      },
       null,
       2
     ),

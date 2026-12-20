@@ -33,6 +33,7 @@ export const DOCS_NAV: DocsNavSection[] = [
       { title: "List tasks", href: "/docs/api", anchor: "list-tasks" },
       { title: "List a task's output files", href: "/docs/api", anchor: "list-task-files" },
       { title: "Read a task's output file", href: "/docs/api", anchor: "read-task-file" },
+      { title: "Webhooks", href: "/docs/api", anchor: "create-webhook" },
     ],
   },
   {

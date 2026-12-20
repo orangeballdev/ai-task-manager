@@ -59,7 +59,7 @@ Detailed design notes are split by area so an agent only loads what it needs. **
 | Agent environment | `docs/architecture/agent-environment.md` | external CLI tool access, external MCP servers, connectors (Gmail/Calendar/Drive/Notion), Skills Library |
 | Review-only tickets | `docs/architecture/review-only.md` | tickets that never run |
 | Email | `docs/architecture/email.md` | SMTP/SES transport and every outgoing email |
-| Platform assistant | `docs/architecture/assistant.md` | `/api/assistant` tool-calling chat, the `/chat` page, chat file attachments, bulk task fan-out, confirmation of bulk/destructive actions, conversation history |
+| Platform assistant | `docs/architecture/assistant.md` | `/api/assistant` tool-calling chat, the `/chat` page, chat file attachments, bulk task fan-out, confirmation of bulk/destructive actions, conversation history, assistant-mode webhooks (non-interactive runs, auto-approval guardrails) |
 
 When you change behaviour an area's notes describe, update those notes in the same change — not this file. Keep this file to what applies everywhere.
 

@@ -97,6 +97,15 @@ function ConversationRow({
           Slack
         </span>
       )}
+      {c.source === "webhook" && (
+        <span
+          data-testid="conversation-source"
+          className="mr-1 shrink-0 rounded-full bg-muted-foreground/15 px-1.5 text-[10px] font-medium text-muted-foreground"
+          title="Started by a webhook: it ran without anyone watching, and its actions were approved automatically within the webhook's guardrails"
+        >
+          Webhook
+        </span>
+      )}
       {c.pendingActions > 0 && (
         <span
           className="mr-1 shrink-0 rounded-full bg-[#d97757]/20 px-1.5 text-[10px] font-medium text-[#d97757]"

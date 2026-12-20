@@ -12,7 +12,7 @@ export interface ConversationListItem {
   id: string;
   title: string;
   model: string | null;
-  /** Where it was started ("app" or "slack"); older servers leave it out. */
+  /** Where it was started ("app", "slack" or "webhook"); older servers leave it out. */
   source?: string;
   pendingActions: number;
   createdAt: string;
@@ -27,6 +27,8 @@ export interface ChatAction {
   summary: ActionSummary | null;
   input: unknown;
   result: unknown;
+  /** Approved by a webhook run's guardrails, not a person (older servers leave it out). */
+  autoApproved?: boolean;
   createdAt: string;
   decidedAt: string | null;
 }

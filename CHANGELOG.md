@@ -9,6 +9,15 @@ user-noticeable fixes. Each entry is a `## YYYY-MM-DD · Title` heading, a one-p
 summary (shown on the homepage and in the feed), then optional detail. Link docs pages
 as root paths, e.g. `/docs/teams`.
 
+## 2026-12-21 · Webhooks that hand events to the assistant
+
+A webhook can now pass its event to the Chat assistant instead of creating a fixed task. GitHub, Sentry, CI or your own scripts post an event, and the assistant decides what to do with it: it finds the right repository, writes the task, creates one per repository, or starts it, without anyone needing to approve.
+
+- Your instructions per webhook, for example "for Sentry errors in logs-saas, create a fix task and start it".
+- Guardrails per webhook: which actions are allowed (destructive ones stay off by default), a cap on tasks per event and a rate limit.
+- Signed deliveries only (GitHub's signature works as is). The call returns at once, and retried deliveries run only once.
+- Every run is saved as a Chat conversation marked Webhook, with its tool calls and auto-approved actions, and its tasks are labelled `webhook`. See [Webhooks](/docs/webhooks).
+
 ## 2026-12-20 · The Chat assistant comes to Slack
 
 The Slack bot now runs on the same assistant as the Chat page. Ask it in a DM or with an @mention to create tasks across your repositories, start or cancel them, or answer questions about them. Bigger changes wait for you to click Approve in Slack.
