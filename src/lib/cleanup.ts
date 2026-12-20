@@ -1,6 +1,7 @@
 import { cleanWorkspace } from "./workspace";
 import { sweepOrphanUploads } from "./local-uploads";
 import { releaseTaskResources, resourcesOfTasks, sweepOrphanAttachments, sweepOrphanTaskFiles } from "./task-cleanup-store";
+import { sweepUnsentAttachments } from "./assistant-attachments-store";
 import { getAppHost, getNotificationSettings, sendFileDeletionNotification } from "./notifications";
 import { TERMINAL_STATUSES, parseRetentionScope, selectTasksForCleanup } from "./task-retention";
 
@@ -123,6 +124,8 @@ export async function runCleanup(prisma: any): Promise<{ deleted: number }> {
   try {
     const attachments = await sweepOrphanAttachments(prisma);
     if (attachments > 0) console.log(`Cleanup: removed ${attachments} unused image attachment(s)`);
+    const chatFiles = await sweepUnsentAttachments();
+    if (chatFiles > 0) console.log(`Cleanup: removed ${chatFiles} chat attachment(s) that were never sent`);
     const taskFiles = await sweepOrphanTaskFiles(prisma);
     if (taskFiles > 0) console.log(`Cleanup: removed ${taskFiles} deleted output file(s) from disk`);
   } catch (err) {

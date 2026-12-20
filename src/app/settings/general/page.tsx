@@ -19,18 +19,11 @@ async function saveSetting(key: string, value: string) {
   if (!res.ok) throw new Error("Failed to save");
 }
 
-type ChatbotLevel = "low" | "medium" | "high";
-
-const CHATBOT_LEVELS: { value: ChatbotLevel; label: string; description: string }[] = [
-  { value: "low", label: "Low (Quick)", description: "Proposes a task immediately after your first message with minimal questions. Best for experienced users who want to create tasks fast." },
-  { value: "medium", label: "Medium", description: "Asks one or two focused follow-up questions before proposing. Good balance of speed and accuracy." },
-  { value: "high", label: "High (Thorough)", description: "Guides you through a detailed conversation, asking about repos, scheduling, and edge cases. Best for complex tasks." },
-];
-
 const HOME_PAGE_OPTIONS: { value: string; label: string }[] = [
   { value: "/tasks", label: "Tasks" },
   { value: "/tasks/kanban", label: "Board" },
   { value: "/tasks/new", label: "New Task" },
+  { value: "/chat", label: "Chat" },
   { value: "/analytics", label: "Analytics" },
 ];
 
@@ -39,7 +32,6 @@ export default function GeneralSettingsPage() {
   const [timeout, setTimeout_] = useState("60");
   const [concurrentTasks, setConcurrentTasks] = useState("1");
   const [maxAutoRetries, setMaxAutoRetries] = useState("0");
-  const [chatbotLevel, setChatbotLevel] = useState<ChatbotLevel>("low");
   const [homePage, setHomePage] = useState("/tasks");
   const [taskBoardEnabled, setTaskBoardEnabled] = useState(true);
   const [hailMaryEnabled, setHailMaryEnabled] = useState(true);
@@ -60,7 +52,6 @@ export default function GeneralSettingsPage() {
         if (data.task_timeout_minutes) setTimeout_(data.task_timeout_minutes);
         if (data.concurrent_tasks) setConcurrentTasks(data.concurrent_tasks);
         if (data.max_auto_retries) setMaxAutoRetries(data.max_auto_retries);
-        if (data.chat_assistant_level) setChatbotLevel(data.chat_assistant_level as ChatbotLevel);
         if (data.home_page) setHomePage(data.home_page === "/" ? "/tasks" : data.home_page);
         // Enabled by default: only an explicit "false" turns it off.
         setTaskBoardEnabled(data.task_board_enabled !== "false");
@@ -166,11 +157,6 @@ export default function GeneralSettingsPage() {
     const next = !autoEnhanceDescription;
     setAutoEnhanceDescription(next);
     commit("auto_enhance_description", next ? "true" : "false");
-  }
-
-  function selectChatbotLevel(level: ChatbotLevel) {
-    setChatbotLevel(level);
-    commit("chat_assistant_level", level);
   }
 
   function selectHomePage(value: string | null) {
@@ -431,45 +417,6 @@ export default function GeneralSettingsPage() {
               </button>
               <span className="text-sm font-medium">{autoEnhanceDescription ? "Enabled" : "Disabled"}</span>
             </label>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader>
-            <CardTitle id="chat-assistant-level" className="text-base scroll-mt-24">Chat Assistant Level</CardTitle>
-          </CardHeader>
-          <CardContent className="flex flex-col gap-4">
-            <p className="text-sm text-muted-foreground">
-              Controls how much back-and-forth the AI chat assistant uses when creating tasks. Lower levels propose tasks faster; higher levels ask more questions for accuracy.
-            </p>
-            <div className="flex flex-col gap-2">
-              {CHATBOT_LEVELS.map((lvl) => (
-                <label
-                  key={lvl.value}
-                  className={`flex items-start gap-3 cursor-pointer rounded-md px-3 py-2.5 border transition-colors ${
-                    chatbotLevel === lvl.value
-                      ? "border-primary/50 bg-primary/5"
-                      : "border-border hover:bg-muted/40"
-                  }`}
-                >
-                  <input
-                    type="radio"
-                    name="chatbotLevel"
-                    value={lvl.value}
-                    checked={chatbotLevel === lvl.value}
-                    onChange={() => selectChatbotLevel(lvl.value)}
-                    className="accent-primary mt-0.5 shrink-0"
-                  />
-                  <div className="flex flex-col gap-0.5 min-w-0">
-                    <span className={`text-sm font-medium ${chatbotLevel === lvl.value ? "text-foreground" : "text-muted-foreground"}`}>
-                      {lvl.label}
-                      {lvl.value === "low" && <span className="ml-2 text-xs font-normal text-primary/70">default</span>}
-                    </span>
-                    <span className="text-xs text-muted-foreground">{lvl.description}</span>
-                  </div>
-                </label>
-              ))}
-            </div>
           </CardContent>
         </Card>
       </SettingsSection>

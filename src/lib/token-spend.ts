@@ -1,14 +1,15 @@
 /**
  * "Token spend by source" for /analytics: tokens and estimated cost spent by task runs
  * (the `Task` row totals the worker writes) versus requests through the OpenAI /
- * Anthropic-compatible LLM gateway (`LlmGatewayUsage` rows). Pure — the page does the
+ * Anthropic-compatible LLM gateway (`LlmGatewayUsage` rows, source "gateway") versus the
+ * in-app assistant chat (`LlmGatewayUsage` model-call rows, source "chat"). Pure — the page does the
  * queries and hands the rows in — so it's unit-tested in __tests__/token-spend.test.ts.
  *
- * Tokens are input + output on both sides; gateway cache reads/writes are reported
+ * Tokens are input + output for every source; gateway and chat cache reads/writes are reported
  * separately because task totals don't carry them, so mixing them in would skew the split.
  */
 
-export type SpendSource = "tasks" | "gateway";
+export type SpendSource = "tasks" | "gateway" | "chat";
 
 export interface TaskSpendRow {
   createdAt: Date;
@@ -29,10 +30,21 @@ export interface GatewaySpendRow {
   errorType: string | null;
 }
 
+/** One chat model call (an `LlmGatewayUsage` row with source "chat", kind "model"). */
+export interface ChatSpendRow {
+  createdAt: Date;
+  conversationId: string | null;
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheCreationTokens: number;
+  estimatedCost: number | null;
+}
+
 export interface SourceTotals {
   source: SpendSource;
   label: string;
-  /** Tasks run / gateway requests made. */
+  /** Tasks run / gateway requests made / chat model calls made. */
   count: number;
   inputTokens: number;
   outputTokens: number;
@@ -49,8 +61,10 @@ export interface DailySpendRow {
   date: string;
   tasks: number;
   gateway: number;
+  chat: number;
   tasksCost: number;
   gatewayCost: number;
+  chatCost: number;
 }
 
 export interface ApiKeySpendRow {
@@ -67,11 +81,16 @@ export interface ApiKeySpendRow {
 }
 
 export interface TokenSpendBreakdown {
-  sources: [SourceTotals, SourceTotals];
+  /** Task runs, LLM gateway, chat — always in this order. */
+  sources: [SourceTotals, SourceTotals, SourceTotals];
   totalTokens: number;
   totalCost: number;
   gatewayCacheReadTokens: number;
   gatewayCacheCreationTokens: number;
+  chatCacheReadTokens: number;
+  chatCacheCreationTokens: number;
+  /** Distinct chat conversations with at least one model call in range. */
+  chatConversations: number;
   daily: DailySpendRow[];
   byApiKey: ApiKeySpendRow[];
 }
@@ -85,9 +104,13 @@ function dayKey(d: Date): { day: string; date: string } {
   return { day: `${d.getFullYear()}-${date.replace("/", "-")}`, date };
 }
 
-export function buildTokenSpendBreakdown(tasks: TaskSpendRow[], gateway: GatewaySpendRow[]): TokenSpendBreakdown {
+export function buildTokenSpendBreakdown(tasks: TaskSpendRow[], gateway: GatewaySpendRow[], chat: ChatSpendRow[] = []): TokenSpendBreakdown {
   const tasksTotals: SourceTotals = { source: "tasks", label: "Task runs", count: 0, inputTokens: 0, outputTokens: 0, tokens: 0, cost: 0, share: 0 };
   const gatewayTotals: SourceTotals = { source: "gateway", label: "LLM gateway", count: 0, inputTokens: 0, outputTokens: 0, tokens: 0, cost: 0, share: 0 };
+  const chatTotals: SourceTotals = { source: "chat", label: "Chat", count: 0, inputTokens: 0, outputTokens: 0, tokens: 0, cost: 0, share: 0 };
+  const conversations = new Set<string>();
+  let chatCacheRead = 0;
+  let chatCacheCreation = 0;
   const daily = new Map<string, DailySpendRow>();
   const keys = new Map<string, ApiKeySpendRow>();
   let cacheRead = 0;
@@ -97,7 +120,7 @@ export function buildTokenSpendBreakdown(tasks: TaskSpendRow[], gateway: Gateway
     const { day, date } = dayKey(new Date(d));
     let row = daily.get(day);
     if (!row) {
-      row = { day, date, tasks: 0, gateway: 0, tasksCost: 0, gatewayCost: 0 };
+      row = { day, date, tasks: 0, gateway: 0, chat: 0, tasksCost: 0, gatewayCost: 0, chatCost: 0 };
       daily.set(day, row);
     }
     return row;
@@ -145,20 +168,34 @@ export function buildTokenSpendBreakdown(tasks: TaskSpendRow[], gateway: Gateway
     k.cost += cost;
   }
 
-  tasksTotals.tokens = tasksTotals.inputTokens + tasksTotals.outputTokens;
-  gatewayTotals.tokens = gatewayTotals.inputTokens + gatewayTotals.outputTokens;
-  const totalTokens = tasksTotals.tokens + gatewayTotals.tokens;
-  if (totalTokens > 0) {
-    tasksTotals.share = tasksTotals.tokens / totalTokens;
-    gatewayTotals.share = gatewayTotals.tokens / totalTokens;
+  for (const c of chat) {
+    const cost = c.estimatedCost ?? 0;
+    chatTotals.count += 1;
+    chatTotals.inputTokens += c.inputTokens;
+    chatTotals.outputTokens += c.outputTokens;
+    chatTotals.cost += cost;
+    chatCacheRead += c.cacheReadTokens;
+    chatCacheCreation += c.cacheCreationTokens;
+    if (c.conversationId) conversations.add(c.conversationId);
+    const row = dayRow(c.createdAt);
+    row.chat += c.inputTokens + c.outputTokens;
+    row.chatCost += cost;
   }
 
+  const sources: [SourceTotals, SourceTotals, SourceTotals] = [tasksTotals, gatewayTotals, chatTotals];
+  for (const s of sources) s.tokens = s.inputTokens + s.outputTokens;
+  const totalTokens = sources.reduce((n, s) => n + s.tokens, 0);
+  if (totalTokens > 0) for (const s of sources) s.share = s.tokens / totalTokens;
+
   return {
-    sources: [tasksTotals, gatewayTotals],
+    sources,
     totalTokens,
-    totalCost: tasksTotals.cost + gatewayTotals.cost,
+    totalCost: sources.reduce((n, s) => n + s.cost, 0),
     gatewayCacheReadTokens: cacheRead,
     gatewayCacheCreationTokens: cacheCreation,
+    chatCacheReadTokens: chatCacheRead,
+    chatCacheCreationTokens: chatCacheCreation,
+    chatConversations: conversations.size,
     daily: Array.from(daily.values()).sort((a, b) => a.day.localeCompare(b.day)),
     byApiKey: Array.from(keys.values()).sort((a, b) => b.tokens - a.tokens || b.requests - a.requests),
   };

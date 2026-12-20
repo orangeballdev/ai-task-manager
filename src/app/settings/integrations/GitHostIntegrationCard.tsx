@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { toast } from "sonner";
-import { ChevronDown, ChevronRight, GitPullRequest, RefreshCw } from "lucide-react";
+import { ChevronDown, ChevronRight, CircleDot, GitPullRequest, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -19,6 +19,7 @@ import {
   type GitHostIntegrationId,
 } from "@/lib/pr-review-integrations";
 import type { PrHostProvider } from "@/lib/pr-creator";
+import { DEFAULT_ISSUE_LABEL } from "@/lib/issue-tasks";
 
 const MASK = "***";
 
@@ -33,6 +34,10 @@ interface GitHostIntegration {
     pollMinutes?: number;
     skipDrafts?: boolean;
     instructions?: string;
+    issueTasks?: boolean;
+    issueLabel?: string;
+    issueInstructions?: string;
+    issuePickupComment?: boolean;
   };
   lastPolledAt: string | null;
   lastPollError: string | null;
@@ -72,6 +77,36 @@ const HOST_COPY: Record<GitHostIntegrationId, { tokenHelp: string; baseUrlLabel?
   },
 };
 
+interface TrackedIssue {
+  id: string;
+  repoUrl: string;
+  issueNumber: number;
+  issueUrl: string;
+  title: string;
+  taskId: string | null;
+  taskStatus: string | null;
+  outcome: "pr" | "completed" | "no_changes" | "failed" | "cancelled" | null;
+  prUrls: string[];
+  reportedAt: string | null;
+  lastError: string | null;
+  /** Set for a labelled issue on a public repository still waiting for a maintainer's approval. */
+  blockedReason: string | null;
+}
+
+function issueStatus(issue: TrackedIssue): { label: string; className: string } {
+  if (issue.blockedReason) return { label: "Needs a maintainer", className: "bg-amber-500/15 text-amber-600 dark:text-amber-400" };
+  if (!issue.taskId) return { label: "Task deleted", className: "bg-muted text-muted-foreground" };
+  switch (issue.outcome) {
+    case "pr": return { label: "PR opened", className: "bg-emerald-500/15 text-emerald-500" };
+    case "completed": return { label: "Done", className: "bg-emerald-500/15 text-emerald-500" };
+    case "no_changes": return { label: "No changes", className: "bg-muted text-muted-foreground" };
+    case "failed": return { label: "Failed", className: "bg-red-500/15 text-red-500" };
+    case "cancelled": return { label: "Cancelled", className: "bg-muted text-muted-foreground" };
+  }
+  if (issue.taskStatus === "running") return { label: "Working", className: "bg-sky-500/15 text-sky-500" };
+  return { label: "Queued", className: "bg-amber-500/15 text-amber-600 dark:text-amber-400" };
+}
+
 function timeAgo(iso: string | null): string {
   if (!iso) return "never";
   const mins = Math.round((Date.now() - new Date(iso).getTime()) / 60_000);
@@ -109,6 +144,12 @@ export function GitHostIntegrationCard({ id, name, provider }: { id: GitHostInte
   const [pollMinutes, setPollMinutes] = useState(String(DEFAULT_POLL_MINUTES));
   const [skipDrafts, setSkipDrafts] = useState(true);
   const [instructions, setInstructions] = useState("");
+  const supportsIssues = id === "github";
+  const [issueTasks, setIssueTasks] = useState(false);
+  const [issueLabel, setIssueLabel] = useState(DEFAULT_ISSUE_LABEL);
+  const [issueInstructions, setIssueInstructions] = useState("");
+  const [issuePickupComment, setIssuePickupComment] = useState(true);
+  const [trackedIssues, setTrackedIssues] = useState<TrackedIssue[]>([]);
   const [lastPolledAt, setLastPolledAt] = useState<string | null>(null);
   const [lastPollError, setLastPollError] = useState<string | null>(null);
   const [knownRepos, setKnownRepos] = useState<string[]>([]);
@@ -124,18 +165,26 @@ export function GitHostIntegrationCard({ id, name, provider }: { id: GitHostInte
     setPollMinutes(String(i.config.pollMinutes ?? DEFAULT_POLL_MINUTES));
     setSkipDrafts(i.config.skipDrafts !== false);
     setInstructions(i.config.instructions ?? "");
+    setIssueTasks(i.config.issueTasks === true);
+    setIssueLabel(i.config.issueLabel || DEFAULT_ISSUE_LABEL);
+    setIssueInstructions(i.config.issueInstructions ?? "");
+    setIssuePickupComment(i.config.issuePickupComment !== false);
     setLastPolledAt(i.lastPolledAt);
     setLastPollError(i.lastPollError);
   }, []);
 
   const loadTracked = useCallback(async () => {
     try {
-      const res = await fetch(`/api/integrations/${id}/pull-requests`);
-      if (res.ok) setTracked((await res.json()) as TrackedPr[]);
+      const [prRes, issueRes] = await Promise.all([
+        fetch(`/api/integrations/${id}/pull-requests`),
+        supportsIssues ? fetch(`/api/integrations/${id}/issues`) : Promise.resolve(null),
+      ]);
+      if (prRes.ok) setTracked((await prRes.json()) as TrackedPr[]);
+      if (issueRes?.ok) setTrackedIssues((await issueRes.json()) as TrackedIssue[]);
     } catch {
-      // the list is informational
+      // the lists are informational
     }
-  }, [id]);
+  }, [id, supportsIssues]);
 
   const load = useCallback(async () => {
     try {
@@ -170,6 +219,14 @@ export function GitHostIntegrationCard({ id, name, provider }: { id: GitHostInte
         pollMinutes: Number(pollMinutes) || DEFAULT_POLL_MINUTES,
         skipDrafts,
         instructions: instructions.trim(),
+        ...(supportsIssues
+          ? {
+              issueTasks,
+              issueLabel: issueLabel.trim() || DEFAULT_ISSUE_LABEL,
+              issueInstructions: issueInstructions.trim(),
+              issuePickupComment,
+            }
+          : {}),
       };
       const res = await fetch(`/api/integrations/${id}`, {
         method: "PATCH",
@@ -183,7 +240,12 @@ export function GitHostIntegrationCard({ id, name, provider }: { id: GitHostInte
       apply((await res.json()) as GitHostIntegration);
       setTokenEditing(false);
       setToken("");
-      toast.success(`${name} integration saved`, enabled && prReview ? { description: "Open pull requests are checked within a minute." } : undefined);
+      toast.success(
+        `${name} integration saved`,
+        enabled && (prReview || (supportsIssues && issueTasks))
+          ? { description: `The repositories are checked within a minute.` }
+          : undefined,
+      );
     } catch (err) {
       toast.error(err instanceof Error ? err.message : `Failed to save the ${name} integration`);
     } finally {
@@ -199,7 +261,7 @@ export function GitHostIntegrationCard({ id, name, provider }: { id: GitHostInte
         const err = (await res.json().catch(() => null)) as { error?: string } | null;
         throw new Error(err?.error ?? "Couldn't start a check");
       }
-      toast.success("Checking for pull requests", { description: "The worker looks within about 30 seconds. Refresh the list to see new reviews." });
+      toast.success(supportsIssues && issueTasks && !prReview ? "Checking for issues" : "Checking the repositories", { description: "The worker looks within about 30 seconds. Refresh the lists to see what it found." });
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Couldn't start a check");
     } finally {
@@ -216,7 +278,8 @@ export function GitHostIntegrationCard({ id, name, provider }: { id: GitHostInte
 
   const repoList = parseRepoList(repos);
   const suggestions = knownRepos.filter((url) => !repoList.includes(url)).slice(0, 8);
-  const active = enabled && prReview && repoList.length > 0;
+  const issuesOn = supportsIssues && issueTasks;
+  const active = enabled && (prReview || issuesOn) && repoList.length > 0;
 
   return (
     <Card id={`${id}-integration`} className="scroll-mt-24">
@@ -225,7 +288,7 @@ export function GitHostIntegrationCard({ id, name, provider }: { id: GitHostInte
           <GitPullRequest className="size-4 shrink-0 text-muted-foreground" />
           <span className="text-sm font-medium flex-1">
             {name}
-            <span className="ml-2 text-xs font-normal text-muted-foreground">PR review</span>
+            <span className="ml-2 text-xs font-normal text-muted-foreground">{supportsIssues ? "PR review · Issues → tasks" : "PR review"}</span>
           </span>
           {enabled && lastPollError && (
             <span className="text-xs px-2 py-0.5 rounded-full font-medium bg-red-500/15 text-red-500">Needs attention</span>
@@ -287,6 +350,30 @@ export function GitHostIntegrationCard({ id, name, provider }: { id: GitHostInte
           </div>
 
           <div className="flex flex-col gap-4 border-t border-border pt-4">
+            <p className="text-sm font-medium">Repositories</p>
+            <div className="flex flex-col gap-2">
+              <Label htmlFor={`${id}-repos`}>Repositories to watch</Label>
+              <Textarea id={`${id}-repos`} value={repos} onChange={(e) => setRepos(e.target.value)} placeholder={copy.repoPlaceholder} rows={3} className="font-mono text-xs" />
+              <p className="text-xs text-muted-foreground">
+                One repository URL per line (HTTPS or SSH).{supportsIssues ? " Pull request review and issues → tasks both use this list." : ""}
+              </p>
+              {suggestions.length > 0 && (
+                <div className="flex flex-wrap gap-1.5">
+                  {suggestions.map((url) => (
+                    <button key={url} type="button" onClick={() => addRepo(url)} className="text-xs rounded-full border border-border px-2 py-0.5 text-muted-foreground hover:text-foreground hover:bg-muted font-mono">
+                      + {url.replace(/^https?:\/\//, "").replace(/\.git$/, "")}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+            <div className="flex flex-col gap-2 w-40">
+              <Label htmlFor={`${id}-interval`}>Check every (minutes)</Label>
+              <Input id={`${id}-interval`} type="number" min={MIN_POLL_MINUTES} max={MAX_POLL_MINUTES} value={pollMinutes} onChange={(e) => setPollMinutes(e.target.value)} />
+            </div>
+          </div>
+
+          <div className="flex flex-col gap-4 border-t border-border pt-4">
             <div className="flex items-start justify-between gap-4">
               <div className="space-y-1">
                 <p className="text-sm font-medium">Pull request review</p>
@@ -300,47 +387,77 @@ export function GitHostIntegrationCard({ id, name, provider }: { id: GitHostInte
               <Switch checked={prReview} onCheckedChange={setPrReview} aria-label="Pull request review" />
             </div>
 
-            <div className="flex flex-col gap-2">
-              <Label htmlFor={`${id}-repos`}>Repositories to watch</Label>
-              <Textarea id={`${id}-repos`} value={repos} onChange={(e) => setRepos(e.target.value)} placeholder={copy.repoPlaceholder} rows={3} className="font-mono text-xs" />
-              <p className="text-xs text-muted-foreground">One repository URL per line (HTTPS or SSH).</p>
-              {suggestions.length > 0 && (
-                <div className="flex flex-wrap gap-1.5">
-                  {suggestions.map((url) => (
-                    <button key={url} type="button" onClick={() => addRepo(url)} className="text-xs rounded-full border border-border px-2 py-0.5 text-muted-foreground hover:text-foreground hover:bg-muted font-mono">
-                      + {url.replace(/^https?:\/\//, "").replace(/\.git$/, "")}
-                    </button>
-                  ))}
+            {prReview && (
+              <>
+                <label className="flex items-center gap-2 text-sm">
+                  <input type="checkbox" checked={skipDrafts} onChange={(e) => setSkipDrafts(e.target.checked)} className="size-4" />
+                  Skip draft pull requests
+                </label>
+
+                <div className="flex flex-col gap-2">
+                  <Label htmlFor={`${id}-instructions`}>Review instructions <span className="text-muted-foreground font-normal text-xs">(optional)</span></Label>
+                  <Textarea id={`${id}-instructions`} value={instructions} onChange={(e) => setInstructions(e.target.value)} placeholder="e.g. Focus on security and error handling. Don't comment on formatting." rows={2} />
                 </div>
+                <p className="text-xs text-muted-foreground">
+                  Reviews run with your default AI provider, and each repository&apos;s defaults from the Repositories page (such as
+                  priority) apply. Each review shows up as a task, so you can follow it and see its cost.
+                </p>
+              </>
+            )}
+          </div>
+
+          {supportsIssues && (
+            <div className="flex flex-col gap-4 border-t border-border pt-4">
+              <div className="flex items-start justify-between gap-4">
+                <div className="space-y-1">
+                  <p className="text-sm font-medium">Issues → tasks</p>
+                  <p className="text-xs text-muted-foreground">
+                    Open issues with the label below become tasks on their repository. The agent does the work, its branch is
+                    opened as a pull request that closes the issue, and the issue gets a comment linking the pull request with a
+                    summary of the change (or saying why there isn&apos;t one). Each issue gets one task; retry the task to run it again.
+                    In private repositories any labelled issue runs. In public ones (or when the visibility can&apos;t be read) the label
+                    has to come from someone with write access, on text that wasn&apos;t edited after it was added.
+                  </p>
+                </div>
+                <Switch checked={issueTasks} onCheckedChange={setIssueTasks} aria-label="Issues to tasks" />
+              </div>
+
+              {issueTasks && (
+                <>
+                  <div className="flex flex-col gap-2 max-w-xs">
+                    <Label htmlFor={`${id}-issue-label`}>Label</Label>
+                    <Input id={`${id}-issue-label`} value={issueLabel} onChange={(e) => setIssueLabel(e.target.value)} placeholder={DEFAULT_ISSUE_LABEL} />
+                    <p className="text-xs text-muted-foreground">
+                      Only issues carrying this label are picked up. People with triage access can add it, and so can issue
+                      templates and GitHub Actions, so in a public repository the label only counts when the latest time it was
+                      added came from someone with write, maintain or admin access, and the issue wasn&apos;t edited afterwards. Otherwise
+                      the issue gets one comment saying why; remove and re-add the label to approve the current text.
+                    </p>
+                  </div>
+                  <label className="flex items-center gap-2 text-sm">
+                    <input type="checkbox" checked={issuePickupComment} onChange={(e) => setIssuePickupComment(e.target.checked)} className="size-4" />
+                    Comment on the issue when its task is created
+                  </label>
+                  <div className="flex flex-col gap-2">
+                    <Label htmlFor={`${id}-issue-instructions`}>Instructions for issue tasks <span className="text-muted-foreground font-normal text-xs">(optional)</span></Label>
+                    <Textarea id={`${id}-issue-instructions`} value={issueInstructions} onChange={(e) => setIssueInstructions(e.target.value)} placeholder="e.g. Add or update tests for every fix. Keep changes small." rows={2} />
+                  </div>
+                  <p className="text-xs text-muted-foreground">
+                    The access token needs Issues: read and write, Contents: read and write and Metadata: read (to check each
+                    repository&apos;s visibility and who added the label) as well. Tasks use each
+                    repository&apos;s defaults from the Repositories page (provider, priority, team) and are labelled{" "}
+                    <code>github-issue</code>. Set the app&apos;s address in Settings → Admin to link the task from the issue comments.
+                  </p>
+                </>
               )}
             </div>
-
-            <div className="flex flex-wrap gap-6">
-              <div className="flex flex-col gap-2 w-40">
-                <Label htmlFor={`${id}-interval`}>Check every (minutes)</Label>
-                <Input id={`${id}-interval`} type="number" min={MIN_POLL_MINUTES} max={MAX_POLL_MINUTES} value={pollMinutes} onChange={(e) => setPollMinutes(e.target.value)} />
-              </div>
-              <label className="flex items-center gap-2 text-sm self-end pb-2">
-                <input type="checkbox" checked={skipDrafts} onChange={(e) => setSkipDrafts(e.target.checked)} className="size-4" />
-                Skip draft pull requests
-              </label>
-            </div>
-
-            <div className="flex flex-col gap-2">
-              <Label htmlFor={`${id}-instructions`}>Review instructions <span className="text-muted-foreground font-normal text-xs">(optional)</span></Label>
-              <Textarea id={`${id}-instructions`} value={instructions} onChange={(e) => setInstructions(e.target.value)} placeholder="e.g. Focus on security and error handling. Don't comment on formatting." rows={2} />
-            </div>
-            <p className="text-xs text-muted-foreground">
-              Reviews run with your default AI provider, and each repository&apos;s defaults from the Repositories page (such as
-              priority) apply. Each review shows up as a task, so you can follow it and see its cost.
-            </p>
-          </div>
+          )}
 
           {enabled && (
             <div className="flex flex-col gap-3 border-t border-border pt-4">
               <div className="flex items-center justify-between gap-2">
                 <p className="text-sm font-medium">
-                  Tracked pull requests
+                  {prReview || tracked.length > 0 ? "Tracked pull requests" : "Checks"}
                   <span className="ml-2 text-xs font-normal text-muted-foreground">Last checked {timeAgo(lastPolledAt)}</span>
                 </p>
                 <div className="flex gap-1">
@@ -355,7 +472,7 @@ export function GitHostIntegrationCard({ id, name, provider }: { id: GitHostInte
               {lastPollError && (
                 <p className="text-xs text-red-500 whitespace-pre-wrap rounded-md border border-red-500/30 bg-red-500/10 px-3 py-2">{lastPollError}</p>
               )}
-              {tracked.length === 0 ? (
+              {tracked.length === 0 && !prReview ? null : tracked.length === 0 ? (
                 <p className="text-xs text-muted-foreground">
                   {active ? "No pull requests reviewed yet. Open pull requests show up here after the next check." : "Add a repository and save to start reviewing pull requests."}
                 </p>
@@ -375,6 +492,41 @@ export function GitHostIntegrationCard({ id, name, provider }: { id: GitHostInte
                         {pr.lastTaskId && (
                           <Link href={`/tasks/${pr.lastTaskId}`} className="text-xs underline text-muted-foreground hover:text-foreground">task</Link>
                         )}
+                        <span className={`text-xs px-2 py-0.5 rounded-full font-medium ${st.className}`}>{st.label}</span>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </div>
+          )}
+
+          {enabled && issuesOn && (
+            <div className="flex flex-col gap-3 border-t border-border pt-4">
+              <p className="text-sm font-medium">Issues turned into tasks</p>
+              {trackedIssues.length === 0 ? (
+                <p className="text-xs text-muted-foreground">
+                  {active ? `No issues yet. Label an open issue “${issueLabel.trim() || DEFAULT_ISSUE_LABEL}” and it shows up here after the next check.` : "Add a repository and save to start turning issues into tasks."}
+                </p>
+              ) : (
+                <ul className="flex flex-col divide-y divide-border rounded-md border border-border">
+                  {trackedIssues.map((issue) => {
+                    const st = issueStatus(issue);
+                    return (
+                      <li key={issue.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 text-sm">
+                        <CircleDot className="size-3.5 shrink-0 text-muted-foreground" />
+                        <a href={issue.issueUrl} target="_blank" rel="noreferrer" className="font-medium hover:underline min-w-0 flex-1 truncate">
+                          #{issue.issueNumber} {issue.title}
+                        </a>
+                        <span className="text-xs text-muted-foreground font-mono truncate max-w-[16rem]">{issue.repoUrl.replace(/^https?:\/\//, "").replace(/\.git$/, "")}</span>
+                        {issue.prUrls.map((url) => (
+                          <a key={url} href={url} target="_blank" rel="noreferrer" className="text-xs underline text-muted-foreground hover:text-foreground">PR</a>
+                        ))}
+                        {issue.taskId && (
+                          <Link href={`/tasks/${issue.taskId}`} className="text-xs underline text-muted-foreground hover:text-foreground">task</Link>
+                        )}
+                        {issue.blockedReason && <span className="text-xs text-muted-foreground truncate max-w-[20rem]" title={issue.blockedReason}>{issue.blockedReason}</span>}
+                        {issue.lastError && <span className="text-xs text-red-500 truncate max-w-[20rem]" title={issue.lastError}>{issue.lastError}</span>}
                         <span className={`text-xs px-2 py-0.5 rounded-full font-medium ${st.className}`}>{st.label}</span>
                       </li>
                     );

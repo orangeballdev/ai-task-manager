@@ -62,3 +62,6 @@ __pycache__/
 
 # Machine-specific compose overrides (e.g. extra networks), merged automatically by docker compose
 docker-compose.override.yml
+
+# Precompiled worker/integrations (npm run build:services)
+/dist/

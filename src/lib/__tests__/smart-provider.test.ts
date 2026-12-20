@@ -18,6 +18,10 @@ import {
   rankProvidersForSmartMode,
   findAlternateProvider,
   findSoonestThrottledProvider,
+  isProviderPinned,
+  findHandOffProvider,
+  resolveAutoSwitch,
+  releaseSmartTasksWaitingOnThrottle,
   type UsageLookup,
 } from "../smart-provider.js";
 import type { OAuthUsageMetrics } from "../health-check.js";
@@ -673,5 +677,171 @@ describe("hand-off helpers", () => {
 
     assert.equal((await findSoonestThrottledProvider(prisma))?.id, "excluded");
     assert.equal((await findSoonestThrottledProvider(prisma, undefined, { smartPickableOnly: true }))?.id, "eligible");
+  });
+});
+
+describe("isProviderPinned", () => {
+  it("treats a provider the user picked as a pin", () => {
+    assert.equal(isProviderPinned({ aiProviderId: "a", useSmartProvider: false, autoAssignedProviderId: null }), true);
+  });
+  it("a different pick than the worker's earlier assignment is still a pin", () => {
+    assert.equal(isProviderPinned({ aiProviderId: "a", useSmartProvider: false, autoAssignedProviderId: "b" }), true);
+  });
+  it("a provider the worker assigned itself is not a pin", () => {
+    assert.equal(isProviderPinned({ aiProviderId: "a", useSmartProvider: false, autoAssignedProviderId: "a" }), false);
+  });
+  it("smart and default tasks are never pinned", () => {
+    assert.equal(isProviderPinned({ aiProviderId: "a", useSmartProvider: true, autoAssignedProviderId: null }), false);
+    assert.equal(isProviderPinned({ aiProviderId: null, useSmartProvider: false, autoAssignedProviderId: null }), false);
+  });
+});
+
+describe("throttled provider fail-over for smart tasks", () => {
+  const inMs = (ms: number) => new Date(Date.now() + ms);
+  // Three Claude accounts ranked by weekly renewal: a (soonest) → b → c.
+  const usage = usageById({
+    a: usageRenewingAt(Date.now() + 1 * 86_400_000),
+    b: usageRenewingAt(Date.now() + 2 * 86_400_000),
+    c: usageRenewingAt(Date.now() + 3 * 86_400_000),
+  });
+  const accounts = (overrides: Record<string, Partial<FakeProvider>> = {}): FakeProvider[] =>
+    // c is the oldest connection, so "first usable by createdAt" would pick it, not the picker's choice.
+    ["c", "b", "a"].map((id, i) => ({ id, name: id.toUpperCase(), type: "cli", isEnabled: true, createdAt: new Date(i), ...overrides[id] }));
+
+  it("new smart tasks skip the throttled top pick for the next-ranked provider", async () => {
+    const prisma = makeGetProviderStub(accounts({ a: { throttledUntil: inMs(3_600_000) } }));
+    // Several tasks resolving at once all land on the same next-best provider, never the throttled one.
+    const picks = await Promise.all([1, 2, 3].map(() => getProvider({ useSmartProvider: true, usageLookup: usage }, prisma)));
+    for (const r of picks) {
+      assert.equal(r.provider?.id, "b");
+      assert.equal(r.source, "smart");
+    }
+  });
+
+  it("a retried smart task re-runs the picker instead of reusing its throttled recorded provider", async () => {
+    const prisma = makeGetProviderStub(accounts({ a: { throttledUntil: inMs(3_600_000) } }));
+    const r = await getProvider({ useSmartProvider: true, explicitProviderId: "a", autoSwitch: true, usageLookup: usage }, prisma);
+    assert.equal(r.provider?.id, "b");
+    assert.equal(r.source, "smart");
+  });
+
+  it("re-picks even when auto-switch is off — the smart picker chooses for smart tasks", async () => {
+    const prisma = makeGetProviderStub(accounts({ a: { throttledUntil: inMs(3_600_000) } }));
+    const r = await getProvider({ useSmartProvider: true, explicitProviderId: "a", autoSwitch: false, usageLookup: usage }, prisma);
+    assert.equal(r.provider?.id, "b");
+    assert.equal(r.throttledFallback, null);
+  });
+
+  it("keeps a non-smart task's auto-switch-off wait on its throttled provider", async () => {
+    const prisma = makeGetProviderStub(accounts({ a: { throttledUntil: inMs(3_600_000) } }));
+    const r = await getProvider({ explicitProviderId: "a", autoSwitch: false, usageLookup: usage }, prisma);
+    assert.equal(r.provider, null);
+    assert.equal(r.throttledFallback?.id, "a");
+  });
+
+  it("doesn't reuse a recorded provider whose login has failed", async () => {
+    const prisma = makeGetProviderStub(accounts({ a: { authFailedAt: new Date() } }));
+    const r = await getProvider({ useSmartProvider: true, explicitProviderId: "a", usageLookup: usage }, prisma);
+    assert.equal(r.provider?.id, "b");
+  });
+
+  it("keeps a smart task on its recorded provider while that one is still a valid pick", async () => {
+    const prisma = makeGetProviderStub(accounts());
+    const r = await getProvider({ useSmartProvider: true, explicitProviderId: "b", usageLookup: usage }, prisma);
+    assert.equal(r.provider?.id, "b");
+    assert.equal(r.source, "explicit");
+  });
+
+  it("makes a throttled provider eligible again once its throttle has expired", async () => {
+    const prisma = makeGetProviderStub(accounts({ a: { throttledUntil: new Date(Date.now() - 1_000) } }));
+    const r = await getProvider({ useSmartProvider: true, explicitProviderId: "b", usageLookup: usage }, prisma);
+    // The recorded provider is still fine, so it stays — but a fresh pick goes back to a.
+    assert.equal(r.provider?.id, "b");
+    const fresh = await getProvider({ useSmartProvider: true, usageLookup: usage }, prisma);
+    assert.equal(fresh.provider?.id, "a");
+  });
+
+  it("waits on the soonest reset (no failure) when every smart-pickable provider is throttled", async () => {
+    const prisma = makeGetProviderStub(accounts({
+      a: { throttledUntil: inMs(3_600_000) },
+      b: { throttledUntil: inMs(600_000) },
+      c: { throttledUntil: inMs(7_200_000) },
+    }));
+    const r = await getProvider({ useSmartProvider: true, explicitProviderId: "a", usageLookup: usage }, prisma);
+    assert.equal(r.provider, null);
+    assert.equal(r.throttledFallback?.id, "b");
+  });
+
+  it("rate-limit hand-off for a smart task goes to the picker's next choice, not the oldest connection", async () => {
+    const prisma = makeGetProviderStub(accounts({ a: { throttledUntil: inMs(3_600_000) } }));
+    assert.equal((await findHandOffProvider("a", { smartPickableOnly: true, usageLookup: usage }, prisma))?.id, "b");
+    // Excluded even if its throttle hadn't been written yet.
+    const unrecorded = makeGetProviderStub(accounts());
+    assert.equal((await findHandOffProvider("a", { smartPickableOnly: true, usageLookup: usage }, unrecorded))?.id, "b");
+    // Outside smart mode it's the plain "any usable provider" hand-off.
+    assert.equal((await findHandOffProvider("a", {}, prisma))?.id, "c");
+  });
+
+  it("hand-off falls back to any usable smart-pickable provider when the picker has nothing", async () => {
+    const spent: OAuthUsageMetrics = {
+      five_hour: { utilization: 100, resets_at: inMs(3_600_000).toISOString() },
+      seven_day: { utilization: 100, resets_at: inMs(86_400_000).toISOString() },
+    };
+    const prisma = makeGetProviderStub(accounts({ a: { throttledUntil: inMs(3_600_000) } }));
+    const r = await findHandOffProvider("a", { smartPickableOnly: true, usageLookup: async () => spent }, prisma);
+    assert.equal(r?.id, "c");
+    // …and nothing when every other provider is throttled too.
+    const allThrottled = makeGetProviderStub(accounts({
+      a: { throttledUntil: inMs(1) }, b: { throttledUntil: inMs(60_000) }, c: { throttledUntil: inMs(60_000) },
+    }));
+    assert.equal(await findHandOffProvider("a", { smartPickableOnly: true, usageLookup: usage }, allThrottled), null);
+  });
+
+  it("resolveAutoSwitch: smart tasks always switch, pinned never, others follow the setting", () => {
+    assert.equal(resolveAutoSwitch({ settingValue: "false", useSmartProvider: true, pinned: false }), true);
+    assert.equal(resolveAutoSwitch({ settingValue: undefined, useSmartProvider: false, pinned: false }), true);
+    assert.equal(resolveAutoSwitch({ settingValue: "false", useSmartProvider: false, pinned: false }), false);
+    assert.equal(resolveAutoSwitch({ settingValue: "true", useSmartProvider: false, pinned: true }), false);
+  });
+
+  describe("releaseSmartTasksWaitingOnThrottle", () => {
+    function stub(providers: FakeProvider[]) {
+      const base = makeGetProviderStub(providers);
+      const calls: unknown[] = [];
+      return {
+        calls,
+        client: {
+          ...base,
+          aIProvider: {
+            ...base.aIProvider,
+            findFirst: async ({ where }: { where: FindFirstWhere & { authFailedAt?: null } }) => {
+              const p = await base.aIProvider.findFirst({ where });
+              return p && where.authFailedAt === null && p.authFailedAt ? null : p;
+            },
+          },
+          task: { updateMany: async (args: unknown) => { calls.push(args); return { count: 2 }; } },
+        },
+      };
+    }
+
+    it("wakes parked smart tasks once a smart-pickable provider has capacity", async () => {
+      const now = new Date();
+      const { client, calls } = stub(accounts({ a: { throttledUntil: inMs(3_600_000) } }));
+      assert.equal(await releaseSmartTasksWaitingOnThrottle(client, now), 2);
+      assert.deepEqual(calls, [{
+        where: { status: "throttled", useSmartProvider: true, nextRetryAt: { gt: now } },
+        data: { nextRetryAt: now },
+      }]);
+    });
+
+    it("leaves them parked while every eligible provider is throttled, excluded or logged out", async () => {
+      const { client, calls } = stub(accounts({
+        a: { throttledUntil: inMs(3_600_000) },
+        b: { excludeFromSmartPicker: true },
+        c: { authFailedAt: new Date() },
+      }));
+      assert.equal(await releaseSmartTasksWaitingOnThrottle(client), 0);
+      assert.equal(calls.length, 0);
+    });
   });
 });

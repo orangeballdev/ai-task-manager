@@ -102,6 +102,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
           <nav className="flex items-center gap-2 sm:gap-4 text-sm text-muted-foreground flex-1 min-w-0">
             <Link href="/tasks" className="hover:text-foreground transition-colors hidden sm:block shrink-0">Tasks</Link>
             {taskBoardEnabled && <Link href="/tasks/kanban" className="hover:text-foreground transition-colors hidden md:block shrink-0">Board</Link>}
+            <Link href="/chat" className="hover:text-foreground transition-colors hidden sm:block shrink-0">Chat</Link>
             <Link href="/analytics" className="hover:text-foreground transition-colors hidden md:block shrink-0">Analytics</Link>
             <Link href="/files" className="hover:text-foreground transition-colors hidden md:block shrink-0">Files</Link>
             <Link href="/repositories" className="hover:text-foreground transition-colors hidden md:block shrink-0">Repositories</Link>

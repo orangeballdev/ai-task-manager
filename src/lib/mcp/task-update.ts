@@ -418,6 +418,7 @@ export function planTaskEdit(task: EditableTask, args: Record<string, unknown>):
   if (provider) {
     data.aiProviderId = provider.aiProviderId;
     data.useSmartProvider = provider.useSmartProvider;
+    data.autoAssignedProviderId = null; // the user's own choice: a pin
     plan.aiProviderId = provider.aiProviderId;
   }
 

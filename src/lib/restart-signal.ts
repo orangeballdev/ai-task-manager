@@ -9,7 +9,8 @@ import path from "path";
  * this meant the operator had to manually restart every process after a restore.
  *
  * In Docker (see docker-compose.yml) each of those runs in its own container
- * with `restart: unless-stopped`, so a process that voluntarily exits gets
+ * (compose hosts the integrations service inside the worker, so it restarts with
+ * it) with `restart: unless-stopped`, so a process that voluntarily exits gets
  * relaunched automatically with a brand new connection. This module implements
  * that: the restore route drops a small signal file (holding a timestamp) next
  * to the database file, on the same shared volume all three containers mount,

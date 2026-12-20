@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { AGENT_TOOL_READ_ONLY, VIRTUAL_FOLDER_REFUSAL, isAgentToolEntryId, isVirtualFolderId } from "@/lib/file-tree";
 import { removeAgentToolEntry } from "@/lib/agent-tool-entries";
-import { sweepOrphanTaskFilesInBackground } from "@/lib/task-cleanup-store";
+import { deleteFileRows } from "@/lib/files-manage-store";
 
 const MAX_IDS = 500;
 
@@ -62,10 +62,7 @@ export async function POST(req: NextRequest) {
   switch (body.action) {
     case "delete": {
       // Deleting a folder cascades to its contents.
-      const result = await prisma.file.deleteMany({ where: { id: { in: ids } } });
-      // Large outputs keep their bytes on disk; remove the ones no row points at any more.
-      sweepOrphanTaskFilesInBackground(prisma);
-      return NextResponse.json({ deleted: result.count });
+      return NextResponse.json({ deleted: await deleteFileRows(ids) });
     }
     case "protect":
     case "unprotect": {

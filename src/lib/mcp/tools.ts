@@ -22,6 +22,8 @@ import type { Prisma, Task, TaskLog, TaskRepo } from "@/generated/prisma/client"
 type TaskWithRepos = Task & { repos: TaskRepo[] };
 import { PRIORITY_LEVELS } from "@/lib/priority";
 import { EFFORT_LEVELS, SMART_CHOICE } from "@/lib/effort";
+import { effectiveTierModels } from "@/lib/model-tiers";
+import type { FollowUpSettings } from "@/lib/follow-up-settings";
 import { REPO_GIT_MODES, gitFieldsForMode, resolveRepoBranches, type RepoGitMode } from "@/lib/repos";
 import { AGENT_TOOLS } from "@/lib/agent-tools";
 import {
@@ -83,6 +85,7 @@ import { SKILL_TOOLS } from "./skill-tools";
 import { REPO_TOOLS } from "./repo-tools";
 import { TEAM_TOOLS } from "./team-tools";
 import { FILES_TOOLS } from "./files-tools";
+import { FILES_WRITE_TOOLS } from "./files-write-tools";
 
 /** Per-request context handed to every tool handler. */
 export interface McpToolContext {
@@ -92,6 +95,14 @@ export interface McpToolContext {
   origin: string;
   /** Settings → Plugins enabled map, so get_docs hides a plugin-gated topic (video/design workflow) while it's off. */
   enabledPlugins?: Record<string, boolean>;
+  /**
+   * The signed-in account acting through this context. Set by the platform assistant
+   * (src/lib/assistant-tools.ts), which runs these same tools for a session user; tasks it
+   * creates are owned by (and clone with the SSH keys of) that account. Unset for MCP tokens.
+   */
+  createdByUserId?: string | null;
+  /** How log lines name the caller, e.g. "the assistant". Default: "MCP (<token name>)". */
+  via?: string;
 }
 
 type Tool = McpToolDefinition<McpToolContext>;
@@ -565,7 +576,40 @@ function teamProgressSummary(raw: string | null, status: string) {
       member: s.name, status: s.status, startedAt: s.startedAt, finishedAt: s.finishedAt,
       ...(s.requiresApproval && { requiresApproval: true }),
       ...(s.note && { note: s.note }),
+      // What the stage ran with and why (inherited, stage override, tier mapping, fallback).
+      ...(s.runSettings && {
+        model: s.runSettings.model ?? "provider default",
+        modelReason: s.runSettings.modelReason,
+        effort: s.runSettings.effort ?? "provider default",
+        effortReason: s.runSettings.effortReason,
+        ...(s.runSettings.notes.length > 0 && { runNotes: s.runSettings.notes }),
+      }),
     })),
+  };
+}
+
+/** The assistant chat's spend in a range (LlmGatewayUsage rows with source "chat"), for get_task_stats. */
+async function chatSpendStats(since: Date | undefined, until: Date | undefined) {
+  const createdAt = since || until ? { ...(since && { gte: since }), ...(until && { lte: until }) } : undefined;
+  const where = { source: "chat", ...(createdAt && { createdAt }) };
+  const [models, turns, conversations] = await Promise.all([
+    prisma.llmGatewayUsage.aggregate({
+      where: { ...where, kind: "model" },
+      _count: { _all: true },
+      _sum: { inputTokens: true, outputTokens: true, cacheReadTokens: true, cacheCreationTokens: true, estimatedCost: true },
+    }),
+    prisma.llmGatewayUsage.count({ where: { ...where, kind: "turn", turnKind: "message" } }),
+    prisma.llmGatewayUsage.findMany({ where: { ...where, kind: "turn" }, distinct: ["conversationId"], select: { conversationId: true } }),
+  ]);
+  const input = models._sum.inputTokens ?? 0;
+  const output = models._sum.outputTokens ?? 0;
+  return {
+    source: "chat",
+    conversations: conversations.length,
+    messages: turns,
+    modelCalls: models._count._all,
+    tokens: { input, output, total: input + output, cacheRead: models._sum.cacheReadTokens ?? 0, cacheWrite: models._sum.cacheCreationTokens ?? 0 },
+    estimatedCostUsd: Math.round((models._sum.estimatedCost ?? 0) * 10000) / 10000,
   };
 }
 
@@ -576,7 +620,9 @@ const getTaskStats: Tool = {
   description:
     "Board-wide numbers for questions like \"how many tasks failed this week?\" or \"what did we spend on tasks " +
     "for repo X?\": counts by status and board column, tokens and cost totals, and the most recent failures. " +
-    "Optionally limited to a date range (by creation time) and/or a repository.",
+    "Optionally limited to a date range (by creation time) and/or a repository. `tokens` and `estimatedCostUsd` " +
+    "cover task runs only; the in-app assistant chat's own spend is reported apart as `chat` (omitted when " +
+    "filtering by repo or label, which chat usage has none of).",
   inputSchema: {
     type: "object",
     properties: {
@@ -634,6 +680,8 @@ const getTaskStats: Tool = {
       byBoardColumn: byColumn,
       tokens: { input: inputTokens, output: outputTokens, total: inputTokens + outputTokens },
       estimatedCostUsd: Math.round(cost * 10000) / 10000,
+      spendScope: "tasks",
+      ...(!repo && !label && { chat: await chatSpendStats(since, until) }),
       recentFailures,
     };
   },
@@ -806,6 +854,8 @@ interface ProviderRow {
   maxUsagePercent: number;
   model: string | null;
   throttledUntil: Date | null;
+  tierModels: string | null;
+  baseUrl: string | null;
 }
 
 const listProviders: Tool = {
@@ -815,14 +865,15 @@ const listProviders: Tool = {
   description:
     "The AI provider connections tasks can run on (Claude subscriptions, API keys, Codex, …), for the 'provider' " +
     "argument of create_task / update_task. Shows which are enabled, the default, whether one is rate-limited right " +
-    "now, and the models each offers. Disabled connections are listed but can't be chosen.",
+    "now, the models each offers, and tierModels — the model a team stage's modelTier (fast / balanced / strong) runs " +
+    "on with that connection. Disabled connections are listed but can't be chosen.",
   inputSchema: { type: "object", properties: {}, additionalProperties: false },
   async handler() {
     // Select explicitly: the table also holds API keys, OAuth credentials and certificates.
     const providers = await prisma.aIProvider.findMany({
       select: {
         id: true, name: true, type: true, isDefault: true, isEnabled: true, excludeFromSmartPicker: true,
-        maxUsagePercent: true, model: true, throttledUntil: true,
+        maxUsagePercent: true, model: true, throttledUntil: true, tierModels: true, baseUrl: true,
       },
       orderBy: [{ isDefault: "desc" }, { name: "asc" }],
     });
@@ -839,6 +890,8 @@ const listProviders: Tool = {
         rateLimitedUntil: p.throttledUntil && p.throttledUntil > now ? p.throttledUntil.toISOString() : null,
         defaultModel: p.model,
         models: getModelsForProviderType(p.type).map((m) => m.id),
+        // Which model each team-stage tier (fast / balanced / strong) runs on this connection.
+        tierModels: effectiveTierModels(p).map,
       })),
       note: `Pass a provider's id as 'provider' to pin it, or "${SMART_PROVIDER}" to let the Smart Provider Picker choose per run.`,
     };
@@ -928,7 +981,8 @@ const createTask: Tool = {
     "autoStart: true to queue it right away (the worker then picks it up within seconds unless it's scheduled). Repos saved on the Repositories page " +
     "supply defaults for every argument you leave out — branch per repo, afterCompletion/targetBranch, priority, effort, " +
     "model, provider, labels, budgets, team, workload, allowSubtasks, createValidationTask — and their default context is " +
-    "added to the prompt at run time; an argument you pass always wins. Call list_repositories to see them. " +
+    "added to the prompt at run time; an argument you pass always wins. Call list_repositories to see them; its " +
+    "recentRepositories are recently used repos that aren't saved — their URLs work here too, but they supply no defaults. " +
     "Write the description as instructions to the agent. " +
     "reviewOnly: true instead creates a review-only ticket — a reminder to review work done elsewhere (a hand-pushed " +
     "commit, another session): it goes straight to In Review, never runs an agent and spends no tokens. Its description " +
@@ -1000,7 +1054,7 @@ const createTask: Tool = {
     required: ["description"],
     additionalProperties: false,
   },
-  async handler(args) {
+  async handler(args, ctx) {
     if (argBoolean(args, "reviewOnly")) {
       const extra = Object.keys(args).filter((k) => args[k] !== undefined && !["description", "title", "context", "priority", "labels", "notes", "reviewOnly", "reviewMetadata"].includes(k));
       if (extra.length) {
@@ -1010,6 +1064,7 @@ const createTask: Tool = {
         );
       }
       const task = unwrap(await createTaskFromInput({
+        createdByUserId: ctx.createdByUserId ?? null,
         description: argString(args, "description", { required: true }),
         title: argString(args, "title"),
         context: argString(args, "context"),
@@ -1057,6 +1112,7 @@ const createTask: Tool = {
     if (maxRuns && !cronExpression) throw new McpToolError("'maxRuns' only applies with a 'cronExpression'.");
 
     const task = unwrap(await createTaskFromInput({
+      createdByUserId: ctx.createdByUserId ?? null,
       description: argString(args, "description", { required: true }),
       title: argString(args, "title"),
       context: argString(args, "context"),
@@ -1325,7 +1381,7 @@ const cancelTask: Tool = {
   async handler(args, ctx) {
     const id = argString(args, "id", { required: true });
     const reason = argString(args, "reason");
-    unwrap(await killTask(id, `Task cancelled via MCP (${ctx.tokenName})${reason ? `: ${reason}` : "."}`));
+    unwrap(await killTask(id, `Task cancelled via ${ctx.via ?? `MCP (${ctx.tokenName})`}${reason ? `: ${reason}` : "."}`));
     return { cancelled: true, id };
   },
 };
@@ -1435,6 +1491,12 @@ const sendMessage: Tool = {
       id: { type: "string", description: "Task id." },
       message: { type: "string", description: "What to tell the agent." },
       member: { type: "string", description: "Team tasks only: the team member's name (or id) to address. Omit for the whole team." },
+      provider: {
+        type: "string",
+        description: `Follow-ups to a finished task only: switch the run to this AI provider connection id (from list_providers), "${SMART_PROVIDER}" for the Smart Provider Picker, or "" for the default provider. Omit to keep the current one.`,
+      },
+      model: { type: "string", description: "Follow-ups only: model for this and later runs. 'smart' = picked per task by size; empty string = provider default. Omit to keep the current one." },
+      effort: { type: "string", enum: [...EFFORT_LEVELS, SMART_CHOICE, ""], description: "Follow-ups only: thinking effort for this and later runs. Empty string = provider default. Omit to keep the current one." },
     },
     required: ["id", "message"],
     additionalProperties: false,
@@ -1443,7 +1505,15 @@ const sendMessage: Tool = {
     const id = argString(args, "id", { required: true });
     const message = argString(args, "message", { required: true });
     const member = argString(args, "member") ?? null;
-    const outcome = unwrap(await sendTaskMessage(id, message, { member }));
+    const settings: FollowUpSettings = {};
+    if (args.provider !== undefined) {
+      const provider = argString(args, "provider") ?? "";
+      if (provider === SMART_PROVIDER) settings.useSmartProvider = true;
+      else settings.aiProviderId = provider.trim() || null;
+    }
+    if (args.model !== undefined) settings.model = argString(args, "model") || null;
+    if (args.effort !== undefined) settings.effort = argString(args, "effort") || null;
+    const outcome = unwrap(await sendTaskMessage(id, message, { member, settings: Object.keys(settings).length > 0 ? settings : null }));
     const explanation = {
       sent: "Delivered to the running agent.",
       queued: "The task is paused — the message was added to its context and will be used when it resumes.",
@@ -1603,6 +1673,8 @@ export const MCP_TOOLS: Tool[] = [
   createTask,
   updateTask,
   createUploadTool,
+  // Writing to Files: create_folder, upload_files, delete_file, move_file (write).
+  ...FILES_WRITE_TOOLS,
   startTaskTool,
   cancelTask,
   deleteTaskTool,
@@ -1690,7 +1762,11 @@ export const MCP_INSTRUCTIONS = [
     "get_file_info gives one item's details (a Library file's description, workloads and who saved it) and read_file " +
     "reads a text file. list_agent_tools shows the plugin downloads and approved packages; to check whether a " +
     "workload (e.g. video) is ready to run tasks and which tools it's missing, use get_plugin_status. Any file these " +
-    "return can be downloaded with get_download_url's fileId (ask the user first).",
+    "return can be downloaded with get_download_url's fileId (ask the user first). With write access, " +
+    "create_folder and upload_files add to Files, move_file renames or moves a file or folder, and delete_file " +
+    "deletes one permanently (a non-empty folder only with recursive: true; protected items and the system folders " +
+    "are refused). Deletion can't be undone: confirm with the user first, naming what will be deleted, and prefer " +
+    "move_file to fix a misnamed folder.",
   "When a task produced output files, get_task returns them (outputFiles) with a downloadOffer: ask the user whether " +
     "they want them downloaded, and only if they say yes, call get_download_url and run the curl command it returns.",
   "Recurring tasks are templates that spawn a run each time their cron schedule fires: list them with list_tasks " +
@@ -1701,7 +1777,9 @@ export const MCP_INSTRUCTIONS = [
     "this MCP server), read its docs with get_docs instead of guessing.",
   "Repositories saved on the Repositories page carry per-repo task defaults (branch, after-completion mode, " +
     "priority, team, …): list_repositories reads them, and add_repository, update_repository and remove_repository " +
-    "manage them. Removing a repository only removes the saved entry, never task history.",
+    "manage them. Removing a repository only removes the saved entry, never task history. list_repositories also " +
+    "returns recentRepositories: repos recent tasks used that were never saved (saved: false, no per-repo defaults) — " +
+    "look there when the user names a repo that isn't saved, before asking for its URL.",
   "Agent teams are ordered pipelines of agents (e.g. Planner → Coder → Tester) a task can run through (teamId): " +
     "list_teams/get_team read them, and create_team (optionally with its members, in order), update_team, " +
     "delete_team, add_team_member, update_team_member, remove_team_member and reorder_team_members create and edit " +

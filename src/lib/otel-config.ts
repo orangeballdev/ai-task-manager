@@ -30,6 +30,8 @@ export const OTEL_SETTING_KEYS = {
   toolArguments: "otel_tool_arguments",
   /** Record the prompts sent to models (gen_ai.system_instructions / gen_ai.input.messages). */
   recordPrompts: "otel_prompts",
+  /** Also record the in-app chat's prompts and tool arguments (content; off by default). */
+  chatContent: "otel_chat_content",
   captureConsole: "otel_capture_console",
   forwardToAgent: "otel_forward_to_agent",
   /** Destination id the Claude CLI forwards to — it can only export to one endpoint. */
@@ -109,6 +111,12 @@ export interface OtelConfig {
    * On by default — turning telemetry on is the opt-in.
    */
   recordPrompts: boolean;
+  /**
+   * The in-app assistant chat's content: its prompts (with "Record prompts" also on) and its
+   * tool calls' arguments (redacted). Off by default — chat telemetry otherwise carries only
+   * counts, names, durations and outcomes (see src/lib/chat-telemetry.ts).
+   */
+  chatContent: boolean;
   /** Also export each process's console output as log records. */
   captureConsole: boolean;
   /**
@@ -297,6 +305,7 @@ export function parseOtelSettings(settings: Record<string, string | undefined>):
     dbSpans: flag(settings[k.dbSpans], false),
     toolArguments: flag(settings[k.toolArguments], false),
     recordPrompts: flag(settings[k.recordPrompts], true),
+    chatContent: flag(settings[k.chatContent], false),
     captureConsole: flag(settings[k.captureConsole], true),
     forwardToAgent: flag(settings[k.forwardToAgent], false),
     agentDestinationId: (settings[k.agentDestination] ?? "").trim(),
@@ -363,12 +372,13 @@ export function otelConfigFingerprint(config: OtelConfig): string {
     resourceAttributes: sorted(config.resourceAttributes),
     // None of these needs an exporter restart: the agent settings are read per
     // spawn, dbSpans toggles Prisma's instrumentation in place, toolArguments is
-    // read per tool call and recordPrompts per model call.
+    // read per tool call and recordPrompts / chatContent per model call.
     forwardToAgent: undefined,
     agentDestinationId: undefined,
     dbSpans: undefined,
     toolArguments: undefined,
     recordPrompts: undefined,
+    chatContent: undefined,
   });
 }
 

@@ -1,0 +1,210 @@
+"use client";
+// The message box: a growing textarea in a rounded card, attached files above it, an
+// attach button (also drag-and-drop and paste) and send / stop. Enter sends, Shift+Enter
+// adds a line. While a reply streams, sending still works: the parent queues the message.
+import { useEffect, useRef, useState } from "react";
+import { ArrowUp, ListPlus, Paperclip, Square } from "lucide-react";
+import { ACCEPTED_ATTACHMENT_EXTENSIONS, MAX_ATTACHMENTS_PER_MESSAGE } from "@/lib/assistant-attachments";
+import { AttachmentChip } from "./ChatMessages";
+
+/** A file in the composer: uploading, uploaded (has `attachmentId`) or failed. */
+export interface ComposerAttachment {
+  localId: string;
+  name: string;
+  size: number;
+  mimeType: string;
+  status: "uploading" | "ready" | "error";
+  attachmentId?: string;
+  error?: string;
+}
+
+interface Props {
+  value: string;
+  onChange: (value: string) => void;
+  attachments: ComposerAttachment[];
+  onAttachFiles: (files: File[]) => void;
+  onRemoveAttachment: (localId: string) => void;
+  onSend: () => void;
+  onStop?: () => void;
+  /** A reply is streaming: stop shows, and send (if there's a draft) queues the message. */
+  busy?: boolean;
+  disabled?: boolean;
+  placeholder?: string;
+  autoFocus?: boolean;
+  /** Shown beside the attach button (the provider / model / effort pickers). */
+  footer?: React.ReactNode;
+}
+
+const MAX_TEXTAREA_PX = 320;
+
+/** Whether the composer has something sendable and nothing still uploading. */
+export function canSend(value: string, attachments: ComposerAttachment[]): boolean {
+  if (attachments.some((a) => a.status === "uploading")) return false;
+  return value.trim().length > 0 || attachments.some((a) => a.status === "ready");
+}
+
+export function ChatComposer({
+  value,
+  onChange,
+  attachments,
+  onAttachFiles,
+  onRemoveAttachment,
+  onSend,
+  onStop,
+  busy,
+  disabled,
+  placeholder = "How can I help you today?",
+  autoFocus,
+  footer,
+}: Props) {
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [dragging, setDragging] = useState(false);
+
+  // Grow with the content up to a cap, then scroll.
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, MAX_TEXTAREA_PX)}px`;
+  }, [value]);
+
+  useEffect(() => {
+    if (autoFocus) textareaRef.current?.focus();
+  }, [autoFocus]);
+
+  const sendable = canSend(value, attachments) && !disabled;
+  const full = attachments.length >= MAX_ATTACHMENTS_PER_MESSAGE;
+
+  function submit() {
+    if (!sendable) return;
+    onSend();
+  }
+
+  function addFiles(list: FileList | File[] | null | undefined) {
+    const files = Array.from(list ?? []);
+    if (files.length) onAttachFiles(files);
+  }
+
+  return (
+    <div
+      data-testid="chat-composer"
+      onDragOver={(e) => {
+        if (!e.dataTransfer.types.includes("Files")) return;
+        e.preventDefault();
+        setDragging(true);
+      }}
+      onDragLeave={(e) => {
+        if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+        setDragging(false);
+      }}
+      onDrop={(e) => {
+        if (!e.dataTransfer.files.length) return;
+        e.preventDefault();
+        setDragging(false);
+        addFiles(e.dataTransfer.files);
+      }}
+      className={`relative rounded-2xl border bg-card shadow-[0_0.25rem_1.25rem_rgba(0,0,0,0.25)] transition-colors focus-within:border-foreground/25 ${
+        dragging ? "border-[#d97757] border-dashed" : "border-border"
+      }`}
+    >
+      {dragging && (
+        <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-2xl bg-background/80 text-sm text-muted-foreground">
+          Drop files to attach them
+        </div>
+      )}
+      {attachments.length > 0 && (
+        <div className="flex flex-wrap gap-2 px-3 pt-3">
+          {attachments.map((a) => (
+            <AttachmentChip
+              key={a.localId}
+              attachment={a}
+              status={a.status}
+              error={a.error}
+              onRemove={() => onRemoveAttachment(a.localId)}
+            />
+          ))}
+        </div>
+      )}
+      <textarea
+        ref={textareaRef}
+        value={value}
+        rows={1}
+        disabled={disabled}
+        placeholder={placeholder}
+        aria-label="Message"
+        onChange={(e) => onChange(e.target.value)}
+        onPaste={(e) => {
+          const files = Array.from(e.clipboardData.files);
+          if (files.length) {
+            e.preventDefault();
+            addFiles(files);
+          }
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+            e.preventDefault();
+            submit();
+          }
+        }}
+        className="block w-full resize-none bg-transparent px-4 pt-3.5 pb-1 text-[15px] leading-relaxed text-foreground placeholder:text-muted-foreground focus:outline-none disabled:opacity-60"
+      />
+      <div className="flex items-center gap-2 px-2.5 pb-2.5 pt-1">
+        <input
+          ref={fileRef}
+          type="file"
+          multiple
+          hidden
+          accept={ACCEPTED_ATTACHMENT_EXTENSIONS.join(",")}
+          onChange={(e) => {
+            addFiles(e.target.files);
+            e.target.value = "";
+          }}
+        />
+        <button
+          type="button"
+          onClick={() => fileRef.current?.click()}
+          disabled={disabled || full}
+          aria-label="Attach files"
+          title={full ? `At most ${MAX_ATTACHMENTS_PER_MESSAGE} files per message` : "Attach files (text, code, images, PDFs)"}
+          className="flex size-8 items-center justify-center rounded-lg border border-border text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-40 transition-colors"
+        >
+          <Paperclip className="size-4" />
+        </button>
+        <div className="flex min-w-0 flex-1 items-center text-xs text-muted-foreground">{footer}</div>
+        {busy && sendable && (
+          <button
+            type="button"
+            onClick={submit}
+            aria-label="Queue message"
+            title="Queue this message: it's sent when the assistant finishes"
+            className="flex size-8 items-center justify-center rounded-lg border border-border text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+          >
+            <ListPlus className="size-4" />
+          </button>
+        )}
+        {busy ? (
+          <button
+            type="button"
+            onClick={onStop}
+            aria-label="Stop"
+            title="Stop waiting for the reply (it still finishes and is saved)"
+            className="flex size-8 items-center justify-center rounded-lg bg-foreground text-background hover:opacity-90 transition-opacity"
+          >
+            <Square className="size-3.5" fill="currentColor" />
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={submit}
+            disabled={!sendable}
+            aria-label="Send message"
+            className="flex size-8 items-center justify-center rounded-lg bg-[#c96442] text-white hover:bg-[#b85a3b] disabled:bg-[#c96442]/40 disabled:text-white/60 transition-colors"
+          >
+            <ArrowUp className="size-4" />
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}

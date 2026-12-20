@@ -38,6 +38,10 @@ model AIProvider {
   // provider. JSON: { "<model id>": { input, output, cacheRead?, cacheWrite? } } in USD per
   // million tokens. Parsed and validated by src/lib/custom-pricing.ts. Null = built-in prices only.
   customPricing     String?
+  // Team stages ask for a provider-agnostic model tier (TeamMember.modelTier); this maps each
+  // tier to one of this connection's model ids. JSON: { "fast"?, "balanced"?, "strong"? }.
+  // Null = the built-in suggestion for a stock connection (src/lib/model-tiers.ts).
+  tierModels        String?
   throttledUntil          DateTime?
   authFailureNotifiedAt   DateTime?
   // When this connection's login last failed (a run, the worker's credential check or the
@@ -74,6 +78,11 @@ model File {
   // True on a task's top-level output folder. Kept when the task is deleted (taskId is then
   // nulled), so the folder stays under Files → Task outputs instead of dropping to the root.
   taskOutput Boolean @default(false)
+  // True on a task's top-level output folder saved from a run that didn't finish (failed,
+  // cancelled, timed out, or interrupted and resumed later). The task's next output save
+  // replaces this folder in place instead of adding another version (see
+  // saveOutputDirToFiles() in src/lib/task-files-runtime.ts).
+  outputPending Boolean @default(false)
   // When a user (opened/downloaded it) or an agent (staged into a workspace, read over MCP)
   // last accessed it — see src/lib/file-access.ts. Recording it never bumps updatedAt.
   lastAccessedAt DateTime?
@@ -226,6 +235,12 @@ model Task {
   hailMaryEligible      Boolean   @default(false)
   hailMaryBurstLimit    Int?
   aiProviderId          String?
+  // The provider the worker last wrote onto aiProviderId by itself (default / smart pick /
+  // fallback / rate-limit or login hand-off) rather than one the user chose. While
+  // aiProviderId equals this, the task isn't pinned and may be moved to another provider;
+  // any other aiProviderId on a non-smart task is the user's hard choice and is never
+  // switched away from automatically. Cleared whenever the user sets the provider.
+  autoAssignedProviderId String?
   dependsOnTaskId       String?
   // When set, this task is executed by a Team pipeline instead of a single agent — see
   // src/lib/teams.ts and the "Team pipeline" section of src/worker/index.ts. The worker
@@ -302,6 +317,7 @@ model Task {
   @@index([dependsOnTaskId])
   @@index([parentTaskId])
   @@index([sourceTaskId])
+  @@index([updatedAt])
 }
 
 // A reusable, ordered pipeline of specialized agents (e.g. Planner -> Coder -> Tester ->
@@ -343,6 +359,13 @@ model TeamMember {
   // "Planner" stage whose plan should be signed off before any code is written.
   // Has no effect on the last member. See src/lib/team-progress.ts.
   requiresApproval Boolean @default(false)
+  // Optional per-stage effort override: "low" | "medium" | "high" | "xhigh" | "max" | "smart"
+  // (same values as Task.effort). Null = inherit the task's effort.
+  effort       String?
+  // Optional provider-agnostic model tier: "fast" | "balanced" | "strong". Null = inherit the
+  // task's model. Mapped to a model id by the connection running the task (AIProvider.tierModels);
+  // never a provider-specific model id. See src/lib/stage-run-settings.ts.
+  modelTier    String?
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
@@ -588,6 +611,8 @@ model Integration {
   lastPolledAt  DateTime?
   lastPollError String?
   prReviews     PrReviewTrack[]
+  issueTasks    IssueTaskTrack[]
+  issueBlocks   IssueLabelBlock[]
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 }
@@ -616,6 +641,52 @@ model PrReviewTrack {
 
   @@unique([integrationId, repoUrl, prNumber])
   @@index([pendingTaskId])
+}
+
+// One GitHub issue a Git host integration turned into a task (src/lib/issue-tasks-runtime.ts):
+// the task working on it and the outcome last reported back on the issue. One task per
+// issue; retrying that task reports again when it ends differently.
+model IssueTaskTrack {
+  id             String      @id @default(cuid())
+  integrationId  String
+  integration    Integration @relation(fields: [integrationId], references: [id], onDelete: Cascade)
+  repoUrl        String
+  issueNumber    Int
+  issueUrl       String      @default("")
+  title          String      @default("")
+  taskId         String?
+  // The outcome last commented on the issue (issueOutcomeKey()); null = nothing reported yet.
+  reportedState  String?
+  reportedAt     DateTime?
+  lastError      String?
+  createdAt      DateTime    @default(now())
+  updatedAt      DateTime    @updatedAt
+
+  @@unique([integrationId, repoUrl, issueNumber])
+  @@index([taskId])
+}
+
+// A labelled GitHub issue on a public repository that wasn't turned into a task because its
+// label approval failed (decideIssueApproval() in src/lib/issue-tasks.ts): the label came from
+// someone without write access, or the issue was edited after it was labelled. It is checked
+// again on every poll; the "not picked up" comment is posted once per label event
+// (labelEventKey). Deleted once the issue gets a task or is no longer open and labelled.
+model IssueLabelBlock {
+  id             String      @id @default(cuid())
+  integrationId  String
+  integration    Integration @relation(fields: [integrationId], references: [id], onDelete: Cascade)
+  repoUrl        String
+  issueNumber    Int
+  issueUrl       String      @default("")
+  title          String      @default("")
+  reason         String      // IssueBlockReason
+  labelEventKey  String      // the label event the comment was (or is being) posted for
+  commentedAt    DateTime?
+  lastError      String?
+  createdAt      DateTime    @default(now())
+  updatedAt      DateTime    @updatedAt
+
+  @@unique([integrationId, repoUrl, issueNumber])
 }
 
 model KnowledgeEntry {
@@ -787,16 +858,25 @@ model AuthChallenge {
   createdAt DateTime @default(now())
 }
 
-// One request through the LLM gateway (/api/llm/v1/*), recorded when the request ends
-// (streamed responses: when the client has read the last event). Feeds the "Token spend by
-// source" section on /analytics, which compares task-run tokens against gateway traffic.
-// apiKeyId/providerId are plain ids (no FK) so deleting a key or connection keeps its history;
-// the names are snapshots for display.
+// One usage event outside task runs: a request through the LLM gateway (/api/llm/v1/*,
+// source "gateway"), recorded when the request ends (streamed responses: when the client has
+// read the last event), or an event of the in-app assistant chat (source "chat", see
+// src/lib/chat-telemetry.ts): a model call, a tool call, a confirmation card or a whole turn.
+// Feeds the "Token spend by source" section on /analytics (task runs vs gateway vs chat), the
+// API Proxy tab (source "gateway") and the Chat tab (source "chat").
+// apiKeyId/providerId/userId/conversationId are plain ids (no FK) so deleting a key,
+// connection, account or conversation keeps its history; the names are snapshots for display.
+// Chat rows hold counts, names and outcomes only — never message content or tool arguments.
 model LlmGatewayUsage {
   id                  String   @id @default(cuid())
-  apiKeyId            String
-  apiKeyName          String
-  format              String   // "openai" | "anthropic" — the API the client spoke
+  // "gateway" | "chat"
+  source              String   @default("gateway")
+  // "model" (one model call — the only kind carrying tokens and cost) | "tool" | "confirmation" | "turn" (chat only)
+  kind                String   @default("model")
+  // Gateway only: the API key the client used.
+  apiKeyId            String?
+  apiKeyName          String?
+  format              String   // "openai" | "anthropic" — the API the client spoke (chat: "anthropic")
   providerId          String?
   providerName        String?
   providerType        String?
@@ -808,9 +888,27 @@ model LlmGatewayUsage {
   estimatedCost       Float?
   errorType           String?  // null = success
   durationMs          Int      @default(0)
+  // Chat only: the signed-in account (null while sign-in is off), the conversation and the
+  // turn (one user message or one approve/reject decision) the event belongs to.
+  userId              String?
+  conversationId      String?
+  turnId              String?
+  // Chat turns: "message" | "decision".
+  turnKind            String?
+  // Chat tool calls and confirmation cards: the tool's name.
+  toolName            String?
+  // Chat tool calls: "ok" | "error" | "awaiting_confirmation";
+  // confirmation cards: "prepared" | "approved" | "rejected".
+  outcome             String?
+  // Chat: messages in the conversation history the model call was sent (model rows) or that
+  // the turn ended with (turn rows).
+  messageCount        Int?
+  // Chat model calls: time until the first streamed token (the whole reply for non-streaming connections).
+  timeToFirstTokenMs  Int?
   createdAt           DateTime @default(now())
 
   @@index([createdAt])
+  @@index([source, createdAt])
 }
 
 // A remote storage location (S3 or S3-compatible: R2, MinIO, Backblaze B2, Wasabi) tasks can read
@@ -924,4 +1022,78 @@ model SkillRepo {
   updatedAt       DateTime  @updatedAt
 
   @@unique([url, branch, subdirectory])
+}
+
+// A conversation with the platform assistant (/api/assistant, src/lib/assistant*.ts): a
+// Claude tool-calling chat that lists repos/tasks and creates/edits tasks on the user's
+// behalf through the same services as the UI and MCP.
+model AssistantConversation {
+  id              String            @id @default(cuid())
+  title           String            @default("New conversation")
+  // The signed-in account it belongs to; null = created while signed out (sign-in off),
+  // visible only to other signed-out requests. Tasks it creates are owned by this account.
+  createdByUserId String?
+  // Full Anthropic message history (JSON MessageParam[]), append-only so thinking blocks
+  // replay unchanged on the next request.
+  messages        String            @default("[]")
+  // Model / provider connection / effort last used (null = defaults).
+  model           String?
+  providerId      String?
+  effort          String?
+  // Bumped each time the history is cleared (DELETE …/messages). A turn or a pending
+  // action from an earlier generation can't write to or act on the cleared conversation.
+  generation      Int               @default(0)
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
+  actions         AssistantAction[]
+  attachments     AssistantAttachment[]
+
+  @@index([createdByUserId, updatedAt])
+}
+
+// A write the assistant proposed that needs the user's confirmation (bulk or destructive),
+// executed only when approved via POST /api/assistant/conversations/[id]/actions/[actionId].
+model AssistantAction {
+  id             String                @id @default(cuid())
+  conversationId String
+  conversation   AssistantConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  // The tool_use id the model called it with.
+  toolUseId      String
+  toolName       String
+  // JSON: the tool's (normalised) arguments.
+  input          String
+  // JSON: { title, lines[], destructive, count } shown to the user before approving.
+  summary        String
+  // "pending" | "executed" | "failed" | "rejected"
+  status         String                @default("pending")
+  // The conversation's generation it was proposed in; stale (not approvable) once cleared.
+  generation     Int                   @default(0)
+  // JSON: the execution result (per-item for bulk actions).
+  result         String?
+  createdAt      DateTime              @default(now())
+  decidedAt      DateTime?
+
+  @@index([conversationId, status])
+}
+
+// A file the user attached in a chat conversation (src/lib/assistant-attachments.ts). The
+// bytes live at <ATTACHMENTS_PATH>/assistant/<conversationId>/<id>; the user message that
+// carries it holds only a marker, which is expanded into the file's content each time the
+// model is called. Scoped to its conversation (and so to that conversation's owner).
+model AssistantAttachment {
+  id              String                @id @default(cuid())
+  conversationId  String
+  conversation    AssistantConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  // Who uploaded it (null while sign-in is off) — always the conversation's owner.
+  createdByUserId String?
+  name            String
+  mimeType        String
+  // "text" | "image" | "pdf" — how it's passed to the model.
+  kind            String
+  size            Int
+  // When it was sent with a message (null = still in the composer, can be removed).
+  sentAt          DateTime?
+  createdAt       DateTime              @default(now())
+
+  @@index([conversationId, createdAt])
 }

@@ -42,6 +42,8 @@ import {
 } from "lucide-react";
 import { confirm } from "@/components/ui/confirm-dialog";
 import { getAnalytics } from "@/components/WebAnalytics";
+import { EFFORT_LABELS, EFFORT_LEVELS, SMART_CHOICE, normalizeEffort, normalizeEffortChoice } from "@/lib/effort";
+import { MODEL_TIERS, MODEL_TIER_HINTS, MODEL_TIER_LABELS, normalizeModelTier } from "@/lib/model-tiers";
 
 interface TeamMember {
   id: string;
@@ -50,9 +52,41 @@ interface TeamMember {
   instructions: string;
   position: number;
   requiresApproval: boolean;
+  /** Effort override for this stage; null = inherit the task's. */
+  effort?: string | null;
+  /** Provider-agnostic model tier; null = inherit the task's model. */
+  modelTier?: string | null;
 }
 
-type MemberUpdate = { name: string; instructions: string; requiresApproval: boolean };
+type MemberUpdate = { name: string; instructions: string; requiresApproval: boolean; effort: string | null; modelTier: string | null };
+
+const INHERIT = "__inherit__";
+
+/** "Low effort" / "Smart effort", or null when the stage inherits the task's. */
+function stageEffortLabel(effort: string | null | undefined): string | null {
+  if (effort === SMART_CHOICE) return "Smart effort";
+  const level = normalizeEffort(effort);
+  return level ? `${EFFORT_LABELS[level]} effort` : null;
+}
+
+/** "Fast model", or null when the stage inherits the task's model. */
+function stageTierLabel(tier: string | null | undefined): string | null {
+  const t = normalizeModelTier(tier);
+  return t ? `${MODEL_TIER_LABELS[t]} model` : null;
+}
+
+/** Small badges for a stage's own effort / model tier (nothing when it inherits both). */
+function StageOverrideBadges({ member }: { member: TeamMember }) {
+  const labels = [stageTierLabel(member.modelTier), stageEffortLabel(member.effort)].filter(Boolean) as string[];
+  if (labels.length === 0) return null;
+  return (
+    <>
+      {labels.map((l) => (
+        <Badge key={l} variant="outline" className="shrink-0 h-5 px-1.5 text-[10px] font-normal">{l}</Badge>
+      ))}
+    </>
+  );
+}
 
 interface Team {
   id: string;
@@ -118,6 +152,8 @@ function MemberDialog({
   const [name, setName] = useState(member?.name ?? "");
   const [instructions, setInstructions] = useState(member?.instructions ?? "");
   const [requiresApproval, setRequiresApproval] = useState(member?.requiresApproval ?? false);
+  const [effort, setEffort] = useState<string | null>(normalizeEffortChoice(member?.effort) ?? null);
+  const [modelTier, setModelTier] = useState<string | null>(normalizeModelTier(member?.modelTier) ?? null);
   const [saving, setSaving] = useState(false);
 
   async function handleSubmit() {
@@ -127,7 +163,7 @@ function MemberDialog({
     }
     setSaving(true);
     try {
-      const ok = await onSubmit({ name: name.trim(), instructions: instructions.trim(), requiresApproval });
+      const ok = await onSubmit({ name: name.trim(), instructions: instructions.trim(), requiresApproval, effort, modelTier });
       if (ok) onOpenChange(false);
     } finally {
       setSaving(false);
@@ -164,6 +200,49 @@ function MemberDialog({
               placeholder="e.g. Break the task down into a concrete implementation plan"
               className="text-sm max-h-[50vh]"
             />
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor={`${idPrefix}-model-tier`}>Model tier</Label>
+              <Select value={modelTier ?? INHERIT} onValueChange={(v) => setModelTier(!v || v === INHERIT ? null : v)}>
+                <SelectTrigger id={`${idPrefix}-model-tier`}>
+                  <SelectValue>{normalizeModelTier(modelTier) ? MODEL_TIER_LABELS[normalizeModelTier(modelTier)!] : "Inherit from task"}</SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={INHERIT}>Inherit from task</SelectItem>
+                  {MODEL_TIERS.map((t) => (
+                    <SelectItem key={t} value={t}>{MODEL_TIER_LABELS[t]}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <p className="text-xs text-muted-foreground">
+                {normalizeModelTier(modelTier)
+                  ? `${MODEL_TIER_HINTS[normalizeModelTier(modelTier)!]}. Each AI provider maps tiers to its own models (Settings → AI); a model pinned on the task wins.`
+                  : "Runs on the task's model."}
+              </p>
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor={`${idPrefix}-effort`}>Effort</Label>
+              <Select value={effort ?? INHERIT} onValueChange={(v) => setEffort(!v || v === INHERIT ? null : v)}>
+                <SelectTrigger id={`${idPrefix}-effort`}>
+                  <SelectValue>{stageEffortLabel(effort)?.replace(/ effort$/, "") ?? "Inherit from task"}</SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={INHERIT}>Inherit from task</SelectItem>
+                  <SelectItem value={SMART_CHOICE}>Smart</SelectItem>
+                  {EFFORT_LEVELS.map((level) => (
+                    <SelectItem key={level} value={level}>{EFFORT_LABELS[level]}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <p className="text-xs text-muted-foreground">
+                {effort === SMART_CHOICE
+                  ? "Sized for this stage's role when it runs."
+                  : effort
+                    ? "For this stage only. A provider that can't take this level uses the closest one it supports."
+                    : "Runs at the task's effort."}
+              </p>
+            </div>
           </div>
           <div className="flex flex-col gap-1">
             <div className="flex items-center gap-2">
@@ -294,6 +373,7 @@ function MemberRow({
         {member.requiresApproval && (
           <ShieldCheck className="size-3.5 text-amber-500 shrink-0" aria-label="Needs approval" />
         )}
+        <StageOverrideBadges member={member} />
         {member.instructions && (
           <span className="text-xs text-muted-foreground truncate">{member.instructions}</span>
         )}
@@ -405,7 +485,8 @@ function TeamCard({
       body: JSON.stringify(data),
     });
     if (!res.ok) {
-      toast.error("Failed to update member");
+      const err = await res.json().catch(() => ({})) as { error?: string };
+      toast.error(err.error ?? "Failed to update member");
       return false;
     }
     const updated = await res.json() as TeamMember;

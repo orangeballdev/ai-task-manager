@@ -3,12 +3,49 @@ import { useState, useEffect, useCallback, useRef } from "react";
 import { X, RefreshCw, Stethoscope, AlertTriangle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { ProviderHealthStatus, HealthCheckCache, OAuthUsageWindow, OAuthExtraUsage } from "@/lib/health-check";
+import type { LocalProviderUsage, TokenTotals } from "@/lib/local-provider-usage";
+import { describeUsageFreshness } from "@/lib/usage-freshness";
 
 interface HealthSettings {
   enabled: boolean;
   intervalMinutes: number;
   model: string;
   cache: HealthCheckCache | null;
+  localUsage?: Record<string, LocalProviderUsage>;
+}
+
+function formatTokens(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
+  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}k`;
+  return String(n);
+}
+
+function localTotalsLabel(t: TokenTotals | null): string {
+  if (!t) return "none";
+  const tokens = t.inputTokens + t.outputTokens + t.cacheReadTokens + t.cacheCreationTokens;
+  const cost = t.estimatedCost != null ? ` · ~$${t.estimatedCost.toFixed(2)}` : "";
+  return `${formatTokens(tokens)} tokens${cost} · ${t.tasks} task${t.tasks === 1 ? "" : "s"}`;
+}
+
+// The app's own record of what tasks used on this connection — useful numbers even when the
+// subscription usage check is unavailable.
+function LocalUsageLines({ usage }: { usage: LocalProviderUsage }) {
+  return (
+    <div
+      className="flex flex-col gap-0.5 text-xs"
+      title="Tokens and estimated cost of tasks run through this connection, as recorded by this app. Approximate: a task counts towards a window if it was last active in it."
+    >
+      <span className="text-muted-foreground font-medium">Used by tasks here</span>
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-muted-foreground">Last 5 hours</span>
+        <span className="tabular-nums">{localTotalsLabel(usage.fiveHour)}</span>
+      </div>
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-muted-foreground">Last 7 days</span>
+        <span className="tabular-nums">{localTotalsLabel(usage.sevenDay)}</span>
+      </div>
+    </div>
+  );
 }
 
 const TYPE_LABELS: Record<string, string> = {
@@ -126,7 +163,7 @@ function UsageBar({ label, window: w }: { label: string; window: OAuthUsageWindo
   );
 }
 
-function ProviderRow({ status }: { status: ProviderHealthStatus }) {
+function ProviderRow({ status, localUsage }: { status: ProviderHealthStatus; localUsage?: LocalProviderUsage }) {
   const typeLabel = TYPE_LABELS[status.providerType] ?? status.providerType;
   const authOk = status.authStatus === "ok";
   const livenessOk = status.livenessStatus === "ok";
@@ -134,6 +171,16 @@ function ProviderRow({ status }: { status: ProviderHealthStatus }) {
   // When out of tokens, the skip explanation lives behind a warning icon next to the
   // "Out of tokens" badge rather than as a long line of text in the row.
   const exhaustedSkip = !status.healthy && status.usageExhausted === true && status.livenessStatus === "skipped";
+  // Per-provider: when its figures were taken and when they'll next be refreshed. Only the
+  // Claude subscription figures are cached upstream data; Codex reads its own local files.
+  const freshness = status.providerType === "cli"
+    ? describeUsageFreshness({
+        hasMetrics: !!status.usageMetrics,
+        usageMetricsAt: status.usageMetricsAt ?? (status.usageMetrics ? status.checkedAt : null),
+        usageRateLimited: status.usageRateLimited,
+        usageNextRefreshAt: status.usageNextRefreshAt,
+      })
+    : null;
 
   return (
     <div className={`flex flex-col gap-2 rounded-lg border border-border bg-muted/20 px-3 py-3 ${disabled ? "opacity-80" : ""}`}>
@@ -191,16 +238,12 @@ function ProviderRow({ status }: { status: ProviderHealthStatus }) {
         )}
       </div>
 
-      {(status.usageMetrics || status.usageRateLimited) && (
+      {(status.usageMetrics || status.usageRateLimited || localUsage) && (
         <div className="flex flex-col gap-2 pt-1 border-t border-border/50">
           <p className="text-xs font-medium text-muted-foreground">Usage</p>
-          {status.usageRateLimited && (
-            <p className="text-xs text-yellow-400/80">
-              {status.usageMetrics
-                ? `Usage data couldn't be updated, rate limited. Showing last known values${
-                    status.usageMetricsAt ? ` from ${new Date(status.usageMetricsAt).toLocaleString()}` : ""
-                  }.`
-                : "Usage data couldn't be fetched, rate limited. No earlier values to show yet."}
+          {freshness && (
+            <p className={`text-xs ${freshness.tone === "warn" ? "text-yellow-400/80" : "text-muted-foreground"}`}>
+              {freshness.text}
             </p>
           )}
           {status.usageMetrics && (
@@ -210,6 +253,7 @@ function ProviderRow({ status }: { status: ProviderHealthStatus }) {
               {status.usageMetrics.extra_usage && <ExtraUsageLine extra={status.usageMetrics.extra_usage} />}
             </>
           )}
+          {localUsage && <LocalUsageLines usage={localUsage} />}
         </div>
       )}
 
@@ -226,10 +270,12 @@ export function HealthIndicator() {
   const [checking, setChecking] = useState(false);
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
-  const runCheck = useCallback(async () => {
-    setChecking(true);
+  // `force` is the "Check now" button. Scheduled polls aren't forced, so when several tabs are
+  // open only one of them actually re-runs the checks; the rest get the cached results.
+  const runCheck = useCallback(async (force = false) => {
+    setChecking(force);
     try {
-      const res = await fetch("/api/providers/health", { method: "POST" });
+      const res = await fetch(`/api/providers/health${force ? "?force=1" : ""}`, { method: "POST" });
       if (res.ok) {
         const cache = await res.json() as HealthCheckCache;
         setSettings((prev) => prev ? { ...prev, cache } : null);
@@ -241,7 +287,10 @@ export function HealthIndicator() {
     }
   }, []);
 
+  // Loading on mount and again when the modal opens: GET only reads the cache (the server
+  // refreshes stale usage figures in the background), so this never waits on the usage API.
   useEffect(() => {
+    if (settings && !open) return;
     let cancelled = false;
     fetch("/api/providers/health")
       .then((res) => (res.ok ? (res.json() as Promise<HealthSettings>) : null))
@@ -252,7 +301,8 @@ export function HealthIndicator() {
         // Silently ignore — health indicator is non-critical
       });
     return () => { cancelled = true; };
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
 
   // Set up background polling at the configured interval
   useEffect(() => {
@@ -327,7 +377,7 @@ export function HealthIndicator() {
                 <Button
                   size="sm"
                   variant="outline"
-                  onClick={runCheck}
+                  onClick={() => void runCheck(true)}
                   disabled={checking}
                   className="h-7 px-2 text-xs gap-1"
                 >
@@ -352,12 +402,12 @@ export function HealthIndicator() {
                   ) : (
                     <>
                       <p className="mb-2">No results yet.</p>
-                      <Button size="sm" onClick={runCheck}>Run health check</Button>
+                      <Button size="sm" onClick={() => void runCheck(true)}>Run health check</Button>
                     </>
                   )}
                 </div>
               ) : (
-                results.map((r) => <ProviderRow key={r.providerId} status={r} />)
+                results.map((r) => <ProviderRow key={r.providerId} status={r} localUsage={settings.localUsage?.[r.providerId]} />)
               )}
             </div>
 

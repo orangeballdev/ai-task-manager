@@ -82,7 +82,8 @@ export default async function GatewayAnalyticsPage({ searchParams }: { searchPar
   const now = new Date();
   const rangeMs = RANGE_OPTIONS.find((r) => r.key === range)!.ms;
   const cutoff = rangeMs != null ? new Date(now.getTime() - rangeMs) : null;
-  const where = cutoff ? { createdAt: { gte: cutoff } } : {};
+  // Chat usage shares the table (source "chat"); it has its own tab.
+  const where = { source: "gateway", ...(cutoff ? { createdAt: { gte: cutoff } } : {}) };
 
   const rows = (await prisma.llmGatewayUsage.findMany({
     where,
@@ -93,7 +94,7 @@ export default async function GatewayAnalyticsPage({ searchParams }: { searchPar
   const last24Rows = range === "24h"
     ? rows
     : ((await prisma.llmGatewayUsage.findMany({
-        where: { createdAt: { gte: new Date(now.getTime() - 24 * 3_600_000) } },
+        where: { source: "gateway", createdAt: { gte: new Date(now.getTime() - 24 * 3_600_000) } },
         select: USAGE_SELECT,
       })) as GatewayUsageRow[]);
 

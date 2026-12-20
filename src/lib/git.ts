@@ -1,26 +1,28 @@
 import { simpleGit, type SimpleGit } from "simple-git";
-import { isGuardedEnvKey } from "@simple-git/argv-parser";
+import { buildGitEnv, gitOptions } from "./git-env";
 import fs from "fs/promises";
 import { getRepoDest, ensureWorkspace } from "./workspace";
 import { buildChangesSummary } from "./changes-summary";
 import { loadGitCredentials, injectToken, isSshUrl, type GitCredentials } from "./git-auth";
 
+export { gitOptions };
+
 export function branchName(taskId: string, slug: string): string {
   return `agent/${taskId.slice(0, 8)}-${slug}`;
 }
 
+/**
+ * The environment for every git command we run. simple-git 4 rejects any call whose
+ * `.env()` carries a guarded variable (every GIT_* key plus editor/pager/askpass-style
+ * ones) unless it's in `allowEnvironment`. We pass the whole environment, so by default
+ * every guarded key inherited from the host is dropped; the ones we set on purpose
+ * (GIT_SSH_COMMAND) come in through `extra` and must be allowed by the caller (see
+ * SSH_COMMAND_ENV). Operators can keep the host's keys with AI_TASK_MANAGER_KEEP_GIT_ENV
+ * (see git-env.ts); every instance is therefore built with `gitOptions()`, which lets
+ * them through simple-git's guard only in that case.
+ */
 export function safeEnv(extra?: Record<string, string>): Record<string, string> {
-  const env = { ...process.env } as Record<string, string>;
-  // simple-git 4 rejects any call whose `.env()` carries a guarded variable (every
-  // GIT_* key plus editor/pager/askpass-style ones) unless it's in `allowEnvironment`.
-  // We pass the whole environment, so drop every guarded key inherited from the host;
-  // the ones we set on purpose (GIT_SSH_COMMAND) come in through `extra` and must be
-  // allowed by the caller (see SSH_COMMAND_ENV).
-  for (const key of Object.keys(env)) {
-    if (isGuardedEnvKey(key.toLowerCase())) delete env[key];
-  }
-  delete env.SSH_ASKPASS;
-  return extra ? { ...env, ...extra } : env;
+  return buildGitEnv(process.env, extra);
 }
 
 /** simple-git options for an instance whose env carries our own GIT_SSH_COMMAND. */
@@ -54,12 +56,12 @@ export async function cloneRepo(
 
   async function doClone(args: string[]) {
     if (url.startsWith("https://") && creds.token) {
-      await simpleGit().env(safeEnv()).clone(injectToken(url, creds.token), dest, args);
+      await simpleGit(gitOptions()).env(safeEnv()).clone(injectToken(url, creds.token), dest, args);
     } else if (isSshUrl(url)) {
-      const sshGit = simpleGit({ config: [`core.sshCommand=${creds.sshCommand}`], unsafe: { allowUnsafeSshCommand: true } });
+      const sshGit = simpleGit(gitOptions({ config: [`core.sshCommand=${creds.sshCommand}`], unsafe: { allowUnsafeSshCommand: true } }));
       await sshGit.env(safeEnv()).clone(url, dest, args);
     } else {
-      await simpleGit().env(safeEnv()).clone(url, dest, args);
+      await simpleGit(gitOptions()).env(safeEnv()).clone(url, dest, args);
     }
   }
 
@@ -87,7 +89,7 @@ export async function cloneRepo(
     }
   }
 
-  const git = simpleGit(dest, { unsafe: { allowUnsafeSshCommand: true }, ...WORKSPACE_CONFIG }).env(safeEnv());
+  const git = simpleGit(dest, gitOptions({ unsafe: { allowUnsafeSshCommand: true }, ...WORKSPACE_CONFIG })).env(safeEnv());
   if (creds.userName) await git.addConfig("user.name", creds.userName);
   if (creds.userEmail) await git.addConfig("user.email", creds.userEmail);
 
@@ -239,8 +241,8 @@ export async function countCommitsAheadOfBase(git: SimpleGit, baseBranch: string
  */
 export async function verifyBranchPushed(repoPath: string, branch: string, creds?: GitCredentials): Promise<string> {
   const git = creds
-    ? simpleGit(repoPath, SSH_COMMAND_ENV).env(safeEnv({ GIT_SSH_COMMAND: creds.sshCommand }))
-    : simpleGit(repoPath).env(safeEnv());
+    ? simpleGit(repoPath, gitOptions(SSH_COMMAND_ENV)).env(safeEnv({ GIT_SSH_COMMAND: creds.sshCommand }))
+    : simpleGit(repoPath, gitOptions()).env(safeEnv());
   const localSha = (await git.revparse(["HEAD"])).trim();
   const remote = await git.raw(["ls-remote", "--heads", "origin", branch]);
   const remoteSha = remote.trim().split(/\s+/)[0] || "";
@@ -261,8 +263,8 @@ export async function verifyBranchPushed(repoPath: string, branch: string, creds
 
 export async function pushBranch(repoPath: string, branch: string, creds?: GitCredentials, noForce = false): Promise<void> {
   const git = creds
-    ? simpleGit(repoPath, SSH_COMMAND_ENV).env(safeEnv({ GIT_SSH_COMMAND: creds.sshCommand }))
-    : simpleGit(repoPath).env(safeEnv());
+    ? simpleGit(repoPath, gitOptions(SSH_COMMAND_ENV)).env(safeEnv({ GIT_SSH_COMMAND: creds.sshCommand }))
+    : simpleGit(repoPath, gitOptions()).env(safeEnv());
   if (noForce) {
     // Only pull if the branch already exists on the remote; skip pull for new branches
     const remoteRef = await git.raw(["ls-remote", "--heads", "origin", branch]).catch(() => "");
@@ -295,13 +297,13 @@ export async function openRepo(repoDest: string, url?: string, taskId?: string):
   const creds = await loadGitCredentials({ taskId });
   let git: SimpleGit;
   if (url && isSshUrl(url)) {
-    git = simpleGit(repoDest, { ...SSH_COMMAND_ENV, ...WORKSPACE_CONFIG })
+    git = simpleGit(repoDest, gitOptions({ ...SSH_COMMAND_ENV, ...WORKSPACE_CONFIG }))
       .env(safeEnv({ GIT_SSH_COMMAND: creds.sshCommand }));
     // Keep the workspace's own core.sshCommand on the current keys (a key may have been
     // added or removed since the clone) for git commands the agent runs itself.
     await git.addConfig("core.sshCommand", creds.sshCommand).catch(() => {});
   } else {
-    git = simpleGit(repoDest, WORKSPACE_CONFIG).env(safeEnv());
+    git = simpleGit(repoDest, gitOptions(WORKSPACE_CONFIG)).env(safeEnv());
   }
   if (creds.userName) await git.addConfig("user.name", creds.userName);
   if (creds.userEmail) await git.addConfig("user.email", creds.userEmail);
@@ -454,7 +456,7 @@ async function pullOwnBranch(
 // on-disk clone. Falls back to "main" if detection fails (remote not configured, etc).
 export async function detectDefaultBranch(repoPath: string): Promise<string> {
   try {
-    const git = simpleGit(repoPath).env(safeEnv());
+    const git = simpleGit(repoPath, gitOptions()).env(safeEnv());
     await git.fetch("origin");
     const remoteInfo = await git.remote(["show", "origin"]);
     const match = remoteInfo?.match(/HEAD branch:\s*(\S+)/);

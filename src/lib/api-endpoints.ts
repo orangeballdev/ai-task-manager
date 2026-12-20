@@ -44,9 +44,9 @@ const TEAM_EXAMPLE = {
   isDefault: false,
   workload: "video",
   members: [
-    { id: "cltm0001", name: "Selects", instructions: "Pick the best takes and log them.", position: 0, requiresApproval: true },
-    { id: "cltm0002", name: "Editor", instructions: "Cut the timeline from the approved selects.", position: 1, requiresApproval: false },
-    { id: "cltm0003", name: "Grader", instructions: "Colour grade and export.", position: 2, requiresApproval: false },
+    { id: "cltm0001", name: "Selects", instructions: "Pick the best takes and log them.", position: 0, requiresApproval: true, effort: "low", modelTier: "fast" },
+    { id: "cltm0002", name: "Editor", instructions: "Cut the timeline from the approved selects.", position: 1, requiresApproval: false, effort: null, modelTier: "strong" },
+    { id: "cltm0003", name: "Grader", instructions: "Colour grade and export.", position: 2, requiresApproval: false, effort: null, modelTier: null },
   ],
   createdAt: "2026-08-01T12:00:00.000Z",
   updatedAt: "2026-08-01T12:00:00.000Z",
@@ -58,6 +58,21 @@ const MEMBER_PARAMS: ApiParam[] = [
   { name: "name", type: "string", required: true, description: "Stage/role name, e.g. Planner, Editor." },
   { name: "instructions", type: "string", description: "What this stage does; added to its prompt with the previous stage's output." },
   { name: "requiresApproval", type: "boolean", description: "Pause the pipeline after this stage until a human approves it. Default false." },
+  {
+    name: "effort",
+    type: "string | null",
+    description:
+      "Effort for this stage only: `low`, `medium`, `high`, `xhigh`, `max`, or `smart` (sized for the stage's role). " +
+      "Omit or `null` to inherit the task's effort. A provider that can't take the level uses the closest one it supports.",
+  },
+  {
+    name: "modelTier",
+    type: "string | null",
+    description:
+      "Provider-agnostic model capability for this stage: `fast`, `balanced` or `strong` — never a model id. The AI " +
+      "provider connection running the task maps it to one of its models (Settings → AI); a model pinned on the task " +
+      "wins. Omit or `null` to inherit the task's model.",
+  },
 ];
 const TEAM_ERRORS =
   "Errors: 400 `invalid_request` for invalid values, 404 `team_not_found` / `member_not_found` for an unknown id.";
@@ -380,10 +395,15 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
       "file into the task's `input/` folder before the agent starts.\n\n" +
       "Behind a reverse proxy that limits request size (ingress-nginx and nginx allow 1 MB by default), use smaller " +
       "chunks or raise the limit. The shell loop below does all of this, and resumes after a dropped connection.\n\n" +
-      "Files are deleted when the last task using them is deleted; a file no task uses is deleted after a day.",
+      "Files are deleted when the last task using them is deleted; a file no task uses is deleted after a day.\n\n" +
+      "To upload into the **Files** section instead, pass `folderPath` (made if missing) or `folderId`: the file is " +
+      "added to that folder as soon as its last chunk arrives, and the chunk's response carries `file`. The response " +
+      "then has `folder` in place of `storageInput`.",
     bodyParams: [
-      { name: "name", type: "string", required: true, description: "File name, as the agent will see it under input/." },
+      { name: "name", type: "string", required: true, description: "File name, as the agent will see it under input/ (or as it appears in Files)." },
       { name: "size", type: "number", required: true, description: "Size in bytes (up to 50 GB)." },
+      { name: "folderPath", type: "string", description: "Upload into this Files folder instead of for a task, e.g. 'Footage/2026-12'. Missing folders are made." },
+      { name: "folderId", type: "string", description: "Upload into this Files folder (by id) instead of for a task." },
     ],
     bodyExample: JSON.stringify({ name: "interview.mp4", size: 734003200 }, null, 2),
     codeExample: { title: "Send the file (resumable)", language: "sh", code: UPLOAD_SCRIPT_EXAMPLE },
@@ -438,6 +458,115 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     pathParams: [{ name: "id", type: "string", required: true, description: "Upload id." }],
     successStatus: 200,
     responseExample: JSON.stringify({ ok: true }, null, 2),
+  },
+  {
+    id: "list-files",
+    method: "GET",
+    path: "/api/v1/files",
+    summary: "List a folder in Files",
+    description:
+      "Lists a folder in the Files section: the top level by default (Agent tools, Task outputs and your own " +
+      "folders), or the folder named by `path` or `id`. Paged with `limit` and `offset`; pass `nextOffset` for more.",
+    queryParams: [
+      { name: "path", type: "string", description: "Folder path, e.g. 'Footage/2026-12'." },
+      { name: "id", type: "string", description: "Folder id, instead of path." },
+      { name: "limit", type: "number", description: "Entries per page (default 200, at most 1000)." },
+      { name: "offset", type: "number", description: "Skip this many entries." },
+    ],
+    successStatus: 200,
+    responseExample: JSON.stringify(
+      {
+        path: "Footage",
+        total: 1,
+        offset: 0,
+        limit: 200,
+        count: 1,
+        entries: [
+          { id: "clf0file0001", name: "DJI_0001.MP4", path: "Footage/DJI_0001.MP4", type: "file", size: 437206349, mimeType: "video/mp4", modifiedAt: "2026-12-16T12:00:00.000Z", protected: false },
+        ],
+      },
+      null,
+      2
+    ),
+  },
+  {
+    id: "create-folder",
+    method: "POST",
+    path: "/api/v1/files/folders",
+    summary: "Create a folder in Files",
+    description:
+      "Makes a folder by path, with any missing parents (like `mkdir -p`). Folders that already exist are reused, so " +
+      "it's safe to repeat: the response is 201 when something was made, 200 when it all existed. Not inside Task " +
+      "outputs or Agent tools.",
+    bodyParams: [{ name: "path", type: "string", required: true, description: "Folder path from the top level, e.g. 'Footage/2026-12 Lisbon'." }],
+    bodyExample: JSON.stringify({ path: "Footage/2026-12 Lisbon" }, null, 2),
+    successStatus: 201,
+    responseExample: JSON.stringify({ id: "clf0fold0002", path: "Footage/2026-12 Lisbon", created: ["Footage/2026-12 Lisbon"] }, null, 2),
+  },
+  {
+    id: "file-uploads",
+    method: "POST",
+    path: "/api/v1/files",
+    summary: "Add finished uploads to Files",
+    description:
+      "Adds finished uploads (started with `POST /api/v1/uploads` without a folder) to a folder in Files, renaming " +
+      "`name (1).ext` on a clash. The uploads are moved, so they can't then be used as task inputs. Uploads started " +
+      "with `folderPath`/`folderId` are added on their own and don't need this.",
+    bodyParams: [
+      { name: "uploadIds", type: "string[]", required: true, description: "Ids of complete uploads (at most 500)." },
+      { name: "folderPath", type: "string", description: "Destination folder path; made if missing. Omit both for the top level." },
+      { name: "folderId", type: "string", description: "Destination folder id, instead of folderPath." },
+    ],
+    bodyExample: JSON.stringify({ uploadIds: ["8f0c2b1e-4d5a-4c3b-9e2f-1a2b3c4d5e6f"], folderPath: "Footage/2026-12 Lisbon" }, null, 2),
+    successStatus: 201,
+    responseExample: JSON.stringify(
+      {
+        folder: { id: "clf0fold0002", path: "Footage/2026-12 Lisbon" },
+        files: [{ id: "clf0file0003", name: "interview.mp4", size: 734003200, mimeType: "video/mp4", path: "Footage/2026-12 Lisbon/interview.mp4" }],
+      },
+      null,
+      2
+    ),
+  },
+  {
+    id: "delete-file",
+    method: "DELETE",
+    path: "/api/v1/files",
+    summary: "Delete a file or folder in Files",
+    description:
+      "Permanently deletes a file or folder, named by `path` or `id`. A folder must be empty unless `recursive=true`. " +
+      "Refused: the top level, Task outputs, Agent tools and its Library folder, Agent tools downloads and packages, " +
+      "protected items and folders holding one (409). The response lists what was removed.",
+    queryParams: [
+      { name: "path", type: "string", description: "Path as Files shows it, e.g. 'Footage/2026-12/raw'." },
+      { name: "id", type: "string", description: "File or folder id, instead of path." },
+      { name: "recursive", type: "boolean", description: "`true` deletes a non-empty folder with everything inside it." },
+    ],
+    successStatus: 200,
+    responseExample: JSON.stringify(
+      { path: "Footage/2026-12/raw", type: "folder", deletedCount: 2, deletedPaths: ["Footage/2026-12/raw", "Footage/2026-12/raw/clip.mp4"] },
+      null,
+      2
+    ),
+  },
+  {
+    id: "move-file",
+    method: "PATCH",
+    path: "/api/v1/files",
+    summary: "Move or rename a file or folder in Files",
+    description:
+      "Renames (`name`) and/or moves (`toFolderPath`, made if missing, `\"\"` for the top level; or `toFolderId`) a " +
+      "file or folder, named by `path` or `id`. 409 when the name is already taken at the destination.",
+    bodyParams: [
+      { name: "path", type: "string", description: "What to move, as Files shows it." },
+      { name: "id", type: "string", description: "Its id, instead of path." },
+      { name: "name", type: "string", description: "New name." },
+      { name: "toFolderPath", type: "string", description: "Destination folder path." },
+      { name: "toFolderId", type: "string", description: "Destination folder id, instead of toFolderPath." },
+    ],
+    bodyExample: JSON.stringify({ path: "Florida 2026/Manatees", toFolderPath: "Florida-2026" }, null, 2),
+    successStatus: 200,
+    responseExample: JSON.stringify({ id: "clf0fold0004", type: "folder", from: "Florida 2026/Manatees", path: "Florida-2026/Manatees" }, null, 2),
   },
   {
     id: "list-repos",
@@ -536,15 +665,15 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
       { name: "name", type: "string", required: true, description: "Team name." },
       { name: "workload", type: "string", description: "Workload plugin id (`coding`, `general`, `design`, `video`). Omit for any workload." },
       { name: "isDefault", type: "boolean", description: "Make it the default team." },
-      { name: "members", type: "array", description: "Stages in run order: `{ name, instructions?, requiresApproval? }`." },
+      { name: "members", type: "array", description: "Stages in run order: `{ name, instructions?, requiresApproval?, effort?, modelTier? }` (see Add a team member)." },
     ],
     bodyExample: JSON.stringify(
       {
         name: "Video pipeline",
         workload: "video",
         members: [
-          { name: "Selects", instructions: "Pick the best takes and log them.", requiresApproval: true },
-          { name: "Editor", instructions: "Cut the timeline from the approved selects." },
+          { name: "Selects", instructions: "Pick the best takes and log them.", requiresApproval: true, effort: "low", modelTier: "fast" },
+          { name: "Editor", instructions: "Cut the timeline from the approved selects.", modelTier: "strong" },
           { name: "Grader", instructions: "Colour grade and export." },
         ],
       },
@@ -559,7 +688,9 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     method: "GET",
     path: "/api/v1/teams/{id}",
     summary: "Get an agent team",
-    description: "One team with its members (ids, full instructions, positions, approval gates). 404 `team_not_found` for an unknown id.",
+    description:
+      "One team with its members (ids, full instructions, positions, approval gates, and each stage's `effort` / " +
+      "`modelTier` — null when it inherits the task's). 404 `team_not_found` for an unknown id.",
     pathParams: [TEAM_ID_PARAM],
     successStatus: 200,
     responseExample: JSON.stringify({ data: TEAM_EXAMPLE }, null, 2),
@@ -602,13 +733,16 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     method: "POST",
     path: "/api/v1/teams/{id}/members",
     summary: "Add a team member",
-    description: "Adds a stage to the end of the team's pipeline. Returns the new member and the updated team. " + TEAM_ERRORS,
+    description:
+      "Adds a stage to the end of the team's pipeline. Returns the new member and the updated team. `effort` and " +
+      "`modelTier` override the task's effort and model for this stage only — e.g. a `fast` tier for a mechanical " +
+      "prep stage. " + TEAM_ERRORS,
     pathParams: [TEAM_ID_PARAM],
     bodyParams: MEMBER_PARAMS,
     bodyExample: JSON.stringify({ name: "QC", instructions: "Check audio levels and captions.", requiresApproval: true }, null, 2),
     successStatus: 201,
     responseExample: JSON.stringify(
-      { data: { member: { id: "cltm0004", name: "QC", instructions: "Check audio levels and captions.", position: 3, requiresApproval: true }, team: TEAM_EXAMPLE } },
+      { data: { member: { id: "cltm0004", name: "QC", instructions: "Check audio levels and captions.", position: 3, requiresApproval: true, effort: null, modelTier: null }, team: TEAM_EXAMPLE } },
       null,
       2
     ),
@@ -619,7 +753,8 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     path: "/api/v1/teams/{id}/members/{memberId}",
     summary: "Update a team member",
     description:
-      "Changes a stage's name, instructions (replaced whole) and/or approval gate. Fields you leave out are unchanged. " + TEAM_ERRORS,
+      "Changes a stage's name, instructions (replaced whole), approval gate, effort and/or model tier. Fields you leave " +
+      "out are unchanged; `effort: null` / `modelTier: null` go back to inheriting the task's. " + TEAM_ERRORS,
     pathParams: [TEAM_ID_PARAM, MEMBER_ID_PARAM],
     bodyParams: MEMBER_PARAMS.map((p) => ({ ...p, required: false })),
     bodyExample: JSON.stringify({ instructions: "Cut the timeline to under three minutes." }, null, 2),

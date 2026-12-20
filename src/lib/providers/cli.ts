@@ -19,11 +19,23 @@ import {
 import { claudeEntrypointEnv } from "@/lib/claude-entrypoint";
 import { cliUserMessageLine, formatLiveUserMessage, LIVE_MESSAGE_DELIVERED } from "../live-message";
 import { isMissingSessionError, isValidSessionId } from "./cli-session";
-import { BackgroundTaskTracker, backgroundFinishedMessage, describeWaitingForBackground, type CliTaskEvent } from "./cli-background";
+import {
+  BackgroundTaskTracker,
+  DEFAULT_BACKGROUND_GRACE_MINUTES,
+  backgroundFinishedMessage,
+  describeBackgroundGraceExpired,
+  describeWaitingForBackground,
+  type CliTaskEvent,
+} from "./cli-background";
+import { describeKilledProcesses, killProcessTree, trackProcessTree } from "../process-tree";
 
 /** How long a finished background task may sit unanswered before the agent is prompted
  * to carry on (the CLI normally starts that turn by itself, within a second or two). */
 const BACKGROUND_NUDGE_MS = 20_000;
+
+/** After the grace period killed the leftover background processes and closed stdin, how long
+ * the CLI gets to exit on its own before its whole process tree is killed too. */
+const BACKGROUND_EXIT_GRACE_MS = 30_000;
 
 const TASK_COMPLETE_MARKER = "---TASK_COMPLETE---";
 
@@ -154,6 +166,13 @@ export class CliProvider implements Provider {
    * session, the run starts fresh with the full prompt.
    */
   resume?: { sessionId: string; message: string };
+  /**
+   * How long the session is kept open for background work after the agent ended its turn
+   * (see cli-background.ts). Once it's up, the leftover background processes are killed and
+   * the run finishes on the agent's final result. Set by createProvider() from the worker's
+   * `background_task_grace_minutes` setting.
+   */
+  backgroundGraceMs: number = DEFAULT_BACKGROUND_GRACE_MINUTES * 60_000;
   private timeoutMs: number;
   private maxTokens?: number;
   private configDir?: string;
@@ -251,6 +270,17 @@ export class CliProvider implements Provider {
       const clearBackgroundNudge = () => {
         if (backgroundNudge) { clearTimeout(backgroundNudge); backgroundNudge = null; }
       };
+      // Bounded wait for background work after the agent's turn ended (see onTurnResult).
+      let backgroundGrace: ReturnType<typeof setTimeout> | null = null;
+      let backgroundExitTimer: ReturnType<typeof setTimeout> | null = null;
+      // Set once the grace period ran out and the leftover background work was killed: the
+      // run then ends on the agent's final result rather than on how the CLI exited.
+      let graceExpired = false;
+      let lastTurnErrored = false;
+      const clearBackgroundGrace = () => {
+        if (backgroundGrace) { clearTimeout(backgroundGrace); backgroundGrace = null; }
+      };
+      const graceMs = this.backgroundGraceMs;
 
       const handleEvent = (event: StreamEvent) => {
         if (isValidSessionId(event.session_id)) sessionId = event.session_id;
@@ -258,6 +288,8 @@ export class CliProvider implements Provider {
           sawAssistant = true;
           turnActive = true;
           clearBackgroundNudge();
+          // The agent is working again; a later wait for background work gets a fresh period.
+          clearBackgroundGrace();
         }
         if (background.handle(event) && waitingForBackground && !turnActive && !background.hasPending) {
           onBackgroundDone();
@@ -375,7 +407,17 @@ export class CliProvider implements Provider {
         inputOpen = false;
         if (messagePoller) { clearInterval(messagePoller); messagePoller = null; }
         clearBackgroundNudge();
+        clearBackgroundGrace();
         try { child.stdin?.end(); } catch { /* already gone */ }
+      };
+      // Kills the CLI *and everything it started* (background shells, headless browsers, dev
+      // servers…), not just the CLI's own pid — see src/lib/process-tree.ts.
+      const killTree = () => {
+        closeInput();
+        const killed = killProcessTree(child.pid, { includeRoot: true });
+        if (killed.length === 0) {
+          try { child.kill("SIGTERM"); } catch { /* already gone */ }
+        }
       };
       /** Delivers the oldest unsent message, if any. Returns whether one was delivered. */
       const deliverNextMessage = async (): Promise<boolean> => {
@@ -394,20 +436,52 @@ export class CliProvider implements Provider {
       // model, …) ends the run outright.
       const onTurnResult = (isError: boolean) => {
         turnActive = false;
+        lastTurnErrored = isError;
         enqueueInput(async () => {
           if (!inputOpen) return;
           if (!isError && await deliverNextMessage()) return;
           // Background work still running: keep the session open so the CLI can hand the
-          // agent its completion as a new turn (the message poller keeps running meanwhile).
+          // agent its completion as a new turn (the message poller keeps running meanwhile) —
+          // but only for the grace period, so a background job that never exits can't hold
+          // the task open until the task timeout.
           if (!isError && background.hasPending) {
             // What ended during the turn the agent has already seen.
             background.takeFinished();
-            if (!waitingForBackground) onOutput(describeWaitingForBackground(background.pending), "system");
+            if (!waitingForBackground) onOutput(describeWaitingForBackground(background.pending, graceMs), "system");
             waitingForBackground = true;
+            if (!backgroundGrace && graceMs > 0) backgroundGrace = setTimeout(onBackgroundGraceExpired, graceMs);
             return;
           }
           waitingForBackground = false;
           closeInput();
+        });
+      };
+      // The agent ended its turn a grace period ago and its background work is still running:
+      // stop waiting. stdin is closed first (so the CLI doesn't hand the agent the kill as a new
+      // turn), then every process the CLI started is killed — whole trees and process groups,
+      // so grandchildren like Chromium renderers go too. The CLI then exits on its own; if it
+      // doesn't, it's killed as well. The run's outcome is the agent's final result.
+      const onBackgroundGraceExpired = () => {
+        backgroundGrace = null;
+        enqueueInput(async () => {
+          if (!inputOpen || turnActive || !background.hasPending) return;
+          graceExpired = true;
+          onOutput(describeBackgroundGraceExpired(background.pending, graceMs), "system");
+          closeInput();
+          const killed = killProcessTree(child.pid, { includeRoot: false });
+          onOutput(
+            killed.length > 0
+              ? `Killed ${killed.length} leftover background process${killed.length === 1 ? "" : "es"}: ${describeKilledProcesses(killed)}`
+              : "No leftover background processes were found to kill.",
+            "system",
+          );
+          backgroundExitTimer = setTimeout(() => {
+            backgroundExitTimer = null;
+            if (resolved) return;
+            onOutput("The Claude CLI didn't exit after its background work was stopped — killing it.", "system");
+            killTree();
+          }, BACKGROUND_EXIT_GRACE_MS);
+          backgroundExitTimer.unref?.();
         });
       };
       // Everything the agent was waiting on has ended. The CLI normally starts a turn for
@@ -439,15 +513,16 @@ export class CliProvider implements Provider {
           }, 2000)
         : null;
 
-      killProcess = () => { closeInput(); child.kill("SIGTERM"); };
+      killProcess = killTree;
+      // A worker that exits mid-run takes the agent's process tree with it.
+      trackProcessTree(child);
       onOutput(`Claude CLI started (PID: ${child.pid})`, "system");
 
       const timer = this.timeoutMs > 0
         ? setTimeout(() => {
             if (resolved) return;
             resolved = true;
-            closeInput();
-            child.kill("SIGTERM");
+            killTree();
             const minutes = Math.round(this.timeoutMs / 60000);
             onOutput(`Task timed out after ${minutes} minute${minutes !== 1 ? "s" : ""}`, "error");
             resolve({ success: false, shouldRetry: false, error: "Task timed out", ...getTokens() });
@@ -461,8 +536,7 @@ export class CliProvider implements Provider {
             if (await isCancelled()) {
               clearInterval(cancelPoller!);
               cancelPoller = null;
-              closeInput();
-              child.kill("SIGTERM");
+              killTree();
               if (!resolved) {
                 resolved = true;
                 if (timer) clearTimeout(timer);
@@ -474,8 +548,9 @@ export class CliProvider implements Provider {
         }, 2000);
       }
 
-      const finish = (code: number | null) => {
+      const finish = (exitCode: number | null) => {
         if (cancelPoller) { clearInterval(cancelPoller); cancelPoller = null; }
+        if (backgroundExitTimer) { clearTimeout(backgroundExitTimer); backgroundExitTimer = null; }
         closeInput();
         if (timer) clearTimeout(timer);
         if (resolved) return;
@@ -492,7 +567,10 @@ export class CliProvider implements Provider {
           lineBuffer = "";
         }
 
-        onOutput(`Claude CLI exited with code: ${code ?? "null"}`, "system");
+        onOutput(`Claude CLI exited with code: ${exitCode ?? "null"}`, "system");
+        // The grace period stopped leftover background work after the agent had already ended
+        // its turn: a non-zero exit (or a kill) is ours, not the agent's — go by its last result.
+        const code = graceExpired && !lastTurnErrored && exitCode !== 0 ? 0 : exitCode;
 
         // `--resume` of a session the CLI doesn't have: execute() reruns with the full prompt.
         if (resume && !sawAssistant && !completed && isMissingSessionError(stderrOutput.join("") + "\n" + errorOutput.join("\n"))) {

@@ -44,3 +44,12 @@ Guidelines:
 - Do not include a test plan.
 
 If you need clarification, ask and wait — the user may reply and you should continue based on their answer.`;
+
+// Appended to every agent run's system prompt by the worker. A headless browser or dev server
+// started without a timeout can hang for good; left running in the background when the agent
+// finishes, it used to hold the whole task open (the runner now stops waiting after a grace
+// period and kills it, see src/lib/providers/cli-background.ts — but the work is better off not
+// depending on that).
+export const LONG_RUNNING_COMMANDS_GUIDANCE = `## Long-running commands
+- Wrap commands that can hang in \`timeout\` (e.g. \`timeout 120 chromium --headless --print-to-pdf=…\`, \`timeout 300 npm test\`), especially headless browsers, renderers, servers and anything that waits on the network.
+- Before you finish, make sure none of your background jobs or processes are still running: wait for the ones you need and stop the rest (kill the whole process group, not just the wrapper — wrapper scripts can leave child processes behind). Background work still running a few minutes after you end your turn is killed.`;

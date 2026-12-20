@@ -94,14 +94,6 @@ export const SETTINGS_INDEX: SettingsIndexEntry[] = [
     description: "Automatically enhance your task description on submit.",
     keywords: ["enhance", "description", "improve", "rewrite"],
   },
-  {
-    title: "Chat Assistant Level",
-    href: "/settings/general",
-    section: "General",
-    anchor: "chat-assistant-level",
-    description: "How much the chat assistant asks before proposing a task.",
-    keywords: ["chat", "assistant", "chatbot", "questions"],
-  },
 
   // ---- General → Appearance (formerly Layout) ----
   {
@@ -163,6 +155,14 @@ export const SETTINGS_INDEX: SettingsIndexEntry[] = [
     keywords: ["compact", "compaction", "tokens", "cost", "context", "autocompact"],
   },
   {
+    title: "Background task grace period",
+    href: "/settings/ai",
+    section: "AI Providers",
+    anchor: "background-grace",
+    description: "How long a task waits for background commands the agent left running before stopping them.",
+    keywords: ["background", "grace", "timeout", "hang", "stuck", "kill", "process", "chromium"],
+  },
+  {
     title: "Health Checks",
     href: "/settings/ai",
     section: "AI Providers",
@@ -195,12 +195,12 @@ export const SETTINGS_INDEX: SettingsIndexEntry[] = [
     keywords: ["instructions", "agent", "system prompt", "global"],
   },
   {
-    title: "Prompt Builder & Chat Assistant",
+    title: "Prompt Builder",
     href: "/settings/ai",
     section: "AI Providers",
     anchor: "prompt-builder",
-    description: "Configure how prompts and the chat assistant are built.",
-    keywords: ["prompt", "builder", "chat", "assistant"],
+    description: "The model the Prompt Builder uses.",
+    keywords: ["prompt", "builder", "model"],
   },
   {
     title: "AI Providers",
@@ -319,8 +319,8 @@ export const SETTINGS_INDEX: SettingsIndexEntry[] = [
     href: "/settings/integrations",
     section: "Integrations",
     anchor: "github-integration",
-    description: "Review open GitHub pull requests on a schedule and post the review with inline comments.",
-    keywords: ["github", "pull request", "pr review", "code review", "integration", "inline comments"],
+    description: "Review open GitHub pull requests on a schedule, and turn labelled GitHub issues into tasks that open a pull request and comment back on the issue.",
+    keywords: ["github", "pull request", "pr review", "code review", "integration", "inline comments", "issues", "issue", "issues to tasks", "label", "public repository", "write access"],
   },
   {
     title: "GitLab",

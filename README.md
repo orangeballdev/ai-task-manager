@@ -65,7 +65,7 @@ If you use HTTPS remotes instead, add a Git access token in **Settings → Git**
 
 ```bash
 docker compose logs -f worker      # follow the worker's output
-docker compose pull && docker compose up -d   # update to the newest image
+docker compose pull && docker compose up -d --remove-orphans   # update to the newest image
 AI_TASK_MANAGER_TAG=sha-c998d37 docker compose up -d   # pin (or roll back to) one build
 docker compose up --build -d       # build from this checkout instead
 docker compose down                # stop (data is kept)
@@ -201,6 +201,7 @@ All optional. Set them in `.env` (local) or in a `.env` next to `docker-compose.
 | `AI_TASK_MANAGER_PLUGINS` | (unset) | Optional workload plugins (comma-separated ids, e.g. `video`, or `none`). Sets which start enabled — only until **Settings → Plugins** is saved once; see [Workload plugins](#workload-plugins) |
 | `TOOLS_PATH` | `./data/tools` | Where the worker keeps plugin tools downloaded from **Settings → Plugins** (FFmpeg, speech-to-text, …). Put it on persistent storage |
 | `AI_TASK_MANAGER_DEPLOYMENT` | (unset) | `compose`, `helm` or unset (bare metal) — only changes which enable-the-video-plugin instructions **Settings → Plugins** shows |
+| `AI_TASK_MANAGER_KEEP_GIT_ENV` | (unset) | By default the app and worker strip git-related variables inherited from the host (every `GIT_*` variable, `SSH_ASKPASS`, git's editor/pager variables) before running git commands. Set to `1`/`true`/`yes`/`on` to keep them instead, e.g. when your deployment relies on `GIT_CONFIG_*`, `GIT_SSL_CAINFO` or a proxy set through git env vars. Set it on the app **and** the worker. Unset, empty or any other value keeps the stripping. Config only, there is no setting in the UI |
 
 Docker Compose already sets the paths to its volumes (`/data/dev.db`, `/workspaces`, `/data/attachments`), so you normally don't need a `.env` there.
 

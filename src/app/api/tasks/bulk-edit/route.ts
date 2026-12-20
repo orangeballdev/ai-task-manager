@@ -25,6 +25,7 @@ export async function PATCH(req: NextRequest) {
   }
   if (aiProviderId !== undefined) {
     data.aiProviderId = aiProviderId || null;
+    data.autoAssignedProviderId = null;
   }
   if (model !== undefined) {
     data.model = model?.trim() || null;

@@ -25,6 +25,8 @@ export interface AIProvider {
   proxyUrl?: string | null;
   /** Per-model prices (USD / MTok) that beat the built-in table; see src/lib/custom-pricing.ts. */
   customPricing?: import("./custom-pricing").CustomPricing | null;
+  /** Team-stage model tier → this connection's model id (null = built-in suggestion); see src/lib/model-tiers.ts. */
+  tierModels?: import("./model-tiers").TierModelMap | null;
   createdAt: string;
   updatedAt: string;
 }

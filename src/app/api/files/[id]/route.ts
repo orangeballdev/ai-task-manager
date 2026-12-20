@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
-import { AGENT_TOOL_READ_ONLY, VIRTUAL_FOLDER_REFUSAL, isAgentToolEntryId, isVirtualFolderId } from "@/lib/file-tree";
+import { AGENT_TOOL_READ_ONLY, isAgentToolEntryId, isVirtualFolderId } from "@/lib/file-tree";
 import { findAgentToolEntry, removeAgentToolEntry } from "@/lib/agent-tool-entries";
-import { sweepOrphanTaskFilesInBackground } from "@/lib/task-cleanup-store";
+import { checkMoveOrRename, deleteFileRows } from "@/lib/files-manage-store";
 import { recordFileAccess } from "@/lib/file-access";
 
 const fileSelect = {
@@ -35,20 +35,6 @@ export async function GET(_: NextRequest, { params }: { params: Promise<{ id: st
   return NextResponse.json(file);
 }
 
-// Walk up from `parentId` to ensure `id` is not among its ancestors (prevents moving a folder into itself).
-async function isDescendant(id: string, parentId: string): Promise<boolean> {
-  let current: string | null = parentId;
-  while (current) {
-    if (current === id) return true;
-    const folder: { parentId: string | null } | null = await prisma.file.findUnique({
-      where: { id: current },
-      select: { parentId: true },
-    });
-    current = folder?.parentId ?? null;
-  }
-  return false;
-}
-
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   if (isAgentToolEntryId(id)) return NextResponse.json({ error: AGENT_TOOL_READ_ONLY }, { status: 400 });
@@ -56,31 +42,11 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   const { name, content, parentId } = body;
   const isProtected = body.protected;
 
-  if (isVirtualFolderId(parentId)) {
-    return NextResponse.json({ error: VIRTUAL_FOLDER_REFUSAL }, { status: 400 });
-  }
-  if (parentId !== undefined && parentId !== null) {
-    if (parentId === id || await isDescendant(id, parentId)) {
-      return NextResponse.json({ error: "Cannot move a folder into itself" }, { status: 400 });
-    }
-    const parent = await prisma.file.findUnique({ where: { id: parentId } });
-    if (!parent || !parent.isFolder) {
-      return NextResponse.json({ error: "Destination folder not found" }, { status: 404 });
-    }
-  }
-
-  const current = await prisma.file.findUnique({ where: { id }, select: { name: true, parentId: true } });
-  if (!current) return NextResponse.json({ error: "Not found" }, { status: 404 });
-
   if (name !== undefined || parentId !== undefined) {
-    const finalName = name !== undefined ? name.trim() : current.name;
-    const finalParentId = parentId !== undefined ? parentId : current.parentId;
-    const clash = await prisma.file.findFirst({
-      where: { id: { not: id }, parentId: finalParentId, name: finalName },
-    });
-    if (clash) {
-      return NextResponse.json({ error: "An item with that name already exists here" }, { status: 409 });
-    }
+    const checked = await checkMoveOrRename(id, { name, parentId });
+    if (!checked.ok) return NextResponse.json({ error: checked.error }, { status: checked.status });
+  } else if (!(await prisma.file.findUnique({ where: { id }, select: { id: true } }))) {
+    return NextResponse.json({ error: "Not found" }, { status: 404 });
   }
 
   try {
@@ -108,9 +74,8 @@ export async function DELETE(_: NextRequest, { params }: { params: Promise<{ id:
     return result.ok ? new NextResponse(null, { status: 204 }) : NextResponse.json({ error: result.error }, { status: result.status });
   }
   try {
-    await prisma.file.delete({ where: { id } });
-    // Large outputs keep their bytes on disk; remove the ones no row points at any more.
-    sweepOrphanTaskFilesInBackground(prisma);
+    if (isVirtualFolderId(id)) return NextResponse.json({ error: "Task outputs and Agent tools can't be deleted" }, { status: 400 });
+    if ((await deleteFileRows([id])) === 0) return NextResponse.json({ error: "Not found" }, { status: 404 });
     return new NextResponse(null, { status: 204 });
   } catch {
     return NextResponse.json({ error: "Failed to delete file" }, { status: 500 });

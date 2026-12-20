@@ -52,7 +52,7 @@ The database, the cloned workspaces and the CLI logins live in Docker volumes, s
 
 For private repos over SSH, add your key in the app: **Settings → Account → SSH keys** can generate one (copy its public key to GitHub, GitLab or Bitbucket) or import an existing one. Tasks clone and push with the keys of the account that created them; the SSH keys of the machine running Docker are never used. If you use HTTPS remotes, add a Git token in **Settings → Git**.
 
-The compose file runs the `latest` image. To update, run the installer again, or run `docker compose pull && docker compose up -d`. To pin one build (or roll back), set `AI_TASK_MANAGER_TAG`, e.g. `AI_TASK_MANAGER_TAG=sha-c998d37 docker compose up -d`.
+The compose file runs the `latest` image. To update, run the installer again, or run `docker compose pull && docker compose up -d --remove-orphans` (`--remove-orphans` stops containers a newer compose file no longer has). To pin one build (or roll back), set `AI_TASK_MANAGER_TAG`, e.g. `AI_TASK_MANAGER_TAG=sha-c998d37 docker compose up -d`.
 
 The prebuilt image runs natively on x86-64 and ARM (including Apple Silicon). A clone of the repo runs the same image with `docker compose up -d`; add `--build` to build it from source instead:
 

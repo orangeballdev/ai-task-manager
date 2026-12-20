@@ -81,7 +81,34 @@ export function isHiddenOnBoard(task: Task): boolean {
   return Boolean(task.hiddenOnBoard) && columnFor(task) === "todo" && !isAwaitingApproval(task);
 }
 
-/** Drops hidden To Do cards unless the board is set to show them. */
-export function visibleOnBoard(tasks: Task[], showHidden: boolean): Task[] {
-  return showHidden ? tasks : tasks.filter((t) => !isHiddenOnBoard(t));
+/**
+ * True when the task is a To Do card queued to run later: still pending with a
+ * `scheduledFor` time in the future. Once that time passes (or the user clicks
+ * "Run now", which clears `scheduledFor`) it counts as ordinary queued work again.
+ * Display only — the worker still picks it up at its scheduled time.
+ */
+export function isScheduledOnBoard(task: Task, now: Date = new Date()): boolean {
+  if (task.status !== "pending" || !task.scheduledFor) return false;
+  const at = new Date(task.scheduledFor).getTime();
+  return Number.isFinite(at) && at > now.getTime();
+}
+
+export interface BoardVisibility {
+  /** Show To Do cards the user hid (Task.hiddenOnBoard). */
+  showHidden: boolean;
+  /** Show To Do cards scheduled to run in the future. */
+  showScheduled: boolean;
+}
+
+/**
+ * Drops hidden To Do cards unless the board is set to show them, and future-scheduled
+ * cards unless the board is set to show those. Passing a boolean is shorthand for
+ * `{ showHidden, showScheduled: true }`.
+ */
+export function visibleOnBoard(tasks: Task[], visibility: boolean | BoardVisibility, now: Date = new Date()): Task[] {
+  const { showHidden, showScheduled } =
+    typeof visibility === "boolean" ? { showHidden: visibility, showScheduled: true } : visibility;
+  return tasks.filter(
+    (t) => (showHidden || !isHiddenOnBoard(t)) && (showScheduled || !isScheduledOnBoard(t, now)),
+  );
 }

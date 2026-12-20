@@ -59,6 +59,7 @@ import { AGENT_TOOL_STATUS_LABELS, agentToolIcon } from "@/components/agent-tool
 import { AGENT_TOOLS_FOLDER_ID, AGENT_TOOL_BUSY_STATUSES, TASK_OUTPUTS_FOLDER_ID, VIRTUAL_FOLDER_REFUSAL, isVirtualFolderId, type AgentToolInfo } from "@/lib/file-tree";
 import { confirm } from "@/components/ui/confirm-dialog";
 import { formatBytes } from "@/lib/storage";
+import { copyToClipboard } from "@/lib/clipboard";
 import { uploadErrorOf, uploadInChunks } from "@/lib/chunked-upload-client";
 
 interface FileEntry {
@@ -338,6 +339,8 @@ export function FolderBrowser({ initialFolderId = null, initialShowLibrary = fal
   const [uploading, setUploading] = useState(false);
   /** Upload progress across the files being sent, 0–100; null when nothing's uploading. */
   const [uploadPct, setUploadPct] = useState<number | null>(null);
+  /** What's going up right now, shown in the progress bar over the file window. */
+  const [uploadStatus, setUploadStatus] = useState<{ name: string; index: number; count: number; filing: boolean } | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   // Context menu
@@ -559,11 +562,14 @@ export function FolderBrowser({ initialFolderId = null, initialShowLibrary = fal
       const total = filesToUpload.reduce((n, f) => n + f.size, 0);
       let done = 0;
       const uploadIds: string[] = [];
-      for (const f of filesToUpload) {
+      for (const [i, f] of filesToUpload.entries()) {
+        setUploadStatus({ name: f.name, index: i, count: filesToUpload.length, filing: false });
         const up = await uploadInChunks(f, f.name, (sent) => setUploadPct(total > 0 ? Math.round(((done + sent) / total) * 100) : 100));
         uploadIds.push(up.id);
         done += f.size;
       }
+      setUploadPct(100);
+      setUploadStatus((st) => (st ? { ...st, filing: true } : st));
       const url = targetFolderId
         ? `/api/files/upload?parentId=${encodeURIComponent(targetFolderId)}`
         : "/api/files/upload";
@@ -578,6 +584,7 @@ export function FolderBrowser({ initialFolderId = null, initialShowLibrary = fal
     } finally {
       setUploading(false);
       setUploadPct(null);
+      setUploadStatus(null);
       if (fileInputRef.current) fileInputRef.current.value = "";
     }
   };
@@ -615,26 +622,58 @@ export function FolderBrowser({ initialFolderId = null, initialShowLibrary = fal
   // --- Protect / unprotect from automatic cleanup ---
   // "Copy relative path": the `files/…` path to paste into a task's description or context —
   // the worker copies the file (or folder) into that same path in the agent's workspace.
-  const copyRelativePath = async (entry: FileEntry) => {
-    const fetchPath = async () => {
-      const res = await fetch(`/api/files/${encodeURIComponent(entry.id)}/relative-path`);
-      const data = await res.json().catch(() => ({})) as { path?: string; error?: string };
-      if (!res.ok || !data.path) throw new Error(data.error ?? "Couldn't get the file's path");
-      return data.path;
+  // The path comes from the server, but browsers only allow a clipboard write while the click
+  // is still being handled (and `navigator.clipboard` doesn't exist at all over plain HTTP), so
+  // the path is fetched as soon as the context menu opens and copied synchronously on click.
+  const relativePathCache = useRef(new Map<string, { promise: Promise<string>; value?: string }>());
+  const fetchRelativePath = useCallback((entry: FileEntry): Promise<string> => {
+    const cached = relativePathCache.current.get(entry.id);
+    if (cached) return cached.promise;
+    const slot: { promise: Promise<string>; value?: string } = {
+      promise: (async () => {
+        const res = await fetch(`/api/files/${encodeURIComponent(entry.id)}/relative-path`);
+        const data = await res.json().catch(() => ({})) as { path?: string; error?: string };
+        if (!res.ok || !data.path) throw new Error(data.error ?? "Couldn't get the file's path");
+        return data.path;
+      })(),
     };
+    slot.promise.then(
+      (p) => { slot.value = p; },
+      () => { relativePathCache.current.delete(entry.id); },
+    );
+    relativePathCache.current.set(entry.id, slot);
+    return slot.promise;
+  }, []);
+
+  // Renames and moves change the path, so start fresh whenever the listing reloads.
+  useEffect(() => {
+    relativePathCache.current.clear();
+  }, [entries]);
+
+  const copyRelativePath = async (entry: FileEntry) => {
+    const ready = relativePathCache.current.get(entry.id)?.value;
     try {
       let copied: string;
-      if (typeof ClipboardItem !== "undefined" && navigator.clipboard?.write) {
-        // Hand the clipboard a promise so the write still counts as part of the click
-        // (Safari rejects clipboard writes that start after an await).
-        const pathPromise = fetchPath();
-        await navigator.clipboard.write([
-          new ClipboardItem({ "text/plain": pathPromise.then((p) => new Blob([p], { type: "text/plain" })) }),
-        ]);
-        copied = await pathPromise;
+      if (ready) {
+        // Already fetched: copy within the click (works over HTTP via the execCommand fallback).
+        copied = ready;
+        await copyToClipboard(copied);
+      } else if (typeof ClipboardItem !== "undefined" && navigator.clipboard?.write) {
+        // Still loading: hand the clipboard a promise so the write still counts as part of
+        // the click (Safari and Chrome reject clipboard writes that start after an await).
+        const pathPromise = fetchRelativePath(entry);
+        try {
+          await navigator.clipboard.write([
+            new ClipboardItem({ "text/plain": pathPromise.then((p) => new Blob([p], { type: "text/plain" })) }),
+          ]);
+          copied = await pathPromise;
+        } catch {
+          copied = await pathPromise;
+          await copyToClipboard(copied);
+        }
       } else {
-        copied = await fetchPath();
-        await navigator.clipboard.writeText(copied);
+        copied = await fetchRelativePath(entry);
+        await copyToClipboard(copied);
       }
       toast.success(`Copied ${copied}`, {
         description: entry.agentTool
@@ -1214,6 +1253,42 @@ export function FolderBrowser({ initialFolderId = null, initialShowLibrary = fal
           )}
         </div>
 
+        {uploading && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="border-b border-border bg-primary/5 px-4 py-2.5"
+          >
+            <div className="flex items-center gap-2 text-sm">
+              <Upload className="size-4 shrink-0 text-primary animate-pulse" />
+              <span className="font-medium shrink-0">
+                {uploadStatus?.filing ? "Finishing upload…" : "Uploading…"}
+              </span>
+              {uploadStatus && (
+                <span className="min-w-0 truncate text-muted-foreground" title={uploadStatus.name}>
+                  {uploadStatus.count > 1
+                    ? `${uploadStatus.name} (${uploadStatus.index + 1} of ${uploadStatus.count})`
+                    : uploadStatus.name}
+                </span>
+              )}
+              <span className="ml-auto shrink-0 tabular-nums font-semibold">{uploadPct ?? 0}%</span>
+            </div>
+            <div
+              className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-muted"
+              role="progressbar"
+              aria-label="Upload progress"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={uploadPct ?? 0}
+            >
+              <div
+                className="h-full rounded-full bg-primary transition-[width] duration-200"
+                style={{ width: `${uploadPct ?? 0}%` }}
+              />
+            </div>
+          </div>
+        )}
+
         {/* File grid drop zone */}
         <div
           ref={gridRef}
@@ -1506,6 +1581,8 @@ export function FolderBrowser({ initialFolderId = null, initialShowLibrary = fal
                         anchorRef.current = entry.id;
                       }
                       setContextMenu({ x: e.clientX, y: e.clientY, entry });
+                      // Fetch the path now so "Copy relative path" can copy it within the click.
+                      if (!entry.agentTool || entry.agentTool.path) void fetchRelativePath(entry).catch(() => {});
                     }}
                     className={cn(
                       "group relative select-none transition-colors",

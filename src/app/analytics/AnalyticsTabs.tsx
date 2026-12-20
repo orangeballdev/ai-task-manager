@@ -3,6 +3,7 @@ import Link from "next/link";
 const TABS = [
   { key: "overview", label: "Overview", href: "/analytics" },
   { key: "gateway", label: "API Proxy", href: "/analytics/gateway" },
+  { key: "chat", label: "Chat", href: "/analytics/chat" },
   { key: "admin", label: "Admin", href: "/analytics/admin" },
 ] as const;
 

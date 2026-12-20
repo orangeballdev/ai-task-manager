@@ -363,6 +363,11 @@ export interface RemoteOutputManifest {
   prefix: string;
   uploadedAt: string;
   files: RemoteOutputFile[];
+  /**
+   * Uploaded from a run that didn't finish. The task's next upload reuses this prefix (so the
+   * same keys are overwritten rather than copied under a second prefix) and replaces the manifest.
+   */
+  pending?: boolean;
 }
 
 export function parseRemoteOutputs(raw: string | null | undefined): RemoteOutputManifest | null {
@@ -379,7 +384,7 @@ export function parseRemoteOutputs(raw: string | null | undefined): RemoteOutput
 /** Small sidecar files (transcripts, XML, thumbnails, notes) also kept locally for remote-only outputs. */
 export const SIDECAR_MAX_BYTES = 5 * 1024 * 1024;
 const SIDECAR_EXTENSIONS = new Set([
-  "srt", "vtt", "txt", "md", "json", "xml", "fcpxml", "edl", "csv", "html", "jpg", "jpeg", "png", "webp", "gif", "svg",
+  "srt", "vtt", "txt", "md", "json", "xml", "fcpxml", "edl", "csv", "html", "htm", "jpg", "jpeg", "png", "webp", "gif", "svg",
 ]);
 
 export function isSidecarFile(name: string, size: number): boolean {
@@ -398,7 +403,7 @@ const CONTENT_TYPES: Record<string, string> = {
   mp3: "audio/mpeg", wav: "audio/wav", m4a: "audio/mp4", aac: "audio/aac", flac: "audio/flac", ogg: "audio/ogg",
   jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", webp: "image/webp", gif: "image/gif", svg: "image/svg+xml",
   srt: "application/x-subrip", vtt: "text/vtt", txt: "text/plain", md: "text/markdown", json: "application/json",
-  xml: "application/xml", fcpxml: "application/xml", html: "text/html", csv: "text/csv", pdf: "application/pdf",
+  xml: "application/xml", fcpxml: "application/xml", html: "text/html", htm: "text/html", xhtml: "application/xhtml+xml", csv: "text/csv", pdf: "application/pdf",
   zip: "application/zip",
 };
 

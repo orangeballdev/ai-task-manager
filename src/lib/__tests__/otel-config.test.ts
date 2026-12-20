@@ -119,6 +119,16 @@ test("database spans default off", () => {
   assert.equal(parseOtelSettings({ otel_tool_arguments: "true" }).toolArguments, true);
 });
 
+test("chat content recording defaults off and doesn't restart the exporters", () => {
+  assert.equal(parseOtelSettings({}).chatContent, false);
+  assert.equal(parseOtelSettings({ otel_chat_content: "true" }).chatContent, true);
+  const base = { otel_enabled: "true", otel_endpoint: "http://collector:4318" };
+  assert.equal(
+    otelConfigFingerprint(parseOtelSettings(base)),
+    otelConfigFingerprint(parseOtelSettings({ ...base, otel_chat_content: "true" })),
+  );
+});
+
 test("prompt recording defaults on and doesn't restart the exporters", () => {
   assert.equal(parseOtelSettings({}).recordPrompts, true);
   assert.equal(parseOtelSettings({ otel_prompts: "false" }).recordPrompts, false);

@@ -56,6 +56,13 @@ export function MobileNav({ taskBoardEnabled = true }: MobileNavProps) {
                 </Link>
               )}
               <Link
+                href="/chat"
+                onClick={() => setOpen(false)}
+                className="px-3 py-2 rounded-md hover:bg-muted text-sm transition-colors"
+              >
+                Chat
+              </Link>
+              <Link
                 href="/analytics"
                 onClick={() => setOpen(false)}
                 className="px-3 py-2 rounded-md hover:bg-muted text-sm transition-colors"

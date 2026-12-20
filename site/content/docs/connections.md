@@ -57,9 +57,13 @@ The task is sized up from its title and description, the number of repos and any
 - **Trivial** changes, such as typos, version bumps and copy tweaks, run on a light model (Haiku, GPT-5.6 Luna) at low effort.
 - **Simple**, contained changes run on a balanced model (Sonnet, GPT-5.6 Terra) at low effort.
 - **Everything bigger** runs on the strongest model (Opus, GPT-5.6 Sol), with more effort for complex work. A weaker model rarely fails outright on a task that's too big for it; it finishes with a worse result. So the picker only steps down when a task is clearly small.
-- **Team** members are sized for their role: planners, architects and reviewers get the strongest model, implementers the task's size, and docs or summary members a lighter one.
+- **Team** members are sized for their role: planners, architects and reviewers get the strongest model, implementers the task's size, and docs or summary members a lighter one. A member with its own model tier or effort keeps it (see [Teams](/docs/teams)).
 
 To make it the default for every task, turn on **Smart Model & Effort Picker** in Settings → AI: tasks that leave Model or Effort on the provider default are then picked smartly too. A connection pinned to a custom model, such as a gateway alias, is left alone. Each run's activity log says what was picked and why.
+
+## Model tiers for team stages
+
+A team stage can ask for a **Fast**, **Balanced** or **Strong** model instead of naming one, so the same team works on any connection. Each connection decides which of its models a tier means: edit **Team stage model tiers** on the connection in Settings → AI. They're filled in for you on stock connections (for Claude: Haiku, Sonnet and Opus; for Codex: GPT-5.6 Luna, Terra and Sol). A connection with a custom base URL or a custom model starts with none. A stage whose tier has no model on the connection running it uses that connection's default model, and the activity log says so.
 
 ## When a connection runs out
 

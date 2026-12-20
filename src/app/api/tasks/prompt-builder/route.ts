@@ -93,8 +93,8 @@ async function runWithCli(messages: ChatMessage[], configDir?: string, model?: s
 
   return new Promise((resolve, reject) => {
     // --tools "" disables all built-in tools so the CLI just answers as a text
-    // assistant, same as every other single-turn helper endpoint (src/lib/chat.ts,
-    // src/lib/repo-chat.ts, etc). Without it the CLI runs in full agentic mode with
+    // assistant, same as every other single-turn helper endpoint (src/lib/repo-chat.ts,
+    // the suggest-* routes, etc). Without it the CLI runs in full agentic mode with
     // no --max-turns cap, so it can wander off trying to use tools instead of just
     // replying — which is what made this endpoint appear to hang on "Thinking…".
     const args = ["-p", prompt, "--output-format", "text", "--tools", ""];

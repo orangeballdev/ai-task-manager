@@ -16,13 +16,13 @@ import { homedir } from "os";
 import {
   extractExpiresAt,
   extractOAuthAccessToken,
-  fetchOAuthUsage,
   isUsageExhausted,
   normalizeMaxUsagePercent,
   readCliExtraUsage,
   type OAuthUsageMetrics,
 } from "@/lib/health-check";
 import { extractCodexExpiresAt } from "@/lib/providers/codex-exec";
+import { decisionMetrics, getProviderUsage, resetProviderUsageCache } from "@/lib/provider-usage-cache";
 
 /**
  * Provider types that run a locally-authenticated CLI against a subscription rather than a
@@ -139,6 +139,67 @@ export async function findAlternateProvider(
 }
 
 /**
+ * The provider to hand a task off to after its current one hit a rate limit or lost its login.
+ *
+ * For a task in smart mode this re-runs the Smart Provider Picker (minus `excludeId`), so the
+ * hand-off lands on the provider the picker ranks next — not simply the oldest usable
+ * connection. If the picker has nothing (e.g. every remaining account's usage is spent), it
+ * falls back to `findAlternateProvider` with the smart-picker exclusions applied, the same
+ * last-resort tier `getProvider` uses. Outside smart mode this is just `findAlternateProvider`.
+ */
+export async function findHandOffProvider(
+  excludeId: string | string[],
+  options: ProviderSearchOptions & { usageLookup?: UsageLookup } = {},
+  client: PrismaLike = prisma,
+  now: Date = new Date(),
+): Promise<ProviderRecord | null> {
+  const excluded = Array.isArray(excludeId) ? excludeId : [excludeId];
+  if (options.smartPickableOnly) {
+    const pickedId = await pickSmartProvider(client, now, { usageLookup: options.usageLookup, excludeIds: excluded });
+    const picked = pickedId ? await client.aIProvider.findUnique({ where: { id: pickedId } }) : null;
+    if (picked) return picked;
+  }
+  return findAlternateProvider(excluded, client, now, { smartPickableOnly: options.smartPickableOnly });
+}
+
+/**
+ * Whether a task may be moved off its provider automatically (rate limit, dead login, a
+ * throttled provider at pick-up). Never for a pinned task. A smart task always may: opting into
+ * the Smart Provider Picker *is* asking for automatic selection, so it must not sit on a
+ * throttled connection while another suitable one has capacity — the `auto_switch_provider`
+ * setting only governs tasks whose provider was assigned by default/fallback.
+ */
+export function resolveAutoSwitch(opts: { settingValue?: string | null; useSmartProvider?: boolean | null; pinned: boolean }): boolean {
+  if (opts.pinned) return false;
+  if (opts.useSmartProvider) return true;
+  return opts.settingValue !== "false"; // default: on
+}
+
+/**
+ * Wake smart tasks parked in `throttled` as soon as the Smart Provider Picker has somewhere to
+ * send them. A smart task parked because every provider was throttled waits for the
+ * soonest-known reset (`nextRetryAt`); if capacity comes back earlier — a throttle is cleared
+ * by the usage check, a provider is enabled or added, a login is fixed — it would otherwise
+ * sit idle until then. Releasing it just makes it eligible for pick-up: `runTask` re-runs the
+ * picker, which won't hand it the throttled provider. Returns how many tasks were released.
+ */
+export async function releaseSmartTasksWaitingOnThrottle(
+  client: PrismaLike = prisma,
+  now: Date = new Date(),
+): Promise<number> {
+  const candidate = await client.aIProvider.findFirst({
+    where: { ...usableWhere(now), excludeFromSmartPicker: false, authFailedAt: null },
+    select: { id: true },
+  });
+  if (!candidate) return 0;
+  const res = await client.task.updateMany({
+    where: { status: "throttled", useSmartProvider: true, nextRetryAt: { gt: now } },
+    data: { nextRetryAt: now },
+  });
+  return res?.count ?? 0;
+}
+
+/**
  * The enabled provider whose rate limit resets soonest. Used to schedule work for the moment
  * capacity comes back rather than failing it outright when everything is throttled.
  */
@@ -181,15 +242,9 @@ function parseExpiresAt(type: string, credentialsJson: string | null): number {
  */
 export type UsageLookup = (provider: ProviderRecord) => Promise<OAuthUsageMetrics | null>;
 
-// The picker runs on every task pick-up (and for some UI routes), so don't ask the usage API
-// the same question more than once a minute per connection. Failures are cached too, so a
-// dead endpoint can't add a 10s stall to every selection.
-const USAGE_CACHE_MS = 60_000;
-const usageCache = new Map<string, { at: number; token: string; metrics: OAuthUsageMetrics | null }>();
-
-/** Exported for tests — the cache is process-local and otherwise invisible. */
+/** Exported for tests — clears the shared usage cache (see provider-usage-cache.ts). */
 export function resetSmartPickerUsageCache(): void {
-  usageCache.clear();
+  resetProviderUsageCache();
 }
 
 function readClaudeCredentials(provider: ProviderRecord): string | null {
@@ -207,11 +262,12 @@ export const defaultUsageLookup: UsageLookup = async (provider) => {
   const credentialsJson = readClaudeCredentials(provider);
   const token = credentialsJson ? extractOAuthAccessToken(credentialsJson) : null;
   if (!token) return null;
-  const cached = usageCache.get(provider.id);
-  if (cached && cached.token === token && Date.now() - cached.at < USAGE_CACHE_MS) return cached.metrics;
-  const { metrics } = await fetchOAuthUsage(token);
-  usageCache.set(provider.id, { at: Date.now(), token, metrics });
-  return metrics;
+  // The picker runs on every task pick-up (and for some UI routes), so it reads the shared,
+  // rate-limit-aware cache: fresh figures within the TTL, one deduplicated request when they're
+  // stale, and while the usage API is backing us off, the last known figures as long as they're
+  // recent enough to trust (windows that have reset since count as 0%).
+  const snap = await getProviderUsage(provider.id, token);
+  return decisionMetrics(snap);
 };
 
 /**
@@ -310,6 +366,12 @@ const TIER_METERED = 3; // API / OpenAI / PKI — costs money per token
 export interface PickSmartProviderOptions {
   /** Override how Claude usage figures are fetched (tests). */
   usageLookup?: UsageLookup;
+  /**
+   * Providers to leave out of this pick — e.g. the one a task just hit a rate limit or a dead
+   * login on. Normally redundant (the worker records the throttle / auth failure before asking),
+   * but it keeps a hand-off from landing back on the provider it's leaving if that write lags.
+   */
+  excludeIds?: string[];
 }
 
 /**
@@ -346,7 +408,8 @@ export async function pickSmartProvider(
     orderBy: { createdAt: "asc" },
   });
 
-  const candidates = providers.filter((p) => isSmartPickable(p, at));
+  const excluded = new Set(options.excludeIds ?? []);
+  const candidates = providers.filter((p) => isSmartPickable(p, at) && !excluded.has(p.id));
   if (candidates.length === 0) return null;
 
   // Fetch usage for every Claude subscription in parallel; a failed lookup just means "unknown".
@@ -459,10 +522,12 @@ export async function getProvider(
   if (options.explicitProviderId) {
     const explicit = await client.aIProvider.findUnique({ where: { id: options.explicitProviderId } });
     // A smart task's `aiProviderId` is only a record of where it last ran (the worker persists
-    // the resolved provider, and hand-offs rewrite it). If that connection has since been
-    // excluded from the smart picker — or was reached through a fallback — don't let it stick:
-    // re-pick instead.
-    const staleForSmart = options.useSmartProvider && explicit?.excludeFromSmartPicker;
+    // the resolved provider, and hand-offs rewrite it). If that connection can no longer be
+    // smart-picked — throttled, excluded from the smart picker, its login failed — don't let it
+    // stick: re-pick instead. In particular a throttled record must never park a smart task
+    // (even with `autoSwitch: false`) while the picker has another suitable provider; when it
+    // has none, resolution still ends at the soonest-resetting `throttledFallback` below.
+    const staleForSmart = options.useSmartProvider && !!explicit && !isSmartPickable(explicit, now);
     if (ofType(explicit) && !staleForSmart) {
       const smartMode = Boolean(options.useSmartProvider);
       if (isProviderUsable(explicit, now)) return { provider: explicit, source: "explicit", throttledFallback: null, smartMode };
@@ -514,4 +579,22 @@ export function providerUnavailableMessage(throttledFallback: ProviderRecord | n
     return `Provider "${throttledFallback.name}" is rate-limited until ${new Date(throttledFallback.throttledUntil).toLocaleString()}. No other provider is available.`;
   }
   return "No AI provider configured. Add one in Settings → AI.";
+}
+
+interface PinShape {
+  aiProviderId?: string | null;
+  useSmartProvider?: boolean | null;
+  autoAssignedProviderId?: string | null;
+}
+
+/**
+ * Whether the task's provider is the user's hard choice. A non-smart task whose
+ * `aiProviderId` isn't one the worker wrote there itself (see `autoAssignedProviderId`) is
+ * pinned: automatic hand-offs (rate limit / out of tokens, dead login, a throttled provider
+ * at pick-up) must not move it to another connection — it waits for its own provider instead.
+ */
+export function isProviderPinned(task: PinShape): boolean {
+  if (task.useSmartProvider) return false;
+  if (!task.aiProviderId) return false;
+  return task.aiProviderId !== task.autoAssignedProviderId;
 }

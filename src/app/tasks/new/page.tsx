@@ -2,15 +2,10 @@
 import { useState, useEffect, useRef, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
-import { GitBranch, Check, Mic, X } from "lucide-react";
 import { Button, buttonVariants } from "@/components/ui/button";
-import { Textarea } from "@/components/ui/textarea";
-import { Input } from "@/components/ui/input";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select";
 import { toast } from "sonner";
 import { PromptBuilderModal } from "@/components/PromptBuilderModal";
-import { TaskFormContent, RepoUrlInput, deriveAlias, type Repo, type RepoTestState, type RepoHistory, type LinkedContextItem } from "@/components/TaskFormContent";
+import { TaskFormContent, deriveAlias, type Repo, type RepoTestState, type RepoHistory, type LinkedContextItem } from "@/components/TaskFormContent";
 import type { AdvancedOptionField } from "@/components/AdvancedOptions";
 import type { OutputType } from "@/components/OutputTypeSelector";
 import { WorkloadPicker } from "@/components/WorkloadPicker";
@@ -20,626 +15,18 @@ import type { StorageInputSpec, StorageOutputSpec } from "@/lib/storage";
 import { DEFAULT_PRIORITY, normalizePriority } from "@/lib/priority";
 import { normalizeEffort, normalizeEffortChoice } from "@/lib/effort";
 import { normalizeToolAccess, type ToolAccessMap } from "@/lib/agent-tools";
-import { getModelsForProviderType, DEFAULT_ASSISTANT_MODEL } from "@/lib/models";
-import { useSpeechDictation } from "@/hooks/useSpeechDictation";
 import { getAnalytics } from "@/components/WebAnalytics";
 import { ReviewTaskForm } from "@/components/ReviewTaskForm";
 
-import type { ChatMessage, ProposedTask, ChatbotLevel } from "@/lib/chat";
-import type { TaskAttachment, TaskContextFile, AIProvider } from "@/lib/types";
+import type { TaskAttachment, TaskContextFile } from "@/lib/types";
 import { lastTasksViewFromCookie, resolveTasksHome } from "@/lib/tasks-home";
-
-async function saveSetting(key: string, value: string) {
-  const res = await fetch("/api/settings", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ key, value }),
-  });
-  if (!res.ok) throw new Error("Failed to save");
-}
 
 /** The tasks view (list or board) the user last used — where to land when the form closes. */
 function tasksHomeHref(homePage: string): string {
   return resolveTasksHome({ lastView: lastTasksViewFromCookie(typeof document === "undefined" ? "" : document.cookie), homePage });
 }
 
-function ChatTab({ repoHistory, homePage }: { repoHistory: RepoHistory[]; homePage: string }) {
-  const router = useRouter();
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [input, setInput] = useState("");
-  const [loading, setLoading] = useState(false);
-  const [chatError, setChatError] = useState<string | null>(null);
-  const [proposedTask, setProposedTask] = useState<ProposedTask | null>(null);
-  const [creating, setCreating] = useState(false);
-  const [providers, setProviders] = useState<AIProvider[]>([]);
-  const [selectedProviderId, setSelectedProviderId] = useState<string>("");
-  const [model, setModel] = useState<string>(DEFAULT_ASSISTANT_MODEL);
-  const [modelSelectValue, setModelSelectValue] = useState<string>(DEFAULT_ASSISTANT_MODEL);
-  const [taskProviderId, setTaskProviderId] = useState<string>("");
-  const [taskModel, setTaskModel] = useState<string>("");
-  const [taskModelSelectValue, setTaskModelSelectValue] = useState<string>("");
-  const [showGitInput, setShowGitInput] = useState(false);
-  const [gitRepoUrl, setGitRepoUrl] = useState("");
-  const [gitContext, setGitContext] = useState<string | null>(null);
-  const [loadingContext, setLoadingContext] = useState(false);
-  const [contextError, setContextError] = useState<string | null>(null);
-  const [selectedRepoUrl, setSelectedRepoUrl] = useState<string | null>(null);
-  const [chatbotLevel, setChatbotLevel] = useState<ChatbotLevel>("low");
-  // "Push to main" doesn't literally mean the branch named "main" — it means "push directly
-  // to whatever Settings > Git's default base branch is" (see worker/index.ts), so the review
-  // card below needs the real value to avoid showing "main" when the configured default is
-  // something else (e.g. "develop").
-  const [defaultBaseBranch, setDefaultBaseBranch] = useState("main");
-  const messagesEndRef = useRef<HTMLDivElement>(null);
-  const inputRef = useRef<HTMLTextAreaElement>(null);
-  const chatStartedRef = useRef(false);
-
-  const { isRecording, isSupported: isSpeechSupported, toggleRecording } = useSpeechDictation((transcript) => {
-    setInput((prev) => prev ? `${prev} ${transcript}` : transcript);
-  });
-
-  const selectedProvider = providers.find((p) => p.id === selectedProviderId);
-
-  // Dynamic model lists — fetched from the API (free, no tokens consumed)
-  const [chatProviderModels, setChatProviderModels] = useState<{ id: string; label: string }[]>([]);
-  const [taskProviderModels, setTaskProviderModels] = useState<{ id: string; label: string }[]>([]);
-
-  // Helper: static fallback by provider type
-  function staticModelsFallback(type?: string) {
-    return getModelsForProviderType(type);
-  }
-
-  const modelList = chatProviderModels.length > 0
-    ? chatProviderModels
-    : staticModelsFallback(selectedProvider?.type);
-
-  const taskModelList = taskProviderModels.length > 0
-    ? taskProviderModels
-    : staticModelsFallback(providers.find((p) => p.id === taskProviderId)?.type);
-
-  useEffect(() => {
-    Promise.all([
-      fetch("/api/providers").then((r) => r.json()),
-      fetch("/api/settings").then((r) => r.json()),
-    ])
-      .then(([providerData, settingsData]: [AIProvider[], Record<string, string>]) => {
-        setProviders(providerData);
-        const def = providerData.find((p) => p.isDefault) ?? providerData[0];
-        if (def) setSelectedProviderId(def.id);
-        const savedModel = settingsData.prompt_builder_model;
-        if (savedModel) {
-          setModel(savedModel);
-          setModelSelectValue(savedModel);
-        }
-        if (settingsData.chat_assistant_level) {
-          setChatbotLevel(settingsData.chat_assistant_level as ChatbotLevel);
-        }
-        if (settingsData.git_default_base_branch) {
-          setDefaultBaseBranch(settingsData.git_default_base_branch);
-        }
-      })
-      .catch(() => {});
-  }, []);
-
-  // Fetch live models for the chat provider
-  useEffect(() => {
-    if (!selectedProviderId) return;
-    fetch(`/api/providers/${selectedProviderId}/models`)
-      .then((r) => r.json())
-      .then((d: { models: { id: string; label: string }[] }) => {
-        if (d.models?.length) setChatProviderModels(d.models);
-      })
-      .catch(() => setChatProviderModels([]));
-  }, [selectedProviderId]);
-
-  // Fetch live models for the task provider
-  useEffect(() => {
-    if (!taskProviderId) return;
-    fetch(`/api/providers/${taskProviderId}/models`)
-      .then((r) => r.json())
-      .then((d: { models: { id: string; label: string }[] }) => {
-        if (d.models?.length) setTaskProviderModels(d.models);
-      })
-      .catch(() => setTaskProviderModels([]));
-  }, [taskProviderId]);
-
-  useEffect(() => {
-    // Don't update welcome message once the conversation has started
-    if (chatStartedRef.current) return;
-    const welcomeMessage = chatbotLevel === "low"
-      ? `What do you need done? Just describe it and I'll create the task right away.`
-      : chatbotLevel === "medium"
-      ? `Hi! Describe what you need and I'll put together a task. I may ask one quick follow-up if needed.`
-      : `Hi! I'll help you create a task for the AI agent. To get started, it helps to know:\n\n1. **What should the agent do?** Describe the goal in plain language.\n2. **Which repository?** Paste a git URL if the task involves a codebase.\n3. **When should it run?** Immediately, at a specific time, or on a recurring schedule?\n\nYou don't need to answer all of these, just tell me what you have in mind.`;
-    setMessages([{ role: "assistant", content: welcomeMessage }]);
-  }, [chatbotLevel]);
-
-  useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages]);
-
-  function handleModelChange(value: string | null) {
-    if (!value) return;
-    setModelSelectValue(value);
-    if (value !== "custom") {
-      setModel(value);
-      void saveSetting("prompt_builder_model", value).catch(() => {});
-    }
-  }
-
-  function handleTaskModelChange(value: string | null) {
-    if (!value) return;
-    setTaskModelSelectValue(value);
-    if (value !== "custom") setTaskModel(value);
-  }
-
-  async function loadGitContext() {
-    const url = gitRepoUrl.trim();
-    if (!url) return;
-    setLoadingContext(true);
-    setContextError(null);
-    try {
-      const res = await fetch("/api/tasks/git-context", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ url }),
-      });
-      if (!res.ok) {
-        const err = await res.json() as { error: string };
-        throw new Error(err.error || "Failed to load context");
-      }
-      const data = await res.json() as { context: string };
-      setGitContext(data.context);
-      setShowGitInput(false);
-    } catch (err) {
-      setContextError(err instanceof Error ? err.message : "Failed to load context");
-    } finally {
-      setLoadingContext(false);
-    }
-  }
-
-  async function sendMessage() {
-    const text = input.trim();
-    if (!text || loading) return;
-
-    chatStartedRef.current = true;
-    const newMessages: ChatMessage[] = [...messages, { role: "user", content: text }];
-    setMessages(newMessages);
-    setInput("");
-    setChatError(null);
-    setLoading(true);
-
-    try {
-      const res = await fetch("/api/tasks/chat", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          messages: newMessages,
-          providerId: selectedProviderId || undefined,
-          model: model || undefined,
-          gitContext: gitContext || undefined,
-          selectedRepoUrl: selectedRepoUrl || undefined,
-          level: chatbotLevel,
-        }),
-      });
-      if (!res.ok) {
-        const err = await res.json() as { error: string };
-        throw new Error(err.error || "Chat failed");
-      }
-      const data = await res.json() as { reply: string; proposedTask?: ProposedTask };
-      setMessages((prev) => [...prev, { role: "assistant", content: data.reply }]);
-      if (data.proposedTask) {
-        setProposedTask(data.proposedTask);
-        // Seed task provider/model from the current chat selection on first proposal
-        setTaskProviderId((prev) => prev || selectedProviderId);
-        setTaskModel((prev) => prev || model);
-        setTaskModelSelectValue((prev) => prev || model);
-      }
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : "Chat failed";
-      setChatError(msg);
-      toast.error(msg);
-    } finally {
-      setLoading(false);
-      setTimeout(() => inputRef.current?.focus(), 50);
-    }
-  }
-
-  async function createTask() {
-    if (!proposedTask) return;
-    setCreating(true);
-    try {
-      const repos = (proposedTask.repos ?? [])
-        .filter((r) => r.url)
-        .map((r) => ({ url: r.url, alias: deriveAlias(r.url), branch: r.branch || undefined }));
-
-      const res = await fetch("/api/tasks", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          title: proposedTask.title,
-          description: proposedTask.description,
-          context: proposedTask.context || undefined,
-          repos,
-          scheduledFor: !proposedTask.isRecurring && proposedTask.scheduledFor ? proposedTask.scheduledFor : undefined,
-          isRecurringTemplate: proposedTask.isRecurring ?? false,
-          cronExpression: proposedTask.isRecurring ? proposedTask.cronExpression : undefined,
-          maxRuns: proposedTask.isRecurring ? (proposedTask.maxRuns ?? null) : undefined,
-          targetBranch: proposedTask.targetBranch || undefined,
-          pushToMain: proposedTask.pushToMain ?? false,
-          createPR: proposedTask.createPR ?? false,
-          outputType: proposedTask.outputType || undefined,
-          aiProviderId: taskProviderId || undefined,
-          model: taskModel || undefined,
-        }),
-      });
-      if (!res.ok) throw new Error(await res.text());
-      const created = await res.json() as { id: string; isRecurringTemplate?: boolean };
-      getAnalytics()?.capture("task_created", {
-        source: "chat",
-        provider_mode: taskProviderId ? "pinned" : "default",
-        uses_team: false,
-        recurring: proposedTask.isRecurring ?? false,
-        repo_count: repos.length,
-        git_output: proposedTask.createPR ? "pr" : proposedTask.pushToMain ? "main" : proposedTask.targetBranch ? "target" : "branch",
-      });
-      toast.success("Task created");
-      // If the homepage is the new-task page itself, navigate to the created task
-      // so the form actually closes instead of staying on the same page.
-      const destination = homePage === "/tasks/new"
-        ? (created.isRecurringTemplate ? tasksHomeHref(homePage) : `/tasks/${created.id}`)
-        : homePage;
-      router.push(destination);
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Failed to create task");
-    } finally {
-      setCreating(false);
-    }
-  }
-
-  return (
-    <div className="flex flex-col gap-4">
-      <Card>
-        <CardContent className="p-0">
-          {/* Header — title + provider/model/repo controls */}
-          <div className="flex flex-col gap-2 px-4 pt-3 pb-2 border-b border-border">
-            <div className="flex items-center justify-between">
-              <span className="font-semibold text-sm">AI Chat</span>
-              <span className="text-xs text-muted-foreground capitalize">{chatbotLevel} mode</span>
-            </div>
-            {providers.length > 0 && (
-              <div className="flex items-center gap-2 flex-wrap">
-                <Select value={selectedProviderId} onValueChange={(v) => { if (v) setSelectedProviderId(v); }}>
-                  <SelectTrigger size="sm" className="w-36 h-7 text-xs">
-                    <span className="flex-1 text-left truncate">
-                      {providers.find((p) => p.id === selectedProviderId)?.name ?? "Provider"}
-                    </span>
-                  </SelectTrigger>
-                  <SelectContent>
-                    {providers.map((p) => (
-                      <SelectItem key={p.id} value={p.id} label={p.name} className="text-xs">
-                        {p.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-
-                <Select value={modelSelectValue} onValueChange={handleModelChange}>
-                  <SelectTrigger size="sm" className="w-44 h-7 text-xs">
-                    <span className="flex-1 text-left truncate">
-                      {modelList.find((m) => m.id === modelSelectValue)?.label ?? (modelSelectValue === "custom" ? "Custom" : (model || "Model"))}
-                    </span>
-                  </SelectTrigger>
-                  <SelectContent>
-                    {modelList.map((m) => (
-                      <SelectItem key={m.id} value={m.id} className="text-xs">{m.label}</SelectItem>
-                    ))}
-                    <SelectItem value="custom" className="text-xs">Custom…</SelectItem>
-                  </SelectContent>
-                </Select>
-                {modelSelectValue === "custom" && (
-                  <Input
-                    value={model}
-                    onChange={(e) => {
-                      setModel(e.target.value);
-                      void saveSetting("prompt_builder_model", e.target.value).catch(() => {});
-                    }}
-                    placeholder="model-id"
-                    className="h-7 text-xs w-36"
-                  />
-                )}
-
-                <button
-                  onClick={() => setShowGitInput((v) => !v)}
-                  className={`flex items-center gap-1 text-xs px-2 py-1.5 rounded-md border transition-colors ${gitContext ? "border-green-500/50 bg-green-500/10 text-green-500" : "border-border text-muted-foreground hover:text-foreground hover:border-foreground/30"}`}
-                  title={gitContext ? "Repo context loaded, click to change" : "Attach git repo for context"}
-                >
-                  {gitContext ? <Check size={12} /> : <GitBranch size={12} />}
-                  <span>{gitContext ? "Context loaded" : "Attach repo"}</span>
-                </button>
-              </div>
-            )}
-
-            {/* Quick repo selection chips */}
-            {repoHistory.length > 0 && (
-              <div className="flex flex-col gap-1.5">
-                <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Quick repo select</span>
-                <div className="flex flex-wrap gap-1.5">
-                  {repoHistory.slice(0, 6).map((r) => (
-                    <button
-                      key={r.url}
-                      type="button"
-                      onClick={() => {
-                        if (selectedRepoUrl === r.url) {
-                          setSelectedRepoUrl(null);
-                        } else {
-                          setSelectedRepoUrl(r.url);
-                        }
-                      }}
-                      className={`flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-full border transition-colors ${
-                        selectedRepoUrl === r.url
-                          ? "border-primary/60 bg-primary/10 text-primary"
-                          : "border-border text-muted-foreground hover:text-foreground hover:border-foreground/30"
-                      }`}
-                      title={r.url}
-                    >
-                      {selectedRepoUrl === r.url && <Check size={10} />}
-                      <GitBranch size={10} />
-                      <span className="max-w-32 truncate">{r.alias}</span>
-                    </button>
-                  ))}
-                  {selectedRepoUrl && (
-                    <button
-                      type="button"
-                      onClick={() => setSelectedRepoUrl(null)}
-                      className="flex items-center gap-1 text-xs px-2 py-1 rounded-full border border-border text-muted-foreground hover:text-foreground transition-colors"
-                      title="Clear selected repo"
-                    >
-                      <X size={10} />
-                      <span>Clear</span>
-                    </button>
-                  )}
-                </div>
-                {selectedRepoUrl && (
-                  <p className="text-[10px] text-primary/80">
-                    Using: <span className="font-mono">{selectedRepoUrl}</span>
-                  </p>
-                )}
-              </div>
-            )}
-          </div>
-
-          <div className="flex flex-col h-96 overflow-y-auto p-4 gap-3">
-            {messages.map((msg, i) => (
-              <div
-                key={i}
-                className={`flex ${msg.role === "user" ? "justify-end" : "justify-start"}`}
-              >
-                <div
-                  className={`max-w-[85%] rounded-2xl px-4 py-2.5 text-sm whitespace-pre-wrap ${
-                    msg.role === "user"
-                      ? "bg-primary text-primary-foreground rounded-br-sm"
-                      : "bg-muted text-foreground rounded-bl-sm"
-                  }`}
-                >
-                  {msg.content}
-                </div>
-              </div>
-            ))}
-            {loading && (
-              <div className="flex justify-start">
-                <div className="bg-muted rounded-2xl rounded-bl-sm px-4 py-2.5 text-sm text-muted-foreground">
-                  Thinking…
-                </div>
-              </div>
-            )}
-            <div ref={messagesEndRef} />
-          </div>
-          {chatError && (
-            <div className="mx-3 mb-0 mt-2 flex items-start gap-2 rounded-md border border-red-200 bg-red-50 px-3 py-2.5 text-sm text-red-800 dark:border-red-800 dark:bg-red-950 dark:text-red-300">
-              <svg xmlns="http://www.w3.org/2000/svg" className="mt-0.5 h-4 w-4 shrink-0" viewBox="0 0 20 20" fill="currentColor">
-                <path fillRule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7 4a1 1 0 11-2 0 1 1 0 012 0zm-1-9a1 1 0 00-1 1v4a1 1 0 102 0V6a1 1 0 00-1-1z" clipRule="evenodd" />
-              </svg>
-              <span>{chatError}</span>
-            </div>
-          )}
-          {/* Git context input */}
-          {showGitInput && (
-            <div className="border-t border-border px-3 py-2.5 bg-muted/30 flex flex-col gap-2">
-              <p className="text-xs text-muted-foreground">
-                Attach a git repository to give the assistant codebase context. This is ephemeral, it won&apos;t be saved to the task.
-              </p>
-              <div className="flex gap-2">
-                <div className="flex-1">
-                  <RepoUrlInput
-                    value={gitRepoUrl}
-                    onChange={setGitRepoUrl}
-                    history={repoHistory}
-                    placeholder="https://github.com/org/repo.git"
-                    className="h-8 text-xs"
-                  />
-                </div>
-                <Button size="sm" onClick={() => void loadGitContext()} disabled={loadingContext || !gitRepoUrl.trim()} className="h-8 text-xs">
-                  {loadingContext ? "Loading…" : "Load"}
-                </Button>
-                {gitContext && (
-                  <Button size="sm" variant="ghost" onClick={() => { setGitContext(null); setGitRepoUrl(""); setShowGitInput(false); }} className="h-8 text-xs">
-                    Clear
-                  </Button>
-                )}
-              </div>
-              {contextError && <p className="text-xs text-red-500">{contextError}</p>}
-            </div>
-          )}
-
-          <div className="border-t border-border p-3 flex gap-2 items-end">
-            <Textarea
-              ref={inputRef}
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.shiftKey) {
-                  e.preventDefault();
-                  sendMessage();
-                }
-              }}
-              placeholder={chatbotLevel === "low" ? "Describe your task and I'll create it immediately… (Enter to send)" : "Describe your task… (Enter to send, Shift+Enter for newline)"}
-              rows={2}
-              className="flex-1 resize-none max-h-32 overflow-y-auto"
-              disabled={loading}
-            />
-            <button
-              type="button"
-              onClick={isSpeechSupported ? toggleRecording : undefined}
-              aria-label={isRecording ? "Stop recording" : "Start voice dictation"}
-              title={isSpeechSupported ? (isRecording ? "Stop recording" : "Voice dictation") : "Voice dictation not supported in this browser"}
-              disabled={!isSpeechSupported}
-              className={`shrink-0 p-2 rounded-lg border transition-colors ${
-                !isSpeechSupported
-                  ? "border-border text-muted-foreground/40 cursor-not-allowed"
-                  : isRecording
-                    ? "border-red-500 text-red-500 bg-red-500/10 animate-pulse"
-                    : "border-border text-muted-foreground hover:text-foreground hover:border-foreground/30"
-              }`}
-            >
-              <Mic size={16} />
-            </button>
-            <Button onClick={sendMessage} disabled={loading || !input.trim()} className="shrink-0">
-              Send
-            </Button>
-          </div>
-        </CardContent>
-      </Card>
-
-      {proposedTask && (
-        <Card className="border-primary/50">
-          <CardHeader>
-            <CardTitle className="text-base">Proposed Task</CardTitle>
-          </CardHeader>
-          <CardContent className="flex flex-col gap-3 text-sm">
-            <div>
-              <span className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Title</span>
-              <p className="mt-0.5 font-medium">{proposedTask.title}</p>
-            </div>
-            <div>
-              <span className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Description</span>
-              <p className="mt-0.5 text-muted-foreground whitespace-pre-wrap">{proposedTask.description}</p>
-            </div>
-            {proposedTask.context && (
-              <div>
-                <span className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Context</span>
-                <p className="mt-0.5 text-muted-foreground whitespace-pre-wrap">{proposedTask.context}</p>
-              </div>
-            )}
-            {proposedTask.outputType && proposedTask.outputType !== "repository" && (
-              <div>
-                <span className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Output</span>
-                <p className="mt-0.5 text-muted-foreground">
-                  {proposedTask.outputType === "design" ? "Design mockups (viewable in Files)" : proposedTask.outputType === "result" ? "Result shown on the task page" : "File(s) in the Files section"}
-                </p>
-              </div>
-            )}
-            {proposedTask.repos && proposedTask.repos.length > 0 && (
-              <div>
-                <span className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Repositories</span>
-                <ul className="mt-0.5 space-y-0.5">
-                  {proposedTask.repos.map((r, i) => (
-                    <li key={i} className="font-mono text-xs text-muted-foreground break-all">
-                      {r.url}{r.branch ? <span className="text-muted-foreground/60"> @ {r.branch}</span> : null}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
-            {(proposedTask.targetBranch || proposedTask.pushToMain || proposedTask.createPR) && (
-              <div>
-                <span className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Git output</span>
-                <p className="mt-0.5 font-mono text-xs text-muted-foreground">
-                  {proposedTask.createPR ? "Create PR" : proposedTask.pushToMain ? `Push to ${defaultBaseBranch}` : proposedTask.targetBranch ? `Push to ${proposedTask.targetBranch}` : "New branch"}
-                </p>
-              </div>
-            )}
-            {proposedTask.isRecurring && proposedTask.cronExpression && (
-              <div>
-                <span className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Schedule</span>
-                <p className="mt-0.5 font-mono text-xs text-muted-foreground">
-                  {proposedTask.cronExpression} (recurring{proposedTask.maxRuns ? `, max ${proposedTask.maxRuns} runs` : ", unlimited runs"})
-                </p>
-              </div>
-            )}
-            {!proposedTask.isRecurring && proposedTask.scheduledFor && (
-              <div>
-                <span className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Scheduled For</span>
-                <p className="mt-0.5 text-muted-foreground">{new Date(proposedTask.scheduledFor).toLocaleString()}</p>
-              </div>
-            )}
-            <div className="flex flex-col gap-1.5 pt-1">
-              <span className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Run task with</span>
-              <div className="flex items-center gap-2 flex-wrap">
-                <Select value={taskProviderId} onValueChange={(v) => { if (v) setTaskProviderId(v); }}>
-                  <SelectTrigger size="sm" className="w-36 h-7 text-xs">
-                    <span className="flex-1 text-left truncate">
-                      {providers.find((p) => p.id === taskProviderId)?.name ?? "Provider"}
-                    </span>
-                  </SelectTrigger>
-                  <SelectContent>
-                    {providers.map((p) => (
-                      <SelectItem key={p.id} value={p.id} label={p.name} className="text-xs">{p.name}</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                <Select
-                  value={taskModelSelectValue}
-                  onValueChange={handleTaskModelChange}
-                >
-                  <SelectTrigger size="sm" className="w-44 h-7 text-xs">
-                    <span className="flex-1 text-left truncate">
-                      {taskModelList.find((m) => m.id === taskModelSelectValue)?.label
-                        ?? (taskModelSelectValue === "custom" ? "Custom" : (taskModel || "Model"))}
-                    </span>
-                  </SelectTrigger>
-                  <SelectContent>
-                    {taskModelList.map((m) => (
-                      <SelectItem key={m.id} value={m.id} className="text-xs">{m.label}</SelectItem>
-                    ))}
-                    <SelectItem value="custom" className="text-xs">Custom…</SelectItem>
-                  </SelectContent>
-                </Select>
-                {taskModelSelectValue === "custom" && (
-                  <Input
-                    value={taskModel}
-                    onChange={(e) => setTaskModel(e.target.value)}
-                    placeholder="model-id"
-                    className="h-7 text-xs w-36"
-                  />
-                )}
-              </div>
-            </div>
-            <div className="flex gap-2 pt-1">
-              <Button onClick={createTask} disabled={creating}>
-                {creating ? "Creating…" : "Create Task"}
-              </Button>
-              <Button
-                variant="outline"
-                onClick={() => setProposedTask(null)}
-                disabled={creating}
-              >
-                Keep chatting
-              </Button>
-            </div>
-          </CardContent>
-        </Card>
-      )}
-
-      <div className="flex justify-end">
-        <Link href={homePage} className={buttonVariants({ variant: "ghost" })}>Cancel</Link>
-      </div>
-    </div>
-  );
-}
-
 const DRAFT_KEY = "new-task-draft";
-const LAST_MODE_KEY = "new-task-last-mode";
 
 interface DraftState {
   title: string;
@@ -680,7 +67,7 @@ function NewTaskPageContent() {
   // its `files/…` path, which the worker copies into the agent's workspace (src/lib/file-refs.ts).
   const attachFileId = searchParams.get("attachFile");
   // "review" = a review-only ticket (src/lib/review-only.ts) — straight into In Review, never run.
-  const [tab, setTab] = useState<"chat" | "manual" | "review">(searchParams.get("mode") === "review" ? "review" : "chat");
+  const [tab, setTab] = useState<"manual" | "review">(searchParams.get("mode") === "review" ? "review" : "manual");
   const [loading, setLoading] = useState(false);
   const [isRecurring, setIsRecurring] = useState(false);
   const [cronExpression, setCronExpression] = useState("");
@@ -770,26 +157,11 @@ function NewTaskPageContent() {
     setTeamId(id);
   };
 
-  // Restore last-used tab mode from localStorage (runs before other effects so
-  // provider-not-configured and draft-restore effects can still override it)
-  useEffect(() => {
-    if (fromId || fromFileId || attachFileId) return; // cloning/seeding always uses manual (handled below)
-    if (searchParams.get("mode") === "review") return;
-    try {
-      const saved = localStorage.getItem(LAST_MODE_KEY);
-      if (saved === "chat" || saved === "manual") setTab(saved);
-    } catch { /* ignore */ }
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
   useEffect(() => {
     fetch("/api/settings/provider-configured")
       .then((r) => r.json())
       .then((data: { configured: boolean; reason: string; throttledUntil?: string | null; throttledProviderName?: string | null }) => {
         setProviderConfigured(data);
-        // Chat mode needs a live provider to answer; a rate-limited one can't, even though the
-        // task itself can still be created and left to queue.
-        if (!data.configured || data.throttledUntil) setTab((t) => (t === "review" ? t : "manual"));
       })
       .catch(() => setProviderConfigured({ configured: true, reason: "" }));
   }, []);
@@ -1524,29 +896,11 @@ function NewTaskPageContent() {
         </div>
       )}
 
-      <div className="flex gap-1 mb-6 bg-muted rounded-lg p-1 w-full sm:w-fit">
+      <div className="mb-6 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+      <div className="flex gap-1 bg-muted rounded-lg p-1 w-full sm:w-fit">
         <button
-          onClick={() => {
-            if (providerConfigured && !providerConfigured.configured) {
-              toast.error(providerConfigured.reason || "Configure an AI provider in Settings → AI first");
-              return;
-            }
-            setTab("chat");
-            try { localStorage.setItem(LAST_MODE_KEY, "chat"); } catch { /* ignore */ }
-          }}
-          className={`flex-1 sm:flex-none px-4 py-1.5 rounded-md text-sm font-medium transition-colors ${
-            tab === "chat"
-              ? "bg-background text-foreground shadow-sm"
-              : "text-muted-foreground hover:text-foreground"
-          }`}
-        >
-          Chat
-        </button>
-        <button
-          onClick={() => {
-            setTab("manual");
-            try { localStorage.setItem(LAST_MODE_KEY, "manual"); } catch { /* ignore */ }
-          }}
+          type="button"
+          onClick={() => setTab("manual")}
           className={`flex-1 sm:flex-none px-4 py-1.5 rounded-md text-sm font-medium transition-colors ${
             tab === "manual"
               ? "bg-background text-foreground shadow-sm"
@@ -1568,14 +922,14 @@ function NewTaskPageContent() {
           Review only
         </button>
       </div>
+      <Link href="/chat" className="text-sm text-muted-foreground hover:text-foreground transition-colors">
+        Rather describe it? Ask the assistant in Chat →
+      </Link>
+      </div>
 
       {tab === "review" && (
         <ReviewTaskForm mode="create" cancelHref={homePage} />
       )}
-
-      <div className={tab !== "chat" ? "hidden" : ""}>
-        <ChatTab repoHistory={repoHistory} homePage={homePage} />
-      </div>
 
       <form onSubmit={handleSubmit} className={`flex flex-col gap-6 ${tab !== "manual" ? "hidden" : ""}`}>
           <WorkloadPicker value={workload} onChange={(id) => applyWorkload(id, true)} />

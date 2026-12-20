@@ -13,7 +13,7 @@
  * `src/integrations/slack.ts` owns the I/O (rendering the message, DB reads/writes).
  */
 
-import { type ProposedTask, normalizeGitUrl } from "./chat";
+import { type ProposedTask, normalizeGitUrl } from "./task-proposal";
 import { normalizeMaxRuns } from "./max-runs";
 import { DEFAULT_WORKLOAD, enabledWorkloads as enabledWorkloadPlugins, shouldShowWorkloadPicker } from "../plugins/registry";
 import type { WorkloadManifest } from "../plugins/types";

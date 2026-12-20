@@ -121,7 +121,10 @@ export const MCP_USE_CASES: { id: string; title: string; intro: string; prompts:
       "list_repositories returns every saved repo with all of its task defaults (null when unset). add_repository " +
       "saves a new one (the alias defaults to the repo name) and refuses a repo that's already saved, even in its " +
       "other SSH/HTTPS form; update_repository changes only the fields you name, and null clears one; " +
-      "remove_repository drops the saved entry but never touches tasks or their history.",
+      "remove_repository drops the saved entry but never touches tasks or their history. list_repositories also " +
+      "returns recentRepositories — repos used by tasks in the last 90 days that were never saved (saved: false, " +
+      "with lastUsedAt and lastBranch, the 20 most recent) — so a repo you've worked on before can be found by name; " +
+      "they have no task defaults until you save them.",
     prompts: [
       "Save git@github.com:acme/api.git as a repository; tasks on it should open a PR against develop.",
       "Cap acme/web at one task running at a time and give its tasks the label \"frontend\".",
@@ -136,7 +139,9 @@ export const MCP_USE_CASES: { id: string; title: string; intro: string; prompts:
     intro:
       "Needs a Read & write token for changes. create_team makes a team and, in the same call, its whole pipeline: " +
       "members run in the order you give them, each with its own instructions, and requiresApproval pauses the " +
-      "pipeline after that stage until you approve it. A team can be tagged with a workload (e.g. video) so it only " +
+      "pipeline after that stage until you approve it. Each member can also set its own effort and a model tier " +
+      "(fast, balanced or strong) — never a model id, so the team works on any provider; unset, a stage inherits " +
+      "the task's. list_providers shows which model each tier runs on per connection. A team can be tagged with a workload (e.g. video) so it only " +
       "runs those tasks. list_teams shows every team with its member ids; get_team returns one team's full, " +
       "untruncated instructions, so the assistant reads them before editing with update_team_member. " +
       "add_team_member, remove_team_member and reorder_team_members (every member id, in the new order) change the " +
@@ -145,6 +150,7 @@ export const MCP_USE_CASES: { id: string; title: string; intro: string; prompts:
       "and only deletes anyway (force) if you say so.",
     prompts: [
       "Create a video team with three stages — Selects (needs my approval), Editor, Grader — with sensible instructions for each.",
+      "Make the Prep stage of my vlog edit team run on the fast model tier at low effort.",
       "Show me the full instructions of the Editor stage in my video team, then tell it to keep cuts under three minutes.",
       "Move the Tester before the Reviewer in the Coding team.",
       "Make the Research team the default.",
@@ -153,7 +159,7 @@ export const MCP_USE_CASES: { id: string; title: string; intro: string; prompts:
   },
   {
     id: "files",
-    title: "Browse Files, the Library and plugin tools",
+    title: "Browse, upload to and tidy Files, the Library and plugin tools",
     intro:
       "Read-only tokens are enough. list_files lists a folder in Files (the top level by default: Agent tools, Task " +
       "outputs and your own folders; 'Agent tools/Library' for the Library) with paging and an optional recursive " +
@@ -161,13 +167,21 @@ export const MCP_USE_CASES: { id: string; title: string; intro: string; prompts:
       "its description, the workloads it's offered to and who saved it) and read_file reads a text file. " +
       "list_agent_tools lists the plugin downloads and approved packages with their status, and get_plugin_status " +
       "says whether each workload plugin is ready, which tools it's still missing and what each worker reported. " +
-      "Any file they return can be downloaded with get_download_url's fileId. Nothing here changes anything: " +
-      "uploading, moving, deleting and protecting stay in the Files page.",
+      "Any file they return can be downloaded with get_download_url's fileId. With a write token, create_folder makes " +
+      "a folder by path (missing parents too) and upload_files sends files from your machine into a folder: it " +
+      "returns one curl script that uploads them all in chunks, resumes if re-run, and adds each file to the folder " +
+      "as soon as it arrives. move_file renames or moves a file or folder, and delete_file permanently deletes one — a " +
+      "folder only when empty unless recursive: true; protected items and the system folders (Task outputs, Agent " +
+      "tools) are refused. There's no undo, so the assistant should confirm with you first. Protecting stays in the " +
+      "Files page.",
     prompts: [
       "What's in my Files? Show the top level.",
       "List the Library and tell me what each file is for.",
       "Find the file called take_2.m4a and give me a download link.",
+      "Make a folder Footage/2026-12 Lisbon and upload every .MP4 in ~/Videos/Lisbon into it.",
       "Read the notes.md in my Clients/Acme folder.",
+      "Rename the folder 'Florida 2026' to 'Florida-2026'.",
+      "Delete the empty folder Footage/old-tests.",
       "Is the Video plugin ready? If not, which tools are missing?",
       "Which agent packages failed to install, and why?",
     ],

@@ -30,6 +30,9 @@ import { validateWorkloadTask, type ValidatedWorkloadTask } from "@/lib/workload
 import { loadWorkloadContext } from "@/lib/workload-settings";
 import { parseToolRequestState, type ToolRequestState } from "@/lib/agent-packages";
 import { approveToolRequest } from "@/lib/tool-request-approval";
+import { SMART_CHOICE } from "@/lib/effort";
+import { changedFollowUpSettings, describeFollowUpSettings, followUpSettingsData, type FollowUpSettings, type FollowUpSettingsData } from "@/lib/follow-up-settings";
+import { modelFitsProvider } from "@/lib/slack-provider";
 import { copyAttachmentsToWorkspace, describeMessageAttachments, mergeMessageAttachments, type MessageAttachment } from "@/lib/attachments";
 import { cleanWorkspacesInBackground, getWorkspacePath } from "@/lib/workspace";
 import { deleteOutputRows, planTaskOutputDeletion, releaseTaskResourcesInBackground, resourcesOfTasks } from "@/lib/task-cleanup-store";
@@ -414,7 +417,7 @@ export type MessageOutcome =
 export async function sendTaskMessage(
   id: string,
   content: string,
-  options: { member?: string | null; attachments?: MessageAttachment[] } = {},
+  options: { member?: string | null; attachments?: MessageAttachment[]; settings?: FollowUpSettings | null } = {},
 ): Promise<ActionResult<MessageOutcome>> {
   const files = options.attachments ?? [];
   const typed = content?.trim() ?? "";
@@ -435,6 +438,40 @@ export async function sendTaskMessage(
     if (!member) {
       return fail(400, "invalid_request", `No member '${wanted}' on team "${task.team!.name}". Members: ${members.map((m) => m.name).join(", ")}.`);
     }
+  }
+  // Run settings (provider / model / effort) sent with the message: only a follow-up to a
+  // finished task can change them — a running or held task is mid-run on its current ones.
+  let settingsData: FollowUpSettingsData = {};
+  let providerChosen = false;
+  let settingsLog: string | null = null;
+  if (options.settings) {
+    if (!FINISHED_STATUSES.has(task.status)) {
+      return fail(409, "invalid_state", "Provider, model and effort can only be changed with a follow-up to a finished task.");
+    }
+    const parsed = followUpSettingsData(options.settings);
+    if (!parsed.ok) return fail(400, "invalid_request", parsed.error);
+    providerChosen = parsed.data.aiProviderId !== undefined;
+    settingsData = changedFollowUpSettings(
+      { aiProviderId: task.aiProviderId, useSmartProvider: task.useSmartProvider, model: task.model, effort: task.effort },
+      parsed.data,
+    );
+    // The connection the follow-up will be pinned to, once the change applies.
+    const smart = settingsData.useSmartProvider ?? task.useSmartProvider;
+    const pinnedId = smart ? null : (settingsData.aiProviderId !== undefined ? settingsData.aiProviderId : task.aiProviderId);
+    let providerName: string | null = null;
+    if (pinnedId) {
+      if (settingsData.aiProviderId) {
+        const unusable = await checkProviderUsable(pinnedId);
+        if (unusable) return unusable;
+      }
+      const provider = await prisma.aIProvider.findUnique({ where: { id: pinnedId }, select: { name: true, type: true } });
+      providerName = provider?.name ?? null;
+      const model = settingsData.model !== undefined ? settingsData.model : task.model;
+      if (provider && model && model !== SMART_CHOICE && !modelFitsProvider(model, provider.type)) {
+        return fail(400, "invalid_request", `Provider '${provider.name}' (${provider.type}) can't run model '${model}'. Pick a model it offers, or the provider default.`);
+      }
+    }
+    settingsLog = describeFollowUpSettings(settingsData, providerName);
   }
   // Files sent with the message join the task's attachments (the worker copies every
   // attachment into the workspace when a run starts); the message itself names them so
@@ -529,6 +566,10 @@ export async function sendTaskMessage(
       data: {
         ...teamData,
         ...attachmentsData,
+        ...settingsData,
+        // A provider picked with the follow-up is the user's choice — a pin, even when it's
+        // the same connection the worker had moved the task to.
+        ...(providerChosen ? { autoAssignedProviderId: null } : {}),
         description: text,
         context: buildFollowUpContext(task.description, task.context, previousResult?.content),
         agentSessionId: null,
@@ -542,6 +583,7 @@ export async function sendTaskMessage(
       },
     });
     await prisma.taskLog.create({ data: { taskId: id, content: logText, level: "user" } });
+    if (settingsLog) await prisma.taskLog.create({ data: { taskId: id, content: settingsLog, level: "system" } });
     return { ok: true, value: { mode: "requeued" } };
   }
 

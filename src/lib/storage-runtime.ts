@@ -34,6 +34,7 @@ import {
   isTransientStorageError,
   keepOutputLocally,
   normalizePrefix,
+  parseRemoteOutputs,
   renderOutputPrefix,
   retryDelayMs,
   shouldDownloadInput,
@@ -461,6 +462,11 @@ async function listOutputFiles(dir: string, relBase = ""): Promise<LocalOutputFi
  * Uploads everything under `workspacePath/output/` to the output's remote connection, verifies
  * each upload with a HeadObject size check, and writes the resulting manifest onto the task
  * (`Task.remoteOutputs`).
+ *
+ * `partial`: the run didn't finish; the manifest is marked `pending`. Whenever the task's
+ * current manifest is pending and on the same connection, this upload reuses its prefix, so a
+ * resumed or retried run overwrites the same objects instead of copying them under a new
+ * (date-based) prefix, and its manifest replaces the pending one.
  */
 export async function uploadStorageOutputs(opts: {
   prisma: PrismaLike;
@@ -469,8 +475,10 @@ export async function uploadStorageOutputs(opts: {
   workspacePath: string;
   output: StorageOutputSpec;
   log: StorageLog;
+  partial?: boolean;
 }): Promise<{ ok: true; manifest: RemoteOutputManifest; bytes: number; durationMs: number } | { ok: false; error: string }> {
   const { prisma, taskId, title, workspacePath, output, log } = opts;
+  const partial = Boolean(opts.partial);
   if (output.mode === "local" || !output.connectionId) {
     return { ok: true, manifest: { connectionId: "", bucket: "", prefix: "", uploadedAt: new Date().toISOString(), files: [] }, bytes: 0, durationMs: 0 };
   }
@@ -497,7 +505,10 @@ export async function uploadStorageOutputs(opts: {
       "ctm.storage.direction": "upload",
     },
     async (span) => {
-      const prefix = renderOutputPrefix(output.prefix, { taskId, title, now: new Date() }, conn.defaultPrefix);
+      const previous = await pendingManifestOf(prisma, taskId);
+      const prefix = previous && previous.connectionId === conn.id
+        ? previous.prefix
+        : renderOutputPrefix(output.prefix, { taskId, title, now: new Date() }, conn.defaultPrefix);
       const client = s3ClientFor(conn);
       const manifestFiles: RemoteOutputFile[] = [];
       let bytes = 0;
@@ -556,6 +567,7 @@ export async function uploadStorageOutputs(opts: {
         prefix,
         uploadedAt: new Date().toISOString(),
         files: manifestFiles,
+        ...(partial ? { pending: true } : {}),
       };
       await prisma.task.update({ where: { id: taskId }, data: { remoteOutputs: JSON.stringify(manifest) } });
       span.setAttribute("ctm.storage.files", manifestFiles.length);
@@ -563,6 +575,17 @@ export async function uploadStorageOutputs(opts: {
       return { ok: true, manifest, bytes, durationMs: Date.now() - startedAt };
     },
   );
+}
+
+/** The task's current remote-output manifest when it came from an unfinished run, else null. */
+async function pendingManifestOf(prisma: PrismaLike, taskId: string): Promise<RemoteOutputManifest | null> {
+  try {
+    const row = await prisma.task.findUnique?.({ where: { id: taskId }, select: { remoteOutputs: true } });
+    const manifest = parseRemoteOutputs(row?.remoteOutputs);
+    return manifest?.pending ? manifest : null;
+  } catch {
+    return null;
+  }
 }
 
 // Re-exported so the worker (and anything else) can import both the storage I/O and the

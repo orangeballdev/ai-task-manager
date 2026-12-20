@@ -70,10 +70,11 @@ spec:
           env: {{- include "atm.env" . | nindent 12 }}
           volumeMounts: {{- include "atm.mounts" . | nindent 12 }}
           resources: {{- toYaml .Values.migrate.resources | nindent 12 }}
-      # worker and integrations run TypeScript through `node --import tsx`, not
-      # `npx tsx`: that is one Node process instead of npm exec + the tsx
-      # launcher + Node (~130Mi less per container, enough to OOM-kill
-      # integrations at 256Mi), and SIGTERM reaches the app directly.
+      # worker and integrations run the bundles precompiled at image build
+      # (dist/*.mjs) with plain `node`: one process, no tsx or esbuild resident
+      # (~200Mi less than `npx tsx` per container), and SIGTERM reaches the app
+      # directly. Images built before the bundles existed fall back to
+      # `node --import tsx`.
       containers:
         - name: app
           image: {{ include "atm.image" . }}
@@ -114,7 +115,7 @@ spec:
           image: {{ include "atm.image" . }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           command: {{ include "atm.command" . }}
-          args: ["node", "--import", "tsx", "src/worker/index.ts"]
+          args: ["sh", "-c", "if [ -f dist/worker.mjs ]; then exec node dist/worker.mjs; else exec node --import tsx src/worker/index.ts; fi"]
           # NODE_OPTIONS deliberately unset here: the agent CLIs and builds
           # the worker spawns would inherit it.
           env: {{- include "atm.env" . | nindent 12 }}
@@ -132,7 +133,7 @@ spec:
           image: {{ include "atm.image" . }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           command: {{ include "atm.command" . }}
-          args: ["node", "--import", "tsx", "src/integrations/index.ts"]
+          args: ["sh", "-c", "if [ -f dist/integrations.mjs ]; then exec node dist/integrations.mjs; else exec node --import tsx src/integrations/index.ts; fi"]
           env:
             {{- include "atm.env" . | nindent 12 }}
             {{- with .Values.integrations.nodeOptions }}

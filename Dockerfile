@@ -94,12 +94,17 @@ ARG GIT_COMMIT=
 RUN --mount=type=cache,target=/app/.next/cache,uid=1001,gid=1001 \
     export DATABASE_URL=file:/dev/shm/build.db && \
     npx prisma generate && npx prisma db push && npm run build && rm -f /dev/shm/build.db* && \
+    npm run build:services && \
     chmod +x entrypoint.sh scripts/healthcheck.sh && \
     cp -r public .next/standalone/public && \
     cp -r .next/static .next/standalone/.next/static
 
 EXPOSE 3000
 
+# The worker and integrations processes are precompiled to dist/*.mjs (build:services
+# above) and started with plain `node`: under `npx tsx` each one also kept npm, the tsx
+# launcher and an esbuild service resident, about 200 MB more per process.
+#
 # The app container is healthy once /login answers on $PORT. The worker, integrations
 # and migrate containers run the same image but serve nothing, so the script passes
 # for them (see scripts/healthcheck.sh). start-period covers the first boot.

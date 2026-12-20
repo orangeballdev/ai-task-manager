@@ -9,6 +9,101 @@ user-noticeable fixes. Each entry is a `## YYYY-MM-DD · Title` heading, a one-p
 summary (shown on the homepage and in the feed), then optional detail. Link docs pages
 as root paths, e.g. `/docs/teams`.
 
+## 2026-12-20 · Steadier subscription usage figures
+
+Claude subscription usage in Provider Health now stays up to date far more reliably: the app checks Anthropic's usage service much less often, backs off properly when it's told to slow down, and shows each connection's own "updated 4 min ago · next update in 3 min" line instead of a rate-limit error.
+
+- Figures that are only a few minutes old are no longer flagged; an amber note appears only when they're genuinely out of date, with when the next attempt will be made.
+- Each connection also shows the tokens and estimated cost its tasks used in the last 5 hours and 7 days, as recorded by the app — useful numbers even when the usage service is unavailable.
+
+## 2026-12-20 · Manage your chat history
+
+You can now clean up the Chat page's history: delete every chat at once, delete chats you haven't used in 7, 30 or 90 days, or have old chats deleted automatically.
+
+- Open the history menu beside "New chat" in the chat sidebar. Every deletion asks for confirmation first and removes the chats' messages and attached files; tasks they created are kept.
+- "Auto-delete chats" is off ("Never") by default. When you pick a number of days, chats you haven't used for that long are deleted whenever the chat list loads. The setting is per account.
+- Single chats can still be deleted from their ⋯ menu; deleting the chat you have open switches to a new one.
+
+## 2026-12-19 · Turn GitHub issues into tasks that open a pull request
+
+The GitHub integration can now pick up issues: label an open issue (`ai-task` by default) and the task manager creates a task for it, does the work, opens a pull request that closes the issue, and comments on the issue with the pull request and a summary of the change.
+
+- Turn it on in Settings → Integrations → GitHub → Issues → tasks. It watches the same repositories as pull request review, on the same schedule, and needs no webhooks.
+- Only labelled issues are picked up. In a private repository any labelled issue runs. In a public one, issue templates and Actions can add labels too, so the label only counts when it was added by someone with write access, and only if the issue wasn't edited afterwards. Otherwise the issue gets one comment saying why, and a maintainer can remove and re-add the label to approve the current text. The access token also needs Metadata: read for these checks.
+- Each issue gets one task, shown with its status in the integration's list.
+- The issue gets a comment when its task starts (optional) and when it ends: the pull request, or why there isn't one. Add your own instructions for every issue task, such as "always add tests".
+
+## 2026-12-19 · A wider Chat column
+
+The Chat conversation and composer now use more of the screen on laptops and wide monitors: the column grows from 768px to 1024px on laptop-width screens and to 1088px on wide ones, with the message list, composer and disclaimer kept aligned. Code blocks, tables and approval cards use the full width, while running text keeps a comfortable line length. Phones and narrow windows look the same as before.
+
+## 2026-12-19 · See what the Chat assistant costs in Analytics and OpenTelemetry
+
+Analytics has a new Chat tab showing how much the Chat assistant is used and what it costs, kept apart from task runs: tokens and cost over time, conversations and messages, tool calls, how often you approve or reject its confirmation cards, errors and response times, per provider, model and user. With OpenTelemetry on, every chat turn is also exported as traces and metrics tagged `chat`.
+
+- The Overview's "Token Spend by Source" now shows chat next to task runs and the API proxy.
+- Only counts, names and outcomes are recorded, never what you wrote. Settings → Observability → "Record chat content" (off by default) adds the chat's prompts and tool arguments to telemetry.
+
+## 2026-12-19 · Chat can now do everything the MCP server can
+
+The Chat assistant now has the same tools as the built-in MCP server, so it can read task logs, message a running agent, review finished work, find and open task output files and anything in Files, and change saved repository defaults, teams and skills. Changes that affect future tasks or can't be undone still wait for you to approve them.
+
+- Ask it for a task's output files and it gives you download links, including files the task wrote that aren't in Files yet.
+- Changing a repository's defaults (for example "push logs-saas to develop after completion"), deleting tasks or files, and editing teams or skills show an Approve / Reject card first.
+
+## 2026-12-19 · Tasks no longer hang on stuck background jobs, and output files are kept when a task stops early
+
+A task whose agent left a background command running (a headless browser render, a dev server) no longer sits In Progress until the task timeout: after a grace period, 10 minutes by default, the leftover processes are stopped and the task finishes on the agent's result. Files the agent already wrote to its output folder now show up under Files → Task outputs even when the task is cancelled, fails or times out.
+
+- Change the grace period in Settings → AI → "Background task grace period".
+- Cancelling or timing out a task now stops everything the agent started, including child processes such as browser renderers.
+- An unfinished run's output is replaced by the next run's output instead of being saved as another copy.
+
+## 2026-12-19 · Smart provider tasks move off a rate-limited provider straight away
+
+When a provider hits its rate limit, tasks using the Smart Provider Picker now go to the provider it ranks next, not just the oldest connection that's free. That covers new tasks, retried tasks and team pipelines, and it now holds even when Auto-Switch Provider is turned off. If every provider is rate-limited, smart tasks wait and then start as soon as any provider frees up, without waiting for the reset they were scheduled for.
+
+## 2026-12-18 · Docker installs use about half the memory
+
+A Docker Compose install now runs two long-lived containers instead of three, and the background worker starts without its extra build tooling, so an idle install uses roughly 400–500 MB less memory. Nothing changes in how tasks or the Slack bot behave.
+
+- The Slack bot now runs inside the worker container instead of a container of its own. Set `AI_TASK_MANAGER_INTEGRATIONS=false` to turn it off completely if you don't use Slack.
+- When updating by hand, run `docker compose pull && docker compose up -d --remove-orphans` so the old Slack container is removed. Left running, it would answer Slack alongside the worker. The installer already does this.
+
+## 2026-12-18 · Chat with an assistant that runs your tasks
+
+A new Chat page lets you ask for work in plain language: the assistant looks up your tasks and repositories, answers questions about them, and creates, edits, starts or cancels tasks for you, including one task per repository for requests like "rename CLAUDE.md to AGENTS.md on all my repos". It replaces the old Chat tab on the New Task page.
+
+- Replies stream in as they're written, show each step the assistant takes, and link to every task it creates.
+- Creating several tasks, editing several, or cancelling one waits for you to approve or reject it.
+- Attach text, code, data files, images or PDFs to a message (drag, paste or the paperclip) and the assistant reads them.
+- Conversations are kept in a sidebar and are private to your account.
+- Chat runs on the same AI provider as your tasks: the smart provider pick when that's on, otherwise your default provider. That includes Claude and Codex subscriptions, Anthropic API and OpenAI-compatible connections.
+- Pick the provider, model and thinking effort for a conversation right in the message box. The effort levels offered match what the chosen provider supports.
+
+## 2026-12-17 · Model tier and effort per team stage
+
+Each stage of a team can now run on a faster or stronger model, and at its own effort, without tying the team to one AI provider. Give a mechanical prep stage the Fast tier at low effort and a planning stage the Strong tier; the connection running the task picks which of its models each tier means.
+
+- Set **Model tier** (Fast, Balanced, Strong) and **Effort** per member on the Teams page. Both default to inheriting the task's.
+- Choose which model each tier runs on per connection in Settings → AI. Claude and Codex connections come filled in. A model pinned on a task always wins.
+- The Team tab shows the model and effort each stage ran with, and why.
+- Also in MCP (`create_team`, `add_team_member`, `update_team_member`, `get_team`, `list_teams`) and the REST API; see [/docs/teams](/docs/teams).
+
+## 2026-12-17 · Upload to and tidy Files from MCP and the API
+
+You can now create folders in Files, upload files into them, and rename, move or delete files and folders from an MCP client or the REST API, including large batches of video. Ask your assistant to make a folder and upload a set of files, and it gets a single script that sends them all, picks up where it left off if it's interrupted, and adds each file to the folder as soon as it arrives.
+
+- MCP: `create_folder`, `upload_files`, `move_file` and `delete_file`; see [/docs/mcp](/docs/mcp).
+- Deleting is permanent: a folder is only deleted when empty unless you ask for everything inside, and protected items, Task outputs and Agent tools are never deleted.
+- REST API: `GET /api/v1/files`, `POST /api/v1/files/folders`, `POST /api/v1/files`, `PATCH`/`DELETE /api/v1/files`, and a `folderPath` option when starting an upload; see [/docs/api](/docs/api).
+
+## 2026-12-17 · Change provider, model and effort when following up
+
+When you send a follow-up to a finished task, the settings cog in the chat box lets you switch the AI provider, model and thinking effort for that run, without opening the task's edit form first. The new settings stay with the task for later runs, and the task's activity log notes what changed.
+
+- MCP clients can do the same through the `provider`, `model` and `effort` arguments of `send_task_message`.
+
 ## 2026-12-15 · Docker health checks and dependency security updates
 
 The Docker image now reports its health, so `docker ps` shows when the web app stops answering and orchestrators can act on it. All dependencies were updated to their latest compatible versions, which picks up the published security fixes (Next.js, simple-git, undici and others).

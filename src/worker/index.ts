@@ -13,7 +13,7 @@ import { spawn } from "child_process";
 import { CronExpressionParser } from "cron-parser";
 import { createProvider } from "../lib/providers/index";
 import type { Provider, ExecutionResult, MessageFetcher, CancelChecker, TokenUpdateCallback } from "../lib/providers/index";
-import { cloneRepo, createAndCheckoutBranch, branchName, commitAll, pushBranch, generatePRSummary, safeEnv, openRepo, pullAndSyncWorkingRepo, rebaseOntoBase, syncWithBaseBranch, resolveRepoHadChanges, EMPTY_REPO_BASELINE, countCommitsAheadOfBase, resolveBaseBranch, verifyBranchPushed } from "../lib/git";
+import { cloneRepo, createAndCheckoutBranch, branchName, commitAll, pushBranch, generatePRSummary, safeEnv, gitOptions, openRepo, pullAndSyncWorkingRepo, rebaseOntoBase, syncWithBaseBranch, resolveRepoHadChanges, EMPTY_REPO_BASELINE, countCommitsAheadOfBase, resolveBaseBranch, verifyBranchPushed } from "../lib/git";
 import { loadGitCredentials, loadGitProviderSettings } from "../lib/git-auth";
 import { resolvePrHost, createPullRequest, findOpenPullRequest, commentOnPullRequest } from "../lib/pr-creator";
 import { syncTaskPRStatuses } from "../lib/pr-sync";
@@ -21,6 +21,9 @@ import { parsePRUrls } from "../lib/git-urls";
 import { decidePrAction } from "../lib/pr-decision";
 import { REVIEW_PR_MARKER } from "../lib/review-pr";
 import { pollPrReviewIntegrations, postPolledReview } from "../lib/pr-review-runtime";
+import { reportIssueTaskOutcomes } from "../lib/issue-tasks-runtime";
+import { issueForTask } from "../lib/pr-review-store";
+import { closingLine } from "../lib/issue-tasks";
 import { buildPrompt, extractTestPlan } from "../lib/prompt-builder";
 import { isFileBasedOutput, isReadOnlyOutput } from "../lib/output-type";
 import { getRepoDest, getWorkspacePath, ensureWorkspace } from "../lib/workspace";
@@ -30,7 +33,8 @@ import { parseCustomPricing, type CustomPricing } from "../lib/custom-pricing";
 import { recordProviderAuthFailure } from "../lib/provider-auth-otel";
 import { markProviderAuthFailed, clearProviderAuthFailed } from "../lib/provider-auth-state";
 import { getNotificationSettings, sendTaskNotification, sendProviderAuthFailureNotification, sendEmailTaskResultReply, getAppHost } from "../lib/notifications";
-import { extractOAuthAccessToken, fetchOAuthUsage, extractExpiresAt, isUsageExhausted, describeUsageExhaustion, detectUsageLimit, usageResetTime, readCliExtraUsage, creditGateMayBeStale, isOverUsageCap, withLastKnownUsage } from "../lib/health-check";
+import { extractOAuthAccessToken, extractExpiresAt, isUsageExhausted, describeUsageExhaustion, detectUsageLimit, usageResetTime, readCliExtraUsage, creditGateMayBeStale, isOverUsageCap, withLastKnownUsage } from "../lib/health-check";
+import { decisionMetrics, getProviderUsage } from "../lib/provider-usage-cache";
 import { revalidateProviderThrottle } from "../lib/provider-throttle";
 import { enforceUsageCap, describeUsageCapHit } from "../lib/usage-cap";
 import { comparePriorityThenPosition } from "../lib/priority";
@@ -54,8 +58,9 @@ import { syncCredentialsToDisk, canAdoptDiskCredentials } from "../lib/providers
 import { CliProvider } from "../lib/providers/cli";
 import { buildSessionResumeMessage, planSessionResume, resumeContextSections, shouldKeepSession, storedAgentSession } from "../lib/providers/cli-session";
 import { effectiveClaudeConfigDir, prepareSessionForResume } from "../lib/providers/cli-session-runtime";
-import { getProvider, findAlternateProvider, findSoonestThrottledProvider, providerUnavailableMessage } from "../lib/smart-provider";
+import { getProvider, findHandOffProvider, findSoonestThrottledProvider, providerUnavailableMessage, isProviderPinned, resolveAutoSwitch, releaseSmartTasksWaitingOnThrottle } from "../lib/smart-provider";
 import { isRestartPending, restartForRestore } from "../lib/restart-signal";
+import { integrationsInWorker } from "../lib/deployment";
 // Pure vendor/model helper — lives next to the Slack proposal code that first needed it,
 // but the "don't send a gpt-* id to an Anthropic connection" rule is not Slack-specific.
 import { modelFitsProvider } from "../lib/slack-provider";
@@ -67,7 +72,7 @@ import { agentRunErrorType } from "../lib/gen-ai-telemetry";
 import { AUTOCOMPACT_SETTING_KEY, autoCompactEnv, resolveAutoCompactWindow } from "@/lib/auto-compact";
 import { describeCompactionPlan } from "@/lib/context-compaction";
 import { emitTaskLog, genAiProviderName, registerWorkerGauges, traceTaskRun, markSpanFailed, recordTaskMessagePrompt, withAgentSpan, withTaskSpan, type AgentSpanInfo } from "./telemetry";
-import { AWAITING_APPROVAL_STATUS, MAX_STAGE_OUTPUT_CHARS, markStageAwaitingApproval, markStageCompleted, markStageEnded, markStageRunning, memberLogPrefix, parseTeamProgress, planTeamResume, serializeTeamProgress, stageNeedsApproval, startTeamProgress, type TeamProgress } from "../lib/team-progress";
+import { AWAITING_APPROVAL_STATUS, MAX_STAGE_OUTPUT_CHARS, markStageAwaitingApproval, markStageCompleted, markStageEnded, markStageRunning, markStageRunSettings, memberLogPrefix, parseTeamProgress, planTeamResume, serializeTeamProgress, stageNeedsApproval, startTeamProgress, type TeamProgress } from "../lib/team-progress";
 import { SUBTASKS_FILE, SUBTASKS_PROCESSED_FILE, buildSubtaskContext, buildSubtasksPromptSection, parseSubtaskRequests } from "../lib/subtasks";
 import { copyAttachmentsToWorkspace } from "../lib/attachments";
 import { runnableTaskWhere } from "../lib/review-only";
@@ -94,6 +99,9 @@ import { buildFileRequestsSection } from "../lib/file-refs";
 import { workloadPluginOrDefault } from "../plugins/registry";
 import { formatBytes, readStoredStorageSpec } from "../lib/storage";
 import { stageStorageInputs, uploadStorageOutputs, saveOutputDirToFiles } from "../lib/storage-runtime";
+import { BACKGROUND_GRACE_ENV, BACKGROUND_GRACE_SETTING_KEY, resolveBackgroundGraceMinutes } from "../lib/providers/cli-background";
+import { publishTaskOutputs } from "../lib/output-publish";
+import { LONG_RUNNING_COMMANDS_GUIDANCE } from "../plugins/shared-prompts";
 import { teamStageFilesNote } from "../lib/stage-files";
 import { collectStageFiles } from "../lib/stage-files-runtime";
 import { syncDueSkillRepos } from "../lib/skills-sync";
@@ -110,6 +118,9 @@ import {
   type Classification,
   type SmartPick,
 } from "../lib/smart-model";
+import { describeStageRun, memberWantsSmartEffort, resolveStageRun, type StageRunSettings } from "../lib/stage-run-settings";
+import { effectiveTierModels, normalizeModelTier } from "../lib/model-tiers";
+import { normalizeEffort } from "../lib/effort";
 import { claudeEntrypointEnv } from "@/lib/claude-entrypoint";
 import { undeliveredMessagesNote } from "@/lib/live-message";
 
@@ -247,6 +258,9 @@ interface TeamMemberForRun {
   name: string;
   instructions: string;
   requiresApproval?: boolean;
+  /** Per-stage effort override / provider-agnostic model tier (null = inherit the task's). */
+  effort?: string | null;
+  modelTier?: string | null;
 }
 
 interface TeamForRun {
@@ -369,7 +383,12 @@ async function runTeamPipeline(
     const smartPick = stageProvider?.(member) ?? null;
     const stageRunner = smartPick?.provider ?? provider;
     const pricedModel = smartPick?.model ?? defaultPricedModel;
-    if (smartPick) await log(taskId, smartPick.label, "system", member.name);
+    for (const line of smartPick?.labels ?? []) await log(taskId, line, "system", member.name);
+    if (smartPick?.settings) {
+      // Shown in the stage details on the task page: what this stage actually ran with, and why.
+      progress = markStageRunSettings(progress, i, smartPick.settings);
+      await saveTeamProgress(taskId, progress);
+    }
 
     const baseUsage = runUsage;
     const baseCost = runCost;
@@ -444,11 +463,14 @@ async function runTeamPipeline(
   return withRunUsage({ success: true, shouldRetry: false });
 }
 
-/** A provider the Smart Model & Effort Picker sized for one team member. */
+/** The provider one team stage runs on: its model/effort (stage settings, tier, smart pick). */
 interface StageProviderPick {
   provider: Provider;
   model?: string;
-  label: string;
+  /** Task-log lines explaining the choice. */
+  labels: string[];
+  /** What the stage runs with and why, recorded in the stage details. */
+  settings?: StageRunSettings;
 }
 
 /** The usage fields of a run result or live update. */
@@ -694,7 +716,33 @@ async function settleUndeliveredMessages(taskId: string, result: ExecutionResult
   }
 }
 
+/**
+ * Output publishing still owed for a run, keyed by task id: registered just before the agent
+ * starts (every output type), cleared once the success path has published. Whatever path the
+ * run ends on instead — cancelled, failed, timed out, rate limited, handed off, parked, or an
+ * unexpected error — runTask() publishes what's in output/ as a partial version on its way out,
+ * so the user never loses files the agent already wrote (src/lib/output-publish.ts).
+ */
+const pendingOutputPublish = new Map<string, () => Promise<void>>();
+
 async function runTask(taskId: string) {
+  try {
+    await runTaskOnce(taskId);
+  } finally {
+    const publish = pendingOutputPublish.get(taskId);
+    pendingOutputPublish.delete(taskId);
+    if (publish) {
+      try {
+        await publish();
+      } catch (err) {
+        // Never let a publish problem change how the run ended.
+        console.error(`Publishing partial output for task ${taskId} failed:`, err);
+      }
+    }
+  }
+}
+
+async function runTaskOnce(taskId: string) {
   const task = await prisma.task.findUnique({
     where: { id: taskId },
     include: {
@@ -716,7 +764,21 @@ async function runTask(taskId: string) {
   // previous run that hit a rate limit — stop right here instead of cloning repos, flipping
   // the task to "running", and only discovering the outage after spawning a doomed CLI call.
   const autoSwitchSetting = await prisma.setting.findUnique({ where: { key: "auto_switch_provider" } });
-  const autoSwitch = autoSwitchSetting?.value !== "false"; // default: on
+  // A provider the user hard-selected for this task is never swapped out automatically — not
+  // when it runs out of tokens, loses its login, or is throttled at pick-up. Only tasks whose
+  // provider was chosen for them (default, smart pick, fallback, an earlier hand-off) switch.
+  const providerPinned = isProviderPinned(task);
+  const pinnedProviderId = providerPinned ? task.aiProviderId : null;
+  // Smart tasks always switch: the Smart Provider Picker chooses for them, so a throttled
+  // provider is skipped in favour of the next suitable one whatever `auto_switch_provider` says.
+  const autoSwitch = resolveAutoSwitch({ settingValue: autoSwitchSetting?.value, useSmartProvider: task.useSmartProvider, pinned: providerPinned });
+  const noSwitchReason = providerPinned
+    ? "This task's provider was selected explicitly, so it isn't switched to another provider automatically."
+    : "Automatic provider switching is turned off, so the task can't move to another provider.";
+  // Data for writing a provider onto the task that the worker chose by itself, so a later run
+  // still knows the task isn't pinned to it. Writing the pinned provider back keeps the pin.
+  const assignProvider = (id: string) =>
+    id === pinnedProviderId ? { aiProviderId: id } : { aiProviderId: id, autoAssignedProviderId: id };
 
   const providerOptions = {
     explicitProviderId: task.aiProviderId,
@@ -756,7 +818,7 @@ async function runTask(taskId: string) {
       await log(taskId, `Requested provider${requested ? ` "${requested.name}"` : ""} ${why}. Using "${preflightProvider.name}" instead.`, "system");
     }
     task.aiProviderId = preflightProvider.id;
-    await prisma.task.update({ where: { id: taskId }, data: { aiProviderId: preflightProvider.id } });
+    await prisma.task.update({ where: { id: taskId }, data: assignProvider(preflightProvider.id) });
   }
 
   // getProvider only ever returns a provider that's usable right now, so anything else means
@@ -769,7 +831,7 @@ async function runTask(taskId: string) {
       await writeTaskStateFile(taskId, task.title, task.repos, "Provider throttled — checked before starting");
       await prisma.task.update({
         where: { id: taskId },
-        data: { aiProviderId: throttledFallback.id, status: "throttled", nextRetryAt: throttledFallback.throttledUntil },
+        data: { ...assignProvider(throttledFallback.id), status: "throttled", nextRetryAt: throttledFallback.throttledUntil },
       });
       return;
     }
@@ -998,7 +1060,7 @@ async function runTask(taskId: string) {
     await Promise.all(task.repos.map(async (repo: { alias: string; branch?: string | null }) => {
       try {
         const repoDest = getRepoDest(taskId, repo.alias);
-        const git = simpleGit(repoDest).env(safeEnv());
+        const git = simpleGit(repoDest, gitOptions()).env(safeEnv());
         const branchRef = await git.raw(["ls-remote", "--heads", "origin", branch]).catch(() => "");
         const ref = branchRef.trim()
           || (await git.raw(["ls-remote", "--heads", "origin", await resolveBaseBranch(git, repo.branch || gitDefaultBaseBranch)]).catch(() => "")).trim();
@@ -1171,7 +1233,7 @@ async function runTask(taskId: string) {
   // task.aiProviderId / task.aiProvider) reflects the provider actually used instead of
   // silently falling back to displaying the org's default provider as "(default)".
   if (resolvedAIProvider && resolvedAIProvider.id !== task.aiProviderId) {
-    await prisma.task.update({ where: { id: taskId }, data: { aiProviderId: resolvedAIProvider.id } });
+    await prisma.task.update({ where: { id: taskId }, data: assignProvider(resolvedAIProvider.id) });
   }
 
   if (!resolvedAIProvider) {
@@ -1182,7 +1244,7 @@ async function runTask(taskId: string) {
       await writeTaskStateFile(taskId, task.title, task.repos, "Provider throttled — checked before spawning");
       await prisma.task.update({
         where: { id: taskId },
-        data: { aiProviderId: preSpawnThrottled.id, status: "throttled", nextRetryAt: preSpawnThrottled.throttledUntil },
+        data: { ...assignProvider(preSpawnThrottled.id), status: "throttled", nextRetryAt: preSpawnThrottled.throttledUntil },
       });
       return;
     }
@@ -1280,7 +1342,9 @@ async function runTask(taskId: string) {
   // Smart Model & Effort Picker: size the task up and pick whichever of model/effort it asks for.
   let smartClassification: Classification | null = null;
   let smartPick: SmartPick | null = null;
-  if (smartChoices.smartModel || smartChoices.smartEffort) {
+  // A stage asking for "smart" effort needs the classification too, even on a task that isn't smart.
+  const anyStageSmartEffort = !!teamForPipeline?.members.some((m) => memberWantsSmartEffort(m));
+  if (smartChoices.smartModel || smartChoices.smartEffort || anyStageSmartEffort) {
     smartClassification = classifyTask({
       title: task.title,
       description: task.description,
@@ -1293,7 +1357,7 @@ async function runTask(taskId: string) {
       isReviewPr: !!isReviewPr,
     });
     if (teamForPipeline) {
-      await log(taskId, `Smart model picker: ${COMPLEXITY_LABELS[smartClassification.complexity].toLowerCase()} task${smartClassification.reasons.length ? ` (${smartClassification.reasons.join(", ")})` : ""} — each team member gets a model and effort sized for its role.`, "system");
+      await log(taskId, `Smart model picker: ${COMPLEXITY_LABELS[smartClassification.complexity].toLowerCase()} task${smartClassification.reasons.length ? ` (${smartClassification.reasons.join(", ")})` : ""} — ${smartChoices.smartModel || smartChoices.smartEffort ? "each team member gets a model and effort sized for its role" : "stages set to smart effort get one sized for their role"}.`, "system");
     } else {
       smartPick = planSmartRun({
         classification: smartClassification,
@@ -1352,6 +1416,10 @@ async function runTask(taskId: string) {
   const autoCompactWindow = resolveAutoCompactWindow(autoCompactSetting?.value);
   Object.assign(agentTools.env.set, autoCompactEnv(autoCompactSetting?.value));
   await log(taskId, describeCompactionPlan(providerMode, autoCompactWindow, liveEffectiveModel), "system");
+  // How long a Claude CLI run stays open for background work the agent left running when it
+  // ended its turn, before those processes are killed (src/lib/providers/cli-background.ts).
+  const backgroundGraceSetting = await prisma.setting.findUnique({ where: { key: BACKGROUND_GRACE_SETTING_KEY } }).catch(() => null);
+  const backgroundGraceMs = resolveBackgroundGraceMinutes(backgroundGraceSetting?.value, process.env[BACKGROUND_GRACE_ENV]) * 60_000;
   if (agentTools.summary.length > 0) await log(taskId, `Tool access — ${agentTools.summary.join(" | ")}`, "system");
   if (agentTools.promptSection) prompt.system = `${prompt.system}\n\n${agentTools.promptSection}`;
 
@@ -1410,7 +1478,7 @@ async function runTask(taskId: string) {
   // Where output/ ends up, and how to keep something for later tasks (.library-save.json,
   // saved after the run by saveRequestedLibraryFiles()).
   const librarySavePrompt = isRebaseOnly || isReviewPr ? "" : buildLibrarySaveSection();
-  for (const section of [toolsPrompt, libraryPrompt, skillsPrompt, fileRequestsPrompt, librarySavePrompt, ...toolRequestSections]) {
+  for (const section of [toolsPrompt, libraryPrompt, skillsPrompt, fileRequestsPrompt, librarySavePrompt, ...toolRequestSections, LONG_RUNNING_COMMANDS_GUIDANCE]) {
     if (section) prompt.system = `${prompt.system}\n\n${section}`;
   }
 
@@ -1442,6 +1510,7 @@ async function runTask(taskId: string) {
     effort,
     customPricing,
     autoCompactWindow,
+    backgroundGraceMs,
   });
   const provider = makeProvider(runModel, runEffort);
   // A run interrupted by a usage limit or a login hand-off re-opens its own Claude session
@@ -1467,23 +1536,52 @@ async function runTask(taskId: string) {
       await log(taskId, "The previous run's Claude session isn't available on this worker — starting a fresh session.", "system");
     }
   }
-  const teamStageProvider = smartClassification && teamForPipeline
+  // Team stages: each runs with its own model/effort — the task's pinned model, else the stage's
+  // model tier mapped through this connection, else the smart pick, else the default; and the
+  // stage's effort override, else the task's (src/lib/stage-run-settings.ts). A stage that ends up
+  // with exactly the task's model/effort reuses the task's provider (and any resumed session).
+  const stageTierModels = effectiveTierModels(resolvedAIProvider);
+  const teamStageProvider = teamForPipeline
     ? (member: TeamForRun["members"][number]): StageProviderPick => {
-        const pick = pickTeamStage({
-          classification: smartClassification!,
+        const stageSmartEffort = memberWantsSmartEffort(member);
+        const tier = normalizeModelTier(member.modelTier);
+        const wantsSmart = smartClassification && (smartChoices.smartModel || smartChoices.smartEffort || stageSmartEffort);
+        const pick = wantsSmart
+          ? pickTeamStage({
+              classification: smartClassification!,
+              providerType: providerMode,
+              memberName: member.name,
+              memberInstructions: member.instructions,
+              // A stage's tier is the stronger hint: the picker only chooses a model for stages without
+              // one (or whose tier this connection can't map — then the pick is the fallback).
+              smartModel: smartChoices.smartModel && !taskModel && !(tier && stageTierModels.map[tier]),
+              // An explicit stage level wins over the picker; "smart" on the stage asks for it.
+              smartEffort: (smartChoices.smartEffort && !normalizeEffort(member.effort)) || stageSmartEffort,
+              connectionModel: settingsModel,
+            })
+          : null;
+        const settings = resolveStageRun({
           providerType: providerMode,
-          memberName: member.name,
-          memberInstructions: member.instructions,
-          smartModel: smartChoices.smartModel && !taskModel,
-          smartEffort: smartChoices.smartEffort,
+          providerName,
+          taskModel,
           connectionModel: settingsModel,
+          tierModels: stageTierModels.map,
+          tierSource: stageTierModels.source,
+          taskEffort: smartChoices.taskEffort,
+          member,
+          smartPick: pick,
         });
-        const model = taskModel || pick.model || settingsModel;
-        const effort = pick.effort ?? smartChoices.taskEffort;
+        const labels: string[] = [];
+        if (pick) {
+          labels.push(`Smart model picker: ${pick.role} role → ${settings.model || "provider default"}${settings.effort ? ` @ ${settings.effort} effort` : ""}.`);
+        }
+        labels.push(describeStageRun(settings));
+        const sameAsTask = (settings.model || undefined) === (runModel || undefined) && (settings.effort || undefined) === (runEffort || undefined);
         return {
-          provider: makeProvider(model, effort),
-          model: model || undefined,
-          label: `Smart model picker: ${pick.role} role → ${model || "provider default"}${effort ? ` @ ${effort} effort` : ""}.`,
+          provider: sameAsTask ? provider : makeProvider(settings.model, settings.effort),
+          model: settings.model || undefined,
+          labels,
+          settings,
         };
       }
     : null;
@@ -1582,6 +1680,32 @@ async function runTask(taskId: string) {
       data: { lastRunModel: runModel || null, lastRunEffort: runEffort || null },
     }).catch(() => {});
   }
+  // Publishes output/ (Files and/or the remote bucket, per the task's storage settings).
+  // `partial` = the run didn't complete; that copy is replaced by the task's next publish.
+  // Every output type publishes: for file/design/video tasks output/ is the deliverable; for
+  // `result` and `repository` tasks it's incidental (published alongside the inline answer or
+  // PR when the agent wrote files there, silently skipped otherwise).
+  const outputTitle = task.title;
+  const publishOutputs = (partial: boolean) => publishTaskOutputs(
+    {
+      prisma,
+      taskId,
+      title: outputTitle,
+      workspacePath: getWorkspacePath(taskId),
+      output: storageSpec.output,
+      partial,
+      incidental: !isFileOutput,
+      log: (message: string, level: "info" | "system" | "error" = "system") => log(taskId, message, level),
+    },
+    { upload: uploadStorageOutputs, save: saveOutputDirToFiles },
+  );
+  pendingOutputPublish.set(taskId, async () => {
+    // A task deleted mid-run has nowhere to publish to.
+    const exists = await prisma.task.findUnique({ where: { id: taskId }, select: { id: true } }).catch(() => null);
+    if (!exists) return;
+    const published = await publishOutputs(true);
+    if (!published.ok) await log(taskId, `Some output files couldn't be published: ${published.error}`, "error").catch(() => {});
+  });
   const stopFileRequestWatcher = fileRequestsPrompt
     ? startFileRequestWatcher({ prisma, workspacePath: getWorkspacePath(taskId), log: (m, level) => log(taskId, m, level ?? "system") })
     : () => {};
@@ -1777,11 +1901,11 @@ async function runTask(taskId: string) {
     await notifyProviderAuthFailure(provider, result.error ?? "Credentials expired");
 
     if (!autoSwitch) {
-      await log(taskId, "Automatic provider switching is turned off, so the task can't move to another provider.", "system");
+      await log(taskId, noSwitchReason, "system");
       return false;
     }
 
-    const altProvider = await findAlternateProvider([...failed], undefined, undefined, { smartPickableOnly: smartMode });
+    const altProvider = await findHandOffProvider([...failed], { smartPickableOnly: smartMode });
     if (!altProvider) {
       await log(taskId, "No other enabled, un-throttled provider is available to continue this task.", "system");
       return false;
@@ -1792,7 +1916,7 @@ async function runTask(taskId: string) {
     await prisma.task.update({
       where: { id: taskId },
       data: {
-        aiProviderId: altProvider.id,
+        ...assignProvider(altProvider.id),
         status: "pending",
         retryCount: { increment: 1 },
         nextRetryAt: null,
@@ -1847,6 +1971,14 @@ async function runTask(taskId: string) {
       ?.replace(/##\s*Test Plan\s*\n[\s\S]*?(?=\n##\s|$)/i, "")
       .trim() || undefined;
 
+    if (!isFileOutput) {
+      // Files the agent left in output/ alongside its inline result (or its PR). A problem here
+      // is logged (publishTaskOutputs' summary line) but doesn't fail a run whose real
+      // deliverable is the answer or the commits.
+      pendingOutputPublish.delete(taskId);
+      await publishOutputs(false);
+    }
+
     if (isFileOutput) {
       // Plugin hook (e.g. the video plugin reads output/manifest.json onto the task).
       if (workloadRuntime.afterRun) {
@@ -1856,44 +1988,14 @@ async function runTask(taskId: string) {
           await log(taskId, `Workload afterRun hook failed: ${err instanceof Error ? err.message : String(err)}`, "error");
         }
       }
-      const outputDir = path.join(getWorkspacePath(taskId), "output");
-      if (!fs.existsSync(outputDir)) {
-        await log(taskId, "Output directory not found, no files were produced.", "system");
-      } else {
-        // Remote destination first: an upload that doesn't land (verified per object, like
-        // verifyBranchPushed()) fails the task rather than letting it pass as completed.
-        if (storageSpec.output.mode !== "local") {
-          const uploaded = await uploadStorageOutputs({
-            prisma,
-            taskId,
-            title: task.title,
-            workspacePath: getWorkspacePath(taskId),
-            output: storageSpec.output,
-            log: (message: string, level: "info" | "system" | "error" = "system") => log(taskId, message, level),
-          });
-          if (!uploaded.ok) {
-            await log(taskId, `Uploading outputs to remote storage failed: ${uploaded.error}`, "error");
-            hasErrors = true;
-          }
-        }
-        // Local Files section: everything for "local"/"both"; for remote-only outputs just
-        // the small sidecars (transcripts, XML, thumbnails) — big media stays in the bucket
-        // and is served through presigned URLs.
-        if (!hasErrors) {
-          const saved = await saveOutputDirToFiles({
-            prisma,
-            taskId,
-            title: task.title,
-            outputDir,
-            mode: storageSpec.output.mode,
-            log: (message: string, level: "info" | "system" | "error" = "system") => log(taskId, message, level),
-          });
-          if (saved.errors > 0) hasErrors = true;
-          if (saved.saved === 0 && storageSpec.output.mode === "local") {
-            await log(taskId, "No output files found in output/ directory.", "system");
-          }
-        }
-      }
+      // Remote destination first: an upload that doesn't land (verified per object, like
+      // verifyBranchPushed()) fails the task rather than letting it pass as completed. Then the
+      // local Files section: everything for "local"/"both"; for remote-only outputs just the
+      // small sidecars (transcripts, XML, thumbnails) — big media stays in the bucket and is
+      // served through presigned URLs. Replaces a partial copy an earlier unfinished run left.
+      pendingOutputPublish.delete(taskId);
+      const published = await publishOutputs(false);
+      if (!published.ok) hasErrors = true;
     } else if (!isReadOnly && task.repos.length > 0) {
       const gitCreds = await loadGitCredentials({ taskId });
       const commitShaMap: Record<string, string> = {};
@@ -1920,7 +2022,7 @@ async function runTask(taskId: string) {
         try {
           const { simpleGit } = await import("simple-git");
           const repoDest = getRepoDest(taskId, repo.alias);
-          const git = simpleGit(repoDest).env(safeEnv());
+          const git = simpleGit(repoDest, gitOptions()).env(safeEnv());
           // If the task was configured to start from a specific source branch, PRs should
           // target that branch instead of the global default — otherwise fall back to it.
           const repoBranch = (repo as { branch?: string | null }).branch || undefined;
@@ -2017,10 +2119,13 @@ async function runTask(taskId: string) {
             const token = gitCreds.token as string;
             const findExisting = () => findOpenPullRequest(prHost, { repoUrl: repo.url, branch, token });
             try {
+              // A task the GitHub integration created from an issue closes it when merged.
+              const issue = await issueForTask(taskId).catch(() => null);
               const prBody = [
                 `This PR was created automatically by Claude Task Manager.\n\nTask: ${task.title}\n\n${task.description}`,
                 resultForPR ? `## Result\n\n${resultForPR}` : "",
                 prTestPlan ? `## Test Plan\n\n${prTestPlan}` : "",
+                issue && issue.repoUrl === repo.url ? closingLine(issue.issueNumber) : "",
               ].filter(Boolean).join("\n\n");
 
               // Adopt an already-open PR for this branch (a retry, or the agent opened
@@ -2326,7 +2431,9 @@ async function runTask(taskId: string) {
     });
 
     if (autoSwitch) {
-      const altProvider = await findAlternateProvider(resolvedAIProvider.id, undefined, undefined, { smartPickableOnly: smartMode });
+      // Smart mode: the picker chooses the next provider (the throttle was just recorded above,
+      // so it skips this one); otherwise any usable connection.
+      const altProvider = await findHandOffProvider(resolvedAIProvider.id, { smartPickableOnly: smartMode });
 
       if (altProvider) {
         await log(taskId, `Provider "${providerName}" is throttled (resets ${throttledUntil.toISOString()}). Auto-switching to "${altProvider.name}".`, "system");
@@ -2334,7 +2441,7 @@ async function runTask(taskId: string) {
         await prisma.task.update({
           where: { id: taskId },
           data: {
-            aiProviderId: altProvider.id,
+            ...assignProvider(altProvider.id),
             status: "pending",
             retryCount: { increment: 1 },
             nextRetryAt: null,
@@ -2352,7 +2459,7 @@ async function runTask(taskId: string) {
         await prisma.task.update({
           where: { id: taskId },
           data: {
-            aiProviderId: soonestProvider.id,
+            ...assignProvider(soonestProvider.id),
             status: "throttled",
             retryCount: { increment: 1 },
             nextRetryAt: soonestProvider.throttledUntil,
@@ -2363,7 +2470,8 @@ async function runTask(taskId: string) {
       }
     }
 
-    // Auto-switch disabled (or no alternate found without auto-switch) — retry with same provider
+    // Auto-switch disabled, provider pinned, or no alternate found — retry with same provider
+    if (providerPinned) await log(taskId, `Provider "${providerName}" is out of capacity (resets ${throttledUntil.toISOString()}). ${noSwitchReason} Waiting for it to reset.`, "system");
     await writeTaskStateFile(taskId, task.title, task.repos, "Rate limited / throttled by API");
     await prisma.task.update({
       where: { id: taskId },
@@ -2541,15 +2649,26 @@ async function refreshCliCredentials(): Promise<void> {
     // subscription is already spent there is nothing to learn from running it (it can only
     // fail). Skip it and report the usage limit instead of a bogus liveness failure.
     const existingResult = existingCache.results.find((r) => r.providerId === provider.id);
+    // Read through the shared usage cache (provider-usage-cache.ts): one upstream request at
+    // most per TTL, none while the usage API is backing us off.
     let preCheckMetrics: ProviderHealthStatus["usageMetrics"] = existingResult?.usageMetrics;
     let preCheckRateLimited: boolean | undefined;
+    let usageMetricsAt: string | undefined = existingResult?.usageMetricsAt;
+    let usageNextRefreshAt: string | undefined;
+    // Figures fit to act on: recent enough, with windows that have reset since rolled to 0%.
+    let decisionUsage: ProviderHealthStatus["usageMetrics"];
     try {
       const onDiskCreds = fs.readFileSync(credFile, "utf8").trim();
       const preToken = onDiskCreds ? extractOAuthAccessToken(onDiskCreds) : null;
       if (preToken) {
-        const preUsage = await fetchOAuthUsage(preToken);
-        if (preUsage.metrics) preCheckMetrics = preUsage.metrics;
-        else if (preUsage.rateLimited) preCheckRateLimited = true;
+        const snap = await getProviderUsage(provider.id, preToken);
+        if (snap.metrics) {
+          preCheckMetrics = snap.metrics;
+          usageMetricsAt = snap.fetchedAt ?? undefined;
+        }
+        if (snap.rateLimited) preCheckRateLimited = true;
+        usageNextRefreshAt = snap.nextRefreshAt ?? undefined;
+        decisionUsage = decisionMetrics(snap) ?? undefined;
       }
     } catch { /* non-fatal — fall through to the live check */ }
 
@@ -2562,25 +2681,27 @@ async function refreshCliCredentials(): Promise<void> {
     // a real request, so skipping the probe is what would make a stale block permanent. Run it.
     // A provider over its usage cap (`maxUsagePercent`) is held back regardless of credits —
     // the user asked us to leave the rest of the window alone, so there's nothing to probe.
-    const overCap = isOverUsageCap(preCheckMetrics, provider.maxUsagePercent);
-    if (overCap || (isUsageExhausted(preCheckMetrics, cliExtraUsage.state) && !creditGateMayBeStale(preCheckMetrics, cliExtraUsage))) {
+    const overCap = isOverUsageCap(decisionUsage, provider.maxUsagePercent);
+    if (overCap || (isUsageExhausted(decisionUsage, cliExtraUsage.state) && !creditGateMayBeStale(decisionUsage, cliExtraUsage))) {
       healthResults.push({
         providerId: provider.id,
         providerName: provider.name,
         providerType: "cli",
         authStatus: "ok",
         livenessStatus: "skipped",
-        livenessSkipReason: describeUsageExhaustion(preCheckMetrics, cliExtraUsage, provider.maxUsagePercent),
+        livenessSkipReason: describeUsageExhaustion(decisionUsage, cliExtraUsage, provider.maxUsagePercent),
         usageExhausted: true,
         healthy: false,
         checkedAt,
         usageMetrics: preCheckMetrics,
         usageRateLimited: preCheckRateLimited,
+        usageMetricsAt,
+        usageNextRefreshAt,
       });
       // Record the provider as throttled *before* any task tries to use it, using the usage
       // API's own reset time. This is what lets the task picker skip/reschedule work up front
       // instead of every pending task discovering the outage independently by failing.
-      await setProviderThrottledFromUsage(provider.id, preCheckMetrics, undefined, provider.maxUsagePercent);
+      await setProviderThrottledFromUsage(provider.id, decisionUsage, undefined, provider.maxUsagePercent);
       continue;
     }
 
@@ -2596,6 +2717,8 @@ async function refreshCliCredentials(): Promise<void> {
         checkedAt,
         usageMetrics: preCheckMetrics,
         usageRateLimited: preCheckRateLimited,
+        usageMetricsAt,
+        usageNextRefreshAt,
       });
       continue;
     }
@@ -2685,26 +2808,29 @@ async function refreshCliCredentials(): Promise<void> {
       console.error(`Credential refresh: failed to sync creds for ${provider.name}:`, err);
     }
 
-    // Fetch OAuth usage metrics from the (possibly just-refreshed) token,
-    // falling back to the pre-check value / last cached value if the API rate-limits us.
+    // Usage figures after the probe. This used to be a second upstream request per provider
+    // (right after the pre-check one), a big part of why the usage API kept rate-limiting us.
+    // The shared cache answers it now: a request only if the pre-check had no token to use and
+    // the cache is stale; otherwise the figures we already have.
     let usageMetrics: ProviderHealthStatus["usageMetrics"] = preCheckMetrics;
     let usageRateLimited: boolean | undefined = preCheckRateLimited;
     if (currentCredsJson) {
       const token = extractOAuthAccessToken(currentCredsJson);
       if (token) {
-        const result = await fetchOAuthUsage(token);
-        if (result.metrics) {
-          usageMetrics = result.metrics;
-          usageRateLimited = undefined;
-        } else if (result.rateLimited) {
-          usageRateLimited = true;
+        const snap = await getProviderUsage(provider.id, token);
+        if (snap.metrics) {
+          usageMetrics = snap.metrics;
+          usageMetricsAt = snap.fetchedAt ?? undefined;
         }
+        usageRateLimited = snap.rateLimited ? true : undefined;
+        usageNextRefreshAt = snap.nextRefreshAt ?? undefined;
+        decisionUsage = decisionMetrics(snap) ?? undefined;
       }
     }
 
     // Either the CLI told us we're rate limited, or the usage API says the window is spent.
-    const overUsageCap = isOverUsageCap(usageMetrics, provider.maxUsagePercent);
-    const outOfTokens = overUsageCap || (!livenessOk && (!!usageLimitMessage || isUsageExhausted(usageMetrics, cliExtraUsage.state)));
+    const overUsageCap = isOverUsageCap(decisionUsage, provider.maxUsagePercent);
+    const outOfTokens = overUsageCap || (!livenessOk && (!!usageLimitMessage || isUsageExhausted(decisionUsage, cliExtraUsage.state)));
 
     healthResults.push({
       providerId: provider.id,
@@ -2714,19 +2840,21 @@ async function refreshCliCredentials(): Promise<void> {
       livenessStatus: livenessOk ? "ok" : (outOfTokens ? "skipped" : "error"),
       livenessError: livenessOk || outOfTokens ? undefined : credCheckOutput.trim().slice(0, 200),
       livenessSkipReason: outOfTokens
-        ? (overUsageCap ? describeUsageExhaustion(usageMetrics, cliExtraUsage, provider.maxUsagePercent) : (usageLimitMessage ?? describeUsageExhaustion(usageMetrics, cliExtraUsage)))
+        ? (overUsageCap ? describeUsageExhaustion(decisionUsage, cliExtraUsage, provider.maxUsagePercent) : (usageLimitMessage ?? describeUsageExhaustion(decisionUsage, cliExtraUsage)))
         : undefined,
       usageExhausted: outOfTokens ? true : undefined,
       healthy: livenessOk,
       checkedAt,
       usageMetrics,
       usageRateLimited,
+      usageMetricsAt,
+      usageNextRefreshAt,
     });
 
     if (outOfTokens) {
       // Same reasoning as the pre-check branch above: mark it throttled now, using the reset
       // time we just learned, so tasks stop trying (and failing) against this provider.
-      await setProviderThrottledFromUsage(provider.id, usageMetrics, usageLimitMessage ? new Date(Date.now() + 3600000) : undefined, provider.maxUsagePercent);
+      await setProviderThrottledFromUsage(provider.id, decisionUsage, usageLimitMessage ? new Date(Date.now() + 3600000) : undefined, provider.maxUsagePercent);
     } else if (provider.throttledUntil) {
       // Usage has recovered (or we have no evidence it's still exhausted) — clear a
       // previously-recorded proactive throttle so tasks aren't held back needlessly.
@@ -3028,6 +3156,13 @@ async function main() {
   seedEnabledStarterTeams(prisma)
     .then((created) => { if (created.length > 0) console.log(`Seeded starter team(s): ${created.join(", ")}`); })
     .catch((err) => console.error("Starter team seeding failed:", err));
+  // docker-compose has no separate integrations container: the Slack bot runs here
+  // (src/integrations/service.ts). Off where the deployment turns integrations off.
+  if (integrationsInWorker()) {
+    void import("../integrations/service")
+      .then(({ startIntegrations }) => startIntegrations())
+      .catch((err) => console.error("[integrations] Failed to start:", err));
+  }
 
   const runningTasks = new Set<string>();
   registerWorkerGauges(prisma, runningTasks);
@@ -3127,8 +3262,11 @@ async function main() {
     if (!prReviewPollRunning && Date.now() - lastPrReviewPollAt >= PR_REVIEW_POLL_TICK_MS) {
       lastPrReviewPollAt = Date.now();
       prReviewPollRunning = true;
+      // Then comment on GitHub issues whose task has ended (Issues → tasks).
       pollPrReviewIntegrations()
         .catch((err) => console.error("PR review poll error:", err))
+        .then(() => reportIssueTaskOutcomes())
+        .catch((err) => console.error("Issue task report error:", err))
         .finally(() => { prReviewPollRunning = false; });
     }
 
@@ -3195,6 +3333,10 @@ async function main() {
         });
       }
     }
+
+    // Smart tasks parked on a throttle wake as soon as the picker has another provider for them,
+    // rather than waiting out the reset they were scheduled for.
+    await releaseSmartTasksWaitingOnThrottle(prisma).catch((err) => console.error("Smart throttle release failed:", err));
 
     const availableSlots = concurrentLimit - runningTasks.size;
 

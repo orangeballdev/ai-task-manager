@@ -142,6 +142,11 @@ export function createProvider(
     customPricing?: CustomPricing | null;
     /** Context compaction window (see Provider.autoCompactWindow). */
     autoCompactWindow?: number | null;
+    /**
+     * Claude CLI only: how long a run stays open for background work after the agent ended
+     * its turn (see CliProvider.backgroundGraceMs and src/lib/providers/cli-background.ts).
+     */
+    backgroundGraceMs?: number;
   },
 ): Provider {
   const provider = createProviderInstance(type, options);
@@ -149,6 +154,7 @@ export function createProvider(
   if (options?.mcp) provider.mcp = options.mcp;
   if (options?.customPricing) provider.customPricing = options.customPricing;
   if (options && options.autoCompactWindow !== undefined) provider.autoCompactWindow = options.autoCompactWindow;
+  if (options?.backgroundGraceMs !== undefined && provider instanceof CliProvider) provider.backgroundGraceMs = options.backgroundGraceMs;
   return provider;
 }
 

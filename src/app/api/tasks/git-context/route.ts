@@ -5,7 +5,7 @@ import path from "path";
 import os from "os";
 import { loadGitCredentials, injectToken, isSshUrl } from "@/lib/git-auth";
 import { getCurrentSession } from "@/lib/auth/session";
-import { safeEnv } from "@/lib/git";
+import { gitOptions, safeEnv } from "@/lib/git";
 
 const MAX_README_CHARS = 3000;
 const MAX_FILE_CHARS = 2000;
@@ -156,12 +156,12 @@ export async function POST(req: NextRequest) {
 
     try {
       if (trimmedUrl.startsWith("https://") && creds.token) {
-        await simpleGit().env(safeEnv()).clone(injectToken(trimmedUrl, creds.token), repoDir, ["--depth", "1"]);
+        await simpleGit(gitOptions()).env(safeEnv()).clone(injectToken(trimmedUrl, creds.token), repoDir, ["--depth", "1"]);
       } else if (isSshUrl(trimmedUrl)) {
-        const sshGit = simpleGit({ config: [`core.sshCommand=${creds.sshCommand}`], unsafe: { allowUnsafeSshCommand: true } });
+        const sshGit = simpleGit(gitOptions({ config: [`core.sshCommand=${creds.sshCommand}`], unsafe: { allowUnsafeSshCommand: true } }));
         await sshGit.env(safeEnv()).clone(trimmedUrl, repoDir, ["--depth", "1"]);
       } else {
-        await simpleGit().env(safeEnv()).clone(trimmedUrl, repoDir, ["--depth", "1"]);
+        await simpleGit(gitOptions()).env(safeEnv()).clone(trimmedUrl, repoDir, ["--depth", "1"]);
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
