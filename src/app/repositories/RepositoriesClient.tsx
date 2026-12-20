@@ -22,6 +22,7 @@ import {
 } from "@/components/AdvancedOptions";
 import { RepoBranchInput } from "@/components/TaskFormContent";
 import { WORKLOAD_PLUGINS } from "@/plugins/registry";
+import { RepoMemorySection } from "./RepoMemorySection";
 import {
   Trash2,
   Plus,
@@ -62,6 +63,7 @@ interface RepoItem {
   defaultWorkload?: string;
   defaultConnectors?: string[];
   maxConcurrentTasks?: number;
+  memoryEnabled?: boolean;
 }
 
 /** A team as returned by GET /api/teams (only the fields this page needs). */
@@ -931,6 +933,9 @@ function SavedRepoRow({ repo, onSaved, defaultBaseBranch, teams, teamsLoaded }: 
               ))}
             </div>
           </div>
+
+          {/* Lessons learned from reviews; saves on its own, not with "Save changes". */}
+          <RepoMemorySection repoUrl={repo.url} />
 
           {/* The same accordion the new-task form uses, wired to this repo's
               defaults instead of a single task's settings. */}

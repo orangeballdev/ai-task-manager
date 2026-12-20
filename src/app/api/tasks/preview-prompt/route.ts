@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { buildPrompt, GENERAL_SYSTEM_PROMPT, CODING_SYSTEM_PROMPT, FILE_OUTPUT_SYSTEM_PROMPT, DESIGN_SYSTEM_PROMPT, RESULT_OUTPUT_SYSTEM_PROMPT } from "@/lib/prompt-builder";
 import { isDesignOutput, isFileBasedOutput, isResultOutput, normalizeOutputType } from "@/lib/output-type";
 import { prisma } from "@/lib/db";
+import { selectLessonsForTask } from "@/lib/repo-memory-store";
 
 /**
  * POST /api/tasks/preview-prompt
@@ -66,7 +67,9 @@ export async function POST(req: NextRequest) {
   const defaultProvider = await prisma.aIProvider.findFirst({ where: { isDefault: true } });
   const enableAgentDelegation = agentDelegationEnabled && defaultProvider?.type === "cli";
 
-  const { system, user } = await buildPrompt(fakeTask, retryCount > 0, undefined, globalInstructions, enableAgentDelegation);
+  // Repo lessons the worker would inject (read-only: nothing is marked as used).
+  const lessons = await selectLessonsForTask(fakeTask);
+  const { system, user } = await buildPrompt(fakeTask, retryCount > 0, undefined, globalInstructions, enableAgentDelegation, [], [], { repoLessonsSection: lessons.section });
 
   const hasRepos = repos.length > 0;
   const defaultSystem = isResultOutput(outputType)

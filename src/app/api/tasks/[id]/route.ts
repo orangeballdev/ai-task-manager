@@ -10,6 +10,7 @@ import { normalizeMaxRuns } from "@/lib/max-runs";
 import { revalidateThrottledProviders } from "@/lib/provider-throttle";
 import { deriveAlias } from "@/lib/repos";
 import { recordTaskReview } from "@/lib/task-evaluation";
+import { triggerMemoryExtraction } from "@/lib/repo-memory-runtime";
 import { REVIEW_ONLY_RUN_REFUSAL, parseReviewMetadata } from "@/lib/review-only";
 
 export async function GET(_: NextRequest, { params }: { params: Promise<{ id: string }> }) {
@@ -209,7 +210,11 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
         data,
         include: { repos: true, dependsOn: { select: { id: true, title: true, status: true } } },
       });
-  if (approving) recordTaskReview(id, "approved");
+  if (approving) {
+    recordTaskReview(id, "approved");
+    // Repo memory: only learns when changes had been requested before (planExtraction()).
+    triggerMemoryExtraction(id, { kind: "approved" });
+  }
   return NextResponse.json(task);
 }
 

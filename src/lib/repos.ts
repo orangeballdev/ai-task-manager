@@ -160,6 +160,16 @@ export interface SavedRepo extends RepoTaskDefaults {
    * for tasks that are already queued.
    */
   maxConcurrentTasks?: number;
+  /**
+   * Repo memory (src/lib/repo-memory.ts): lessons learned from reviews are extracted and
+   * injected into this repo's tasks. On by default — only `false` (switched off) is stored.
+   */
+  memoryEnabled?: false;
+}
+
+/** Whether repo memory is on for a saved repo (on unless switched off). */
+export function isRepoMemoryEnabled(repo: Pick<SavedRepo, "memoryEnabled"> | null | undefined): boolean {
+  return !!repo && repo.memoryEnabled !== false;
 }
 
 // Minimal prisma-like shape so the worker or tests can inject a client without
@@ -280,6 +290,7 @@ function sanitize(raw: unknown): SavedRepo[] {
       alias,
       ...compact(normalizeDefaults(rec)),
       ...(maxConcurrentTasks !== undefined ? { maxConcurrentTasks } : {}),
+      ...(rec.memoryEnabled === false ? { memoryEnabled: false as const } : {}),
     });
   }
   return out;
@@ -371,6 +382,8 @@ export interface RepoDefaultsInput {
  */
 export interface RepoSettingsInput extends RepoDefaultsInput {
   maxConcurrentTasks?: number | string | null;
+  /** Repo memory on/off; `null` = back to the default (on). */
+  memoryEnabled?: boolean | null;
 }
 
 export const REPO_DEFAULT_KEYS = [
@@ -398,7 +411,7 @@ export const REPO_DEFAULT_KEYS = [
  * alias: the task defaults plus the concurrency cap. Shared by the Repositories
  * page route, /api/v1/repos and the MCP repository tools (src/lib/repo-service.ts).
  */
-export const REPO_SETTING_KEYS = [...REPO_DEFAULT_KEYS, "maxConcurrentTasks"] as const satisfies readonly (keyof RepoSettingsInput)[];
+export const REPO_SETTING_KEYS = [...REPO_DEFAULT_KEYS, "maxConcurrentTasks", "memoryEnabled"] as const satisfies readonly (keyof RepoSettingsInput)[];
 
 /**
  * Apply a partial update to a repo's stored defaults. Keys the caller left
@@ -466,6 +479,10 @@ export async function upsertSavedRepo(
       ? existing
       : normalizeMaxConcurrentTasks(input.maxConcurrentTasks);
 
+  // Same tri-state for the memory switch: only an explicit `false` is stored.
+  const memoryOff = (existing: SavedRepo | undefined) =>
+    input.memoryEnabled === undefined ? existing?.memoryEnabled === false : input.memoryEnabled === false;
+
   if (idx === -1) {
     const maxConcurrentTasks = mergeConcurrency(undefined);
     repos.unshift({
@@ -473,6 +490,7 @@ export async function upsertSavedRepo(
       alias: input.alias?.trim() || deriveAlias(targetUrl),
       ...compact(mergeDefaults({}, input)),
       ...(maxConcurrentTasks !== undefined ? { maxConcurrentTasks } : {}),
+      ...(memoryOff(undefined) ? { memoryEnabled: false as const } : {}),
     });
   } else {
     const existing = repos[idx];
@@ -482,6 +500,7 @@ export async function upsertSavedRepo(
       alias: input.alias !== undefined ? input.alias.trim() || existing.alias : existing.alias,
       ...compact(mergeDefaults(existing, input)),
       ...(maxConcurrentTasks !== undefined ? { maxConcurrentTasks } : {}),
+      ...(memoryOff(existing) ? { memoryEnabled: false as const } : {}),
     };
   }
   await setSavedRepos(repos, client);

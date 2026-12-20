@@ -9,6 +9,14 @@ user-noticeable fixes. Each entry is a `## YYYY-MM-DD · Title` heading, a one-p
 summary (shown on the homepage and in the feed), then optional detail. Link docs pages
 as root paths, e.g. `/docs/teams`.
 
+## 2026-12-20 · Repo memory: agents learn from your reviews
+
+Agents now remember short lessons about each repository — "run pnpm lint before committing", "the UI uses shadcn, don't add MUI" — learned from your reviews, and later tasks on that repo get the relevant ones automatically, so you stop repeating the same feedback.
+
+- Lessons are learned in the background only when a review requests changes, when work is approved after changes, or when a failed task is fixed, using the cheapest model on a small input.
+- Each task gets at most a small, configurable token budget of lessons (default 400 tokens, Settings → AI). Each task's page shows how many lesson tokens it used and what the learning cost.
+- View, edit, pin, archive, delete or add lessons, or switch memory off, per repository on the Repositories page, or through the REST API and MCP tools.
+
 ## 2026-12-20 · Connect Gmail, Google Calendar, Google Drive and Notion
 
 Agents can now work with your own accounts: connect Gmail, Google Calendar, Google Drive and Notion in Settings → Connectors, pick which ones a task may use, and agents can search and read your mail, events, files and pages — handy for research digests, competitor monitoring and weekly reports.

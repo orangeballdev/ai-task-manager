@@ -10,6 +10,7 @@
 // Those are irreversible or global, and are one click away in the UI.
 import { parseToolRequestState } from "@/lib/agent-packages";
 import { recordTaskReview } from "@/lib/task-evaluation";
+import { triggerMemoryExtraction } from "@/lib/repo-memory-runtime";
 import { buildTeamProgressView, parseTeamProgress } from "@/lib/team-progress";
 import { prisma } from "@/lib/db";
 import { CONNECTOR_TYPES, CONNECTOR_TYPE_IDS, normalizeConnectorSelection } from "@/lib/connectors/registry";
@@ -84,6 +85,8 @@ import {
 } from "./protocol";
 import { SKILL_TOOLS } from "./skill-tools";
 import { REPO_TOOLS } from "./repo-tools";
+import { MEMORY_TOOLS } from "./memory-tools";
+import { sumMemoryStats, taskMemoryStats } from "@/lib/repo-memory";
 import { TEAM_TOOLS } from "./team-tools";
 import { FILES_TOOLS } from "./files-tools";
 import { FILES_WRITE_TOOLS } from "./files-write-tools";
@@ -473,6 +476,8 @@ const getTask: Tool = {
       conflictMessage: task.conflictMessage,
       prSummary: task.prSummary,
       testPlan: task.testPlan,
+      // Repo memory overhead (injected lesson tokens + background extraction), apart from the run's tokens.
+      ...(taskMemoryStats(task) && { memory: taskMemoryStats(task) }),
       inputTokens: task.inputTokens,
       outputTokens: task.outputTokens,
       cacheReadTokens: task.cacheReadTokens,
@@ -624,7 +629,8 @@ const getTaskStats: Tool = {
     "for repo X?\": counts by status and board column, tokens and cost totals, and the most recent failures. " +
     "Optionally limited to a date range (by creation time) and/or a repository. `tokens` and `estimatedCostUsd` " +
     "cover task runs only; the in-app assistant chat's own spend is reported apart as `chat` (omitted when " +
-    "filtering by repo or label, which chat usage has none of).",
+    "filtering by repo or label, which chat usage has none of). `memory` is the repo-memory overhead: lesson tokens " +
+    "injected into prompts (already inside `tokens`) and the background lesson-extraction calls (reported apart).",
   inputSchema: {
     type: "object",
     properties: {
@@ -652,6 +658,7 @@ const getTaskStats: Tool = {
       select: {
         id: true, title: true, status: true, reviewStatus: true, prUrl: true, prUrls: true,
         inputTokens: true, outputTokens: true, estimatedCost: true, isEnabled: true,
+        memoryTokens: true, memoryExtractionInputTokens: true, memoryExtractionOutputTokens: true, memoryExtractionCost: true,
         createdAt: true, updatedAt: true,
       },
       orderBy: { updatedAt: "desc" },
@@ -683,6 +690,9 @@ const getTaskStats: Tool = {
       tokens: { input: inputTokens, output: outputTokens, total: inputTokens + outputTokens },
       estimatedCostUsd: Math.round(cost * 10000) / 10000,
       spendScope: "tasks",
+      // Repo memory overhead: lesson tokens injected into prompts (part of `tokens`) and the
+      // background extraction calls (not part of `tokens`/`estimatedCostUsd`).
+      memory: sumMemoryStats(tasks),
       ...(!repo && !label && { chat: await chatSpendStats(since, until) }),
       recentFailures,
     };
@@ -1625,7 +1635,10 @@ const reviewTask: Tool = {
       },
       include: { repos: true },
     });
-    if (decision === "approve" && task.reviewStatus !== "done") recordTaskReview(id, "approved");
+    if (decision === "approve" && task.reviewStatus !== "done") {
+      recordTaskReview(id, "approved");
+      triggerMemoryExtraction(id, { kind: "approved", feedback });
+    }
     return {
       ok: true,
       decision,
@@ -1679,6 +1692,8 @@ export const MCP_TOOLS: Tool[] = [
   ...FILES_TOOLS,
   // Saved repositories: list_repositories (read); add_repository, update_repository, remove_repository (write).
   ...REPO_TOOLS,
+  // Repo memory: list_repo_memory (read); add_repo_memory, update_repo_memory, delete_repo_memory (write).
+  ...MEMORY_TOOLS,
   // Agent teams: list_teams, get_team (read); create_team, update_team, delete_team, add_team_member,
   // update_team_member, remove_team_member, reorder_team_members (write).
   ...TEAM_TOOLS,
@@ -1795,6 +1810,9 @@ export const MCP_INSTRUCTIONS = [
     "manage them. Removing a repository only removes the saved entry, never task history. list_repositories also " +
     "returns recentRepositories: repos recent tasks used that were never saved (saved: false, no per-repo defaults) — " +
     "look there when the user names a repo that isn't saved, before asking for its URL.",
+  "Each saved repository has a memory: short lessons learned from reviews (and ones the user adds), injected into " +
+    "its later tasks within a token budget. list_repo_memory reads them; add_repo_memory, update_repo_memory " +
+    "(edit, pin, archive) and delete_repo_memory manage them; update_repository memoryEnabled switches it per repo.",
   "Agent teams are ordered pipelines of agents (e.g. Planner → Coder → Tester) a task can run through (teamId): " +
     "list_teams/get_team read them, and create_team (optionally with its members, in order), update_team, " +
     "delete_team, add_team_member, update_team_member, remove_team_member and reorder_team_members create and edit " +

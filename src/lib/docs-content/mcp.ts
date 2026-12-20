@@ -134,6 +134,21 @@ export const MCP_USE_CASES: { id: string; title: string; intro: string; prompts:
     ],
   },
   {
+    id: "repo-memory",
+    title: "Repo memory",
+    intro:
+      "Every saved repository has a memory of short lessons (\"run pnpm lint before committing\") learned in the " +
+      "background when a review requests changes, when work is approved after changes, or when a failed task is fixed. " +
+      "The most relevant are added to each new task on the repo within a token budget. list_repo_memory reads them; " +
+      "add_repo_memory, update_repo_memory (edit, pin, archive) and delete_repo_memory manage them. Turn memory off for " +
+      "a repo with update_repository memoryEnabled: false.",
+    prompts: [
+      "What has the agent learned about acme/api so far?",
+      "Add a lesson to acme/web: UI uses shadcn/ui, don't add MUI. Pin it.",
+      "Archive the acme/api lesson about yarn — we use pnpm now.",
+    ],
+  },
+  {
     id: "teams",
     title: "Manage agent teams",
     intro:

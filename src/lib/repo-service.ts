@@ -51,12 +51,17 @@ function fail(status: 400 | 404 | 409, code: RepoServiceErrorCode, message: stri
  * a field and send it straight back to update.
  */
 export type PublicSavedRepo = { url: string; alias: string } & {
-  [K in (typeof REPO_SETTING_KEYS)[number]]: NonNullable<SavedRepo[K]> | null;
+  [K in Exclude<(typeof REPO_SETTING_KEYS)[number], "memoryEnabled">]: NonNullable<SavedRepo[K]> | null;
+} & {
+  /** Repo memory on/off — always a boolean (on unless switched off). */
+  memoryEnabled: boolean;
 };
 
 export function serializeSavedRepo(repo: SavedRepo): PublicSavedRepo {
   const out: Record<string, unknown> = { url: repo.url, alias: repo.alias };
   for (const key of REPO_SETTING_KEYS) out[key] = repo[key] ?? null;
+  // On unless switched off — always a boolean, never null.
+  out.memoryEnabled = repo.memoryEnabled !== false;
   return out as PublicSavedRepo;
 }
 
@@ -76,7 +81,7 @@ export function findSavedRepo(repos: SavedRepo[], url: string): SavedRepo | unde
 const STRING_KEYS = new Set([
   "defaultContext", "defaultAiProviderId", "defaultModel", "defaultBranch", "defaultTargetBranch", "defaultTeamId",
 ]);
-const FLAG_KEYS = new Set(["defaultUseSmartProvider", "defaultCreateValidationTask", "defaultAllowSubtasks"]);
+const FLAG_KEYS = new Set(["defaultUseSmartProvider", "defaultCreateValidationTask", "defaultAllowSubtasks", "memoryEnabled"]);
 const BUDGET_KEYS = new Set(["defaultCostBudget", "defaultTokenBudget"]);
 
 /**

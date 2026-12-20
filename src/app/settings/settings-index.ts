@@ -155,6 +155,14 @@ export const SETTINGS_INDEX: SettingsIndexEntry[] = [
     keywords: ["compact", "compaction", "tokens", "cost", "context", "autocompact"],
   },
   {
+    title: "Repo memory budget",
+    href: "/settings/ai",
+    section: "AI Providers",
+    anchor: "repo-memory",
+    description: "Token budget for the repo lessons learned from reviews and added to later tasks.",
+    keywords: ["memory", "lessons", "learn", "review", "tokens", "budget", "repo"],
+  },
+  {
     title: "Background task grace period",
     href: "/settings/ai",
     section: "AI Providers",

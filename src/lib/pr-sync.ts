@@ -9,6 +9,7 @@ import {
 } from "./pr-creator";
 import { parsePRUrls, type TaskPRInfo } from "./git-urls";
 import { recordTaskReview } from "./task-evaluation";
+import { triggerMemoryExtraction } from "./repo-memory-runtime";
 
 const CI_RANK: Record<CiStatus, number> = { none: 0, passing: 1, pending: 2, failing: 3 };
 
@@ -158,6 +159,7 @@ export async function syncTaskPRStatuses(
           },
         });
         recordTaskReview(task.id, "merged");
+        triggerMemoryExtraction(task.id, { kind: "approved" });
         synced++;
         continue;
       }

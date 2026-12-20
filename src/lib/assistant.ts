@@ -90,6 +90,10 @@ export const CHAT_CONFIRMATION: Readonly<Record<string, ConfirmationRule>> = {
   add_repository: true,
   update_repository: true,
   remove_repository: true,
+  // Repo memory: a lesson is injected into the repo's later tasks.
+  add_repo_memory: true,
+  update_repo_memory: true,
+  delete_repo_memory: true,
   // Teams and skills: shared configuration.
   create_team: true,
   update_team: true,

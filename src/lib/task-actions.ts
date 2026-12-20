@@ -9,6 +9,7 @@
 import { resolveConnectorsForNewTask } from "@/lib/connectors/defaults-runtime";
 import { parseConnectorsInput, serializeConnectors } from "@/lib/connectors/registry";
 import { recordTaskReview } from "./task-evaluation";
+import { triggerMemoryExtraction } from "./repo-memory-runtime";
 import { buildFollowUpContext } from "./follow-up-context";
 import { latestRunStart } from "./run-history-runtime";
 import { prisma } from "@/lib/db";
@@ -647,10 +648,13 @@ export async function requestTaskChanges(id: string, description: string): Promi
       // route, which follows the same pattern).
       retryCount: { increment: 1 },
       nextRetryAt: null,
+      changeRequestCount: { increment: 1 },
     },
     include: { repos: true },
   });
   recordTaskReview(id, "changes_requested");
+  // Repo memory: review feedback is the strongest signal (background, never blocks).
+  triggerMemoryExtraction(id, { kind: "changes_requested", feedback: text, previous: { title: task.title, prSummary: task.prSummary } });
   return { ok: true, value: updated };
 }
 
@@ -850,6 +854,7 @@ export async function reviewTaskFiles(
     data.reviewStatus = null;
     data.retryCount = { increment: 1 };
     data.nextRetryAt = null;
+    data.changeRequestCount = { increment: 1 };
     const progress = parseTeamProgress(task.teamProgress);
     const members = task.team?.members ?? [];
     resumeStage = members.length > 0 ? resumeStageForChanges(result.changes, members) : null;
@@ -862,7 +867,12 @@ export async function reviewTaskFiles(
     data.reviewStatus = "done";
   }
   const updated = await prisma.task.update({ where: { id }, data, include: { repos: true } });
-  if (requeue) recordTaskReview(id, "changes_requested");
-  else if (result.allApproved && task.reviewStatus !== "done") recordTaskReview(id, "approved");
+  if (requeue) {
+    recordTaskReview(id, "changes_requested");
+    triggerMemoryExtraction(id, { kind: "changes_requested", feedback: fileChangesContext(result.changes), previous: { title: task.title, prSummary: task.prSummary } });
+  } else if (result.allApproved && task.reviewStatus !== "done") {
+    recordTaskReview(id, "approved");
+    triggerMemoryExtraction(id, { kind: "approved" });
+  }
   return { ok: true, value: { task: updated, allApproved: result.allApproved, requeued: requeue, resumeStage } };
 }

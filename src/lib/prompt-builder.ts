@@ -295,6 +295,11 @@ export interface BuildPromptOptions {
    * a large CLAUDE.md. Those runs get a one-line pointer instead (claudeMdPointer()).
    */
   inlineClaudeMd?: boolean;
+  /**
+   * The "Repo lessons" section (repo memory, src/lib/repo-memory.ts), already rendered and
+   * within its token budget by selectLessonsForTask(). Empty / omitted = nothing added.
+   */
+  repoLessonsSection?: string;
 }
 
 /** Instead of the inlined CLAUDE.md: where each repo's instructions are, for the agent to follow. */
@@ -331,7 +336,7 @@ export async function buildPrompt(task: Task, isResume = false, priorLogs?: stri
     system = `${system}\n${AGENT_DELEGATION_HINT}`;
   }
 
-  const repoDefaultContextSection = await buildRepoContextSection(task);
+  const repoDefaultContextSection = `${await buildRepoContextSection(task)}${options.repoLessonsSection ?? ""}`;
 
   // Plugin-specific brief (design target/fidelity, video deliverables/presets, …) plus the
   // staged storage inputs. Empty for coding tasks, so their prompt is unchanged.

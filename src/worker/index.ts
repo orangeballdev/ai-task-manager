@@ -25,6 +25,9 @@ import { reportIssueTaskOutcomes } from "../lib/issue-tasks-runtime";
 import { issueForTask } from "../lib/pr-review-store";
 import { closingLine } from "../lib/issue-tasks";
 import { buildPrompt, extractTestPlan } from "../lib/prompt-builder";
+import { recordInjection, selectLessonsForTask } from "../lib/repo-memory-store";
+import { injectionLogLine } from "../lib/repo-memory";
+import { triggerMemoryExtraction } from "../lib/repo-memory-runtime";
 import { isFileBasedOutput, isReadOnlyOutput } from "../lib/output-type";
 import { getRepoDest, getWorkspacePath, ensureWorkspace } from "../lib/workspace";
 import { runCleanup } from "../lib/cleanup";
@@ -371,7 +374,7 @@ async function runTeamPipeline(
     // later stages are always a fresh forward pass within this same run. A stage that
     // starts fresh after an approval decision isn't a resume either.
     const stageIsResume = i === startIndex && isResume && !(resume?.freshStage);
-    const prompt = await buildPrompt(stageTask, stageIsResume, stageIsResume ? priorLogs : undefined, globalInstructions, enableAgentDelegation, promptTask.stagedInputs ?? [], promptTask.referencedFiles ?? [], { inlineClaudeMd: !(provider instanceof CliProvider) });
+    const prompt = await buildPrompt(stageTask, stageIsResume, stageIsResume ? priorLogs : undefined, globalInstructions, enableAgentDelegation, promptTask.stagedInputs ?? [], promptTask.referencedFiles ?? [], { inlineClaudeMd: !(provider instanceof CliProvider), repoLessonsSection: promptTask.repoLessonsSection ?? "" });
     prompt.system = `${prompt.system}\n\nA team of agents is handling this task in sequence. You are currently playing the "${member.name}" role (stage ${i + 1} of ${members.length}). Do the work described in your instructions, then stop — do not attempt later stages.`;
     if (toolAccessPrompt) prompt.system = `${prompt.system}\n\n${toolAccessPrompt}`;
 
@@ -1165,10 +1168,22 @@ async function runTaskOnce(taskId: string) {
     : isReviewPr
     ? { ...task, context: effectiveContext, description: "Review the pull request for this task per the instructions in the Context section, make any necessary changes, and end with a PR review comment." }
     : { ...task, context: effectiveContext };
+  // Repo memory: the task's repo lessons, chosen once per run within the token budget (keyword
+  // scoring, no model call). Logged as one system line with the ids, and recorded on the task.
+  const memorySelection = await selectLessonsForTask(task);
+  if (memorySelection.ids.length > 0 || task.memoryTokens != null) {
+    try {
+      await recordInjection(taskId, memorySelection);
+      if (memorySelection.ids.length > 0) await log(taskId, injectionLogLine(memorySelection, memorySelection.budget), "system");
+    } catch (err) {
+      console.error("Repo memory bookkeeping failed (non-fatal):", err);
+    }
+  }
+  const repoLessonsSection = memorySelection.section;
   // The Claude CLI loads each repo's CLAUDE.md itself, so CLI runs get a pointer, not a copy.
-  const prompt = await buildPrompt(promptTask, isResume, priorLogs, globalInstructions, enableAgentDelegation, stagedInputs, referencedFiles, { inlineClaudeMd: preflightProvider?.type !== "cli" });
+  const prompt = await buildPrompt(promptTask, isResume, priorLogs, globalInstructions, enableAgentDelegation, stagedInputs, referencedFiles, { inlineClaudeMd: preflightProvider?.type !== "cli", repoLessonsSection });
   // Team stages build their own prompts from promptTask (runTeamPipeline()).
-  Object.assign(promptTask, { stagedInputs, referencedFiles });
+  Object.assign(promptTask, { stagedInputs, referencedFiles, repoLessonsSection });
 
   // Surface the verification carry-over so it's visible why a resumed run skips
   // a rebuild (or why it doesn't).
@@ -2339,6 +2354,10 @@ async function runTaskOnce(taskId: string) {
     } else {
       const finalStatus = noChangesOnly ? "no_changes" : "completed";
       await prisma.task.update({ where: { id: taskId }, data: { status: finalStatus, failedAttempts: 0 } });
+      // Repo memory: a run that succeeded after failing is a learning moment (background).
+      if (!noChangesOnly && task.failedAttempts > 0) {
+        triggerMemoryExtraction(taskId, { kind: "completed" }, { failedAttempts: task.failedAttempts });
+      }
       if (noChangesOnly) {
         await log(
           taskId,

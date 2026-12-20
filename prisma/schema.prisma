@@ -178,6 +178,16 @@ model Task {
   cacheCreationTokens   Int?
   /// Billed cost (metered providers) or API-price estimate (subscription CLIs), summed over every run.
   estimatedCost         Float?
+  /// Repo memory (src/lib/repo-memory.ts): estimated tokens of the "Repo lessons" section
+  /// injected into this task's latest run, and the ids injected (JSON array).
+  memoryTokens          Int?
+  memoryLessonIds       String?
+  /// Repo memory extraction calls made from this task's reviews, metered apart from the run.
+  memoryExtractionInputTokens  Int?
+  memoryExtractionOutputTokens Int?
+  memoryExtractionCost         Float?
+  /// Times a review requested changes on this task — an approval after one is a learning moment.
+  changeRequestCount    Int       @default(0)
   branchName            String?
   commitSha             String?
   prSummary             String?
@@ -1140,4 +1150,28 @@ model AssistantAttachment {
   createdAt       DateTime              @default(now())
 
   @@index([conversationId, createdAt])
+}
+
+// Learned memory (src/lib/repo-memory.ts). scope "repo" = per repository, keyed by the
+// normalized repo scope (normalizeScope()); scope "user" is reserved for user-preference
+// memory, keyed by user id. One short sentence per row.
+model Memory {
+  id            String    @id @default(cuid())
+  scope         String    @default("repo")
+  scopeKey      String
+  text          String
+  category      String    @default("gotcha")
+  // "auto" (extracted from a review) | "user" (written on the Repositories page / API / MCP)
+  source        String    @default("auto")
+  // JSON array of the task ids it was learned from
+  sourceTaskIds String    @default("[]")
+  confidence    Float     @default(0.5)
+  pinned        Boolean   @default(false)
+  status        String    @default("active")
+  useCount      Int       @default(0)
+  lastUsedAt    DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@index([scope, scopeKey, status])
 }

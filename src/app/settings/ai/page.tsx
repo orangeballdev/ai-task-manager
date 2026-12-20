@@ -20,6 +20,7 @@ import { ProviderTierModels } from "@/components/ProviderTierModels";
 import { defaultTierModels, effectiveTierModels, type StageModelTier, type TierModelMap } from "@/lib/model-tiers";
 import { pricingToRows, rowsToPricing, type CustomPriceRow } from "@/lib/custom-pricing";
 import { SMART_MODEL_PICKER_SETTING, parseSmartModelSettings } from "@/lib/smart-model";
+import { DEFAULT_MEMORY_TOKEN_BUDGET, MAX_MEMORY_TOKEN_BUDGET, MEMORY_TOKEN_BUDGET_SETTING_KEY, parseMemoryBudget } from "@/lib/repo-memory";
 import { AUTOCOMPACT_SETTING_KEY, DEFAULT_AUTOCOMPACT_WINDOW, MAX_AUTOCOMPACT_WINDOW, MIN_AUTOCOMPACT_WINDOW, formatCompactWindow, resolveAutoCompactWindow } from "@/lib/auto-compact";
 import {
   BACKGROUND_GRACE_SETTING_KEY,
@@ -860,6 +861,68 @@ function SmartModelSettings() {
             Each run&apos;s log says what was picked and why.
           </p>
         )}
+      </CardContent>
+    </Card>
+  );
+}
+
+function RepoMemorySettings() {
+  const [value, setValue] = useState("");
+  const [loaded, setLoaded] = useState(false);
+  const savedRef = useRef("");
+
+  useEffect(() => {
+    fetch("/api/settings")
+      .then((r) => r.json())
+      .then((data: Record<string, string>) => {
+        const shown = String(parseMemoryBudget(data[MEMORY_TOKEN_BUDGET_SETTING_KEY]));
+        setValue(shown);
+        savedRef.current = shown;
+        setLoaded(true);
+      })
+      .catch(() => setLoaded(true));
+  }, []);
+
+  async function commit() {
+    const next = String(parseMemoryBudget(value));
+    setValue(next);
+    if (savedRef.current === next) return;
+    try {
+      await saveSetting(MEMORY_TOKEN_BUDGET_SETTING_KEY, next);
+      savedRef.current = next;
+      toast.success("Saved");
+    } catch {
+      toast.error("Failed to save");
+    }
+  }
+
+  if (!loaded) return <div className="h-24 bg-muted rounded animate-pulse" />;
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle id="repo-memory" className="text-base scroll-mt-24">Repo memory budget</CardTitle>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-4">
+        <p className="text-sm text-muted-foreground">
+          Lessons learned from reviews (when you request changes, approve after changes, or a failed task is fixed) are
+          added to later tasks on the same repository as a short &quot;Repo lessons&quot; list. This caps how many tokens that
+          list may use per task; pinned lessons count toward it too. Turn memory on or off per repository, and manage its
+          lessons, on the Repositories page.
+        </p>
+        <div className="flex flex-col gap-2 max-w-xs">
+          <Label htmlFor="repo-memory-budget">Tokens per task</Label>
+          <Input
+            id="repo-memory-budget"
+            inputMode="numeric"
+            value={value}
+            onChange={(e) => setValue(e.target.value)}
+            onBlur={() => void commit()}
+          />
+          <p className="text-xs text-muted-foreground">
+            0–{MAX_MEMORY_TOKEN_BUDGET}. Default {DEFAULT_MEMORY_TOKEN_BUDGET}. 0 injects nothing (lessons are still learned).
+          </p>
+        </div>
       </CardContent>
     </Card>
   );
@@ -1948,6 +2011,7 @@ export default function AISettingsPage() {
       <SmartProviderSettings onEnabledChange={setSmartPickerEnabled} />
       <SmartModelSettings />
       <ContextCompactionSettings />
+      <RepoMemorySettings />
       <BackgroundGraceSettings />
 
       <HealthCheckSettings />

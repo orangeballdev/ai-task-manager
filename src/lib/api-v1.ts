@@ -2,6 +2,7 @@
 // place means every v1 route returns the same task shape, and internal-only columns
 // (workspacePath, systemPrompt, prompt-builder internals, etc.) never leak into the
 // public contract just because a new field got added to the Task model.
+import { taskMemoryStats } from "./repo-memory";
 import { normalizeConnectorSelection } from "./connectors/registry";
 import type { Task, TaskRepo } from "@/generated/prisma/client";
 import { readReviewMetadata, type ReviewMetadata } from "@/lib/review-only";
@@ -53,6 +54,8 @@ export interface PublicTask {
   cacheReadTokens: number | null;
   cacheCreationTokens: number | null;
   estimatedCost: number | null;
+  /** Repo memory overhead: lesson tokens injected into the latest run, extraction calls. Null when unused. */
+  memory: ReturnType<typeof taskMemoryStats>;
   retryCount: number;
   labels: string[] | null;
   notes: string | null;
@@ -108,6 +111,7 @@ export function serializeTask(task: Task & { repos?: TaskRepo[] }): PublicTask {
     cacheReadTokens: task.cacheReadTokens,
     cacheCreationTokens: task.cacheCreationTokens,
     estimatedCost: task.estimatedCost,
+    memory: taskMemoryStats(task),
     retryCount: task.retryCount,
     labels: safeJsonParse(task.labels),
     notes: task.notes,

@@ -108,7 +108,32 @@ const SAVED_REPO_EXAMPLE = {
   defaultTeamId: null,
   defaultWorkload: null,
   maxConcurrentTasks: 2,
+  memoryEnabled: true,
 };
+
+const MEMORY_EXAMPLE = {
+  id: "clt9mem00000",
+  scope: "repo",
+  text: "Run pnpm lint before committing.",
+  category: "build/test",
+  source: "auto",
+  sourceTaskIds: ["clt9task0000"],
+  confidence: 0.65,
+  pinned: false,
+  status: "active",
+  useCount: 4,
+  lastUsedAt: "2026-12-18T10:02:11.000Z",
+  createdAt: "2026-12-10T09:00:00.000Z",
+  updatedAt: "2026-12-18T10:02:11.000Z",
+};
+
+const MEMORY_FIELD_PARAMS: ApiParam[] = [
+  { name: "text", type: "string", description: "The lesson: one short sentence, at most 160 characters." },
+  { name: "category", type: "string", description: "One of build/test, style, architecture, dependencies, process, gotcha." },
+  { name: "pinned", type: "boolean", description: "Pinned lessons are always injected (they still count toward the token budget) and never auto-archived." },
+  { name: "status", type: "string", description: "'active' or 'archived' (archived lessons are never injected)." },
+  { name: "confidence", type: "number", description: "0–1. Higher ranks first when choosing what fits the budget." },
+];
 
 export const API_ENDPOINTS: ApiEndpoint[] = [
   {
@@ -640,6 +665,56 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     bodyExample: JSON.stringify({ url: "https://github.com/acme/api.git" }, null, 2),
     successStatus: 200,
     responseExample: JSON.stringify({ data: SAVED_REPO_EXAMPLE }, null, 2),
+  },
+  {
+    id: "list-repo-memory",
+    method: "GET",
+    path: "/api/v1/repos/memory",
+    summary: "List a repository's memory",
+    description:
+      "Lessons learned for a saved repository: short rules extracted in the background when a review requests changes, " +
+      "when a task is approved after changes, or when a failed task is fixed, plus any written by hand. The relevant " +
+      "ones are added to each new task on the repo as a \"Repo lessons\" list, within the global token budget " +
+      "(`tokenBudget`). Pinned first, then by confidence. 404 (`repo_not_found`) when the repo isn't saved.",
+    queryParams: [
+      { name: "url", type: "string", required: true, description: "The saved repo's URL (either form)." },
+      { name: "includeArchived", type: "boolean", description: "Also list archived lessons. Defaults to false." },
+    ],
+    successStatus: 200,
+    responseExample: JSON.stringify({ data: { repo: { url: "https://github.com/acme/api.git", alias: "api", memoryEnabled: true }, tokenBudget: 400, maxActive: 30, lessons: [MEMORY_EXAMPLE] } }, null, 2),
+  },
+  {
+    id: "add-repo-memory",
+    method: "POST",
+    path: "/api/v1/repos/memory",
+    summary: "Add a lesson to a repository's memory",
+    description: "Adds a lesson of your own (source `user`, confidence 0.9 unless given). Extractions never replace a user's lesson.",
+    bodyParams: [{ name: "url", type: "string", required: true, description: "The saved repo's URL." }, ...MEMORY_FIELD_PARAMS],
+    bodyExample: JSON.stringify({ url: "https://github.com/acme/api.git", text: "UI uses shadcn/ui; don't add MUI.", category: "dependencies", pinned: true }, null, 2),
+    successStatus: 201,
+    responseExample: JSON.stringify({ data: { ...MEMORY_EXAMPLE, text: "UI uses shadcn/ui; don't add MUI.", category: "dependencies", source: "user", confidence: 0.9, pinned: true, useCount: 0, sourceTaskIds: [] } }, null, 2),
+  },
+  {
+    id: "update-repo-memory",
+    method: "PATCH",
+    path: "/api/v1/repos/memory/{id}",
+    summary: "Update a lesson",
+    description: "Edit, pin/unpin, archive (`status: \"archived\"`) or restore a lesson. Fields left out are unchanged.",
+    pathParams: [{ name: "id", type: "string", required: true, description: "Lesson id." }],
+    bodyParams: MEMORY_FIELD_PARAMS,
+    bodyExample: JSON.stringify({ pinned: true }, null, 2),
+    successStatus: 200,
+    responseExample: JSON.stringify({ data: { ...MEMORY_EXAMPLE, pinned: true } }, null, 2),
+  },
+  {
+    id: "delete-repo-memory",
+    method: "DELETE",
+    path: "/api/v1/repos/memory/{id}",
+    summary: "Delete a lesson",
+    description: "Deletes a lesson permanently. To stop using it but keep it, archive it instead.",
+    pathParams: [{ name: "id", type: "string", required: true, description: "Lesson id." }],
+    successStatus: 200,
+    responseExample: JSON.stringify({ data: { id: MEMORY_EXAMPLE.id } }, null, 2),
   },
   {
     id: "list-teams",

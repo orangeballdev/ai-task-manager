@@ -8,8 +8,10 @@ import {
   AlertTriangle, Bot, CalendarClock, CheckCircle2, ClipboardList, Clock, ExternalLink, FileText, FolderOpen,
   GitBranch, GitCommitHorizontal, GitPullRequest, Info, MinusCircle, Pencil, PlayCircle, Repeat, ScrollText,
   ListTree, SquareTerminal, Tag, Users, Eye, StickyNote, Clapperboard, Database,
-  Package, Settings2,
+  Package, Settings2, Brain,
 } from "lucide-react";
+import { taskMemoryStats } from "@/lib/repo-memory";
+import { formatCost, formatTokens } from "@/lib/token-cost";
 import { CronExpressionParser } from "cron-parser";
 import { prisma } from "@/lib/db";
 import { cookies } from "next/headers";
@@ -894,6 +896,25 @@ export default async function TaskDetailPage({ params, searchParams }: { params:
               nextRetryAt={task.nextRetryAt ? new Date(task.nextRetryAt).toISOString() : null}
             />
           )}
+
+          {/* Repo memory overhead: lessons injected into the prompt + background extraction. */}
+          {(() => {
+            const mem = taskMemoryStats(task);
+            if (!mem || (mem.injectedTokens === 0 && !mem.extraction)) return null;
+            return (
+              <SidebarCard title="Repo memory" icon={<Brain className="size-4" />}>
+                <DetailRow label="Lessons injected">
+                  {mem.injectedLessonIds.length} (~{formatTokens(mem.injectedTokens)} tokens)
+                </DetailRow>
+                {mem.extraction && (
+                  <DetailRow label="Lesson extraction">
+                    {formatTokens(mem.extraction.inputTokens + mem.extraction.outputTokens)} tokens
+                    {mem.extraction.estimatedCostUsd != null && ` · ${formatCost(mem.extraction.estimatedCostUsd)}`}
+                  </DetailRow>
+                )}
+              </SidebarCard>
+            );
+          })()}
 
           {task.isRecurringTemplate && (
             <SidebarCard title="Schedule" icon={<CalendarClock className="size-4" />}>

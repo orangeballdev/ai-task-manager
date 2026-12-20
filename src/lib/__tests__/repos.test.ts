@@ -14,6 +14,7 @@ import {
   resolveRepoBranches,
   resolveRepoDefaults,
   upsertSavedRepo,
+  isRepoMemoryEnabled,
 } from "../repos";
 
 // In-memory stand-in for the Prisma `setting` model so these tests don't need
@@ -530,4 +531,30 @@ test("resolveRepoDefaults takes the default team from the first repo that has on
   );
   assert.equal(resolved.defaultTeamId, "team-c");
   assert.equal((await resolveRepoDefaults(["https://github.com/acme/a.git"], client)).defaultTeamId, undefined);
+});
+
+test("repo memory is on by default; only an explicit false is stored, null/true turn it back on", async () => {
+  const client = fakeClient();
+  const url = "https://github.com/acme/mem.git";
+  await upsertSavedRepo({ url }, client);
+  let repo = (await getSavedRepos(client)).find((r) => r.url === url);
+  assert.equal(repo?.memoryEnabled, undefined);
+  assert.equal(isRepoMemoryEnabled(repo), true);
+
+  await upsertSavedRepo({ url, memoryEnabled: false }, client);
+  repo = (await getSavedRepos(client)).find((r) => r.url === url);
+  assert.equal(repo?.memoryEnabled, false);
+  assert.equal(isRepoMemoryEnabled(repo), false);
+
+  // An unrelated update keeps it off.
+  await upsertSavedRepo({ url, defaultPriority: "high" }, client);
+  assert.equal(isRepoMemoryEnabled((await getSavedRepos(client)).find((r) => r.url === url)), false);
+
+  await upsertSavedRepo({ url, memoryEnabled: null }, client);
+  assert.equal(isRepoMemoryEnabled((await getSavedRepos(client)).find((r) => r.url === url)), true);
+  await upsertSavedRepo({ url, memoryEnabled: false }, client);
+  await upsertSavedRepo({ url, memoryEnabled: true }, client);
+  assert.equal(isRepoMemoryEnabled((await getSavedRepos(client)).find((r) => r.url === url)), true);
+  // An unsaved repo has no memory.
+  assert.equal(isRepoMemoryEnabled(undefined), false);
 });

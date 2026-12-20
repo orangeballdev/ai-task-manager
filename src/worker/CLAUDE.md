@@ -50,3 +50,7 @@ A run stopped by a usage limit (`shouldRetry`) or a dead login (`authFailed`) ke
 
 `Task.lastRunModel`/`lastRunEffort` record what the last single-agent run used: the model and effort it was started with, then the model that actually answered (`ExecutionResult.model`). The task page shows them, so a "Smart model" task reads e.g. `claude-opus-5-5 (smart pick)` and a task with no model pinned shows the real one instead of nothing.
 
+
+## Repo memory
+
+Before building the prompt, `runTaskOnce()` calls `selectLessonsForTask()` once per run and hands the rendered "Repo lessons" section to `buildPrompt()` (`repoLessonsSection`; team stages reuse it via `promptTask`). It logs one system line with the injected lesson ids and records `Task.memoryTokens`/`memoryLessonIds` only when something was injected now or before. A run that completes after failing (`failedAttempts` > 0 at pick-up) fires a background lesson extraction. Memory failures are logged and never affect the run. See `docs/architecture/repo-defaults.md`.
