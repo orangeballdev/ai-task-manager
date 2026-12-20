@@ -36,6 +36,18 @@ export interface AssistantToolContext {
   origin: string;
   /** Settings → Plugins, so a disabled workload isn't offered. */
   enabledPlugins: Record<string, boolean>;
+  /**
+   * Optional policy for write calls, asked before a write runs or is queued for
+   * confirmation (read tools are never asked). A string denies the call: the model gets it
+   * back as the tool's error and nothing is done. `taskCount` is create_tasks' expanded task
+   * count (0 for other tools). Unset in the Chat page and Slack; webhook runs pass their
+   * guardrails (WebhookRunGuard in src/lib/webhook-assistant.ts).
+   */
+  reviewWrite?: (call: { toolName: string; input: Record<string, unknown>; taskCount: number }) => string | null | Promise<string | null>;
+}
+
+function deniedResult(message: string): PreparedCall {
+  return { kind: "result", result: { error: message, denied: true }, isError: true };
 }
 
 /** The MCP tool the chat may call by this name (undefined for unknown or excluded tools). */
@@ -169,6 +181,8 @@ export async function prepareToolCall(name: string, rawInput: unknown, ctx: Assi
         return { kind: "result", result: { error: "Nothing was created — fix these and call create_tasks again.", problems }, isError: true };
       }
       const normalized = { tasks: expansion.tasks };
+      const denied = await ctx.reviewWrite?.({ toolName: name, input: normalized, taskCount: expansion.tasks.length });
+      if (denied) return deniedResult(denied);
       if (needsConfirmation(CREATE_TASKS_META, input, expansion.tasks.length)) {
         return { kind: "confirm", toolName: name, input: normalized, summary: summarizeAction(name, input, expansion.tasks) };
       }
@@ -177,6 +191,10 @@ export async function prepareToolCall(name: string, rawInput: unknown, ctx: Assi
     }
     const tool = chatTool(name);
     if (tool) {
+      if (tool.access !== "read") {
+        const denied = await ctx.reviewWrite?.({ toolName: name, input, taskCount: 0 });
+        if (denied) return deniedResult(denied);
+      }
       if (needsConfirmation(tool, input)) {
         return { kind: "confirm", toolName: name, input, summary: summarizeAction(name, input, undefined, tool) };
       }
@@ -227,4 +245,9 @@ export async function executeAction(toolName: string, input: Record<string, unkn
   const tool = chatTool(toolName);
   if (!tool) throw new McpToolError(`Unknown action '${toolName}'.`);
   return tool.handler(input, mcpContext(ctx));
+}
+
+/** The write tools the assistant can call (create_tasks included) — what a webhook's allowlist may name. */
+export function assistantWriteToolNames(): string[] {
+  return [CREATE_TASKS_TOOL, ...chatMcpTools().filter((t) => t.access !== "read").map((t) => t.name)];
 }

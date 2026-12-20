@@ -588,6 +588,20 @@ model Webhook {
   mode            String         @default("task")
   // pr_review only: also review when new commits are pushed to an open PR.
   reviewOnUpdate  Boolean        @default(true)
+  // "assistant" mode (src/lib/webhook-assistant.ts): each signed delivery starts a
+  // non-interactive platform-assistant conversation (source "webhook") whose pending
+  // confirmations are auto-approved within the guardrails below.
+  // Extra instructions put in front of the payload, e.g. "for Sentry errors in logs-saas,
+  // create a fix task and start it".
+  assistantInstructions String?
+  // The app account the conversation runs as (owns its tasks, sees it on the Chat page).
+  // Null = the webhook's owner (createdByUserId).
+  runAsUserId     String?
+  // JSON array of write tools the assistant may use (null = DEFAULT_WEBHOOK_ALLOWED_ACTIONS).
+  allowedActions  String?
+  // Caps: tasks created per delivery, and accepted deliveries per hour.
+  maxTasksPerEvent Int           @default(5)
+  rateLimitPerHour Int           @default(30)
   // The account that owns the webhook: only it sees and manages the webhook, and its tasks
   // are owned by (and clone with the SSH keys of) that account. Null = unowned (created
   // while signed out or before owners existed): visible to everyone, adopted on next edit.
@@ -605,15 +619,32 @@ model WebhookEvent {
   id           String   @id @default(cuid())
   webhookId    String
   webhook      Webhook  @relation(fields: [webhookId], references: [id], onDelete: Cascade)
-  status       String   // "success" | "unauthorized" | "error" | "ignored"
+  // "success" | "unauthorized" | "error" | "ignored"; assistant mode also "accepted" /
+  // "running" (in the background), "duplicate" and "rate_limited".
+  status       String
   taskId       String?
   errorMessage String?
   // pr_review: "<pr url>@<head sha>", so a redelivery or an edit that pushed no new
-  // commits doesn't queue a second review of the same commit.
+  // commits doesn't queue a second review of the same commit. Assistant mode: the
+  // delivery id header (also on "duplicate" rows).
   dedupeKey    String?
+  // Assistant mode only. The delivery id of the accepted delivery (unique per webhook, so
+  // a retried delivery can't start a second run even when two arrive at once).
+  deliveryKey    String?
+  conversationId String?
+  eventType      String?
+  // The sanitised, size-capped payload and headers the prompt was built from (JSON).
+  payload        String?
+  // JSON audit log: every tool call, its outcome, auto-approved and denied actions.
+  log            String?
+  // JSON array of the task ids the run created.
+  taskIds        String?
+  finishedAt     DateTime?
   createdAt    DateTime @default(now())
 
   @@index([webhookId, dedupeKey])
+  @@index([webhookId, createdAt])
+  @@unique([webhookId, deliveryKey])
 }
 
 // A Slack thread the bot answers in, mapped to one platform-assistant conversation
@@ -1132,8 +1163,9 @@ model AssistantConversation {
   // Bumped each time the history is cleared (DELETE …/messages). A turn or a pending
   // action from an earlier generation can't write to or act on the cleared conversation.
   generation      Int               @default(0)
-  // Where it was started: "app" (the Chat page / API) or "slack" (a Slack thread, see
-  // SlackThread). Every source runs the same assistant and is viewable on the Chat page.
+  // Where it was started: "app" (the Chat page / API), "slack" (a Slack thread, see
+  // SlackThread) or "webhook" (an assistant-mode webhook delivery, see WebhookEvent). Every
+  // source runs the same assistant and is viewable on the Chat page.
   source          String            @default("app")
   createdAt       DateTime          @default(now())
   updatedAt       DateTime          @updatedAt
@@ -1162,6 +1194,8 @@ model AssistantAction {
   generation     Int                   @default(0)
   // JSON: the execution result (per-item for bulk actions).
   result         String?
+  // Approved by a webhook run's guardrails rather than a person (src/lib/webhook-assistant.ts).
+  autoApproved   Boolean               @default(false)
   createdAt      DateTime              @default(now())
   decidedAt      DateTime?
 

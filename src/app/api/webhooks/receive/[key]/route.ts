@@ -15,12 +15,16 @@ import {
 } from "@/lib/pr-webhook";
 import { buildPrWebhookReviewContext } from "@/lib/review-pr";
 import { webhookLookup } from "@/lib/webhook-ids";
+import { acceptAssistantDelivery } from "@/lib/webhook-assistant-runtime";
+import { publicOrigin } from "@/lib/auth/oauth-providers";
 
 // Public (isPublicPath): authenticated by the webhook's own secret — the configured
 // header, GitLab's X-Gitlab-Token, or an X-Hub-Signature(-256) HMAC (GitHub, Bitbucket).
 // <key> is the webhook's UUID publicId, or the pre-UUID slug of a webhook whose old URL
 // hasn't been retired yet (answered with a Deprecation header). Tasks it creates belong to
 // the webhook's owner (createdByUserId) — see src/lib/webhook-ids.ts.
+// "assistant" mode accepts only HMAC-signed deliveries and answers 202 at once: the payload
+// starts a platform-assistant conversation in the background (src/lib/webhook-assistant-runtime.ts).
 
 async function logEvent(webhookId: string, status: string, taskId?: string, errorMessage?: string, dedupeKey?: string) {
   try {
@@ -190,6 +194,16 @@ async function handleDelivery(req: NextRequest, webhook: WebhookRow): Promise<Ne
   const rawBody = await req.text();
   const headers: Record<string, string> = {};
   req.headers.forEach((value, key) => { headers[key.toLowerCase()] = value; });
+
+  if (webhook.mode === "assistant") {
+    try {
+      const res = await acceptAssistantDelivery(webhook, { headers, rawBody }, { origin: publicOrigin(req.headers, req.url) });
+      return NextResponse.json(res.body, { status: res.status, headers: res.headers });
+    } catch (e) {
+      await logEvent(webhook.id, "error", undefined, String(e));
+      return NextResponse.json({ error: String(e) }, { status: 500 });
+    }
+  }
 
   if (!verifyWebhookSecret({ headers, rawBody, secret: webhook.secretToken, secretHeader: webhook.secretHeader })) {
     await logEvent(webhook.id, "unauthorized");

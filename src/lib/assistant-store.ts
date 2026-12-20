@@ -45,13 +45,18 @@ export function publicAction(a: AssistantAction) {
     summary: parseJson<ActionSummary | null>(a.summary, null),
     input: parseJson<unknown>(a.input, null),
     result: parseJson<unknown>(a.result, null),
+    // Approved by a webhook run's guardrails, not by a person (src/lib/webhook-assistant.ts).
+    autoApproved: a.autoApproved ?? false,
     createdAt: a.createdAt.toISOString(),
     decidedAt: a.decidedAt?.toISOString() ?? null,
   };
 }
 
-/** Where a conversation was started: the Chat page / API, or a Slack thread (src/integrations/slack.ts). */
-export type ConversationSource = "app" | "slack";
+/**
+ * Where a conversation was started: the Chat page / API, a Slack thread
+ * (src/integrations/slack.ts) or an assistant-mode webhook delivery (src/lib/webhook-assistant-runtime.ts).
+ */
+export type ConversationSource = "app" | "slack" | "webhook";
 
 export async function createConversation(userId: string | null, title?: string, source: ConversationSource = "app") {
   // (Without a title, the schema default: DEFAULT_CONVERSATION_TITLE.)

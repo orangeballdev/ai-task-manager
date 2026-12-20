@@ -308,8 +308,9 @@ export function forkFetchInstruction(pr: PullRequestInfo): string {
   }
 }
 
-export type WebhookMode = "task" | "pr_review";
+/** "assistant": the delivery starts a platform-assistant conversation (src/lib/webhook-assistant.ts). */
+export type WebhookMode = "task" | "pr_review" | "assistant";
 
 export function normalizeWebhookMode(value: unknown): WebhookMode {
-  return value === "pr_review" ? "pr_review" : "task";
+  return value === "pr_review" || value === "assistant" ? value : "task";
 }
