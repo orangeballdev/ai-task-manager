@@ -50,10 +50,13 @@ export function publicAction(a: AssistantAction) {
   };
 }
 
-export async function createConversation(userId: string | null, title?: string) {
+/** Where a conversation was started: the Chat page / API, or a Slack thread (src/integrations/slack.ts). */
+export type ConversationSource = "app" | "slack";
+
+export async function createConversation(userId: string | null, title?: string, source: ConversationSource = "app") {
   // (Without a title, the schema default: DEFAULT_CONVERSATION_TITLE.)
   return prisma.assistantConversation.create({
-    data: { createdByUserId: userId, ...(title?.trim() && { title: title.trim().slice(0, 200) }) },
+    data: { createdByUserId: userId, source, ...(title?.trim() && { title: title.trim().slice(0, 200) }) },
   });
 }
 
@@ -62,12 +65,13 @@ export async function listConversations(userId: string | null, limit = 50) {
     where: conversationOwnerFilter(userId),
     orderBy: { updatedAt: "desc" },
     take: limit,
-    select: { id: true, title: true, model: true, createdAt: true, updatedAt: true, _count: { select: { actions: { where: { status: "pending" } } } } },
+    select: { id: true, title: true, model: true, source: true, createdAt: true, updatedAt: true, _count: { select: { actions: { where: { status: "pending" } } } } },
   });
   return rows.map((r: (typeof rows)[number]) => ({
     id: r.id,
     title: r.title,
     model: r.model,
+    source: r.source,
     pendingActions: r._count.actions,
     createdAt: r.createdAt.toISOString(),
     updatedAt: r.updatedAt.toISOString(),
@@ -91,6 +95,7 @@ export async function conversationDetail(c: AssistantConversation) {
     model: c.model,
     providerId: c.providerId,
     effort: c.effort,
+    source: c.source,
     createdAt: c.createdAt.toISOString(),
     updatedAt: c.updatedAt.toISOString(),
     messages: transcriptForDisplay(conversationHistory(c)),

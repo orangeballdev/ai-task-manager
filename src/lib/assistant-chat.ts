@@ -12,6 +12,8 @@ export interface ConversationListItem {
   id: string;
   title: string;
   model: string | null;
+  /** Where it was started ("app" or "slack"); older servers leave it out. */
+  source?: string;
   pendingActions: number;
   createdAt: string;
   updatedAt: string;

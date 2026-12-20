@@ -616,15 +616,39 @@ model WebhookEvent {
   @@index([webhookId, dedupeKey])
 }
 
-model SlackConversation {
-  threadTs  String   @id
+// A Slack thread the bot answers in, mapped to one platform-assistant conversation
+// (AssistantConversation with source "slack"), so follow-ups in the thread keep context.
+// See src/integrations/CLAUDE.md.
+model SlackThread {
+  id             String   @id @default(cuid())
+  channelId      String
+  // The thread's root message ts (the message that started the conversation).
+  threadTs       String
+  conversationId String
+  // The Slack user who started it: only they (or a Slack user on the same app account,
+  // or a configured approver) can continue it or approve its confirmations.
+  slackUserId    String
+  // The app account it runs as (createdByUserId of the conversation); null while sign-in is off.
+  appUserId      String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@unique([channelId, threadTs])
+  @@index([conversationId])
+}
+
+// A task the assistant created or started from a Slack thread; the notification poller
+// posts in the thread once it finishes.
+model SlackTaskWatch {
+  id        String   @id @default(cuid())
   channelId String
-  messages  String   // JSON: ChatMessage[]
-  proposed  String?  // JSON: ProposedTask when AI has proposed one
-  taskId    String?  // set when task is created from this conversation
+  threadTs  String
+  taskId    String
   notified  Boolean  @default(false)
   createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+
+  @@unique([channelId, threadTs, taskId])
+  @@index([notified])
 }
 
 model Integration {
@@ -1108,6 +1132,9 @@ model AssistantConversation {
   // Bumped each time the history is cleared (DELETE …/messages). A turn or a pending
   // action from an earlier generation can't write to or act on the cleared conversation.
   generation      Int               @default(0)
+  // Where it was started: "app" (the Chat page / API) or "slack" (a Slack thread, see
+  // SlackThread). Every source runs the same assistant and is viewable on the Chat page.
+  source          String            @default("app")
   createdAt       DateTime          @default(now())
   updatedAt       DateTime          @updatedAt
   actions         AssistantAction[]

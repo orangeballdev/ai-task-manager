@@ -36,6 +36,8 @@ interface IntegrationConfig {
   allowedSenders?: string;
   repoUrl?: string;
   repoAlias?: string;
+  defaultUserEmail?: string;
+  approvers?: string;
 }
 
 interface Integration {
@@ -71,6 +73,8 @@ function SlackBotCard() {
   const [aiProviderId, setAiProviderId] = useState<string>("default");
   const [modelSelectValue, setModelSelectValue] = useState("default");
   const [model, setModel] = useState("");
+  const [defaultUserEmail, setDefaultUserEmail] = useState("");
+  const [approvers, setApprovers] = useState("");
 
   const load = useCallback(async () => {
     try {
@@ -92,6 +96,8 @@ function SlackBotCard() {
         setModel(savedModel);
         // Treat the saved model as a known value — dynamic list will have it
         setModelSelectValue(savedModel || "default");
+        setDefaultUserEmail(slack.config.defaultUserEmail ?? "");
+        setApprovers(slack.config.approvers ?? "");
       }
     } catch {
       toast.error("Failed to load integrations");
@@ -135,6 +141,9 @@ function SlackBotCard() {
       const config: Record<string, string | undefined> = {
         aiProviderId: aiProviderId !== "default" ? aiProviderId : undefined,
         model: modelSelectValue === "default" ? undefined : (modelSelectValue === "custom" ? model.trim() || undefined : model || undefined),
+        // Empty clears the stored value (the PATCH route drops empty keys).
+        defaultUserEmail: defaultUserEmail.trim(),
+        approvers: approvers.trim(),
       };
 
       // Only send token if it's been edited (not the mask placeholder)
@@ -264,28 +273,28 @@ function SlackBotCard() {
       {expanded && (
         <CardContent className="flex flex-col gap-5 pt-0">
           <p className="text-sm text-muted-foreground">
-            An AI-powered Slack bot that lets your team create and manage tasks directly from Slack.
-            Mention the bot in any channel or send it a DM to describe what you want to do, it can
-            propose tasks, check status, view logs, and notify you when tasks complete.
+            Brings the Chat assistant to Slack. Mention the bot in a channel or send it a DM: it
+            answers with the same assistant, tools and approvals as the Chat page, acting as your
+            account. Each Slack thread is one conversation, so reply in the thread to follow up, and
+            it shows on your Chat page too.
           </p>
 
           <div className="rounded-md bg-muted/50 border border-border px-4 py-3 text-sm text-muted-foreground space-y-1">
             <p className="font-medium text-foreground">What the Slack bot can do</p>
             <ul className="list-disc list-inside space-y-0.5 text-xs mt-1">
-              <li>Propose and create tasks from natural language descriptions</li>
-              <li>List tasks by status (pending, running, completed, failed)</li>
-              <li>Report task status and recent output</li>
-              <li>Notify you in-thread when tasks complete or fail</li>
-              <li>Send messages to running agents mid-task</li>
-              <li>Make direct API calls to query or update the task manager</li>
+              <li>Everything the Chat assistant can: create tasks (one or one per repo), start, edit and cancel them, answer questions about tasks, logs, files and repos</li>
+              <li>Ask for approval with Approve / Reject buttons before bulk, destructive or settings changes</li>
+              <li>Link tasks and downloads straight to this app</li>
+              <li>Post in the thread when the tasks it created finish</li>
             </ul>
           </div>
 
           <div className="flex flex-col gap-4 border-t border-border pt-4">
             <p className="text-sm font-medium">Credentials</p>
             <p className="text-xs text-muted-foreground">
-              Create a Slack app with Socket Mode enabled and Bot Token Scopes: <code className="bg-muted px-1 rounded">app_mentions:read</code>, <code className="bg-muted px-1 rounded">channels:history</code>, <code className="bg-muted px-1 rounded">chat:write</code>, <code className="bg-muted px-1 rounded">groups:history</code>, <code className="bg-muted px-1 rounded">im:history</code>, <code className="bg-muted px-1 rounded">im:read</code>, <code className="bg-muted px-1 rounded">im:write</code>, <code className="bg-muted px-1 rounded">mpim:history</code>.
-              Enable Socket Mode with an app-level token with <code className="bg-muted px-1 rounded">connections:write</code> scope.
+              Create a Slack app with Socket Mode and Interactivity turned on (Socket Mode needs no request URL). Bot Token Scopes: <code className="bg-muted px-1 rounded">app_mentions:read</code>, <code className="bg-muted px-1 rounded">channels:history</code>, <code className="bg-muted px-1 rounded">groups:history</code>, <code className="bg-muted px-1 rounded">im:history</code>, <code className="bg-muted px-1 rounded">mpim:history</code>, <code className="bg-muted px-1 rounded">chat:write</code>, <code className="bg-muted px-1 rounded">im:read</code>, <code className="bg-muted px-1 rounded">im:write</code>, <code className="bg-muted px-1 rounded">reactions:write</code>, <code className="bg-muted px-1 rounded">users:read</code>, <code className="bg-muted px-1 rounded">users:read.email</code>.
+              Subscribe to the bot events <code className="bg-muted px-1 rounded">app_mention</code>, <code className="bg-muted px-1 rounded">message.im</code>, <code className="bg-muted px-1 rounded">message.channels</code>, <code className="bg-muted px-1 rounded">message.groups</code>, and turn on the Messages tab under App Home so people can DM the bot.
+              Socket Mode needs an app-level token with <code className="bg-muted px-1 rounded">connections:write</code> scope. The full guide is in the docs under Slack.
             </p>
 
             <div className="flex flex-col gap-2">
@@ -415,145 +424,43 @@ function SlackBotCard() {
                   placeholder="e.g. claude-sonnet-5-5"
                 />
               )}
-            </div>
-          </div>
-
-          <div className="flex flex-col gap-4 border-t border-border pt-4">
-            <p className="text-sm font-medium">Credentials</p>
-            <p className="text-xs text-muted-foreground">
-              Create a Slack app with Socket Mode enabled and Bot Token Scopes: <code className="bg-muted px-1 rounded">app_mentions:read</code>, <code className="bg-muted px-1 rounded">channels:history</code>, <code className="bg-muted px-1 rounded">chat:write</code>, <code className="bg-muted px-1 rounded">groups:history</code>, <code className="bg-muted px-1 rounded">im:history</code>, <code className="bg-muted px-1 rounded">im:read</code>, <code className="bg-muted px-1 rounded">im:write</code>, <code className="bg-muted px-1 rounded">mpim:history</code>.
-              Enable Socket Mode with an app-level token with <code className="bg-muted px-1 rounded">connections:write</code> scope.
-            </p>
-
-            <div className="flex flex-col gap-2">
-              <Label htmlFor="bot-token">Bot Token <span className="text-muted-foreground font-normal text-xs">(xoxb-…)</span></Label>
-              {botTokenConfigured && !botTokenEditing ? (
-                <div className="flex items-center justify-between rounded-md border border-border bg-muted/30 px-3 py-2">
-                  <span className="text-sm text-muted-foreground font-mono tracking-widest">••••••••••••••••</span>
-                  <Button variant="ghost" size="sm" onClick={() => { setBotTokenEditing(true); setBotToken(""); }}>Change</Button>
-                </div>
-              ) : (
-                <div className="flex gap-2 items-end">
-                  <Input
-                    id="bot-token"
-                    type="password"
-                    value={botToken}
-                    onChange={(e) => setBotToken(e.target.value)}
-                    placeholder="xoxb-..."
-                    autoFocus={botTokenEditing}
-                  />
-                  {botTokenEditing && (
-                    <Button variant="ghost" onClick={() => { setBotTokenEditing(false); setBotToken(""); }}>Cancel</Button>
-                  )}
-                </div>
-              )}
-            </div>
-
-            <div className="flex flex-col gap-2">
-              <Label htmlFor="app-token">App Token <span className="text-muted-foreground font-normal text-xs">(xapp-…)</span></Label>
-              {appTokenConfigured && !appTokenEditing ? (
-                <div className="flex items-center justify-between rounded-md border border-border bg-muted/30 px-3 py-2">
-                  <span className="text-sm text-muted-foreground font-mono tracking-widest">••••••••••••••••</span>
-                  <Button variant="ghost" size="sm" onClick={() => { setAppTokenEditing(true); setAppToken(""); }}>Change</Button>
-                </div>
-              ) : (
-                <div className="flex gap-2 items-end">
-                  <Input
-                    id="app-token"
-                    type="password"
-                    value={appToken}
-                    onChange={(e) => setAppToken(e.target.value)}
-                    placeholder="xapp-..."
-                    autoFocus={appTokenEditing}
-                  />
-                  {appTokenEditing && (
-                    <Button variant="ghost" onClick={() => { setAppTokenEditing(false); setAppToken(""); }}>Cancel</Button>
-                  )}
-                </div>
-              )}
-            </div>
-          </div>
-
-          <div className="flex flex-col gap-4 border-t border-border pt-4">
-            <p className="text-sm font-medium">AI Configuration</p>
-            <p className="text-xs text-muted-foreground">
-              Choose which AI provider and model the Slack bot uses for its chat responses.
-              Defaults to your default AI provider if not set.
-            </p>
-
-            <div className="flex flex-col gap-2 max-w-sm">
-              <Label>AI Provider</Label>
-              <Select
-                value={aiProviderId}
-                onValueChange={(v) => {
-                  if (!v) return;
-                  setAiProviderId(v);
-                  setModelSelectValue("default");
-                  setModel("");
-                }}
-              >
-                <SelectTrigger><SelectValue placeholder="Select a provider…" /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="default">Default provider</SelectItem>
-                  {providerOptions.map((p) => (
-                    <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
               <p className="text-xs text-muted-foreground">
-                The provider used for Slack AI chat responses. If it&apos;s ever disabled or
-                rate-limited, the bot automatically uses another enabled provider instead.
+                Model a new Slack conversation starts on. Uses the provider&apos;s default model if not set.
               </p>
-              {pinnedUnavailable && (
-                <p className="text-xs text-amber-500">
-                  This provider is disabled or no longer exists — the bot is currently replying with
-                  another enabled provider.
-                </p>
-              )}
             </div>
+          </div>
 
+          <div className="flex flex-col gap-4 border-t border-border pt-4">
+            <p className="text-sm font-medium">Accounts and approvals</p>
+            <p className="text-xs text-muted-foreground">
+              When sign-in is required, the bot acts as the account whose email matches the Slack
+              user&apos;s profile email. While sign-in is off, everything runs without an account, like
+              the rest of the app.
+            </p>
             <div className="flex flex-col gap-2 max-w-sm">
-              <Label>Model</Label>
-              <Select
-                value={modelSelectValue}
-                onValueChange={(v) => {
-                  if (!v) return;
-                  setModelSelectValue(v);
-                  if (v !== "custom" && v !== "default") setModel(v);
-                  if (v === "default") setModel("");
-                }}
-              >
-                <SelectTrigger><SelectValue placeholder="Select a model…" /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="default">Provider default</SelectItem>
-                  <SelectGroup>
-                    <SelectLabel>Anthropic</SelectLabel>
-                    {ANTHROPIC_MODELS.map((m) => (
-                      <SelectItem key={m.id} value={m.id}>
-                        {m.label} <span className="text-muted-foreground text-xs ml-1">{m.id}</span>
-                      </SelectItem>
-                    ))}
-                  </SelectGroup>
-                  <SelectGroup>
-                    <SelectLabel>OpenAI</SelectLabel>
-                    {openaiModels.map((m) => (
-                      <SelectItem key={m.id} value={m.id}>
-                        {m.label} <span className="text-muted-foreground text-xs ml-1">{m.id}</span>
-                      </SelectItem>
-                    ))}
-                  </SelectGroup>
-                  <SelectItem value="custom">Custom…</SelectItem>
-                </SelectContent>
-              </Select>
-              {modelSelectValue === "custom" && (
-                <Input
-                  value={model}
-                  onChange={(e) => setModel(e.target.value)}
-                  placeholder="e.g. my-custom-model-id"
-                />
-              )}
+              <Label htmlFor="slack-default-user">Fallback account email</Label>
+              <Input
+                id="slack-default-user"
+                type="email"
+                value={defaultUserEmail}
+                onChange={(e) => setDefaultUserEmail(e.target.value)}
+                placeholder="Leave empty to refuse unmatched Slack users"
+              />
               <p className="text-xs text-muted-foreground">
-                Model used for Slack chat responses. Uses the provider&apos;s default model if not set.
+                Slack users with no matching account act as this account. Empty: they&apos;re told to ask for one.
+              </p>
+            </div>
+            <div className="flex flex-col gap-2 max-w-sm">
+              <Label htmlFor="slack-approvers">Approvers</Label>
+              <Input
+                id="slack-approvers"
+                value={approvers}
+                onChange={(e) => setApprovers(e.target.value)}
+                placeholder="U012ABCDEF, U034GHIJKL"
+              />
+              <p className="text-xs text-muted-foreground">
+                Slack member IDs (Profile → ⋯ → Copy member ID) who may approve or reject anyone&apos;s
+                requests. Otherwise only the person who asked, or someone signed in as the same account, can.
               </p>
             </div>
           </div>

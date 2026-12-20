@@ -343,8 +343,8 @@ export const SETTINGS_INDEX: SettingsIndexEntry[] = [
     href: "/settings/integrations",
     section: "Integrations",
     anchor: "slack-bot",
-    description: "Create and manage tasks from Slack.",
-    keywords: ["slack", "bot", "integration", "chat"],
+    description: "The Chat assistant in Slack: create and manage tasks from a DM or @mention, with Approve/Reject buttons.",
+    keywords: ["slack", "bot", "integration", "chat", "assistant", "approvers"],
   },
   {
     title: "GitHub",

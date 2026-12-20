@@ -88,6 +88,15 @@ function ConversationRow({
       <button type="button" onClick={onSelect} className="min-w-0 flex-1 truncate px-3 py-2 text-left" aria-current={active ? "page" : undefined}>
         {c.title}
       </button>
+      {c.source === "slack" && (
+        <span
+          data-testid="conversation-source"
+          className="mr-1 shrink-0 rounded-full bg-muted-foreground/15 px-1.5 text-[10px] font-medium text-muted-foreground"
+          title="Started in Slack: replies and approvals there and here share this conversation"
+        >
+          Slack
+        </span>
+      )}
       {c.pendingActions > 0 && (
         <span
           className="mr-1 shrink-0 rounded-full bg-[#d97757]/20 px-1.5 text-[10px] font-medium text-[#d97757]"

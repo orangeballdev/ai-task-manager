@@ -9,6 +9,16 @@ user-noticeable fixes. Each entry is a `## YYYY-MM-DD · Title` heading, a one-p
 summary (shown on the homepage and in the feed), then optional detail. Link docs pages
 as root paths, e.g. `/docs/teams`.
 
+## 2026-12-20 · The Chat assistant comes to Slack
+
+The Slack bot now runs on the same assistant as the Chat page. Ask it in a DM or with an @mention to create tasks across your repositories, start or cancel them, or answer questions about them. Bigger changes wait for you to click Approve in Slack.
+
+- Each Slack thread is one conversation: reply in the thread to follow up. It also appears on your Chat page, marked Slack.
+- Creating several tasks, cancelling or deleting, and repository or team changes show Approve and Reject buttons with the same summary as the Chat page. Only the person who asked (or an approver you name) can click them.
+- With sign-in on, the bot acts as the account matching your Slack email, so tasks are yours and use your SSH keys.
+- Task and download links open your app, and the thread hears when its tasks finish.
+- Existing Slack setups keep their tokens and provider settings. Add the new scopes and turn on Interactivity, as described in the [Slack guide](/docs/slack).
+
 ## 2026-12-20 · Suggested tasks: agents propose work for your repositories
 
 Opt a repository in and an agent scans it every week, read-only, then suggests a few worthwhile to-dos: TODO comments, outdated dependencies, missing tests, bugs, security issues, dead code, missing docs or small UX fixes. Accept the ones you want and they go straight into your backlog.

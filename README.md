@@ -55,7 +55,7 @@ Then open **http://localhost:3000** and continue with [Getting started](#getting
 
 SSH keys are managed in the app, per account: open **Settings → Account → SSH keys** and either **Generate a key** (an ed25519 key made on the server) or **Import an existing key** (OpenSSH or PEM, without a passphrase). Copy the key's public half into GitHub, GitLab or Bitbucket, as a deploy key on one repository or under your account's SSH keys.
 
-Tasks clone and push with the keys of the account that created them. That includes tasks from webhooks and API keys you created, and the subtasks, recurring runs and follow-ups of your tasks. The worker never uses the SSH keys of the machine running Docker: nothing is mounted from `~/.ssh`, and git is told to offer only the account's keys, never `~/.ssh/id_*` or an SSH agent. Tasks with no owner (from Slack, email or MCP) use the optional **shared SSH key** in **Settings → Git**, which is also offered after an account's own keys.
+Tasks clone and push with the keys of the account that created them. That includes tasks from webhooks and API keys you created, and the subtasks, recurring runs and follow-ups of your tasks. The worker never uses the SSH keys of the machine running Docker: nothing is mounted from `~/.ssh`, and git is told to offer only the account's keys, never `~/.ssh/id_*` or an SSH agent. Tasks with no owner (from email or MCP, or from Slack while sign-in is off) use the optional **shared SSH key** in **Settings → Git**, which is also offered after an account's own keys.
 
 If you use HTTPS remotes instead, add a Git access token in **Settings → Git**.
 
@@ -265,7 +265,7 @@ For a deeper tour of the codebase, see [CLAUDE.md](CLAUDE.md).
 - **Tasks stay in "pending".** The worker isn't running. Locally, use `npm run dev` (not `next dev`). In Docker, check `docker compose logs worker`.
 - **"Claude CLI not found" / "Codex CLI not found".** The binary isn't on the worker's `PATH`. Set `CLAUDE_PATH` / `CODEX_PATH`. The Docker image already includes both.
 - **Claude login expired.** **Settings → AI** shows a **Sign in** button on the affected connection. The health indicator in the nav shows the status of each provider.
-- **Clone or push fails with "Permission denied (publickey)".** The task's account has no SSH key with access to the repo. Add one in **Settings → Account → SSH keys** and put its public key on the repo (or your Git account). Tasks from Slack, email or MCP have no account and use the shared key in **Settings → Git**.
+- **Clone or push fails with "Permission denied (publickey)".** The task's account has no SSH key with access to the repo. Add one in **Settings → Account → SSH keys** and put its public key on the repo (or your Git account). Tasks from email or MCP (and from Slack while sign-in is off) have no account and use the shared key in **Settings → Git**.
 - **The PR wasn't created.** Add a GitHub token in **Settings → Git**. The task's log says why.
 
 ---

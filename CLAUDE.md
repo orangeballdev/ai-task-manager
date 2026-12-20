@@ -51,7 +51,7 @@ Detailed design notes are split by area so an agent only loads what it needs. **
 | LLM gateway | `src/lib/llm-gateway/CLAUDE.md` | OpenAI/Anthropic-compatible endpoint, CLI tool emulation, usage, pause |
 | MCP server | `src/lib/mcp/CLAUDE.md` | `/api/mcp` tools, access levels, `planTaskEdit()`, OAuth |
 | Authentication | `src/lib/auth/CLAUDE.md` | optional sign-in, sessions, passkeys, the public-path allow-list |
-| Slack | `src/integrations/CLAUDE.md` | task proposal forms, provider fallback |
+| Slack | `src/integrations/CLAUDE.md` | Slack on the platform assistant: threads ↔ conversations, Approve/Reject buttons, Slack user → account, task notifications |
 | Public website | `site/CLAUDE.md` | static site build, docs, changelog page, screenshots |
 | Observability | `docs/architecture/observability.md` | OTel destinations, hot reload, GenAI spans/metrics, prompts, evaluations, naming |
 | Storage & Files | `docs/architecture/storage-and-files.md` | S3 connections, uploads, task deletion cleanup, Files layout, last accessed, Library |
@@ -85,7 +85,7 @@ When you change behaviour an area's notes describe, update those notes in the sa
 
 ### Database
 
-SQLite at `prisma/dev.db`. Schema: `Task` (with self-referential relation for recurring templates), `TaskRepo`, `TaskLog`, `TaskMessage`, `Setting`, `Team`/`TeamMember`, `ApiKey`, `McpToken`, `OAuthClient`/`OAuthAuthCode`, `McpServer`, `LlmGatewayUsage`, `StorageConnection`, `WorkerHeartbeat`, `LibraryFile`, `Skill`/`SkillRepo`, `User`/`Passkey`/`Session`/`SignInEvent`/`AuthChallenge`, `AuthProvider`/`UserIdentity` (Google/GitHub/OIDC sign-in), `UserSshKey` (per-account SSH keys), `Connector` (connected Google/Notion accounts, encrypted tokens), `AssistantConversation`/`AssistantAction`/`AssistantAttachment` (platform assistant), `Memory` (repo memory lessons, scope `repo`, and user output preferences, scope `user` — see `docs/architecture/repo-defaults.md`), `FeedbackSignal`/`RuleSuggestion` (rule suggestions from repeated review feedback, same notes), `SuggestionScan`/`TaskProposal` (suggested tasks from scheduled repo scans, same notes). Prisma client is generated into `src/generated/prisma/` — run `db:generate` after any schema change.
+SQLite at `prisma/dev.db`. Schema: `Task` (with self-referential relation for recurring templates), `TaskRepo`, `TaskLog`, `TaskMessage`, `Setting`, `Team`/`TeamMember`, `ApiKey`, `McpToken`, `OAuthClient`/`OAuthAuthCode`, `McpServer`, `LlmGatewayUsage`, `StorageConnection`, `WorkerHeartbeat`, `LibraryFile`, `Skill`/`SkillRepo`, `User`/`Passkey`/`Session`/`SignInEvent`/`AuthChallenge`, `AuthProvider`/`UserIdentity` (Google/GitHub/OIDC sign-in), `UserSshKey` (per-account SSH keys), `Connector` (connected Google/Notion accounts, encrypted tokens), `AssistantConversation`/`AssistantAction`/`AssistantAttachment` (platform assistant), `SlackThread`/`SlackTaskWatch` (Slack threads on the assistant), `Memory` (repo memory lessons, scope `repo`, and user output preferences, scope `user` — see `docs/architecture/repo-defaults.md`), `FeedbackSignal`/`RuleSuggestion` (rule suggestions from repeated review feedback, same notes), `SuggestionScan`/`TaskProposal` (suggested tasks from scheduled repo scans, same notes). Prisma client is generated into `src/generated/prisma/` — run `db:generate` after any schema change.
 
 Settings are stored as key/value rows: `provider_mode`, `anthropic_api_key`, `anthropic_base_url`, `anthropic_model`.
 

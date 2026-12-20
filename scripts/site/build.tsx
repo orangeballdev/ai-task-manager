@@ -412,6 +412,7 @@ async function main() {
     guide("getting-started.md", ""),
     guide("connections.md", "connections"),
     guide("teams.md", "teams"),
+    guide("slack.md", "slack"),
     guide("api-proxy.md", "api-proxy"),
     ...(await referencePages()),
   ];
