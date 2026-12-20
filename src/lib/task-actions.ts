@@ -11,6 +11,7 @@ import { parseConnectorsInput, serializeConnectors } from "@/lib/connectors/regi
 import { recordTaskReview } from "./task-evaluation";
 import { triggerMemoryExtraction } from "./repo-memory-runtime";
 import { triggerPreferenceLearning } from "./user-preferences-runtime";
+import { triggerFeedbackSignal } from "./rule-suggestions-runtime";
 import { isExplicitPreferenceStatement } from "./user-preferences";
 import { buildFollowUpContext } from "./follow-up-context";
 import { latestRunStart } from "./run-history-runtime";
@@ -663,6 +664,9 @@ export async function requestTaskChanges(id: string, description: string): Promi
   // User preferences: only the style part of the feedback (commit/PR/summary format, tone)
   // is learned; code feedback is dropped before any model call.
   triggerPreferenceLearning({ kind: "review_feedback", text }, { taskId: id });
+  // Rule suggestions: repeated feedback becomes a suggested permanent rule (keyword grouping;
+  // a model runs only when a group crosses the threshold).
+  triggerFeedbackSignal(id, text);
   return { ok: true, value: updated };
 }
 
@@ -879,6 +883,7 @@ export async function reviewTaskFiles(
     recordTaskReview(id, "changes_requested");
     triggerMemoryExtraction(id, { kind: "changes_requested", feedback: fileChangesContext(result.changes), previous: { title: task.title, prSummary: task.prSummary } });
     triggerPreferenceLearning({ kind: "review_feedback", text: result.changes.map((c) => c.comment).join("\n") }, { taskId: id });
+    triggerFeedbackSignal(id, result.changes.map((c) => c.comment).join("\n"));
   } else if (result.allApproved && task.reviewStatus !== "done") {
     recordTaskReview(id, "approved");
     triggerMemoryExtraction(id, { kind: "approved" });

@@ -520,7 +520,8 @@ export default function SkillsPage() {
             Reusable instructions, written here or synced from a Git repository. Every task&apos;s agent gets them, and you
             can connect your other AI assistants (Claude Code, Claude Desktop, Cursor, …) through the{" "}
             <Link href="/docs/mcp" className="underline underline-offset-2">MCP server</Link> to use the same library, so all
-            your skills are managed in one place.
+            your skills are managed in one place. Feedback you give repeatedly in reviews is offered as a new rule on the{" "}
+            <Link href="/suggestions" className="underline underline-offset-2">Suggestions</Link> page.
           </p>
         </div>
         <Button size="sm" className="shrink-0" onClick={() => setSkillDialog((d) => ({ open: true, skill: null, key: d.key + 1 }))}>

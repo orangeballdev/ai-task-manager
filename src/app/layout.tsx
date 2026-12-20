@@ -23,6 +23,7 @@ import { getCurrentSession } from "@/lib/auth/session";
 import { authRequired } from "@/lib/auth/http";
 import { PUBLIC_DOCS_URL } from "@/lib/public-site";
 import { USER_MONITORING_KEYS, resolveUserMonitoring } from "@/lib/user-monitoring";
+import { countPendingSuggestions } from "@/lib/rule-suggestions-store";
 
 const spaceGrotesk = Space_Grotesk({
   variable: "--font-space-grotesk",
@@ -90,6 +91,8 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   const homePage = !rawHomePage || rawHomePage === "/" ? "/tasks" : rawHomePage;
   const taskBoardSetting = await prisma.setting.findUnique({ where: { key: "task_board_enabled" } });
   const taskBoardEnabled = taskBoardSetting?.value !== "false";
+  // Rule suggestions waiting for a decision: one indexed count; the link only shows when > 0.
+  const pendingSuggestions = await countPendingSuggestions();
   const monitoringRows = await prisma.setting.findMany({ where: { key: { in: Object.values(USER_MONITORING_KEYS) } } });
   const userMonitoring = resolveUserMonitoring(Object.fromEntries(monitoringRows.map((r: { key: string; value: string }) => [r.key, r.value])));
 
@@ -97,7 +100,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
     <html lang="en" className={`${spaceGrotesk.variable} ${jetbrainsMono.variable} antialiased dark`}>
       <body className="min-h-screen flex flex-col bg-background text-foreground">
         <header id="site-header" className="border-b border-border px-3 sm:px-6 py-3 flex items-center gap-3 sm:gap-6 shrink-0">
-          <MobileNav taskBoardEnabled={taskBoardEnabled} />
+          <MobileNav taskBoardEnabled={taskBoardEnabled} pendingSuggestions={pendingSuggestions} />
           <HomeLogoLink initialHomePage={homePage} />
           <nav className="flex items-center gap-2 sm:gap-4 text-sm text-muted-foreground flex-1 min-w-0">
             <Link href="/tasks" className="hover:text-foreground transition-colors hidden sm:block shrink-0">Tasks</Link>
@@ -108,6 +111,12 @@ export default async function RootLayout({ children }: { children: React.ReactNo
             <Link href="/repositories" className="hover:text-foreground transition-colors hidden md:block shrink-0">Repositories</Link>
             <Link href="/teams" className="hover:text-foreground transition-colors hidden md:block shrink-0">Teams</Link>
             <Link href="/skills" className="hover:text-foreground transition-colors hidden md:block shrink-0">Skills</Link>
+            {pendingSuggestions > 0 && (
+              <Link href="/suggestions" className="hover:text-foreground transition-colors hidden md:flex items-center gap-1 shrink-0" title="Suggested rules from repeated review feedback">
+                Suggestions
+                <span className="rounded-full bg-primary text-primary-foreground text-[10px] leading-none px-1.5 py-0.5">{pendingSuggestions}</span>
+              </Link>
+            )}
             <Link href="/webhooks" className="hover:text-foreground transition-colors hidden md:block shrink-0">Webhooks</Link>
             <Link href="/tasks/new" className={buttonVariants({ size: "sm" }) + " shrink-0 whitespace-nowrap"}>+ New Task</Link>
             <div className="ml-auto flex items-center gap-3 sm:gap-4 shrink-0">

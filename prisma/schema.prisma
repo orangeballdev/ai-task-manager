@@ -1186,3 +1186,54 @@ model Memory {
 
   @@index([scope, scopeKey, status])
 }
+
+// Rule suggestions (src/lib/rule-suggestions.ts): each request-changes comment item is stored
+// with a cheap keyword signature and joined to the most similar group. A group that reaches the
+// threshold (distinct tasks) becomes a suggestion to turn the feedback into a permanent rule.
+model FeedbackSignal {
+  id           String   @id @default(cuid())
+  taskId       String
+  taskTitle    String
+  // JSON array of the task's repos' normalizeScope() keys ([] for a task with no repo)
+  repoKeys     String   @default("[]")
+  text         String
+  // JSON array of the item's normalised keywords
+  keywords     String
+  suggestionId String?
+  createdAt    DateTime @default(now())
+
+  @@index([suggestionId])
+}
+
+model RuleSuggestion {
+  id                 String    @id @default(cuid())
+  // collecting (below threshold) | pending | accepted | dismissed (snoozed = pending + snoozedUntil)
+  status             String    @default("collecting")
+  // JSON { keyword: number of member items containing it } — the group's signature
+  keywordCounts      String    @default("{}")
+  signalCount        Int       @default(0)
+  // Distinct tasks among the members — what the threshold counts
+  taskCount          Int       @default(0)
+  // JSON array of the distinct repo keys the feedback came from
+  repoKeys           String    @default("[]")
+  rule               String?
+  title              String?
+  // repo_context | skill | preference
+  destination        String?
+  destinationRepoUrl String?
+  destinationSkill   String?
+  draftModel         String?
+  draftInputTokens   Int?
+  draftOutputTokens  Int?
+  draftCost          Float?
+  draftedAtCount     Int       @default(0)
+  dismissedAtCount   Int?
+  snoozedUntil       DateTime?
+  acceptedAt         DateTime?
+  // JSON description of where an accepted rule was written
+  appliedTo          String?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  @@index([status, updatedAt])
+}

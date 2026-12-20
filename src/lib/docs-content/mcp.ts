@@ -166,6 +166,23 @@ export const MCP_USE_CASES: { id: string; title: string; intro: string; prompts:
     ],
   },
   {
+    id: "rule-suggestions",
+    title: "Turn repeated feedback into rules",
+    intro:
+      "When you request the same kind of change on three different tasks (the threshold is configurable), it's suggested " +
+      "as a permanent rule: a drafted one-line rule, your original comments with their tasks, and where it should live — " +
+      "the repo's default context when it's about one repo, a skill when it spans repos or is a how-to, or your output " +
+      "preferences when it's about style. Grouping is keyword-based and free; a fast model only drafts the rule once a " +
+      "group is big enough. list_rule_suggestions reads them; accept_rule_suggestion applies one (edit the rule or " +
+      "destination first if you like), dismiss_rule_suggestion stops it coming back unless the feedback keeps growing, " +
+      "and snooze_rule_suggestion hides it for a while or changes the threshold.",
+    prompts: [
+      "Are there any rules you'd suggest from my review feedback?",
+      "Accept the lint suggestion, but word it as 'Run pnpm lint and pnpm test before pushing.'",
+      "Dismiss the suggestion about button colours, and raise the threshold to 4.",
+    ],
+  },
+  {
     id: "teams",
     title: "Manage agent teams",
     intro:

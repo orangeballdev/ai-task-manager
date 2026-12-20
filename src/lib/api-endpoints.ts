@@ -151,6 +151,35 @@ const PREFERENCE_FIELD_PARAMS: ApiParam[] = [
   { name: "category", type: "string", description: "One of commit, pr, summary, tone, general (always/never include). Guessed from the text when left out." },
 ];
 
+const SUGGESTION_EXAMPLE = {
+  id: "cmsugg0001",
+  status: "pending",
+  rule: "Run pnpm lint before pushing.",
+  title: "Lint before pushing",
+  recommended: {
+    destination: "repo_context",
+    repoUrl: "https://github.com/acme/api.git",
+    skillName: null,
+    reason: "All of this feedback was on one repository, so it goes in that repo's default context.",
+    currentContextChars: 420,
+  },
+  taskCount: 3,
+  commentCount: 3,
+  repos: ["github.com/acme/api"],
+  comments: [
+    { id: "cmsig0003", text: "You forgot to run lint again before you pushed.", taskId: "cmtask003", taskTitle: "Add rate limiting", taskPath: "/tasks/cmtask003", createdAt: "2026-12-20T12:00:00.000Z" },
+    { id: "cmsig0002", text: "CI failed on lint — run the linter before pushing.", taskId: "cmtask002", taskTitle: "Fix pagination", taskPath: "/tasks/cmtask002", createdAt: "2026-12-18T09:00:00.000Z" },
+  ],
+  draft: { model: "claude-haiku-4-5", inputTokens: 142, outputTokens: 38, cost: 0.0003 },
+  snoozedUntil: null,
+  dismissedAtCount: null,
+  resurfacesAtCount: null,
+  acceptedAt: null,
+  appliedTo: null,
+  createdAt: "2026-12-15T10:00:00.000Z",
+  updatedAt: "2026-12-20T12:00:00.000Z",
+};
+
 export const API_ENDPOINTS: ApiEndpoint[] = [
   {
     id: "create-task",
@@ -793,6 +822,84 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     pathParams: [{ name: "id", type: "string", required: true, description: "Preference id." }],
     successStatus: 200,
     responseExample: JSON.stringify({ data: { id: PREFERENCE_EXAMPLE.id } }, null, 2),
+  },
+  {
+    id: "list-suggestions",
+    method: "GET",
+    path: "/api/v1/suggestions",
+    summary: "List rule suggestions",
+    description:
+      "Every request-changes comment is stored with a cheap keyword signature and grouped with similar feedback (per repo " +
+      "and across repos, no model call). When a group's feedback has come up on `threshold` different tasks (default 3), " +
+      "one fast-model call drafts a short rule and it's listed here with the original comments, links to their tasks and a " +
+      "recommended destination: `repo_context` (one saved repo's default context), `skill` (an existing manual skill on the " +
+      "same topic, or a new one) or `preference` (output style). Also returns the settings.",
+    queryParams: [
+      { name: "status", type: "string", description: "pending (default), snoozed, accepted, dismissed or all." },
+      { name: "limit", type: "number", description: "At most this many (1–100, default 50)." },
+    ],
+    successStatus: 200,
+    responseExample: JSON.stringify({ data: { settings: { enabled: true, threshold: 3 }, suggestions: [SUGGESTION_EXAMPLE] } }, null, 2),
+  },
+  {
+    id: "update-suggestion-settings",
+    method: "PATCH",
+    path: "/api/v1/suggestions",
+    summary: "Change rule suggestion settings",
+    description: "`enabled` (off = no feedback recorded, nothing suggested) and `threshold` (tasks with similar feedback before a suggestion, 2–20).",
+    bodyParams: [
+      { name: "enabled", type: "boolean", description: "Record feedback and suggest rules." },
+      { name: "threshold", type: "number", description: "Distinct tasks before a suggestion (2–20, default 3)." },
+    ],
+    bodyExample: JSON.stringify({ threshold: 4 }, null, 2),
+    successStatus: 200,
+    responseExample: JSON.stringify({ data: { enabled: true, threshold: 4 } }, null, 2),
+  },
+  {
+    id: "accept-suggestion",
+    method: "POST",
+    path: "/api/v1/suggestions/{id}/accept",
+    summary: "Accept a rule suggestion",
+    description:
+      "Writes the rule (edited, if you pass `rule`) to the destination, merged with what's there: an identical line is left " +
+      "alone and a near-duplicate is reworded rather than repeated. `repo_context` appends to the repo's default context " +
+      "(and archives auto repo-memory lessons the rule now covers); `applied.warning` is set when the context passes 2000 " +
+      "characters, since it's sent with every task. `skill` appends under \"Rules from reviews\" in an existing manual skill " +
+      "or creates one (Git-synced skills are read-only: 409). `preference` saves it to the key owner's preferences. Fields " +
+      "left out use the recommendation.",
+    pathParams: [{ name: "id", type: "string", required: true, description: "Suggestion id." }],
+    bodyParams: [
+      { name: "rule", type: "string", description: "The rule text, edited. One short imperative sentence." },
+      { name: "destination", type: "string", description: "repo_context, skill or preference." },
+      { name: "repoUrl", type: "string", description: "repo_context: the saved repository." },
+      { name: "skillName", type: "string", description: "skill: an existing skill to append to, or the new skill's name." },
+      { name: "skillDescription", type: "string", description: "New skill: its description (defaults to the rule)." },
+    ],
+    bodyExample: JSON.stringify({ rule: "Run pnpm lint before every push." }, null, 2),
+    successStatus: 200,
+    responseExample: JSON.stringify({ data: { suggestion: { ...SUGGESTION_EXAMPLE, status: "accepted", rule: "Run pnpm lint before every push.", acceptedAt: "2026-12-20T13:00:00.000Z", appliedTo: { destination: "repo_context", target: "https://github.com/acme/api.git", outcome: "added" } }, applied: { destination: "repo_context", target: "https://github.com/acme/api.git", outcome: "added", warning: null, archivedLessons: 1 } } }, null, 2),
+  },
+  {
+    id: "dismiss-suggestion",
+    method: "POST",
+    path: "/api/v1/suggestions/{id}/dismiss",
+    summary: "Dismiss a rule suggestion",
+    description: "The group keeps collecting similar feedback but isn't suggested again unless it grows a lot (double its size, and at least 3 more tasks — `resurfacesAtCount`).",
+    pathParams: [{ name: "id", type: "string", required: true, description: "Suggestion id." }],
+    successStatus: 200,
+    responseExample: JSON.stringify({ data: { ...SUGGESTION_EXAMPLE, status: "dismissed", dismissedAtCount: 3, resurfacesAtCount: 6 } }, null, 2),
+  },
+  {
+    id: "snooze-suggestion",
+    method: "POST",
+    path: "/api/v1/suggestions/{id}/snooze",
+    summary: "Snooze a rule suggestion",
+    description: "Hides a pending suggestion for `days` (default 7, 1–90); it comes back on its own.",
+    pathParams: [{ name: "id", type: "string", required: true, description: "Suggestion id." }],
+    bodyParams: [{ name: "days", type: "number", description: "Snooze length in days (default 7)." }],
+    bodyExample: JSON.stringify({ days: 14 }, null, 2),
+    successStatus: 200,
+    responseExample: JSON.stringify({ data: { ...SUGGESTION_EXAMPLE, status: "snoozed", snoozedUntil: "2027-01-03T12:00:00.000Z" } }, null, 2),
   },
   {
     id: "list-teams",

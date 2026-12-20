@@ -99,6 +99,11 @@ export const CHAT_CONFIRMATION: Readonly<Record<string, ConfirmationRule>> = {
   add_user_preference: false,
   update_user_preference: false,
   delete_user_preference: true,
+  // Rule suggestions: accepting writes a rule every later task inherits (repo context, a skill
+  // or a preference), so it asks; dismissing/snoozing only hides a suggestion.
+  accept_rule_suggestion: true,
+  dismiss_rule_suggestion: false,
+  snooze_rule_suggestion: (args) => args.id === undefined,
   // Teams and skills: shared configuration.
   create_team: true,
   update_team: true,

@@ -9,6 +9,15 @@ user-noticeable fixes. Each entry is a `## YYYY-MM-DD · Title` heading, a one-p
 summary (shown on the homepage and in the feed), then optional detail. Link docs pages
 as root paths, e.g. `/docs/teams`.
 
+## 2026-12-20 · Repeated review feedback becomes a permanent rule
+
+When you ask for the same kind of change on three different tasks, it's offered as a permanent rule, with your original comments and a suggested home. Accept it, and the agents follow it from then on without being told again.
+
+- A rule about one repository goes in that repo's default context. One that spans repositories, or is a reusable how-to, goes in a skill (new or existing). One about output style goes in your preferences. You can edit the wording and the destination before accepting.
+- Similar feedback is spotted for free. A fast model only drafts the short rule once a group of comments reaches the threshold, which you can change.
+- Accepted rules are merged without duplicating what's already there, and you're warned when a repo's default context gets long. Dismissed suggestions stay away unless the feedback keeps piling up, and you can snooze one for later.
+- Manage suggestions on the new Suggestions page, through the REST API or over MCP.
+
 ## 2026-12-20 · Agents learn how you like PRs, commits and summaries
 
 Agents now remember your style — "use conventional commits", "keep the summary to three bullets", "no emoji" — learned from your feedback, and apply it to every later task in every repo, so you stop correcting the same formatting.

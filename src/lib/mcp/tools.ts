@@ -88,6 +88,7 @@ import { SKILL_TOOLS } from "./skill-tools";
 import { REPO_TOOLS } from "./repo-tools";
 import { MEMORY_TOOLS } from "./memory-tools";
 import { PREFERENCE_TOOLS } from "./preference-tools";
+import { SUGGESTION_TOOLS } from "./suggestion-tools";
 import { sumMemoryStats, taskMemoryStats } from "@/lib/repo-memory";
 import { sumPreferenceStats, taskPreferenceStats } from "@/lib/user-preferences";
 import { TEAM_TOOLS } from "./team-tools";
@@ -1706,6 +1707,9 @@ export const MCP_TOOLS: Tool[] = [
   // User preferences: list_user_preferences (read); add_user_preference, update_user_preference,
   // delete_user_preference (write).
   ...PREFERENCE_TOOLS,
+  // Rule suggestions (repeated review feedback → a permanent rule): list_rule_suggestions (read);
+  // accept_rule_suggestion, dismiss_rule_suggestion, snooze_rule_suggestion (write).
+  ...SUGGESTION_TOOLS,
   // Agent teams: list_teams, get_team (read); create_team, update_team, delete_team, add_team_member,
   // update_team_member, remove_team_member, reorder_team_members (write).
   ...TEAM_TOOLS,
