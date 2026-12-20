@@ -91,6 +91,23 @@ function duplicateResponse(existing: { id: string; conversationId: string | null
   };
 }
 
+/** The "accepted" event, or the existing one when a copy of this delivery got there first. */
+async function recordAcceptedEvent(
+  webhookId: string,
+  data: { deliveryKey: string | null; eventType: string | null; payload: string },
+): Promise<{ ok: true; event: { id: string } } | { ok: false; existing: { id: string; conversationId: string | null; status: string } }> {
+  try {
+    const event = await prisma.webhookEvent.create({ data: { webhookId, status: "accepted", dedupeKey: data.deliveryKey, ...data } });
+    return { ok: true, event };
+  } catch (err) {
+    if (data.deliveryKey && isUniqueViolation(err)) {
+      const existing = await prisma.webhookEvent.findUnique({ where: { webhookId_deliveryKey: { webhookId, deliveryKey: data.deliveryKey } } });
+      if (existing) return { ok: false, existing };
+    }
+    throw err;
+  }
+}
+
 /** The receiver's half: verify, deduplicate, rate-limit, record, start the run, answer 202. */
 export async function acceptAssistantDelivery(
   webhook: Webhook,
@@ -140,26 +157,14 @@ export async function acceptAssistantDelivery(
 
   const payload = sanitizePayload(rawBody);
   const safeHeaders = sanitizeHeaders(headers);
-  let event;
-  try {
-    event = await prisma.webhookEvent.create({
-      data: {
-        webhookId: webhook.id,
-        status: "accepted",
-        deliveryKey: deliveryId,
-        dedupeKey: deliveryId,
-        eventType,
-        payload: JSON.stringify({ headers: safeHeaders, body: payload.text, truncated: payload.truncated }),
-      },
-    });
-  } catch (err) {
-    // Two copies of the same delivery at once: the other one won.
-    if (deliveryId && isUniqueViolation(err)) {
-      const existing = await prisma.webhookEvent.findUnique({ where: { webhookId_deliveryKey: { webhookId: webhook.id, deliveryKey: deliveryId } } });
-      if (existing) return duplicateResponse(existing, opts.origin);
-    }
-    throw err;
-  }
+  const recorded = await recordAcceptedEvent(webhook.id, {
+    deliveryKey: deliveryId,
+    eventType,
+    payload: JSON.stringify({ headers: safeHeaders, body: payload.text, truncated: payload.truncated }),
+  });
+  // Two copies of the same delivery at once: the other one won.
+  if (!recorded.ok) return duplicateResponse(recorded.existing, opts.origin);
+  const event = recorded.event;
 
   const userId = webhookRunAsUserId(webhook);
   const conversation = await createConversation(userId, webhookConversationTitle(webhook.name, eventType), "webhook");

@@ -74,8 +74,10 @@ function intField(body: Record<string, unknown>, key: string, min: number, max: 
 }
 
 /** The assistant-mode fields of a create/update body, validated. Only keys present in the body are returned. */
-async function assistantFields(body: Record<string, unknown>): Promise<WebhookResult<Record<string, unknown>>> {
-  const data: Record<string, unknown> = {};
+type AssistantFields = Partial<Pick<Webhook, "assistantInstructions" | "runAsUserId" | "allowedActions" | "maxTasksPerEvent" | "rateLimitPerHour">>;
+
+async function assistantFields(body: Record<string, unknown>): Promise<WebhookResult<AssistantFields>> {
+  const data: AssistantFields = {};
   if (body.assistantInstructions !== undefined) {
     const v = body.assistantInstructions;
     if (v !== null && typeof v !== "string") return fail(400, "'assistantInstructions' must be a string or null.");
@@ -165,19 +167,20 @@ export async function updateWebhook(id: string, body: Record<string, unknown>, u
   if (!existing) return fail(404, "Not found");
   const extra = await assistantFields(body);
   if (!extra.ok) return extra;
-  const s = (k: string) => (body[k] !== undefined ? { [k]: body[k] } : {});
+  // Template fields are stored as given (strings, or null where the column allows it).
+  const b = body as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
   const updated = await prisma.webhook.update({
     where: { id },
     data: {
-      ...s("name"),
+      ...(b.name !== undefined && { name: b.name }),
       ...(typeof body.secretToken === "string" && body.secretToken.trim() && { secretToken: body.secretToken.trim() }),
-      ...s("secretHeader"),
-      ...s("taskTitle"),
-      ...s("taskDescription"),
-      ...s("taskContext"),
-      ...s("repoUrl"),
-      ...s("repoAlias"),
-      ...s("repoBranch"),
+      ...(b.secretHeader !== undefined && { secretHeader: b.secretHeader }),
+      ...(b.taskTitle !== undefined && { taskTitle: b.taskTitle }),
+      ...(b.taskDescription !== undefined && { taskDescription: b.taskDescription }),
+      ...(b.taskContext !== undefined && { taskContext: b.taskContext }),
+      ...(b.repoUrl !== undefined && { repoUrl: b.repoUrl }),
+      ...(b.repoAlias !== undefined && { repoAlias: b.repoAlias }),
+      ...(b.repoBranch !== undefined && { repoBranch: b.repoBranch }),
       ...(body.mode !== undefined && { mode: normalizeWebhookMode(body.mode) }),
       ...(typeof body.reviewOnUpdate === "boolean" && { reviewOnUpdate: body.reviewOnUpdate }),
       // Stops accepting the pre-UUID slug URL (see the webhook_uuid_owner migration).
