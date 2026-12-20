@@ -1,4 +1,3 @@
-import { httpFetch } from "./http-fetch";
 import { spawn } from "child_process";
 import { readFile } from "fs/promises";
 import { readFileSync } from "fs";
@@ -14,6 +13,7 @@ import {
   resolveCodexHome,
 } from "@/lib/providers/codex-exec";
 import { claudeEntrypointEnv } from "@/lib/claude-entrypoint";
+import { decisionMetrics, getProviderUsage } from "./provider-usage-cache";
 
 export interface OAuthUsageWindow {
   utilization: number;
@@ -64,6 +64,9 @@ export interface ProviderHealthStatus {
   // When `usageMetrics` were last fetched successfully. Differs from `checkedAt` when the usage
   // API rate-limited this check and the figures shown are carried over from an earlier one.
   usageMetricsAt?: string;
+  // When the usage figures will next be refreshed: the end of the cache lifetime, or of the
+  // backoff the usage API asked for after a 429. Lets the UI say "next update at …".
+  usageNextRefreshAt?: string;
 }
 
 export interface HealthCheckCache {
@@ -468,23 +471,8 @@ export function withLastKnownUsage(
   };
 }
 
-export async function fetchOAuthUsage(accessToken: string): Promise<{ metrics: OAuthUsageMetrics; rateLimited: false } | { metrics: null; rateLimited: boolean }> {
-  try {
-    const res = await httpFetch("https://api.anthropic.com/api/oauth/usage", {
-      headers: {
-        "Authorization": `Bearer ${accessToken}`,
-        "anthropic-beta": "oauth-2025-04-20",
-        "Accept": "application/json",
-      },
-      signal: AbortSignal.timeout(10000),
-    });
-    if (res.status === 429) return { metrics: null, rateLimited: true };
-    if (!res.ok) return { metrics: null, rateLimited: false };
-    return { metrics: await res.json() as OAuthUsageMetrics, rateLimited: false };
-  } catch {
-    return { metrics: null, rateLimited: false };
-  }
-}
+// The raw upstream call now lives with the cache that every caller should go through.
+export { fetchOAuthUsage } from "./provider-usage-cache";
 
 export interface CliCheckOptions {
   // True when a task is actively running on this provider right now. The liveness probe
@@ -502,6 +490,11 @@ export interface CliCheckOptions {
    * `decideCredentialWrite`.
    */
   otherProviderCredentials?: (string | null | undefined)[];
+  /**
+   * A manual "Check now": refresh usage figures even if the cached ones are within their TTL.
+   * Never bypasses a rate-limit backoff or the minimum interval (see provider-usage-cache.ts).
+   */
+  forceUsageRefresh?: boolean;
 }
 
 /**
@@ -522,14 +515,24 @@ async function checkCliProvider(provider: DBProvider, opts?: CliCheckOptions): P
 
   // Fetch OAuth usage metrics regardless of liveness outcome (best-effort, non-fatal)
   const credentialsJson = await readCredentialsJson(provider);
+  // Served from the shared cache: fresh figures within their TTL, otherwise one (deduplicated,
+  // backoff-respecting) upstream request, otherwise the last known figures.
   let usageMetrics: OAuthUsageMetrics | undefined;
   let usageRateLimited: boolean | undefined;
+  let usageMetricsAt: string | undefined;
+  let usageNextRefreshAt: string | undefined;
+  // What the exhaustion check below may act on: figures that aren't too old, with windows
+  // that have reset since rolled over to 0%.
+  let usageForDecisions: OAuthUsageMetrics | undefined;
   if (credentialsJson) {
     const token = extractOAuthAccessToken(credentialsJson);
     if (token) {
-      const result = await fetchOAuthUsage(token);
-      if (result.metrics) usageMetrics = result.metrics;
-      if (result.rateLimited) usageRateLimited = true;
+      const snap = await getProviderUsage(provider.id, token, { force: opts?.forceUsageRefresh });
+      usageMetrics = snap.metrics ?? undefined;
+      usageMetricsAt = snap.fetchedAt ?? undefined;
+      usageNextRefreshAt = snap.nextRefreshAt ?? undefined;
+      if (snap.rateLimited) usageRateLimited = true;
+      usageForDecisions = decisionMetrics(snap) ?? undefined;
     }
   }
 
@@ -545,6 +548,8 @@ async function checkCliProvider(provider: DBProvider, opts?: CliCheckOptions): P
       checkedAt,
       usageMetrics,
       usageRateLimited,
+      usageMetricsAt,
+      usageNextRefreshAt,
     };
   }
 
@@ -555,19 +560,21 @@ async function checkCliProvider(provider: DBProvider, opts?: CliCheckOptions): P
   // the only way to find out who's right — and the only thing that refreshes the CLI's cached
   // verdict. See creditGateMayBeStale().
   const cliExtraUsage = readCliExtraUsage(provider.configDir);
-  if (isUsageExhausted(usageMetrics, cliExtraUsage.state) && !creditGateMayBeStale(usageMetrics, cliExtraUsage)) {
+  if (isUsageExhausted(usageForDecisions, cliExtraUsage.state) && !creditGateMayBeStale(usageForDecisions, cliExtraUsage)) {
     return {
       providerId: provider.id,
       providerName: provider.name,
       providerType: "cli",
       authStatus: "ok",
       livenessStatus: "skipped",
-      livenessSkipReason: describeUsageExhaustion(usageMetrics, cliExtraUsage),
+      livenessSkipReason: describeUsageExhaustion(usageForDecisions, cliExtraUsage),
       usageExhausted: true,
       healthy: false,
       checkedAt,
       usageMetrics,
       usageRateLimited,
+      usageMetricsAt,
+      usageNextRefreshAt,
     };
   }
 
@@ -583,6 +590,8 @@ async function checkCliProvider(provider: DBProvider, opts?: CliCheckOptions): P
       checkedAt,
       usageMetrics,
       usageRateLimited,
+      usageMetricsAt,
+      usageNextRefreshAt,
     };
   }
 
@@ -600,6 +609,8 @@ async function checkCliProvider(provider: DBProvider, opts?: CliCheckOptions): P
       isEnabled: false,
       usageMetrics,
       usageRateLimited,
+      usageMetricsAt,
+      usageNextRefreshAt,
     };
   }
 
@@ -623,12 +634,14 @@ async function checkCliProvider(provider: DBProvider, opts?: CliCheckOptions): P
       checkedAt,
       usageMetrics,
       usageRateLimited,
+      usageMetricsAt,
+      usageNextRefreshAt,
     };
   }
 
   let livenessWarning: string | undefined;
   if (!liveness.success && !liveness.isAuthError) {
-    if (usageMetrics) {
+    if (usageForDecisions) {
       // We have real usage data and it does NOT show exhaustion — so the failure
       // is unrelated to token/usage limits. Don't mislead the user.
       livenessWarning = "Liveness check failed, but usage looks normal. This may be a transient or unrelated CLI error.";
@@ -652,6 +665,8 @@ async function checkCliProvider(provider: DBProvider, opts?: CliCheckOptions): P
     checkedAt,
     usageMetrics,
     usageRateLimited,
+    usageMetricsAt,
+    usageNextRefreshAt,
   };
 }
 

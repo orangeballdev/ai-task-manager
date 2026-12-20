@@ -82,6 +82,9 @@ export async function refreshProviderHealth(providerId: string): Promise<void> {
   const checked = await withCredentialDirLock(credentialDirKey(provider), () =>
     checkProvider(provider, modelRow?.value || undefined, {
       busy,
+      // Usually a fresh sign-in, maybe to another account: don't show the cached figures for
+      // the rest of their TTL. The usage cache still won't ask during a rate-limit backoff.
+      forceUsageRefresh: true,
       otherProviderCredentials: providers.filter((p: ProviderRow) => p.id !== providerId).map((p: ProviderRow) => p.credentialsJson),
     }).then(async (result) => {
       // Keep a token the probe's CLI rotated, or the next write-to-disk burns it.

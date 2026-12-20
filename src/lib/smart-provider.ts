@@ -16,13 +16,13 @@ import { homedir } from "os";
 import {
   extractExpiresAt,
   extractOAuthAccessToken,
-  fetchOAuthUsage,
   isUsageExhausted,
   normalizeMaxUsagePercent,
   readCliExtraUsage,
   type OAuthUsageMetrics,
 } from "@/lib/health-check";
 import { extractCodexExpiresAt } from "@/lib/providers/codex-exec";
+import { decisionMetrics, getProviderUsage, resetProviderUsageCache } from "@/lib/provider-usage-cache";
 
 /**
  * Provider types that run a locally-authenticated CLI against a subscription rather than a
@@ -242,15 +242,9 @@ function parseExpiresAt(type: string, credentialsJson: string | null): number {
  */
 export type UsageLookup = (provider: ProviderRecord) => Promise<OAuthUsageMetrics | null>;
 
-// The picker runs on every task pick-up (and for some UI routes), so don't ask the usage API
-// the same question more than once a minute per connection. Failures are cached too, so a
-// dead endpoint can't add a 10s stall to every selection.
-const USAGE_CACHE_MS = 60_000;
-const usageCache = new Map<string, { at: number; token: string; metrics: OAuthUsageMetrics | null }>();
-
-/** Exported for tests — the cache is process-local and otherwise invisible. */
+/** Exported for tests — clears the shared usage cache (see provider-usage-cache.ts). */
 export function resetSmartPickerUsageCache(): void {
-  usageCache.clear();
+  resetProviderUsageCache();
 }
 
 function readClaudeCredentials(provider: ProviderRecord): string | null {
@@ -268,11 +262,12 @@ export const defaultUsageLookup: UsageLookup = async (provider) => {
   const credentialsJson = readClaudeCredentials(provider);
   const token = credentialsJson ? extractOAuthAccessToken(credentialsJson) : null;
   if (!token) return null;
-  const cached = usageCache.get(provider.id);
-  if (cached && cached.token === token && Date.now() - cached.at < USAGE_CACHE_MS) return cached.metrics;
-  const { metrics } = await fetchOAuthUsage(token);
-  usageCache.set(provider.id, { at: Date.now(), token, metrics });
-  return metrics;
+  // The picker runs on every task pick-up (and for some UI routes), so it reads the shared,
+  // rate-limit-aware cache: fresh figures within the TTL, one deduplicated request when they're
+  // stale, and while the usage API is backing us off, the last known figures as long as they're
+  // recent enough to trust (windows that have reset since count as 0%).
+  const snap = await getProviderUsage(provider.id, token);
+  return decisionMetrics(snap);
 };
 
 /**

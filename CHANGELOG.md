@@ -9,6 +9,13 @@ user-noticeable fixes. Each entry is a `## YYYY-MM-DD · Title` heading, a one-p
 summary (shown on the homepage and in the feed), then optional detail. Link docs pages
 as root paths, e.g. `/docs/teams`.
 
+## 2026-12-20 · Steadier subscription usage figures
+
+Claude subscription usage in Provider Health now stays up to date far more reliably: the app checks Anthropic's usage service much less often, backs off properly when it's told to slow down, and shows each connection's own "updated 4 min ago · next update in 3 min" line instead of a rate-limit error.
+
+- Figures that are only a few minutes old are no longer flagged; an amber note appears only when they're genuinely out of date, with when the next attempt will be made.
+- Each connection also shows the tokens and estimated cost its tasks used in the last 5 hours and 7 days, as recorded by the app — useful numbers even when the usage service is unavailable.
+
 ## 2026-12-20 · Manage your chat history
 
 You can now clean up the Chat page's history: delete every chat at once, delete chats you haven't used in 7, 30 or 90 days, or have old chats deleted automatically.

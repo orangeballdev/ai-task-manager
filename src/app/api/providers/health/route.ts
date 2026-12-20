@@ -1,6 +1,11 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
-import { checkProvider, withLastKnownUsage } from "@/lib/health-check";
+import { checkProvider, extractOAuthAccessToken, withLastKnownUsage } from "@/lib/health-check";
+import { cachedProviderUsage, refreshProviderUsageInBackground, type ProviderUsageSnapshot } from "@/lib/provider-usage-cache";
+import { localProviderUsage, type LocalProviderUsage } from "@/lib/local-provider-usage";
+import { readFileSync } from "fs";
+import { join } from "path";
+import { homedir } from "os";
 import { recordProviderAuthFailure } from "@/lib/provider-auth-otel";
 import { markProviderAuthFailed, clearProviderAuthFailed } from "@/lib/provider-auth-state";
 import { healthCheckAuthFailure } from "@/lib/provider-auth-telemetry";
@@ -52,7 +57,40 @@ async function getCachedResults(): Promise<HealthCheckCache | null> {
   }
 }
 
-async function runHealthChecks(model: string): Promise<HealthCheckCache> {
+/**
+ * Lay the latest cached usage figures over the stored health results. The usage cache is also
+ * filled by the worker, the smart picker and background refreshes, so it's often newer than the
+ * last full health run — and its "next refresh" time is what the UI should show.
+ */
+function withLiveUsage(cache: HealthCheckCache | null, usage: Map<string, ProviderUsageSnapshot>): HealthCheckCache | null {
+  if (!cache) return cache;
+  const results = cache.results.map((r) => {
+    const snap = r.providerType === "cli" ? usage.get(r.providerId) : undefined;
+    if (!snap) return r;
+    const newer = snap.metrics && snap.fetchedAt && (!r.usageMetricsAt || snap.fetchedAt >= r.usageMetricsAt);
+    return {
+      ...r,
+      ...(newer ? { usageMetrics: snap.metrics!, usageMetricsAt: snap.fetchedAt! } : {}),
+      usageRateLimited: snap.rateLimited || undefined,
+      usageNextRefreshAt: snap.nextRefreshAt ?? undefined,
+    };
+  });
+  return { ...cache, results };
+}
+
+function cliAccessToken(p: { credentialsJson: string | null; configDir: string | null }): string | null {
+  let creds = p.credentialsJson;
+  if (!creds) {
+    try {
+      creds = readFileSync(join(p.configDir?.trim() || join(homedir(), ".claude"), ".credentials.json"), "utf8");
+    } catch {
+      return null;
+    }
+  }
+  return creds ? extractOAuthAccessToken(creds) : null;
+}
+
+async function runHealthChecks(model: string, force = false): Promise<HealthCheckCache> {
   // Include disabled CLI providers too (Claude and Codex alike) so users can keep an eye on
   // their stats while the connection is switched off. They are *listed*, not *used*:
   // `checkProvider` skips the liveness prompt and the credential write for anything
@@ -96,6 +134,8 @@ async function runHealthChecks(model: string): Promise<HealthCheckCache> {
       withCredentialDirLock(credentialDirKey(p), async () => {
         const result = await checkProvider(p, model || undefined, {
           busy: busy.has(p.id),
+          // "Check now" may refresh usage early; the usage cache still enforces its backoff.
+          forceUsageRefresh: force,
           // Two connections that leave configDir blank share one credentials file; knowing what
           // the others' logins look like lets the write step tell "my CLI rotated this" from
           // "this is someone else's account" instead of silently running as the wrong one.
@@ -200,25 +240,62 @@ async function runHealthChecks(model: string): Promise<HealthCheckCache> {
 
 export async function GET() {
   const settings = await getSettings();
-  const cached = await getCachedResults();
+  const [cached, usage, localUsage] = await Promise.all([
+    getCachedResults(),
+    cachedProviderUsage(),
+    localProviderUsage(prisma).catch(() => ({}) as Record<string, LocalProviderUsage>),
+  ]);
+
+  // Serve what's cached right away and refresh stale usage figures in the background (one
+  // provider after another, deduplicated, never during a rate-limit backoff) — opening the page
+  // no longer means a request to the usage API per provider per tab.
+  if (settings.enabled) {
+    try {
+      const cliProviders = (await prisma.aIProvider.findMany({
+        where: { type: "cli" },
+        select: { id: true, credentialsJson: true, configDir: true },
+      })) as { id: string; credentialsJson: string | null; configDir: string | null }[];
+      const now = Date.now();
+      refreshProviderUsageInBackground(
+        cliProviders
+          .filter((p) => {
+            const next = usage.get(p.id)?.nextRefreshAt;
+            return !next || Date.parse(next) <= now;
+          })
+          .map((p) => ({ id: p.id, accessToken: cliAccessToken(p) })),
+      );
+    } catch { /* display still works from the cache */ }
+  }
 
   return NextResponse.json({
     enabled: settings.enabled,
     intervalMinutes: settings.intervalMinutes,
     model: settings.model,
-    cache: cached,
+    cache: withLiveUsage(cached, usage),
+    localUsage,
   });
 }
 
-export async function POST() {
+export async function POST(req: Request) {
   const settings = await getSettings();
 
   if (!settings.enabled) {
     return NextResponse.json({ error: "Health checks are disabled" }, { status: 400 });
   }
 
+  // `?force=1` is the "Check now" button. Scheduled polls from open tabs don't re-run checks
+  // that another tab (or the last poll) ran recently: they get the cached results instead.
+  const force = new URL(req.url).searchParams.get("force") === "1";
+  if (!force) {
+    const cached = await getCachedResults();
+    const age = cached?.checkedAt ? Date.now() - Date.parse(cached.checkedAt) : Infinity;
+    if (cached && age < (settings.intervalMinutes * 60_000) / 2) {
+      return NextResponse.json(withLiveUsage(cached, await cachedProviderUsage()));
+    }
+  }
+
   // Every open tab polls on its own timer and "Check now" can land mid-run; overlapping
   // requests share the run in progress instead of probing every provider a second time.
-  const cache = await singleFlight("provider-health-checks", () => runHealthChecks(settings.model));
-  return NextResponse.json(cache);
+  const cache = await singleFlight("provider-health-checks", () => runHealthChecks(settings.model, force));
+  return NextResponse.json(withLiveUsage(cache, await cachedProviderUsage()));
 }

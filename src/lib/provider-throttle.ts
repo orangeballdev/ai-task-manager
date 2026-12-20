@@ -17,13 +17,13 @@ import { prisma } from "@/lib/db";
 import {
   creditGateMayBeStale,
   extractOAuthAccessToken,
-  fetchOAuthUsage,
   isOverUsageCap,
   isUsageExhausted,
   probeCliLiveness,
   readCliExtraUsage,
   usageResetTime,
 } from "@/lib/health-check";
+import { getProviderUsage, resetProviderUsageCache } from "@/lib/provider-usage-cache";
 import { readFileSync } from "fs";
 import { join } from "path";
 import { homedir } from "os";
@@ -46,10 +46,13 @@ export interface ThrottledProviderShape {
 // their own request at the usage API for the same answer.
 const RECHECK_INTERVAL_MS = 60_000;
 const lastChecked = new Map<string, number>();
+// How recent usage figures must be to overturn a throttle.
+const THROTTLE_EVIDENCE_MAX_AGE_MS = 2 * 60_000;
 
 /** Exported for tests — the cache is process-local and otherwise invisible. */
 export function resetThrottleRevalidationCache(): void {
   lastChecked.clear();
+  resetProviderUsageCache();
 }
 
 function readOnDiskCredentials(configDir?: string | null): string | null {
@@ -95,7 +98,12 @@ export async function revalidateProviderThrottle(
   const token = extractOAuthAccessToken(credentialsJson);
   if (!token) return true;
 
-  const { metrics } = await fetchOAuthUsage(token);
+  // Clearing a throttle needs evidence from *after* it was set, so only figures from the last
+  // couple of minutes count. The shared cache still deduplicates the request and never asks
+  // while the usage API is backing us off — in which case the throttle simply stands.
+  const snap = await getProviderUsage(provider.id, token, { maxAgeMs: THROTTLE_EVIDENCE_MAX_AGE_MS });
+  const fetchedAt = snap.fetchedAt ? Date.parse(snap.fetchedAt) : NaN;
+  const metrics = snap.metrics && Date.now() - fetchedAt <= THROTTLE_EVIDENCE_MAX_AGE_MS ? snap.metrics : null;
   if (!metrics) return true;
 
   const cli = readCliExtraUsage(provider.configDir);

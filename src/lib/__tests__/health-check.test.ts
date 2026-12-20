@@ -13,6 +13,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
+import { resetProviderUsageCache } from "../provider-usage-cache";
 
 import {
   isUsageExhausted,
@@ -38,6 +39,9 @@ function metrics(fiveHour: number, sevenDay: number, resetsInMs = HOUR): OAuthUs
     seven_day: { utilization: sevenDay, resets_at },
   };
 }
+
+// In-memory usage cache for this file: never the database.
+resetProviderUsageCache();
 
 describe("isUsageExhausted", () => {
   it("is false when both windows have headroom", () => {
@@ -238,7 +242,8 @@ describe("checkProvider — CLI provider with no tokens left", () => {
     model: null,
   };
 
-  afterEach(() => { globalThis.fetch = originalFetch; });
+  // Usage figures are cached per provider id; start every test from an empty cache.
+  afterEach(() => { globalThis.fetch = originalFetch; resetProviderUsageCache(); });
 
   it("skips the liveness check instead of reporting a failure", async () => {
     stubUsage(metrics(100, 80));
@@ -289,7 +294,8 @@ describe("checkProvider — CLI provider busy with a running task", () => {
     model: null,
   };
 
-  afterEach(() => { globalThis.fetch = originalFetch; });
+  // Usage figures are cached per provider id; start every test from an empty cache.
+  afterEach(() => { globalThis.fetch = originalFetch; resetProviderUsageCache(); });
 
   it("skips the liveness probe instead of racing the running task's own token refresh", async () => {
     // Plenty of headroom, so this isn't a usage-exhaustion skip — it must be the busy skip.

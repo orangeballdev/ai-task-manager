@@ -33,7 +33,8 @@ import { parseCustomPricing, type CustomPricing } from "../lib/custom-pricing";
 import { recordProviderAuthFailure } from "../lib/provider-auth-otel";
 import { markProviderAuthFailed, clearProviderAuthFailed } from "../lib/provider-auth-state";
 import { getNotificationSettings, sendTaskNotification, sendProviderAuthFailureNotification, sendEmailTaskResultReply, getAppHost } from "../lib/notifications";
-import { extractOAuthAccessToken, fetchOAuthUsage, extractExpiresAt, isUsageExhausted, describeUsageExhaustion, detectUsageLimit, usageResetTime, readCliExtraUsage, creditGateMayBeStale, isOverUsageCap, withLastKnownUsage } from "../lib/health-check";
+import { extractOAuthAccessToken, extractExpiresAt, isUsageExhausted, describeUsageExhaustion, detectUsageLimit, usageResetTime, readCliExtraUsage, creditGateMayBeStale, isOverUsageCap, withLastKnownUsage } from "../lib/health-check";
+import { decisionMetrics, getProviderUsage } from "../lib/provider-usage-cache";
 import { revalidateProviderThrottle } from "../lib/provider-throttle";
 import { enforceUsageCap, describeUsageCapHit } from "../lib/usage-cap";
 import { comparePriorityThenPosition } from "../lib/priority";
@@ -2648,15 +2649,26 @@ async function refreshCliCredentials(): Promise<void> {
     // subscription is already spent there is nothing to learn from running it (it can only
     // fail). Skip it and report the usage limit instead of a bogus liveness failure.
     const existingResult = existingCache.results.find((r) => r.providerId === provider.id);
+    // Read through the shared usage cache (provider-usage-cache.ts): one upstream request at
+    // most per TTL, none while the usage API is backing us off.
     let preCheckMetrics: ProviderHealthStatus["usageMetrics"] = existingResult?.usageMetrics;
     let preCheckRateLimited: boolean | undefined;
+    let usageMetricsAt: string | undefined = existingResult?.usageMetricsAt;
+    let usageNextRefreshAt: string | undefined;
+    // Figures fit to act on: recent enough, with windows that have reset since rolled to 0%.
+    let decisionUsage: ProviderHealthStatus["usageMetrics"];
     try {
       const onDiskCreds = fs.readFileSync(credFile, "utf8").trim();
       const preToken = onDiskCreds ? extractOAuthAccessToken(onDiskCreds) : null;
       if (preToken) {
-        const preUsage = await fetchOAuthUsage(preToken);
-        if (preUsage.metrics) preCheckMetrics = preUsage.metrics;
-        else if (preUsage.rateLimited) preCheckRateLimited = true;
+        const snap = await getProviderUsage(provider.id, preToken);
+        if (snap.metrics) {
+          preCheckMetrics = snap.metrics;
+          usageMetricsAt = snap.fetchedAt ?? undefined;
+        }
+        if (snap.rateLimited) preCheckRateLimited = true;
+        usageNextRefreshAt = snap.nextRefreshAt ?? undefined;
+        decisionUsage = decisionMetrics(snap) ?? undefined;
       }
     } catch { /* non-fatal — fall through to the live check */ }
 
@@ -2669,25 +2681,27 @@ async function refreshCliCredentials(): Promise<void> {
     // a real request, so skipping the probe is what would make a stale block permanent. Run it.
     // A provider over its usage cap (`maxUsagePercent`) is held back regardless of credits —
     // the user asked us to leave the rest of the window alone, so there's nothing to probe.
-    const overCap = isOverUsageCap(preCheckMetrics, provider.maxUsagePercent);
-    if (overCap || (isUsageExhausted(preCheckMetrics, cliExtraUsage.state) && !creditGateMayBeStale(preCheckMetrics, cliExtraUsage))) {
+    const overCap = isOverUsageCap(decisionUsage, provider.maxUsagePercent);
+    if (overCap || (isUsageExhausted(decisionUsage, cliExtraUsage.state) && !creditGateMayBeStale(decisionUsage, cliExtraUsage))) {
       healthResults.push({
         providerId: provider.id,
         providerName: provider.name,
         providerType: "cli",
         authStatus: "ok",
         livenessStatus: "skipped",
-        livenessSkipReason: describeUsageExhaustion(preCheckMetrics, cliExtraUsage, provider.maxUsagePercent),
+        livenessSkipReason: describeUsageExhaustion(decisionUsage, cliExtraUsage, provider.maxUsagePercent),
         usageExhausted: true,
         healthy: false,
         checkedAt,
         usageMetrics: preCheckMetrics,
         usageRateLimited: preCheckRateLimited,
+        usageMetricsAt,
+        usageNextRefreshAt,
       });
       // Record the provider as throttled *before* any task tries to use it, using the usage
       // API's own reset time. This is what lets the task picker skip/reschedule work up front
       // instead of every pending task discovering the outage independently by failing.
-      await setProviderThrottledFromUsage(provider.id, preCheckMetrics, undefined, provider.maxUsagePercent);
+      await setProviderThrottledFromUsage(provider.id, decisionUsage, undefined, provider.maxUsagePercent);
       continue;
     }
 
@@ -2703,6 +2717,8 @@ async function refreshCliCredentials(): Promise<void> {
         checkedAt,
         usageMetrics: preCheckMetrics,
         usageRateLimited: preCheckRateLimited,
+        usageMetricsAt,
+        usageNextRefreshAt,
       });
       continue;
     }
@@ -2792,26 +2808,29 @@ async function refreshCliCredentials(): Promise<void> {
       console.error(`Credential refresh: failed to sync creds for ${provider.name}:`, err);
     }
 
-    // Fetch OAuth usage metrics from the (possibly just-refreshed) token,
-    // falling back to the pre-check value / last cached value if the API rate-limits us.
+    // Usage figures after the probe. This used to be a second upstream request per provider
+    // (right after the pre-check one), a big part of why the usage API kept rate-limiting us.
+    // The shared cache answers it now: a request only if the pre-check had no token to use and
+    // the cache is stale; otherwise the figures we already have.
     let usageMetrics: ProviderHealthStatus["usageMetrics"] = preCheckMetrics;
     let usageRateLimited: boolean | undefined = preCheckRateLimited;
     if (currentCredsJson) {
       const token = extractOAuthAccessToken(currentCredsJson);
       if (token) {
-        const result = await fetchOAuthUsage(token);
-        if (result.metrics) {
-          usageMetrics = result.metrics;
-          usageRateLimited = undefined;
-        } else if (result.rateLimited) {
-          usageRateLimited = true;
+        const snap = await getProviderUsage(provider.id, token);
+        if (snap.metrics) {
+          usageMetrics = snap.metrics;
+          usageMetricsAt = snap.fetchedAt ?? undefined;
         }
+        usageRateLimited = snap.rateLimited ? true : undefined;
+        usageNextRefreshAt = snap.nextRefreshAt ?? undefined;
+        decisionUsage = decisionMetrics(snap) ?? undefined;
       }
     }
 
     // Either the CLI told us we're rate limited, or the usage API says the window is spent.
-    const overUsageCap = isOverUsageCap(usageMetrics, provider.maxUsagePercent);
-    const outOfTokens = overUsageCap || (!livenessOk && (!!usageLimitMessage || isUsageExhausted(usageMetrics, cliExtraUsage.state)));
+    const overUsageCap = isOverUsageCap(decisionUsage, provider.maxUsagePercent);
+    const outOfTokens = overUsageCap || (!livenessOk && (!!usageLimitMessage || isUsageExhausted(decisionUsage, cliExtraUsage.state)));
 
     healthResults.push({
       providerId: provider.id,
@@ -2821,19 +2840,21 @@ async function refreshCliCredentials(): Promise<void> {
       livenessStatus: livenessOk ? "ok" : (outOfTokens ? "skipped" : "error"),
       livenessError: livenessOk || outOfTokens ? undefined : credCheckOutput.trim().slice(0, 200),
       livenessSkipReason: outOfTokens
-        ? (overUsageCap ? describeUsageExhaustion(usageMetrics, cliExtraUsage, provider.maxUsagePercent) : (usageLimitMessage ?? describeUsageExhaustion(usageMetrics, cliExtraUsage)))
+        ? (overUsageCap ? describeUsageExhaustion(decisionUsage, cliExtraUsage, provider.maxUsagePercent) : (usageLimitMessage ?? describeUsageExhaustion(decisionUsage, cliExtraUsage)))
         : undefined,
       usageExhausted: outOfTokens ? true : undefined,
       healthy: livenessOk,
       checkedAt,
       usageMetrics,
       usageRateLimited,
+      usageMetricsAt,
+      usageNextRefreshAt,
     });
 
     if (outOfTokens) {
       // Same reasoning as the pre-check branch above: mark it throttled now, using the reset
       // time we just learned, so tasks stop trying (and failing) against this provider.
-      await setProviderThrottledFromUsage(provider.id, usageMetrics, usageLimitMessage ? new Date(Date.now() + 3600000) : undefined, provider.maxUsagePercent);
+      await setProviderThrottledFromUsage(provider.id, decisionUsage, usageLimitMessage ? new Date(Date.now() + 3600000) : undefined, provider.maxUsagePercent);
     } else if (provider.throttledUntil) {
       // Usage has recovered (or we have no evidence it's still exhausted) — clear a
       // previously-recorded proactive throttle so tasks aren't held back needlessly.
