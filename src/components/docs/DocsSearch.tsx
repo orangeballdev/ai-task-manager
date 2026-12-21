@@ -39,7 +39,7 @@ export function DocsSearch({ index }: { index: DocsSearchEntry[] }) {
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
       if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "k") {
-        // Listening on document (not window) runs this before NavSearch's window listener,
+        // Listening on document (not window) runs this before the shell's command palette (AppShell's window listener),
         // which skips events that are already handled.
         e.preventDefault();
         navigatingRef.current = false;

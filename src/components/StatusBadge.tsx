@@ -2,19 +2,22 @@
 import { Badge } from "@/components/ui/badge";
 import type { TaskStatus } from "@/lib/types";
 
+// Calm Duet badge colours (light tints + the status colour as text), matching the
+// tasks-board mockup. Kanban cards and task tables keep these filled badges; the shell
+// itself shows status as a coloured word plus a dot (src/components/shell/StatusWord.tsx).
 const styles: Record<TaskStatus, string> = {
-  pending: "bg-zinc-700 text-zinc-200",
-  backlog: "bg-zinc-800 text-zinc-400 border border-zinc-600",
-  running: "bg-blue-600 text-white animate-pulse",
-  paused: "bg-yellow-600 text-white",
-  throttled: "bg-orange-600 text-white",
-  completed: "bg-green-700 text-white",
-  no_changes: "bg-slate-600 text-white",
-  failed: "bg-red-700 text-white",
-  killed: "bg-zinc-600 text-white",
-  timedout: "bg-amber-700 text-white",
-  awaiting_approval: "bg-purple-600 text-white",
-  installing_tools: "bg-sky-600 text-white animate-pulse",
+  pending: "bg-soft text-muted-foreground",
+  backlog: "bg-soft text-faint border border-line",
+  running: "bg-[#e6f6ec] text-status-ok",
+  paused: "bg-[#fdf6e3] text-[#9a6700]",
+  throttled: "bg-[#fdf0e3] text-status-needs",
+  completed: "bg-[#f1edfc] text-status-review",
+  no_changes: "bg-soft text-muted-foreground",
+  failed: "bg-[#fdeceb] text-status-bad",
+  killed: "bg-soft text-muted-foreground",
+  timedout: "bg-[#fdeceb] text-status-bad",
+  awaiting_approval: "bg-[#fdf0e3] text-status-needs",
+  installing_tools: "bg-[#e9f1fe] text-status-unread animate-pulse",
 };
 
 // Most statuses read fine as-is (e.g. "completed", "timedout"), but "no_changes"
@@ -26,5 +29,5 @@ const labels: Partial<Record<TaskStatus, string>> = {
 };
 
 export function StatusBadge({ status }: { status: TaskStatus }) {
-  return <Badge className={`text-xs ${styles[status]}`}>{labels[status] ?? status}</Badge>;
+  return <Badge className={`text-xs font-semibold ${styles[status]}`}>{labels[status] ?? status}</Badge>;
 }

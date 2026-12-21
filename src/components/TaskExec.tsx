@@ -112,7 +112,7 @@ export function TaskExec({ taskId, repos }: TaskExecProps) {
       {/* Output area */}
       <div
         ref={outputRef}
-        className="bg-black/80 rounded-lg font-mono text-xs text-green-400 p-3 overflow-y-auto max-h-96 min-h-24 flex flex-col gap-2"
+        className="surface-dark bg-black/80 rounded-lg font-mono text-xs text-green-400 p-3 overflow-y-auto max-h-96 min-h-24 flex flex-col gap-2"
         onClick={() => inputRef.current?.focus()}
       >
         {history.length === 0 && (

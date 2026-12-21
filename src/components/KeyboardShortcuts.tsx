@@ -12,7 +12,7 @@ function isTyping(): boolean {
 
 const SHORTCUTS: { keys: string; description: string }[] = [
   { keys: "n", description: "Create new task" },
-  { keys: "⌘K", description: "Open search (searches the docs on /docs pages)" },
+  { keys: "⌘K", description: "Open the command palette: pages, tasks, actions (searches the docs on /docs pages)" },
   { keys: "?", description: "Show keyboard shortcuts" },
   { keys: "Esc", description: "Close dialogs / clear search" },
 ];

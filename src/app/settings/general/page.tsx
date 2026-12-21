@@ -20,6 +20,7 @@ async function saveSetting(key: string, value: string) {
 }
 
 const HOME_PAGE_OPTIONS: { value: string; label: string }[] = [
+  { value: "/home", label: "Home" },
   { value: "/tasks", label: "Tasks" },
   { value: "/tasks/kanban", label: "Board" },
   { value: "/tasks/new", label: "New Task" },
@@ -32,7 +33,7 @@ export default function GeneralSettingsPage() {
   const [timeout, setTimeout_] = useState("60");
   const [concurrentTasks, setConcurrentTasks] = useState("1");
   const [maxAutoRetries, setMaxAutoRetries] = useState("0");
-  const [homePage, setHomePage] = useState("/tasks");
+  const [homePage, setHomePage] = useState("/home");
   const [taskBoardEnabled, setTaskBoardEnabled] = useState(true);
   const [hailMaryEnabled, setHailMaryEnabled] = useState(true);
   const [hailMaryThreshold, setHailMaryThreshold] = useState("20");
@@ -52,7 +53,7 @@ export default function GeneralSettingsPage() {
         if (data.task_timeout_minutes) setTimeout_(data.task_timeout_minutes);
         if (data.concurrent_tasks) setConcurrentTasks(data.concurrent_tasks);
         if (data.max_auto_retries) setMaxAutoRetries(data.max_auto_retries);
-        if (data.home_page) setHomePage(data.home_page === "/" ? "/tasks" : data.home_page);
+        if (data.home_page) setHomePage(data.home_page === "/" ? "/home" : data.home_page);
         // Enabled by default: only an explicit "false" turns it off.
         setTaskBoardEnabled(data.task_board_enabled !== "false");
         setHailMaryEnabled(data.hail_mary_enabled !== "false");

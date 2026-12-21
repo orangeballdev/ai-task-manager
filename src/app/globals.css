@@ -2,18 +2,41 @@
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
 
-input[type="datetime-local"]::-webkit-calendar-picker-indicator {
-  filter: invert(1);
-}
+/* Light theme (Calm Duet): the native date picker icon is already dark, so no invert. */
 
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --font-sans: var(--font-space-grotesk);
+  --font-sans: var(--font-inter);
   --font-mono: var(--font-jetbrains-mono);
-  --font-heading: var(--font-space-grotesk);
+  --font-heading: var(--font-inter);
+  /* Calm Duet shell tokens (see :root below) as Tailwind colours: bg-rail, bg-side, text-status-ok, … */
+  --color-rail: var(--duet-rail);
+  --color-rail-fg: var(--duet-rail-fg);
+  --color-rail-hover: var(--duet-rail-hover);
+  --color-rail-on: var(--duet-rail-on);
+  --color-side: var(--duet-side);
+  --color-pill: var(--duet-pill);
+  --color-hover: var(--duet-hover);
+  --color-soft: var(--duet-soft);
+  --color-line: var(--duet-line);
+  --color-line2: var(--duet-line2);
+  --color-faint: var(--duet-faint);
+  --color-hero: var(--duet-hero);
+  --color-hero-line: var(--duet-hero-line);
+  --color-peach: var(--duet-peach);
+  --color-peach-ink: var(--duet-peach-ink);
+  --color-brand: var(--duet-brand);
+  --color-status-ok: var(--duet-ok);
+  --color-status-needs: var(--duet-needs);
+  --color-status-bad: var(--duet-bad);
+  --color-status-review: var(--duet-review);
+  --color-status-unread: var(--duet-unread);
+  --color-status-idle: var(--duet-idle);
+  --radius-pill: var(--duet-pill-r);
+  --radius-card: var(--duet-card-r);
   --color-sidebar-ring: var(--sidebar-ring);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
@@ -53,38 +76,75 @@ input[type="datetime-local"]::-webkit-calendar-picker-indicator {
 }
 
 :root {
-  --background: oklch(1 0 0);
-  --foreground: oklch(0.145 0 0);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.145 0 0);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.145 0 0);
-  --primary: oklch(0.205 0 0);
-  --primary-foreground: oklch(0.985 0 0);
-  --secondary: oklch(0.97 0 0);
-  --secondary-foreground: oklch(0.205 0 0);
-  --muted: oklch(0.97 0 0);
-  --muted-foreground: oklch(0.556 0 0);
-  --accent: oklch(0.97 0 0);
-  --accent-foreground: oklch(0.205 0 0);
-  --destructive: oklch(0.577 0.245 27.325);
-  --border: oklch(0.922 0 0);
-  --input: oklch(0.922 0 0);
-  --ring: oklch(0.708 0 0);
-  --chart-1: oklch(0.87 0 0);
-  --chart-2: oklch(0.556 0 0);
-  --chart-3: oklch(0.439 0 0);
-  --chart-4: oklch(0.371 0 0);
-  --chart-5: oklch(0.269 0 0);
+  /* ---- Calm Duet (Variant 1) design tokens — the one source for the shell's palette. ---- */
+  --duet-rail: #1c1c1e;          /* dark icon rail */
+  --duet-rail-fg: #8e8e93;
+  --duet-rail-hover: #2c2c2f;
+  --duet-rail-on: #3a3a3d;
+  --duet-rail-sep: #38383b;
+  --duet-tip: #111113;
+  --duet-side: #f7f7f6;          /* secondary sidebar */
+  --duet-main: #ffffff;          /* main area */
+  --duet-soft: #f6f6f4;
+  --duet-line: #ececea;
+  --duet-line2: #dededa;
+  --duet-text: #1c1c1e;
+  --duet-text2: #3d3d42;
+  --duet-muted: #6e6e74;
+  --duet-faint: #8b8b91;         /* a touch darker than the mockup's #a1a1a7 for AA on white */
+  --duet-hover: #efefed;
+  --duet-pill: #e8e8e5;          /* selected nav pill */
+  --duet-hero: #eeebfd;          /* hero lavender */
+  --duet-hero-line: #e4e0fb;
+  --duet-peach: #fde8d8;         /* output placeholder */
+  --duet-peach-ink: #c0703a;
+  --duet-brand: #6c5ce7;         /* brand violet */
+  --duet-focus: #6c5ce7;
+  /* Status: shown as a coloured word plus a dot (Kanban cards keep their badges). */
+  --duet-ok: #1f9d55;            /* Working / Running */
+  --duet-needs: #e8710a;         /* Needs you */
+  --duet-bad: #d93025;           /* Blocked / Failed */
+  --duet-review: #7c5cd6;        /* finished, review it */
+  --duet-unread: #2f6fed;        /* blue "needs you" dot */
+  --duet-idle: #6e6e74;          /* Idle / Scheduled */
+  --duet-pill-r: 10px;
+  --duet-card-r: 14px;
+  --duet-rail-w: 52px;
+  --duet-side-w: 300px;
+
+  /* shadcn tokens mapped onto the palette */
+  --background: var(--duet-main);
+  --foreground: var(--duet-text);
+  --card: var(--duet-main);
+  --card-foreground: var(--duet-text);
+  --popover: var(--duet-main);
+  --popover-foreground: var(--duet-text);
+  --primary: var(--duet-text);
+  --primary-foreground: #ffffff;
+  --secondary: #f2f2f0;
+  --secondary-foreground: var(--duet-text);
+  --muted: var(--duet-soft);
+  --muted-foreground: var(--duet-muted);
+  --accent: var(--duet-hover);
+  --accent-foreground: var(--duet-text);
+  --destructive: var(--duet-bad);
+  --border: var(--duet-line);
+  --input: var(--duet-line2);
+  --ring: var(--duet-focus);
+  --chart-1: #c9c2f7;
+  --chart-2: #6c5ce7;
+  --chart-3: #1f9d55;
+  --chart-4: #e8710a;
+  --chart-5: #2f6fed;
   --radius: 0.625rem;
-  --sidebar: oklch(0.985 0 0);
-  --sidebar-foreground: oklch(0.145 0 0);
-  --sidebar-primary: oklch(0.205 0 0);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.97 0 0);
-  --sidebar-accent-foreground: oklch(0.205 0 0);
-  --sidebar-border: oklch(0.922 0 0);
-  --sidebar-ring: oklch(0.708 0 0);
+  --sidebar: var(--duet-side);
+  --sidebar-foreground: var(--duet-text);
+  --sidebar-primary: var(--duet-brand);
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: var(--duet-pill);
+  --sidebar-accent-foreground: var(--duet-text);
+  --sidebar-border: var(--duet-line);
+  --sidebar-ring: var(--duet-focus);
 }
 
 .dark {
@@ -141,10 +201,14 @@ input[type="datetime-local"]::-webkit-calendar-picker-indicator {
     padding-right: env(safe-area-inset-right);
     padding-bottom: env(safe-area-inset-bottom);
   }
+  body {
+    font-size: 15px; /* Calm Duet: 15px body (rem stays 16px so spacing is unchanged) */
+    line-height: 1.45;
+  }
   h1, h2, h3, h4, h5, h6 {
     font-family: var(--font-heading);
     font-weight: 600;
-    letter-spacing: -0.02em;
+    letter-spacing: -0.015em;
   }
 }
 
@@ -157,7 +221,7 @@ input[type="datetime-local"]::-webkit-calendar-picker-indicator {
    so the app header (and its "+ New Task" button) rendered underneath the
    iPhone notch/Dynamic Island when installed as a standalone PWA. */
 #site-header {
-  padding-top: max(0.75rem, env(safe-area-inset-top));
+  padding-top: env(safe-area-inset-top);
 }
 
 /* Indeterminate progress bar (tool downloads on the task page, ToolRequestCard). */
@@ -165,3 +229,190 @@ input[type="datetime-local"]::-webkit-calendar-picker-indicator {
   0% { left: -35%; }
   100% { left: 100%; }
 }
+
+/* ---------------------------------------------------------------------------------------
+   Calm Duet app shell (src/components/shell/*). Window scrolling is kept (the rail and the
+   sidebar are sticky), so every existing page behaves as before.
+   --------------------------------------------------------------------------------------- */
+.shell-rail, .shell-side {
+  position: sticky;
+  top: 0;
+  height: 100dvh;
+}
+/* Collapsed (remembered in localStorage, applied before paint by the inline script in the
+   root layout): icon rail only, main area full width. */
+html[data-sidebar="collapsed"] .shell-side { display: none; }
+
+/* Icon rail tooltips: hover and keyboard focus. */
+.rail-tip { position: relative; }
+.rail-tip::after {
+  content: attr(data-tip);
+  position: absolute;
+  left: 46px;
+  top: 50%;
+  transform: translateY(-50%);
+  background: var(--duet-tip);
+  color: #fff;
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.2;
+  padding: 5px 9px;
+  border-radius: 7px;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity .12s;
+  z-index: 60;
+}
+.rail-tip:hover::after, .rail-tip:focus-visible::after { opacity: 1; }
+
+/* Status word + dot ("● Running"). */
+.status-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 9999px;
+  background: currentColor;
+  flex: none;
+}
+.status-dot[data-pulse="true"] { animation: duet-pulse 2s infinite; box-shadow: 0 0 0 3px color-mix(in srgb, var(--duet-ok) 20%, transparent); }
+@keyframes duet-pulse { 50% { box-shadow: 0 0 0 5px color-mix(in srgb, var(--duet-ok) 0%, transparent); } }
+@media (prefers-reduced-motion: reduce) { .status-dot[data-pulse="true"] { animation: none; } }
+
+/* Below 900px the rail and the sidebar leave the layout and become one drawer. */
+.shell-scrim { display: none; }
+@media (max-width: 899.98px) {
+  .shell-rail, .shell-side {
+    position: fixed;
+    top: 0;
+    bottom: 0;
+    height: auto;
+    transform: translateX(-120%);
+    transition: transform .25s ease;
+    visibility: hidden;
+  }
+  .shell-rail { left: 0; z-index: 51; }
+  .shell-side { left: var(--duet-rail-w); width: min(320px, calc(100vw - 92px)); z-index: 50; }
+  html[data-sidebar="collapsed"] .shell-side { display: flex; }
+  .shell[data-drawer="open"] .shell-rail,
+  .shell[data-drawer="open"] .shell-side { transform: none; visibility: visible; }
+  .shell[data-drawer="open"] .shell-scrim { display: block; position: fixed; inset: 0; background: rgba(20, 20, 24, .3); z-index: 49; }
+}
+@media (min-width: 900px) {
+  .shell-menu-btn { display: none; }
+}
+
+/* ---------------------------------------------------------------------------------------
+   Light-theme contrast fixes. The app was dark-only before the Calm Duet shell, so many
+   pages use -300/-400 accent text (and zinc greys) tuned for a dark background. On white
+   those fail contrast, so they are darkened here (unlayered, so they beat the utilities).
+   A dark island (terminal, log console, code block) opts out with `.surface-dark`.
+   New code should use the semantic tokens (text-status-ok, text-muted-foreground, …).
+   --------------------------------------------------------------------------------------- */
+.text-red-100:not(.surface-dark, .surface-dark *),
+.text-red-200:not(.surface-dark, .surface-dark *),
+.text-red-300:not(.surface-dark, .surface-dark *),
+.text-red-400:not(.surface-dark, .surface-dark *) { color: #b91c1c; }
+.text-green-100:not(.surface-dark, .surface-dark *),
+.text-green-200:not(.surface-dark, .surface-dark *),
+.text-green-300:not(.surface-dark, .surface-dark *),
+.text-green-400:not(.surface-dark, .surface-dark *) { color: #15803d; }
+.text-emerald-100:not(.surface-dark, .surface-dark *),
+.text-emerald-200:not(.surface-dark, .surface-dark *),
+.text-emerald-300:not(.surface-dark, .surface-dark *),
+.text-emerald-400:not(.surface-dark, .surface-dark *) { color: #047857; }
+.text-amber-100:not(.surface-dark, .surface-dark *),
+.text-amber-200:not(.surface-dark, .surface-dark *),
+.text-amber-300:not(.surface-dark, .surface-dark *),
+.text-amber-400:not(.surface-dark, .surface-dark *),
+.text-amber-500:not(.surface-dark, .surface-dark *) { color: #b45309; }
+.text-yellow-100:not(.surface-dark, .surface-dark *),
+.text-yellow-200:not(.surface-dark, .surface-dark *),
+.text-yellow-300:not(.surface-dark, .surface-dark *),
+.text-yellow-400:not(.surface-dark, .surface-dark *),
+.text-yellow-500:not(.surface-dark, .surface-dark *) { color: #a16207; }
+.text-orange-100:not(.surface-dark, .surface-dark *),
+.text-orange-200:not(.surface-dark, .surface-dark *),
+.text-orange-300:not(.surface-dark, .surface-dark *),
+.text-orange-400:not(.surface-dark, .surface-dark *) { color: #c2410c; }
+.text-sky-100:not(.surface-dark, .surface-dark *),
+.text-sky-200:not(.surface-dark, .surface-dark *),
+.text-sky-300:not(.surface-dark, .surface-dark *),
+.text-sky-400:not(.surface-dark, .surface-dark *) { color: #0369a1; }
+.text-blue-100:not(.surface-dark, .surface-dark *),
+.text-blue-200:not(.surface-dark, .surface-dark *),
+.text-blue-300:not(.surface-dark, .surface-dark *),
+.text-blue-400:not(.surface-dark, .surface-dark *) { color: #1d4ed8; }
+.text-violet-100:not(.surface-dark, .surface-dark *),
+.text-violet-200:not(.surface-dark, .surface-dark *),
+.text-violet-300:not(.surface-dark, .surface-dark *),
+.text-violet-400:not(.surface-dark, .surface-dark *) { color: #6d28d9; }
+.text-purple-100:not(.surface-dark, .surface-dark *),
+.text-purple-200:not(.surface-dark, .surface-dark *),
+.text-purple-300:not(.surface-dark, .surface-dark *),
+.text-purple-400:not(.surface-dark, .surface-dark *) { color: #7e22ce; }
+.text-cyan-100:not(.surface-dark, .surface-dark *),
+.text-cyan-200:not(.surface-dark, .surface-dark *),
+.text-cyan-300:not(.surface-dark, .surface-dark *),
+.text-cyan-400:not(.surface-dark, .surface-dark *) { color: #0e7490; }
+.text-teal-100:not(.surface-dark, .surface-dark *),
+.text-teal-200:not(.surface-dark, .surface-dark *),
+.text-teal-300:not(.surface-dark, .surface-dark *),
+.text-teal-400:not(.surface-dark, .surface-dark *) { color: #0f766e; }
+.text-lime-100:not(.surface-dark, .surface-dark *),
+.text-lime-200:not(.surface-dark, .surface-dark *),
+.text-lime-300:not(.surface-dark, .surface-dark *),
+.text-lime-400:not(.surface-dark, .surface-dark *),
+.text-lime-500:not(.surface-dark, .surface-dark *) { color: #4d7c0f; }
+.text-pink-100:not(.surface-dark, .surface-dark *),
+.text-pink-200:not(.surface-dark, .surface-dark *),
+.text-pink-300:not(.surface-dark, .surface-dark *),
+.text-pink-400:not(.surface-dark, .surface-dark *) { color: #be185d; }
+.text-rose-100:not(.surface-dark, .surface-dark *),
+.text-rose-200:not(.surface-dark, .surface-dark *),
+.text-rose-300:not(.surface-dark, .surface-dark *),
+.text-rose-400:not(.surface-dark, .surface-dark *) { color: #be123c; }
+.text-indigo-100:not(.surface-dark, .surface-dark *),
+.text-indigo-200:not(.surface-dark, .surface-dark *),
+.text-indigo-300:not(.surface-dark, .surface-dark *),
+.text-indigo-400:not(.surface-dark, .surface-dark *) { color: #4338ca; }
+.text-fuchsia-100:not(.surface-dark, .surface-dark *),
+.text-fuchsia-200:not(.surface-dark, .surface-dark *),
+.text-fuchsia-300:not(.surface-dark, .surface-dark *),
+.text-fuchsia-400:not(.surface-dark, .surface-dark *) { color: #a21caf; }
+.text-zinc-100:not(.surface-dark, .surface-dark *),
+.text-zinc-200:not(.surface-dark, .surface-dark *),
+.text-zinc-300:not(.surface-dark, .surface-dark *),
+.text-slate-100:not(.surface-dark, .surface-dark *),
+.text-slate-200:not(.surface-dark, .surface-dark *),
+.text-slate-300:not(.surface-dark, .surface-dark *),
+.text-gray-100:not(.surface-dark, .surface-dark *),
+.text-gray-200:not(.surface-dark, .surface-dark *),
+.text-gray-300:not(.surface-dark, .surface-dark *),
+.text-neutral-100:not(.surface-dark, .surface-dark *),
+.text-neutral-200:not(.surface-dark, .surface-dark *),
+.text-neutral-300:not(.surface-dark, .surface-dark *) { color: var(--duet-text2); }
+.text-zinc-400:not(.surface-dark, .surface-dark *),
+.text-zinc-500:not(.surface-dark, .surface-dark *),
+.text-slate-400:not(.surface-dark, .surface-dark *),
+.text-slate-500:not(.surface-dark, .surface-dark *),
+.text-gray-400:not(.surface-dark, .surface-dark *),
+.text-gray-500:not(.surface-dark, .surface-dark *),
+.text-neutral-400:not(.surface-dark, .surface-dark *),
+.text-neutral-500:not(.surface-dark, .surface-dark *) { color: var(--duet-muted); }
+.bg-zinc-700:not(.surface-dark, .surface-dark *),
+.bg-zinc-800:not(.surface-dark, .surface-dark *),
+.bg-zinc-900:not(.surface-dark, .surface-dark *),
+.bg-zinc-950:not(.surface-dark, .surface-dark *),
+.bg-slate-700:not(.surface-dark, .surface-dark *),
+.bg-slate-800:not(.surface-dark, .surface-dark *),
+.bg-slate-900:not(.surface-dark, .surface-dark *),
+.bg-slate-950:not(.surface-dark, .surface-dark *) { background-color: var(--duet-soft); }
+.border-zinc-500:not(.surface-dark, .surface-dark *),
+.border-zinc-600:not(.surface-dark, .surface-dark *),
+.border-zinc-700:not(.surface-dark, .surface-dark *),
+.border-zinc-800:not(.surface-dark, .surface-dark *),
+.border-slate-500:not(.surface-dark, .surface-dark *),
+.border-slate-600:not(.surface-dark, .surface-dark *),
+.border-slate-700:not(.surface-dark, .surface-dark *),
+.border-slate-800:not(.surface-dark, .surface-dark *) { border-color: var(--duet-line2); }
