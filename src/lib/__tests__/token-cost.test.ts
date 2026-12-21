@@ -25,6 +25,10 @@ describe("pricing table", () => {
     // The 1-hour part of the cache writes is priced at 2x input.
     close(usageCost("claude-sonnet-5-5", { inputTokens: 0, outputTokens: 0, cacheCreationTokens: 1_000_000, cacheCreation1hTokens: 400_000 }), 0.6 * 2.5 + 0.4 * 4);
     close(usageCost("claude-fable-5-2", { inputTokens: 0, outputTokens: 0, cacheReadTokens: 1_000_000 }), 0.2);
+    // Opus 5.6 / Sonnet 5.6 keep their predecessors' prices.
+    const all = { inputTokens: 1_000_000, outputTokens: 1_000_000, cacheReadTokens: 1_000_000 };
+    close(usageCost("claude-opus-5-6", all), 4 + 20 + 0.2);
+    close(usageCost("claude-sonnet-5-6", all), 2 + 10 + 0.1);
   });
 
   it("matches what Claude Code itself charged for a real run", () => {

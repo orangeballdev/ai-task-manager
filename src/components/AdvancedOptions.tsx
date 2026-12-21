@@ -406,9 +406,9 @@ export function AdvancedOptions({
                   {model} doesn&apos;t support an effort setting, so this is ignored and the model runs at its default.
                 </p>
               )}
-              {!normalizeEffort(effort) && model?.startsWith("claude-opus-5-5") && (
+              {!normalizeEffort(effort) && /^claude-(opus-5-[56]|sonnet-5-6)/.test(model ?? "") && (
                 <p className="text-xs text-muted-foreground mt-1">
-                  Claude Opus 5.5 defaults to <strong>Medium</strong> effort (one step below Opus 5). For large coding tasks, consider High or Extra High.
+                  This model defaults to <strong>Medium</strong> effort. For large coding tasks, consider High or Extra High.
                 </p>
               )}
             </div>

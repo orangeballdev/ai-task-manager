@@ -65,6 +65,8 @@ const MODEL_PRICING: Record<string, ModelPricing> = {
   // Anthropic Claude models
   "claude-fable-5-2": anthropic(8, 40, 0.2),
   "claude-mythos-5-2": anthropic(8, 40, 0.2),
+  "claude-opus-5-6": anthropic(4, 20, 0.2),
+  "claude-sonnet-5-6": anthropic(2, 10, 0.1),
   "claude-opus-5-5": anthropic(4, 20, 0.2),
   "claude-sonnet-5-5": anthropic(2, 10, 0.1),
   "claude-haiku-5-5": {

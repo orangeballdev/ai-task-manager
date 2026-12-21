@@ -62,7 +62,7 @@ client = OpenAI(
     api_key="tm_live_…",
 )
 client.chat.completions.create(
-    model="claude-sonnet-5-5",
+    model="claude-sonnet-5-6",
     messages=[{"role": "user", "content": "Review this diff"}],
 )`;
 

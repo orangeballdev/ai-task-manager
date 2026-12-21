@@ -304,7 +304,8 @@ test("composer while busy: the box stays usable and a draft can be queued next t
   );
   assert.match(html, /aria-label="Stop"/);
   assert.match(html, /aria-label="Queue message"/);
-  assert.doesNotMatch(html, /<textarea[^>]*disabled/);
+  // The attribute, not the `disabled:` style variant in the class list.
+  assert.doesNotMatch(html, /<textarea[^>]*\sdisabled(=|\s|>)/);
 });
 
 const LONG_PROVIDER = "Personal Anthropic API key for the marketing team (EU region)";

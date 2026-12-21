@@ -16,19 +16,27 @@ export interface ModelOption {
 // latestVersionsOnly() so they follow the same one-row-per-family rule.
 //
 // Only use exact, documented model ID strings here — never invent one.
-//   Claude Opus 5.5   -> claude-opus-5-5   (current default — long-running agentic coding)
-//   Claude Sonnet 5.5 -> claude-sonnet-5-5 (best speed/intelligence balance)
+//   Claude Opus 5.6   -> claude-opus-5-6   (current default — long-running agentic coding)
+//   Claude Sonnet 5.6 -> claude-sonnet-5-6 (best speed/intelligence balance)
 //   Claude Haiku 5.5  -> claude-haiku-5-5  (fastest/cheapest)
 //   Claude Fable 5.2  -> claude-fable-5-2  (most capable overall, highest cost)
 // Claude Mythos 5.2 (claude-mythos-5-2) is intentionally absent: it is only available to
 // verified organizations, and will surface automatically via the live model list for
 // orgs that have access.
 export const ANTHROPIC_MODELS: ModelOption[] = [
-  { id: "claude-opus-5-5", label: "Claude Opus 5.5" },
-  { id: "claude-sonnet-5-5", label: "Claude Sonnet 5.5" },
+  { id: "claude-opus-5-6", label: "Claude Opus 5.6" },
+  { id: "claude-sonnet-5-6", label: "Claude Sonnet 5.6" },
   { id: "claude-haiku-5-5", label: "Claude Haiku 5.5" },
   { id: "claude-fable-5-2", label: "Claude Fable 5.2" },
 ];
+
+/**
+ * Stock Claude IDs replaced in the list above by a newer release. They're off the picker
+ * but still real models: a connection pinned to one is a stock model, not a custom
+ * deployment (see canSwapModel() in src/lib/smart-model.ts). Add the old ID here when
+ * replacing a family's entry.
+ */
+export const SUPERSEDED_ANTHROPIC_MODEL_IDS: readonly string[] = ["claude-opus-5-5", "claude-sonnet-5-5"];
 
 // Same rule as above: newest release per family only. These six are each a distinct
 // model rather than successive versions of one, so all six stay listed.
@@ -53,7 +61,7 @@ export const CODEX_MODELS: ModelOption[] = [
 
 export const ALL_KNOWN_MODELS: ModelOption[] = [...ANTHROPIC_MODELS, ...OPENAI_MODELS];
 
-export const DEFAULT_ASSISTANT_MODEL = "claude-opus-5-5";
+export const DEFAULT_ASSISTANT_MODEL = "claude-opus-5-6";
 
 /** Model a Codex CLI provider uses when neither the task nor the connection pins one. */
 export const DEFAULT_CODEX_MODEL = "gpt-5.6-sol";

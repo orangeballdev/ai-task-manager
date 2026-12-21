@@ -3,7 +3,7 @@
  *
  * An Agent has a goal, a success metric, standing instructions, the repos and connectors it may
  * use, an optional team for the tasks it creates, a cron schedule and/or event triggers, hard
- * budgets and a cap on new tasks per cycle. It never runs continuously: each wake is ONE short
+ * token budgets (no money limits) and a cap on new tasks per cycle. It never runs continuously: each wake is ONE short
  * cycle (src/lib/agents-store.ts):
  *
  *   wake (schedule | trigger | manual) → budget check → compact summary (goal, memory — pinned
@@ -147,11 +147,8 @@ export interface AgentColumns {
   teamId?: string | null;
   schedule?: string | null;
   triggers?: string | null;
-  budgetCycleUsd?: number | null;
   budgetCycleTokens?: number | null;
-  budgetWeekUsd?: number | null;
   budgetWeekTokens?: number | null;
-  budgetGoalUsd?: number | null;
   budgetGoalTokens?: number | null;
   maxNewTasksPerCycle?: number;
   triageEnabled?: boolean;
@@ -161,13 +158,10 @@ export interface AgentColumns {
   memoryExpiryCycles?: number;
 }
 
-/** Budget keys accepted under `budgets`, mapped to their columns. */
+/** Budget keys accepted under `budgets`, mapped to their columns. Limits are in tokens only: agents have no money limits. */
 export const BUDGET_FIELDS = {
-  perCycleUsd: "budgetCycleUsd",
   perCycleTokens: "budgetCycleTokens",
-  perWeekUsd: "budgetWeekUsd",
   perWeekTokens: "budgetWeekTokens",
-  perGoalUsd: "budgetGoalUsd",
   perGoalTokens: "budgetGoalTokens",
 } as const;
 export type BudgetField = keyof typeof BUDGET_FIELDS;
@@ -312,7 +306,7 @@ export function parseAgentInput(body: unknown, mode: "create" | "update", opts: 
     for (const [key, column] of Object.entries(BUDGET_FIELDS) as [BudgetField, (typeof BUDGET_FIELDS)[BudgetField]][]) {
       // `budgets: null` clears them all; otherwise only the keys given change.
       if (b.budgets !== null && !has(budgets, key)) continue;
-      const n = optionalNumber(b.budgets === null ? null : budgets[key], `budgets.${key}`, { integer: key.endsWith("Tokens"), positive: true });
+      const n = optionalNumber(b.budgets === null ? null : budgets[key], `budgets.${key}`, { integer: true, positive: true });
       if (!n.ok) return n;
       out[column] = n.value;
     }
@@ -344,11 +338,8 @@ export function parseAgentInput(body: unknown, mode: "create" | "update", opts: 
 // ---------------------------------------------------------------------------------------
 
 export interface AgentBudgets {
-  cycleUsd: number | null;
   cycleTokens: number | null;
-  weekUsd: number | null;
   weekTokens: number | null;
-  goalUsd: number | null;
   goalTokens: number | null;
 }
 
@@ -359,25 +350,15 @@ export interface Spend {
 
 export const ZERO_SPEND: Spend = { usd: 0, tokens: 0 };
 
-export function budgetsOf(a: {
-  budgetCycleUsd?: number | null; budgetCycleTokens?: number | null;
-  budgetWeekUsd?: number | null; budgetWeekTokens?: number | null;
-  budgetGoalUsd?: number | null; budgetGoalTokens?: number | null;
-}): AgentBudgets {
+export function budgetsOf(a: { budgetCycleTokens?: number | null; budgetWeekTokens?: number | null; budgetGoalTokens?: number | null }): AgentBudgets {
   return {
-    cycleUsd: a.budgetCycleUsd ?? null,
     cycleTokens: a.budgetCycleTokens ?? null,
-    weekUsd: a.budgetWeekUsd ?? null,
     weekTokens: a.budgetWeekTokens ?? null,
-    goalUsd: a.budgetGoalUsd ?? null,
     goalTokens: a.budgetGoalTokens ?? null,
   };
 }
 
-const usd = (n: number) => `$${n.toFixed(n < 1 ? 4 : 2)}`;
-
-function overLimit(label: string, spend: Spend, limitUsd: number | null, limitTokens: number | null): string | null {
-  if (limitUsd !== null && spend.usd >= limitUsd) return `${label} budget reached: ${usd(spend.usd)} of ${usd(limitUsd)} spent.`;
+function overLimit(label: string, spend: Spend, limitTokens: number | null): string | null {
   if (limitTokens !== null && spend.tokens >= limitTokens) {
     return `${label} budget reached: ${spend.tokens.toLocaleString("en-US")} of ${limitTokens.toLocaleString("en-US")} tokens used.`;
   }
@@ -390,23 +371,22 @@ function overLimit(label: string, spend: Spend, limitUsd: number | null, limitTo
  */
 export function budgetBlockReason(b: AgentBudgets, spend: { week: Spend; goal: Spend; cycle?: Spend }): string | null {
   return (
-    overLimit("Per-goal", spend.goal, b.goalUsd, b.goalTokens) ??
-    overLimit("Weekly", spend.week, b.weekUsd, b.weekTokens) ??
-    (spend.cycle ? overLimit("Per-cycle", spend.cycle, b.cycleUsd, b.cycleTokens) : null)
+    overLimit("Per-goal", spend.goal, b.goalTokens) ??
+    overLimit("Weekly", spend.week, b.weekTokens) ??
+    (spend.cycle ? overLimit("Per-cycle", spend.cycle, b.cycleTokens) : null)
   );
 }
 
 /**
  * What a new run may still spend: the smallest headroom over the cycle (when `cycle` is given),
- * week and goal budgets, per unit. null = no limit in that unit. Never negative.
+ * week and goal budgets, in tokens. null = no limit. Never negative.
  */
-export function remainingBudget(b: AgentBudgets, spend: { week: Spend; goal: Spend; cycle?: Spend }): { usd: number | null; tokens: number | null } {
+export function remainingBudget(b: AgentBudgets, spend: { week: Spend; goal: Spend; cycle?: Spend }): { tokens: number | null } {
   const pick = (limits: [number | null, number][]) => {
     const left = limits.filter((l): l is [number, number] => l[0] !== null).map(([limit, used]) => Math.max(0, limit - used));
     return left.length ? Math.min(...left) : null;
   };
   return {
-    usd: pick([[b.weekUsd, spend.week.usd], [b.goalUsd, spend.goal.usd], ...(spend.cycle ? [[b.cycleUsd, spend.cycle.usd] as [number | null, number]] : [])]),
     tokens: pick([[b.weekTokens, spend.week.tokens], [b.goalTokens, spend.goal.tokens], ...(spend.cycle ? [[b.cycleTokens, spend.cycle.tokens] as [number | null, number]] : [])]),
   };
 }
@@ -551,12 +531,9 @@ function daysAgo(d: Date, now: Date): string {
   return h < 24 ? `${h}h ago` : `${Math.round(h / 24)}d ago`;
 }
 
-function budgetLine(label: string, spent: Spend, limitUsd: number | null, limitTokens: number | null): string | null {
-  if (limitUsd === null && limitTokens === null) return null;
-  const parts: string[] = [];
-  if (limitUsd !== null) parts.push(`${usd(spent.usd)} of ${usd(limitUsd)}`);
-  if (limitTokens !== null) parts.push(`${spent.tokens.toLocaleString("en-US")} of ${limitTokens.toLocaleString("en-US")} tokens`);
-  return `- ${label}: ${parts.join(", ")}`;
+function budgetLine(label: string, spent: Spend, limitTokens: number | null): string | null {
+  if (limitTokens === null) return null;
+  return `- ${label}: ${spent.tokens.toLocaleString("en-US")} of ${limitTokens.toLocaleString("en-US")} tokens`;
 }
 
 /**
@@ -612,9 +589,9 @@ export function buildCycleSummary(s: SummaryInput): string {
     );
   }
   const budget = [
-    budgetLine("This week", s.spend.week, s.budgets.weekUsd, s.budgets.weekTokens),
-    budgetLine("Toward this goal", s.spend.goal, s.budgets.goalUsd, s.budgets.goalTokens),
-    budgetLine("Per cycle (limit)", ZERO_SPEND, s.budgets.cycleUsd, s.budgets.cycleTokens),
+    budgetLine("This week", s.spend.week, s.budgets.weekTokens),
+    budgetLine("Toward this goal", s.spend.goal, s.budgets.goalTokens),
+    budgetLine("Per cycle (limit)", ZERO_SPEND, s.budgets.cycleTokens),
   ].filter((l): l is string => l !== null);
   out.push("", "## Budget", ...(budget.length ? budget : ["- No budget limits."]));
   out.push("", `You may create at most ${a.maxNewTasksPerCycle} new task(s)/proposal(s) this cycle.`);
@@ -845,11 +822,8 @@ export function serializeAgent(a: any): PublicAgent {
     schedule: a.schedule ?? null,
     triggers: parseStoredTriggers(a.triggers),
     budgets: {
-      perCycleUsd: a.budgetCycleUsd ?? null,
       perCycleTokens: a.budgetCycleTokens ?? null,
-      perWeekUsd: a.budgetWeekUsd ?? null,
       perWeekTokens: a.budgetWeekTokens ?? null,
-      perGoalUsd: a.budgetGoalUsd ?? null,
       perGoalTokens: a.budgetGoalTokens ?? null,
     },
     maxNewTasksPerCycle: a.maxNewTasksPerCycle ?? DEFAULT_MAX_NEW_TASKS_PER_CYCLE,

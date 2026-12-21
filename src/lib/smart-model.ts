@@ -23,7 +23,7 @@
  */
 
 import { EFFORT_LEVELS, normalizeEffort, SMART_CHOICE, type TaskEffort } from "./effort";
-import { ANTHROPIC_MODELS, CODEX_MODELS, OPENAI_MODELS } from "./models";
+import { ANTHROPIC_MODELS, CODEX_MODELS, OPENAI_MODELS, SUPERSEDED_ANTHROPIC_MODEL_IDS } from "./models";
 
 export const SMART_MODEL_PICKER_SETTING = "smart_model_picker";
 
@@ -193,14 +193,14 @@ export type ModelTier = "light" | "balanced" | "strong";
 const TIER_ORDER: ModelTier[] = ["light", "balanced", "strong"];
 
 export const TIER_MODELS: Record<ModelVendor, Record<ModelTier, string>> = {
-  anthropic: { light: "claude-haiku-5-5", balanced: "claude-sonnet-5-5", strong: "claude-opus-5-5" },
+  anthropic: { light: "claude-haiku-5-5", balanced: "claude-sonnet-5-6", strong: "claude-opus-5-6" },
   // Sol is Codex's flagship (and our default), Terra the mid-size, Luna the small/fast one.
   codex: { light: "gpt-5.6-luna", balanced: "gpt-5.6-terra", strong: "gpt-5.6-sol" },
   openai: { light: "gpt-4.1-mini", balanced: "gpt-4.1", strong: "o3" },
 };
 
 const KNOWN_MODEL_IDS: Record<ModelVendor, Set<string>> = {
-  anthropic: new Set(ANTHROPIC_MODELS.map((m) => m.id)),
+  anthropic: new Set([...ANTHROPIC_MODELS.map((m) => m.id), ...SUPERSEDED_ANTHROPIC_MODEL_IDS]),
   codex: new Set(CODEX_MODELS.map((m) => m.id)),
   openai: new Set(OPENAI_MODELS.map((m) => m.id)),
 };

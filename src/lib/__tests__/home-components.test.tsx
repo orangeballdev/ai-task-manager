@@ -73,12 +73,12 @@ function renderChat(query: string) {
 }
 
 test("the picks made on Home go to /chat, into the chat's reply box and the first message", () => {
-  const href = assistantHrefFor({ text: "Plan the release", workload: "coding", repo: null, providerId: "prov_1", model: "claude-sonnet-5-5", effort: "high" });
+  const href = assistantHrefFor({ text: "Plan the release", workload: "coding", repo: null, providerId: "prov_1", model: "claude-sonnet-5-6", effort: "high" });
   const query = href.split("?")[1];
   const params = new URLSearchParams(query);
   // The chat's reply box starts with the same selection…
   const html = renderChat(query);
-  assert.match(html, /aria-label="Model: Claude Sonnet 5.5"/);
+  assert.match(html, /aria-label="Model: Claude Sonnet 5.6"/);
   assert.match(html, /aria-label="Effort: High"/);
   // …and the first message (sent on load) carries it to the server.
   const prompt = homePromptFromParams(params)!;
@@ -86,7 +86,7 @@ test("the picks made on Home go to /chat, into the chat's reply box and the firs
     content: assistantMessageFor(prompt),
     attachmentIds: [],
     providerId: "prov_1",
-    model: "claude-sonnet-5-5",
+    model: "claude-sonnet-5-6",
     effort: "high",
   });
 });
@@ -96,7 +96,7 @@ test("without picks from Home the chat keeps its own defaults; an opened convers
   assert.match(fresh, /aria-label="Model: Default model"/);
   assert.match(fresh, /aria-label="Effort: Medium"/);
   // ?c= opens a saved conversation, which restores what it last used: the hand-off doesn't apply.
-  const opened = renderChat("c=conv1&q=Hi&model=claude-sonnet-5-5&effort=high");
+  const opened = renderChat("c=conv1&q=Hi&model=claude-sonnet-5-6&effort=high");
   assert.match(opened, /aria-label="Model: Default model"/);
   assert.match(opened, /aria-label="Effort: Medium"/);
 });

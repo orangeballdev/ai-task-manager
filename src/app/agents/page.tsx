@@ -12,7 +12,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { AGENT_TRIGGERS, AGENT_TRIGGER_LABELS, type AgentTrigger } from "@/lib/agents";
 import type { AgentDetails } from "@/lib/agents-store";
-import { AgentLiveStatusWord, AgentStatusWord, formatUsd, formatWhen } from "./agent-ui";
+import { AgentLiveStatusWord, AgentStatusWord, CYCLE_EXPLAINER, InfoTip, formatUsd, formatWhen } from "./agent-ui";
 
 // Agents: long-lived, goal-driven team members that own tasks (src/lib/agents.ts). Same service
 // layer (src/lib/agents-store.ts) as /api/v1/agents and the MCP agent tools.
@@ -26,15 +26,15 @@ interface Draft {
   repos: string;
   schedule: string;
   triggers: AgentTrigger[];
-  perCycleUsd: string;
-  perWeekUsd: string;
-  perGoalUsd: string;
+  perCycleTokens: string;
+  perWeekTokens: string;
+  perGoalTokens: string;
   maxNewTasksPerCycle: string;
 }
 
 const EMPTY: Draft = {
   name: "", goal: "", successMetric: "", metricTarget: "", instructions: "", repos: "", schedule: "0 9 * * 1-5",
-  triggers: ["task_failed"], perCycleUsd: "0.5", perWeekUsd: "5", perGoalUsd: "", maxNewTasksPerCycle: "3",
+  triggers: ["task_failed"], perCycleTokens: "", perWeekTokens: "", perGoalTokens: "", maxNewTasksPerCycle: "3",
 };
 
 const num = (s: string) => (s.trim() === "" ? null : Number(s));
@@ -85,7 +85,7 @@ export default function AgentsPage() {
         repos: draft.repos.split(/[\s,]+/).map((r) => r.trim()).filter(Boolean),
         schedule: draft.schedule.trim() || null,
         triggers: draft.triggers,
-        budgets: { perCycleUsd: num(draft.perCycleUsd), perWeekUsd: num(draft.perWeekUsd), perGoalUsd: num(draft.perGoalUsd) },
+        budgets: { perCycleTokens: num(draft.perCycleTokens), perWeekTokens: num(draft.perWeekTokens), perGoalTokens: num(draft.perGoalTokens) },
         maxNewTasksPerCycle: num(draft.maxNewTasksPerCycle) ?? 3,
       };
       const res = await fetch("/api/agents", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
@@ -122,9 +122,9 @@ export default function AgentsPage() {
         <div>
           <h1 className="text-2xl font-semibold">Agents</h1>
           <p className="text-sm text-muted-foreground max-w-2xl">
-            An agent works toward a goal on a schedule. Each wake is one short cycle: a cheap check for work, then — only if
-            there is some — a planning run that queues up to a few tasks it owns, or proposals for you to decide. Budgets are
-            hard limits: when one runs out the agent stops and shows as blocked.
+            An agent works toward a goal on a schedule. Each wake is one short cycle <InfoTip text={CYCLE_EXPLAINER} label="What is a cycle?" />: a cheap
+            check for work, then — only if there is some — a planning run that queues up to a few tasks it owns, or proposals for you
+            to decide. Optional token limits are hard: when one runs out the agent stops and shows as blocked.
           </p>
         </div>
         <Button onClick={() => setCreating((c) => !c)} variant={creating ? "outline" : "default"}>
@@ -152,10 +152,10 @@ export default function AgentsPage() {
                 </label>
               ))}
             </fieldset>
-            <div className="grid gap-1.5"><Label htmlFor="ag-cycle">Budget per cycle (USD)</Label><Input id="ag-cycle" type="number" step="0.01" value={draft.perCycleUsd} onChange={(e) => set("perCycleUsd", e.target.value)} /></div>
-            <div className="grid gap-1.5"><Label htmlFor="ag-week">Budget per week (USD)</Label><Input id="ag-week" type="number" step="0.01" value={draft.perWeekUsd} onChange={(e) => set("perWeekUsd", e.target.value)} /></div>
-            <div className="grid gap-1.5"><Label htmlFor="ag-goalb">Budget for the goal (USD)</Label><Input id="ag-goalb" type="number" step="0.01" value={draft.perGoalUsd} onChange={(e) => set("perGoalUsd", e.target.value)} /></div>
-            <div className="grid gap-1.5"><Label htmlFor="ag-max">Max new tasks per cycle</Label><Input id="ag-max" type="number" min={1} max={10} value={draft.maxNewTasksPerCycle} onChange={(e) => set("maxNewTasksPerCycle", e.target.value)} /></div>
+            <div className="grid gap-1.5"><Label htmlFor="ag-cycle">Token limit per cycle <InfoTip text={CYCLE_EXPLAINER} label="What is a cycle?" /> (optional)</Label><Input id="ag-cycle" type="number" min={1} step={1000} placeholder="no limit" value={draft.perCycleTokens} onChange={(e) => set("perCycleTokens", e.target.value)} /></div>
+            <div className="grid gap-1.5"><Label htmlFor="ag-week">Token limit per week (optional)</Label><Input id="ag-week" type="number" min={1} step={1000} placeholder="no limit" value={draft.perWeekTokens} onChange={(e) => set("perWeekTokens", e.target.value)} /></div>
+            <div className="grid gap-1.5"><Label htmlFor="ag-goalb">Token limit for the goal (optional)</Label><Input id="ag-goalb" type="number" min={1} step={1000} placeholder="no limit" value={draft.perGoalTokens} onChange={(e) => set("perGoalTokens", e.target.value)} /></div>
+            <div className="grid gap-1.5"><Label htmlFor="ag-max">Max new tasks per cycle <InfoTip text={CYCLE_EXPLAINER} label="What is a cycle?" /></Label><Input id="ag-max" type="number" min={1} max={10} value={draft.maxNewTasksPerCycle} onChange={(e) => set("maxNewTasksPerCycle", e.target.value)} /></div>
             <div className="md:col-span-2">
               <Button onClick={create} disabled={busy === "create" || !draft.name.trim() || !draft.goal.trim()}>Create agent</Button>
             </div>
@@ -178,7 +178,6 @@ export default function AgentsPage() {
                   <p className="mt-1 text-sm text-muted-foreground line-clamp-2">{a.goal}</p>
                   <p className="mt-1 text-xs text-muted-foreground">
                     {a.openTaskCount} open task{a.openTaskCount === 1 ? "" : "s"} · {formatUsd(a.spend.week.usd)} this week
-                    {a.budgets.perWeekUsd !== null ? ` of ${formatUsd(a.budgets.perWeekUsd)}` : ""}
                     {a.nextWakeAt ? ` · next run ${formatWhen(a.nextWakeAt)}` : ""}
                     {a.lastCycle ? ` · last cycle ${a.lastCycle.status} ${formatWhen(a.lastCycle.createdAt)}` : ""}
                   </p>

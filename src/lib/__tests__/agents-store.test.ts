@@ -89,11 +89,12 @@ after(async () => {
 
 describe("CRUD through MCP", () => {
   it("creates, lists, updates and deletes an agent", async () => {
-    const created = await call("create_agent", { name: "Docs keeper", goal: "Document every endpoint", schedule: "0 9 * * 1-5", triggers: ["task_failed"], budgets: { perWeekUsd: 5 } });
+    const created = await call("create_agent", { name: "Docs keeper", goal: "Document every endpoint", schedule: "0 9 * * 1-5", triggers: ["task_failed"], budgets: { perWeekTokens: 5000 } });
     assert.equal(created.isError, false, created.text);
     const id = created.data.agent.id;
     assert.equal(created.data.agent.maxNewTasksPerCycle, 3);
-    assert.equal(created.data.agent.budgets.perWeekUsd, 5);
+    assert.equal(created.data.agent.budgets.perWeekTokens, 5000);
+    assert.equal((await call("create_agent", { name: "Spender", goal: "x", budgets: { perWeekUsd: 5 } })).isError, true, "agents have no money limits");
     assert.ok(created.data.agent.nextWakeAt);
 
     const listed = await call("list_agents", {});
@@ -142,7 +143,7 @@ describe("wake and the cycle runner", () => {
 
   it("escalates to one read-only planning run, then turns its actions into agent-owned tasks and proposals", async () => {
     const team = await prisma.team.create({ data: { name: "Coder + reviewer" } });
-    const a = await newAgent({ teamId: team.id, connectors: ["gmail"], budgets: { perCycleUsd: 1, perWeekUsd: 10 } });
+    const a = await newAgent({ teamId: team.id, connectors: ["gmail"], budgets: { perCycleTokens: 10000, perWeekTokens: 100000 } });
     await store.wakeAgent(a.id);
     await store.runAgentCycleTick(new Date(), deps({ resolveTier: async () => ({ model: "strong-model" }) }));
 
@@ -156,8 +157,9 @@ describe("wake and the cycle runner", () => {
     assert.equal(plan.model, "strong-model");
     assert.deepEqual(JSON.parse(plan.labels), ["agent-cycle"]);
     assert.equal(plan.repos.length, 2);
-    // Capped by the tightest headroom: $1 per cycle minus the triage call.
-    assert.ok(Math.abs(plan.costBudget - 0.999) < 1e-9, String(plan.costBudget));
+    // Capped by the tightest headroom: 10,000 tokens per cycle minus the triage call's 520. Never a cost cap.
+    assert.equal(plan.tokenBudget, 9480);
+    assert.equal(plan.costBudget, null);
 
     // Still running: nothing to finalize yet.
     assert.equal((await store.runAgentCycleTick(new Date(), deps())).finalized, 0);
@@ -190,7 +192,8 @@ describe("wake and the cycle runner", () => {
       assert.equal(t.teamId, team.id);
       assert.deepEqual(JSON.parse(t.connectors), ["gmail"]);
       assert.deepEqual(JSON.parse(t.labels), ["agent"]);
-      assert.ok(t.costBudget > 0 && t.costBudget <= 10, String(t.costBudget));
+      assert.equal(t.costBudget, null);
+      assert.ok(t.tokenBudget > 0 && t.tokenBudget <= 100000, String(t.tokenBudget));
       assert.match(t.context, /created by the agent "Docs keeper"/);
     }
     const [proposal] = await prisma.taskProposal.findMany({ where: { agentId: a.id } });
@@ -233,8 +236,8 @@ describe("wake and the cycle runner", () => {
 
 describe("hard budgets", () => {
   it("blocks the agent once a budget is used up and parks its queued tasks", async () => {
-    const a = await newAgent({ budgets: { perWeekUsd: 1 } });
-    const spent = await prisma.task.create({ data: { title: "old", description: "old", agentId: a.id, status: "completed", estimatedCost: 1.5 } });
+    const a = await newAgent({ budgets: { perWeekTokens: 1000 } });
+    const spent = await prisma.task.create({ data: { title: "old", description: "old", agentId: a.id, status: "completed", inputTokens: 1500, estimatedCost: 1.5 } });
     const queued = await prisma.task.create({ data: { title: "next", description: "next", agentId: a.id, status: "pending" } });
     assert.ok(spent && queued);
 
@@ -247,14 +250,14 @@ describe("hard budgets", () => {
     assert.equal((await prisma.agentCycle.findFirst({})).status, "blocked");
 
     // Raising the budget lets a manual wake resume it.
-    await store.updateAgent(a.id, { budgets: { perWeekUsd: 5 } });
+    await store.updateAgent(a.id, { budgets: { perWeekTokens: 50000 } });
     const again = await store.wakeAgent(a.id);
     assert.ok(again.ok, JSON.stringify(again));
     assert.equal((await prisma.agent.findUnique({ where: { id: a.id } })).status, "active");
   });
 
   it("the tick blocks an agent whose open work overspent, and a planning run that overran creates nothing", async () => {
-    const a = await newAgent({ budgets: { perCycleUsd: 0.1 } });
+    const a = await newAgent({ budgets: { perCycleTokens: 1000 } }); // triage (520) + the run (1,100) overrun it
     await store.wakeAgent(a.id);
     await store.runAgentCycleTick(new Date(), deps());
     const cycle = await prisma.agentCycle.findFirst({});
@@ -427,8 +430,8 @@ describe("pause, resume, metric and cycles through MCP", () => {
   });
 
   it("resume_agent only clears Blocked once the budget allows it", async () => {
-    const a = await newAgent({ budgets: { perWeekUsd: 0.5 } });
-    await prisma.task.create({ data: { title: "spent", description: "x", status: "completed", agentId: a.id, estimatedCost: 0.6 } });
+    const a = await newAgent({ budgets: { perWeekTokens: 500 } });
+    await prisma.task.create({ data: { title: "spent", description: "x", status: "completed", agentId: a.id, inputTokens: 600, estimatedCost: 0.6 } });
     await store.blockAgent(a.id, "Weekly budget used up.");
 
     const refused = await call("resume_agent", { id: a.id });
@@ -436,7 +439,7 @@ describe("pause, resume, metric and cycles through MCP", () => {
     assert.match(refused.text, /stays blocked/);
     assert.equal((await prisma.agent.findUnique({ where: { id: a.id } })).status, "blocked");
 
-    await call("update_agent", { id: a.id, budgets: { perWeekUsd: 5 } });
+    await call("update_agent", { id: a.id, budgets: { perWeekTokens: 5000 } });
     const resumed = await call("resume_agent", { id: a.id });
     assert.equal(resumed.isError, false, resumed.text);
     assert.equal(resumed.data.agent.status, "active");
@@ -522,7 +525,7 @@ describe("self-modification guard", () => {
     await store.pauseAgent(a.id);
 
     for (const [tool, args] of [
-      ["update_agent", { id: a.id, budgets: { perWeekUsd: 1000 } }],
+      ["update_agent", { id: a.id, budgets: { perWeekTokens: 1000000 } }],
       ["resume_agent", { id: a.id }],
       ["delete_agent", { id: a.id }],
       ["wake_agent", { id: a.id }],
@@ -534,7 +537,7 @@ describe("self-modification guard", () => {
     }
     const row = await prisma.agent.findUnique({ where: { id: a.id } });
     assert.equal(row.status, "paused");
-    assert.equal(row.budgetWeekUsd, null);
+    assert.equal(row.budgetWeekTokens, null);
 
     // A subtask of the agent's task is still the agent's run.
     const sub = await runOf(null, { parentTaskId: task.id });
@@ -554,7 +557,7 @@ describe("self-modification guard", () => {
     const b = await newAgent({ name: "Other" });
     const cycleTask = await runOf(a.id, { labels: JSON.stringify(["agent-cycle"]) });
     await prisma.agentCycle.create({ data: { agentId: a.id, trigger: "manual", status: "planning", taskId: cycleTask.id } });
-    const r = await call("update_agent", { id: b.id, budgets: { perWeekUsd: 99 } }, { callerTaskId: cycleTask.id });
+    const r = await call("update_agent", { id: b.id, budgets: { perWeekTokens: 99 } }, { callerTaskId: cycleTask.id });
     assert.equal(r.isError, true);
     assert.match(r.text, /an agent's cycle run/);
     assert.equal((await call("delete_agent", { id: b.id }, { callerTaskId: cycleTask.id })).isError, true);

@@ -87,7 +87,7 @@ async function main() {
       data: { name: "ChatGPT Pro (Codex)", type: "codex-cli", model: "gpt-5.5", credentialsJson: JSON.stringify({ tokens: { access_token: "demo" } }), createdAt: ago(40 * DAY) },
     }),
     anthropic: await prisma.aIProvider.create({
-      data: { name: "Anthropic API", type: "api", apiKey: "sk-ant-demo-000000000000", model: "claude-sonnet-5-5", createdAt: ago(30 * DAY) },
+      data: { name: "Anthropic API", type: "api", apiKey: "sk-ant-demo-000000000000", model: "claude-sonnet-5-6", createdAt: ago(30 * DAY) },
     }),
     openai: await prisma.aIProvider.create({
       data: { name: "OpenAI API", type: "openai", apiKey: "sk-demo-000000000000", model: "gpt-5.5", isEnabled: false, createdAt: ago(20 * DAY) },
@@ -440,7 +440,7 @@ async function main() {
   // Non-coding workloads, so the board shows workload badges and the new-task form its picker.
   await createTask({ title: "Mock up the new onboarding flow", description: "Three-step onboarding for new workspaces: name the workspace, invite teammates, connect a repo. Match the existing web app's look.", repos: ["web"], status: "completed", reviewStatus: "in_review", labels: ["design"], workload: "design", outputType: "design", workloadOptions: { fidelity: "hi-fi", variants: 2, brand: "Acme design system: Inter, indigo-600 primary, 8px radius." }, createdAgo: 7 * HOUR, updatedAgo: 6 * HOUR, inputTokens: 72_400, outputTokens: 18_900 });
   await createTask({ title: "Cut the launch keynote into a 3-minute recap", description: "Edit the keynote recording into a 3-minute highlights video with lower thirds for each speaker, plus subtitles and YouTube chapters.", repos: [], status: "pending", labels: ["marketing"], workload: "video", outputType: "video", workloadOptions: { creativeNotes: "Upbeat, keep the product demos, cut the Q&A." }, storageInputs: [{ local: [{ id: "6f1d2c3b-4a59-4e8f-9c7d-1b2a3c4d5e6f", name: "keynote-cam-a.mp4", size: 4_831_838_208 }, { id: "7a2e3d4c-5b6a-4f9e-8d7c-2c3b4d5e6f70", name: "keynote-slides.mp4", size: 1_288_490_189 }] }], storageOutput: { mode: "remote", connectionId: footage.id, prefix: "launch/{date}/{slug}" }, createdAgo: 25 * MIN, position: 3 });
-  await createTask({ title: "Write the v2 webhooks guide", description: "Document signature verification and retries for the v2 webhooks.", repos: ["docs"], status: "completed", reviewStatus: "in_review", labels: ["docs"], providerId: providers.anthropic.id, model: "claude-sonnet-5-5", createdAgo: 20 * HOUR, updatedAgo: 18 * HOUR, inputTokens: 88_000, outputTokens: 14_200, estimatedCost: 0.48, pr: 212, ciStatus: "passing" });
+  await createTask({ title: "Write the v2 webhooks guide", description: "Document signature verification and retries for the v2 webhooks.", repos: ["docs"], status: "completed", reviewStatus: "in_review", labels: ["docs"], providerId: providers.anthropic.id, model: "claude-sonnet-5-6", createdAgo: 20 * HOUR, updatedAgo: 18 * HOUR, inputTokens: 88_000, outputTokens: 14_200, estimatedCost: 0.48, pr: 212, ciStatus: "passing" });
 
   // Recurring template
   await prisma.task.create({
@@ -484,7 +484,7 @@ async function main() {
       status: rand() < 0.08 ? "failed" : rand() < 0.1 ? "no_changes" : "completed",
       reviewStatus: "done",
       providerId: p.id,
-      model: p.type === "api" ? "claude-sonnet-5-5" : null,
+      model: p.type === "api" ? "claude-sonnet-5-6" : null,
       teamId: isTeam ? pick([featureTeam.id, bugTeam.id]) : null,
       createdAgo: created,
       updatedAgo: created - between(10, 90) * MIN,
@@ -531,7 +531,7 @@ async function main() {
     t += (HOUR / rate) * (0.4 + rand() * 1.2);
     const k = pick(weighted);
     const p = k.row.useSmartProvider ? pick(smartPool) : Object.values(providers).find((x) => x.id === k.row.aiProviderId)!;
-    const model = p.type === "codex-cli" ? "gpt-5.5" : pick(["claude-sonnet-5-5", "claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5"]);
+    const model = p.type === "codex-cli" ? "gpt-5.5" : pick(["claude-sonnet-5-6", "claude-sonnet-5-6", "claude-opus-5-6", "claude-haiku-5-5"]);
     const input = between(800, 24_000);
     const output = between(120, 3_200);
     const cacheRead = p.type === "codex-cli" ? 0 : Math.round(input * rand() * 0.8);

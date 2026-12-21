@@ -43,13 +43,13 @@ describe("parseSmartModelSettings", () => {
 describe("resolveSmartChoices", () => {
   it("treats 'smart' as a per-task opt-in for model and effort separately", () => {
     assert.deepEqual(resolveSmartChoices({ model: "smart", effort: "high" }, false), { smartModel: true, smartEffort: false, taskModel: undefined, taskEffort: "high" });
-    assert.deepEqual(resolveSmartChoices({ model: "claude-opus-5-5", effort: "smart" }, false), { smartModel: false, smartEffort: true, taskModel: "claude-opus-5-5", taskEffort: undefined });
+    assert.deepEqual(resolveSmartChoices({ model: "claude-opus-5-6", effort: "smart" }, false), { smartModel: false, smartEffort: true, taskModel: "claude-opus-5-6", taskEffort: undefined });
   });
 
   it("leaves unset values alone unless the global setting is on", () => {
     assert.deepEqual(resolveSmartChoices({ model: null, effort: null }, false), { smartModel: false, smartEffort: false, taskModel: undefined, taskEffort: undefined });
     assert.deepEqual(resolveSmartChoices({ model: null, effort: null }, true), { smartModel: true, smartEffort: true, taskModel: undefined, taskEffort: undefined });
-    assert.equal(resolveSmartChoices({ model: "claude-sonnet-5-5", effort: "low" }, true).smartModel, false);
+    assert.equal(resolveSmartChoices({ model: "claude-sonnet-5-6", effort: "low" }, true).smartModel, false);
   });
 });
 
@@ -102,9 +102,9 @@ describe("planSmartRun", () => {
 
   it("only steps clearly small tasks down", () => {
     assert.deepEqual([pick("trivial").model, pick("trivial").effort], ["claude-haiku-5-5", "low"]);
-    assert.deepEqual([pick("simple").model, pick("simple").effort], ["claude-sonnet-5-5", "medium"]);
-    assert.deepEqual([pick("standard").model, pick("standard").effort], ["claude-opus-5-5", "medium"]);
-    assert.deepEqual([pick("complex").model, pick("complex").effort], ["claude-opus-5-5", "high"]);
+    assert.deepEqual([pick("simple").model, pick("simple").effort], ["claude-sonnet-5-6", "medium"]);
+    assert.deepEqual([pick("standard").model, pick("standard").effort], ["claude-opus-5-6", "medium"]);
+    assert.deepEqual([pick("complex").model, pick("complex").effort], ["claude-opus-5-6", "high"]);
   });
 
   it("only picks what was asked for", () => {
@@ -129,17 +129,21 @@ describe("planSmartRun", () => {
   });
 
   it("describes the decision in one line", () => {
-    assert.match(describeSmartPick(pick("complex")), /complex task → run with claude-opus-5-5 \(picked\) @ high effort \(picked\)/);
-    assert.match(describeSmartPick(pick("complex", { smartModel: false }), { model: "claude-sonnet-5-5" }), /run with claude-sonnet-5-5 @ high effort \(picked\)/);
+    assert.match(describeSmartPick(pick("complex")), /complex task → run with claude-opus-5-6 \(picked\) @ high effort \(picked\)/);
+    assert.match(describeSmartPick(pick("complex", { smartModel: false }), { model: "claude-sonnet-5-6" }), /run with claude-sonnet-5-6 @ high effort \(picked\)/);
   });
 });
 
 describe("canSwapModel", () => {
   it("allows unpinned or stock-pinned connections only", () => {
     assert.equal(canSwapModel("cli", null), true);
-    assert.equal(canSwapModel("cli", "claude-opus-5-5"), true);
+    assert.equal(canSwapModel("cli", "claude-opus-5-6"), true);
     assert.equal(canSwapModel("cli", "bedrock-custom"), false);
     assert.equal(canSwapModel("codex-cli", "gpt-5.6-sol"), true);
+  });
+  it("still treats a connection pinned to a replaced stock model as stock", () => {
+    assert.equal(canSwapModel("api", "claude-opus-5-5"), true);
+    assert.equal(canSwapModel("cli", "claude-sonnet-5-5"), true);
   });
 });
 
@@ -155,10 +159,10 @@ describe("team stages", () => {
 
   it("gives the planner the strong model and a docs member a lighter one", () => {
     const common = { classification: of("standard"), providerType: "cli", smartModel: true, smartEffort: true };
-    assert.equal(pickTeamStage({ ...common, memberName: "Planner" }).model, "claude-opus-5-5");
-    assert.equal(pickTeamStage({ ...common, memberName: "Developer" }).model, "claude-opus-5-5");
-    assert.equal(pickTeamStage({ ...common, memberName: "Docs" }).model, "claude-sonnet-5-5");
-    assert.equal(pickTeamStage({ ...common, memberName: "Reviewer" }).model, "claude-opus-5-5");
+    assert.equal(pickTeamStage({ ...common, memberName: "Planner" }).model, "claude-opus-5-6");
+    assert.equal(pickTeamStage({ ...common, memberName: "Developer" }).model, "claude-opus-5-6");
+    assert.equal(pickTeamStage({ ...common, memberName: "Docs" }).model, "claude-sonnet-5-6");
+    assert.equal(pickTeamStage({ ...common, memberName: "Reviewer" }).model, "claude-opus-5-6");
   });
 
   it("leaves the model alone when only the effort is smart", () => {
@@ -171,7 +175,7 @@ describe("team stages", () => {
 describe("lightHelperModel", () => {
   it("uses the provider family's light model unless pinned to a custom one", () => {
     assert.equal(lightHelperModel("cli", null), "claude-haiku-5-5");
-    assert.equal(lightHelperModel("api", "claude-opus-5-5"), "claude-haiku-5-5");
+    assert.equal(lightHelperModel("api", "claude-opus-5-6"), "claude-haiku-5-5");
     assert.equal(lightHelperModel("codex-cli"), "gpt-5.6-luna");
     assert.equal(lightHelperModel("openai"), "gpt-4.1-mini");
     assert.equal(lightHelperModel("api", "my-gateway-model"), "my-gateway-model");

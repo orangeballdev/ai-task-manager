@@ -71,16 +71,17 @@ describe("parseAgentInput", () => {
     assert.deepEqual(cleared.value, { schedule: null, repos: null, triggers: null });
   });
 
-  it("maps budgets to columns, rejects unknown keys and non-positive limits, and null clears them all", () => {
-    const r = parseAgentInput({ budgets: { perCycleUsd: 0.5, perWeekTokens: 200000 } }, "update", opts);
+  it("maps token budgets to columns, rejects money limits, unknown keys and non-positive limits, and null clears them all", () => {
+    const r = parseAgentInput({ budgets: { perCycleTokens: 50000, perWeekTokens: 200000 } }, "update", opts);
     assert.ok(r.ok);
-    assert.deepEqual(r.value, { budgetCycleUsd: 0.5, budgetWeekTokens: 200000 });
-    assert.equal(parseAgentInput({ budgets: { perDayUsd: 1 } }, "update", opts).ok, false);
-    assert.equal(parseAgentInput({ budgets: { perWeekUsd: 0 } }, "update", opts).ok, false);
+    assert.deepEqual(r.value, { budgetCycleTokens: 50000, budgetWeekTokens: 200000 });
+    assert.equal(parseAgentInput({ budgets: { perWeekUsd: 5 } }, "update", opts).ok, false); // agents have no money limits
+    assert.equal(parseAgentInput({ budgets: { perDayTokens: 1 } }, "update", opts).ok, false);
+    assert.equal(parseAgentInput({ budgets: { perWeekTokens: 0 } }, "update", opts).ok, false);
     assert.equal(parseAgentInput({ budgets: { perWeekTokens: 1.5 } }, "update", opts).ok, false);
     const cleared = parseAgentInput({ budgets: null }, "update", opts);
     assert.ok(cleared.ok);
-    assert.equal(Object.keys(cleared.value).length, 6);
+    assert.equal(Object.keys(cleared.value).length, 3);
     assert.ok(Object.values(cleared.value).every((v) => v === null));
   });
 
@@ -98,20 +99,21 @@ const B = (p: Partial<AgentBudgets> = {}): AgentBudgets => ({ ...budgetsOf({}), 
 const S = (usd: number, tokens = 0) => ({ usd, tokens });
 
 describe("budgets", () => {
-  it("blocks when a week, goal or cycle limit is reached — in dollars or tokens", () => {
+  it("blocks when a week, goal or cycle token limit is reached — never on money", () => {
     assert.equal(budgetBlockReason(B(), { week: S(100, 1e9), goal: S(100, 1e9) }), null);
-    assert.match(budgetBlockReason(B({ weekUsd: 5 }), { week: S(5), goal: S(5) })!, /Weekly budget reached/);
+    assert.equal(budgetBlockReason(B({ weekTokens: 1000 }), { week: S(1e6, 10), goal: S(1e6, 10) }), null); // cost alone never blocks
+    assert.match(budgetBlockReason(B({ weekTokens: 1000 }), { week: S(0, 1000), goal: S(0, 1000) })!, /Weekly budget reached/);
     assert.match(budgetBlockReason(B({ goalTokens: 1000 }), { week: S(0, 10), goal: S(0, 1000) })!, /Per-goal budget reached.*tokens/);
-    assert.equal(budgetBlockReason(B({ cycleUsd: 1 }), { week: S(9), goal: S(9) }), null); // no cycle spend given
-    assert.match(budgetBlockReason(B({ cycleUsd: 1 }), { week: S(9), goal: S(9), cycle: S(1.2) })!, /Per-cycle/);
+    assert.equal(budgetBlockReason(B({ cycleTokens: 100 }), { week: S(0, 900), goal: S(0, 900) }), null); // no cycle spend given
+    assert.match(budgetBlockReason(B({ cycleTokens: 100 }), { week: S(0, 900), goal: S(0, 900), cycle: S(0, 120) })!, /Per-cycle/);
   });
 
-  it("remaining headroom is the tightest limit per unit, never negative, null when unlimited", () => {
-    const b = B({ weekUsd: 10, goalUsd: 50, cycleUsd: 2, weekTokens: 1000 });
-    assert.deepEqual(remainingBudget(b, { week: S(9, 100), goal: S(20, 100) }), { usd: 1, tokens: 900 });
-    assert.deepEqual(remainingBudget(b, { week: S(2, 0), goal: S(2, 0), cycle: S(0.5) }), { usd: 1.5, tokens: 1000 });
-    assert.deepEqual(remainingBudget(b, { week: S(12), goal: S(12) }), { usd: 0, tokens: 1000 });
-    assert.deepEqual(remainingBudget(B(), { week: S(1), goal: S(1) }), { usd: null, tokens: null });
+  it("remaining headroom is the tightest token limit, never negative, null when unlimited", () => {
+    const b = B({ weekTokens: 1000, goalTokens: 5000, cycleTokens: 300 });
+    assert.deepEqual(remainingBudget(b, { week: S(0, 900), goal: S(0, 900) }), { tokens: 100 });
+    assert.deepEqual(remainingBudget(b, { week: S(0, 0), goal: S(0, 0), cycle: S(0, 50) }), { tokens: 250 });
+    assert.deepEqual(remainingBudget(b, { week: S(0, 1200), goal: S(0, 1200) }), { tokens: 0 });
+    assert.deepEqual(remainingBudget(B(), { week: S(1, 1), goal: S(1, 1) }), { tokens: null });
   });
 
   it("capBudget keeps the smaller of a task's own budget and the agent's headroom", () => {
@@ -190,7 +192,7 @@ function summaryInput(p: Partial<SummaryInput> = {}): SummaryInput {
     recentDecisions: [],
     recentCycles: [],
     spend: { week: S(1.5, 1000), goal: S(3, 5000) },
-    budgets: B({ weekUsd: 5 }),
+    budgets: B({ weekTokens: 5000 }),
     now: T0,
     ...p,
   };
@@ -202,7 +204,7 @@ describe("buildCycleSummary", () => {
     assert.match(s, /## Goal\nEvery public API documented/);
     assert.match(s, /documented endpoints \(current 31, target 40\)/);
     assert.match(s, /## Memory\n\(empty/);
-    assert.match(s, /This week: \$1\.50 of \$5\.00/);
+    assert.match(s, /This week: 1,000 of 5,000 tokens/);
     assert.match(s, /at most 3 new/);
   });
 
@@ -289,13 +291,12 @@ describe("buildCycleDescription / serializeAgent", () => {
   it("exposes stored JSON columns as lists and budgets by their API names", () => {
     const a = serializeAgent({
       id: "a1", name: "n", goal: "g", repos: JSON.stringify([{ url: "https://github.com/acme/api.git" }]), connectors: '["gmail"]',
-      triggers: '["task_failed","bogus"]', budgetWeekUsd: 5, status: "active", createdAt: T0, updatedAt: T0,
+      triggers: '["task_failed","bogus"]', budgetWeekTokens: 5000, budgetWeekUsd: 5, status: "active", createdAt: T0, updatedAt: T0,
     });
     assert.deepEqual(a.repos, [{ url: "https://github.com/acme/api.git", alias: "api" }]);
     assert.deepEqual(a.connectors, ["gmail"]);
     assert.deepEqual(a.triggers, ["task_failed"]);
-    assert.equal(a.budgets.perWeekUsd, 5);
-    assert.equal(a.budgets.perCycleUsd, null);
+    assert.deepEqual(a.budgets, { perCycleTokens: null, perWeekTokens: 5000, perGoalTokens: null }); // no money limits, even from a stray column
     assert.equal(a.maxNewTasksPerCycle, 3);
   });
 });
@@ -305,7 +306,7 @@ describe("agentShellRow / deriveAgentStatus", () => {
   it("shows blocked first, then working, needs you and idle with the next run", () => {
     assert.equal(row().initials, "DB");
     assert.equal(row().href, "/agents/a1");
-    const blocked = row({ status: "blocked", statusReason: "Weekly budget reached: $5" });
+    const blocked = row({ status: "blocked", statusReason: "Weekly budget reached: 5,000 of 5,000 tokens used." });
     assert.deepEqual([blocked.statusLabel, blocked.detail, blocked.needsYou, blocked.state], ["Blocked", "Weekly budget reached", true, "blocked"]);
     assert.equal(row({ working: true }).statusLabel, "Working");
     assert.deepEqual([row({ working: true, openInboxItems: 1 }).statusLabel, row({ working: true, openInboxItems: 1 }).needsYou], ["Working", true]);

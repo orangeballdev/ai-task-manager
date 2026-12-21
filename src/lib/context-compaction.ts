@@ -37,9 +37,10 @@ interface WindowRule {
 // First match wins, so more specific patterns come first. Match on the bare model name
 // (any `vendor/` or `anthropic.` prefix and date suffix stripped by normalizeModel()).
 const CONTEXT_WINDOWS: WindowRule[] = [
-  // Anthropic — Haiku stays at 200K; Opus/Sonnet 4.6+, every 5.x model and Fable/Mythos are 1M.
+  // Anthropic — Haiku 4.5 and older, and Opus/Sonnet before 4.6, are 200K; Opus/Sonnet 4.6+,
+  // every 5.x model (Haiku 5.5 included) and Fable/Mythos are 1M.
   { test: /^claude-(3|3-5|3-7)-/, tokens: 200_000 },
-  { test: /^claude-haiku/, tokens: 200_000 },
+  { test: /^claude-haiku-[1-4](-|$)/, tokens: 200_000 },
   { test: /^claude-(opus|sonnet)-4(-[0-5])?$/, tokens: 200_000 },
   { test: /^claude-(opus|sonnet)-4-[0-5]-/, tokens: 200_000 },
   { test: /^claude-/, tokens: 1_000_000 },

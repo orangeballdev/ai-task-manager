@@ -9,7 +9,7 @@ export async function GET(_req: NextRequest, { params }: Params) {
   return result.ok ? NextResponse.json(result.value) : err(result);
 }
 
-// PATCH /api/agents/{id} — any agent field, e.g. { status: "paused" } or { budgets: { perWeekUsd: 10 } }
+// PATCH /api/agents/{id} — any agent field, e.g. { status: "paused" } or { budgets: { perWeekTokens: 5000000 } }
 export async function PATCH(req: NextRequest, { params }: Params) {
   const body = await req.json().catch(() => null);
   const result = await updateAgent((await params).id, body);

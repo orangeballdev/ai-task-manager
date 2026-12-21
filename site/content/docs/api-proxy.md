@@ -20,7 +20,7 @@ from anthropic import Anthropic
 
 client = Anthropic(base_url="http://localhost:3000/api/llm", api_key="tm_live_YOUR_KEY")
 reply = client.messages.create(
-    model="claude-sonnet-5-5",
+    model="claude-sonnet-5-6",
     max_tokens=512,
     messages=[{"role": "user", "content": "Write a haiku about merge conflicts."}],
 )

@@ -9,7 +9,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { AGENT_TRIGGER_LABELS, type PublicCycle } from "@/lib/agents";
 import type { AgentDetails } from "@/lib/agents-store";
-import { AgentLiveStatusWord, AgentStatusWord, CycleStatusWord, formatUsd, formatWhen } from "../agent-ui";
+import { AgentLiveStatusWord, AgentStatusWord, CYCLE_EXPLAINER, CycleStatusWord, InfoTip, formatUsd, formatWhen } from "../agent-ui";
 import { MemoryTab } from "./MemoryTab";
 import { ApprovalRulesPanel } from "@/components/approvals/ApprovalRulesPanel";
 import { ApprovalDecisionsLog } from "@/components/approvals/ApprovalDecisionsLog";
@@ -23,10 +23,10 @@ type TabId = (typeof TABS)[number]["id"];
 
 type Detail = AgentDetails & { recentCycles: PublicCycle[]; openTasks: { id: string; title: string; status: string; reviewStatus: string | null }[] };
 
-const BUDGET_ROWS: [string, "perCycleUsd" | "perWeekUsd" | "perGoalUsd", "perCycleTokens" | "perWeekTokens" | "perGoalTokens"][] = [
-  ["Per cycle", "perCycleUsd", "perCycleTokens"],
-  ["Per week", "perWeekUsd", "perWeekTokens"],
-  ["For the goal", "perGoalUsd", "perGoalTokens"],
+const BUDGET_ROWS: [string, "cycle" | "week" | "goal", "perCycleTokens" | "perWeekTokens" | "perGoalTokens"][] = [
+  ["Per cycle", "cycle", "perCycleTokens"],
+  ["Per week", "week", "perWeekTokens"],
+  ["For the goal", "goal", "perGoalTokens"],
 ];
 
 export default function AgentPage({ params }: { params: Promise<{ id: string }> }) {
@@ -185,15 +185,21 @@ export default function AgentPage({ params }: { params: Promise<{ id: string }> 
             <p><span className="text-muted-foreground">Also wakes when: </span>{agent.triggers.length ? agent.triggers.map((t) => AGENT_TRIGGER_LABELS[t].toLowerCase()).join("; ") : "—"}</p>
             <p><span className="text-muted-foreground">Repositories: </span>{agent.repos.length ? agent.repos.map((r) => r.alias).join(", ") : "none"}</p>
             {agent.team && <p><span className="text-muted-foreground">Team: </span>{agent.team.name}</p>}
-            <p><span className="text-muted-foreground">Max new tasks per cycle: </span>{agent.maxNewTasksPerCycle}</p>
+            <p><span className="text-muted-foreground">Max new tasks per cycle <InfoTip text={CYCLE_EXPLAINER} label="What is a cycle?" />: </span>{agent.maxNewTasksPerCycle}</p>
             <p><span className="text-muted-foreground">Triage on the fast model: </span>{agent.triageEnabled ? "on" : "off"}</p>
             <table className="mt-2 w-full text-left">
-              <thead><tr className="text-muted-foreground"><th className="font-normal">Budget</th><th className="font-normal">Limit</th><th className="font-normal">Spent</th></tr></thead>
+              <thead><tr className="text-muted-foreground"><th className="font-normal">Token limit</th><th className="font-normal">Limit</th><th className="font-normal">Used</th></tr></thead>
               <tbody>
-                {BUDGET_ROWS.map(([label, usdKey, tokKey]) => {
-                  const spent = usdKey === "perWeekUsd" ? agent.spend.week : usdKey === "perGoalUsd" ? agent.spend.goal : null;
-                  const limit = [agent.budgets[usdKey] !== null ? formatUsd(agent.budgets[usdKey]) : null, agent.budgets[tokKey] !== null ? `${agent.budgets[tokKey]!.toLocaleString()} tok` : null].filter(Boolean).join(" · ");
-                  return <tr key={label}><td>{label}</td><td>{limit || "no limit"}</td><td>{spent ? formatUsd(spent.usd) : "—"}</td></tr>;
+                {BUDGET_ROWS.map(([label, period, tokKey]) => {
+                  const spent = period === "week" ? agent.spend.week : period === "goal" ? agent.spend.goal : null;
+                  const limit = agent.budgets[tokKey];
+                  return (
+                    <tr key={label}>
+                      <td>{label}{period === "cycle" && <> <InfoTip text={CYCLE_EXPLAINER} label="What is a cycle?" /></>}</td>
+                      <td>{limit !== null ? `${limit.toLocaleString()} tok` : "no limit"}</td>
+                      <td>{spent ? `${spent.tokens.toLocaleString()} tok · ${formatUsd(spent.usd)}` : "—"}</td>
+                    </tr>
+                  );
                 })}
               </tbody>
             </table>
@@ -215,7 +221,7 @@ export default function AgentPage({ params }: { params: Promise<{ id: string }> 
       </Card>
 
       <Card>
-        <CardHeader><CardTitle>Cycles</CardTitle></CardHeader>
+        <CardHeader><CardTitle className="flex items-center gap-1.5">Cycles <InfoTip text={CYCLE_EXPLAINER} label="What is a cycle?" /></CardTitle></CardHeader>
         <CardContent className="flex flex-col gap-3 text-sm">
           {cycles.length === 0 ? <p className="text-muted-foreground">No cycles yet. Wake the agent to run one.</p> : cycles.map((c) => (
             <details key={c.id} className="rounded-lg border border-line2 p-3">

@@ -15,7 +15,8 @@ test("context windows per model, with prefixes and dates stripped", () => {
   assert.equal(contextWindowFor("claude-opus-5-5"), 1_000_000);
   assert.equal(contextWindowFor("claude-sonnet-5-5"), 1_000_000);
   assert.equal(contextWindowFor("claude-fable-5-2"), 1_000_000);
-  assert.equal(contextWindowFor("claude-haiku-5-5"), 200_000);
+  assert.equal(contextWindowFor("claude-haiku-5-5"), 1_000_000);
+  assert.equal(contextWindowFor("claude-haiku-4-5"), 200_000);
   assert.equal(contextWindowFor("claude-haiku-4-5-20251001"), 200_000);
   assert.equal(contextWindowFor("claude-opus-4-5-20251101"), 200_000);
   assert.equal(contextWindowFor("claude-sonnet-4"), 200_000);
@@ -46,7 +47,7 @@ test("threshold is the user's window, capped by the model's own window", () => {
   // "off" → only the model's own limit.
   assert.equal(compactionThreshold({ window: null, model: "gpt-5.5" }), 340_000);
   // A large output cap on a 200k window leaves room for the response.
-  assert.equal(compactionThreshold({ window: 400_000, model: "claude-haiku-5-5", outputReserve: 64_000 }), 132_000);
+  assert.equal(compactionThreshold({ window: 400_000, model: "claude-haiku-4-5", outputReserve: 64_000 }), 132_000);
   // Unknown model → default window.
   assert.equal(compactionThreshold({ window: 400_000, model: "local" }), Math.floor(DEFAULT_CONTEXT_WINDOW * 0.85));
 });

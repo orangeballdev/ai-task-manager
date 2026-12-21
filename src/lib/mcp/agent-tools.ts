@@ -82,11 +82,11 @@ const AGENT_FIELDS = {
   triggers: { type: ["array", "null"], items: { type: "string", enum: [...AGENT_TRIGGERS] }, description: "Events that wake it: one of its tasks finished or failed, or one of its proposals was decided." },
   budgets: {
     type: ["object", "null"],
-    properties: Object.fromEntries(Object.keys(BUDGET_FIELDS).map((k) => [k, { type: ["number", "null"] }])),
+    properties: Object.fromEntries(Object.keys(BUDGET_FIELDS).map((k) => [k, { type: ["integer", "null"], minimum: 1 }])),
     additionalProperties: false,
     description:
-      "Hard limits (null = none): perCycleUsd/perCycleTokens cap one wake's triage + planning run; perWeekUsd/perWeekTokens a " +
-      "rolling 7 days; perGoalUsd/perGoalTokens all-time. Spend counts every task the agent owns. When one is reached the agent " +
+      "Hard token limits (null = none; agents have no money limits): perCycleTokens caps one wake's triage + planning run; " +
+      "perWeekTokens a rolling 7 days; perGoalTokens all-time. Usage counts every task the agent owns. When one is reached the agent " +
       "stops, its queued tasks are parked and its status becomes blocked. On update, only the keys given change; null clears all.",
   },
   maxNewTasksPerCycle: { type: "number", minimum: 1, maximum: MAX_NEW_TASKS_PER_CYCLE_LIMIT, description: "Tasks + proposals one cycle may create (default 3)." },

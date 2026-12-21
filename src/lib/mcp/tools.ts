@@ -1061,7 +1061,7 @@ const createTask: Tool = {
       targetBranch: { type: "string", description: "Branch to push to when afterCompletion is 'target' (passing it alone implies 'target'). Omit both to use the repo's default." },
       priority: { type: "string", enum: [...PRIORITY_LEVELS], description: "Queue priority. Omit to use the repo's default (defaultPriority), else 'normal'." },
       effort: { type: "string", enum: [...EFFORT_LEVELS, SMART_CHOICE], description: "Thinking effort for the agent. 'smart' = picked per task by size when it runs. Omit to use the repo's default." },
-      model: { type: "string", description: "Model id override, e.g. claude-opus-5-5, or 'smart' to pick one per task by size when it runs. Omit to use the repo's default; \"\" = the provider's default model." },
+      model: { type: "string", description: "Model id override, e.g. claude-opus-5-6, or 'smart' to pick one per task by size when it runs. Omit to use the repo's default; \"\" = the provider's default model." },
       labels: { type: "array", items: { type: "string" }, description: "Labels. Omit to use the repo's default labels; a list you pass replaces them." },
       autoStart: { type: "boolean", description: "true = queue it to run right away (or at scheduledFor / on its cron schedule). Default false: the task is created disabled in the backlog — start it later with start_task." },
       scheduledFor: { type: "string", description: "ISO-8601 time to run it at instead of now." },

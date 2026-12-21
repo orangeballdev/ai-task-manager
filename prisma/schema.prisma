@@ -1501,11 +1501,8 @@ model Agent {
   // JSON array of event triggers: task_completed | task_failed | proposal_decided.
   triggers            String?
   // Budgets (null = no limit). Per cycle caps one wake; per week is a rolling 7 days; per goal is all-time.
-  budgetCycleUsd      Float?
   budgetCycleTokens   Int?
-  budgetWeekUsd       Float?
   budgetWeekTokens    Int?
-  budgetGoalUsd       Float?
   budgetGoalTokens    Int?
   maxNewTasksPerCycle Int       @default(3)
   // Cheap triage pass on the fast model before the planning run.

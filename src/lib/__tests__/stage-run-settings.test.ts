@@ -33,22 +33,22 @@ function claude(overrides: Partial<ResolveStageRunInput> = {}): ResolveStageRunI
 
 describe("tier mapping per connection", () => {
   it("suggests stock models per provider type, from the smart picker's tier table", () => {
-    assert.deepEqual(defaultTierModels("cli"), { fast: "claude-haiku-5-5", balanced: "claude-sonnet-5-5", strong: "claude-opus-5-5" });
+    assert.deepEqual(defaultTierModels("cli"), { fast: "claude-haiku-5-5", balanced: "claude-sonnet-5-6", strong: "claude-opus-5-6" });
     assert.deepEqual(defaultTierModels("api"), defaultTierModels("cli"));
     assert.deepEqual(defaultTierModels("codex-cli"), { fast: "gpt-5.6-luna", balanced: "gpt-5.6-terra", strong: "gpt-5.6-sol" });
     assert.deepEqual(defaultTierModels("openai"), { fast: "gpt-4.1-mini", balanced: "gpt-4.1", strong: "o3" });
   });
 
   it("uses a connection's saved mapping over the suggestion", () => {
-    const r = effectiveTierModels({ type: "cli", tierModels: JSON.stringify({ fast: "claude-sonnet-5-5" }) });
+    const r = effectiveTierModels({ type: "cli", tierModels: JSON.stringify({ fast: "claude-sonnet-5-6" }) });
     assert.equal(r.source, "connection");
-    assert.deepEqual(r.map, { fast: "claude-sonnet-5-5" });
+    assert.deepEqual(r.map, { fast: "claude-sonnet-5-6" });
   });
 
   it("gives gateway / self-hosted connections no built-in mapping", () => {
     assert.deepEqual(effectiveTierModels({ type: "openai", baseUrl: "http://localhost:11434/v1" }), { map: {}, source: null });
     assert.deepEqual(effectiveTierModels({ type: "api", model: "my-proxy-alias" }), { map: {}, source: null });
-    assert.equal(effectiveTierModels({ type: "api", model: "claude-opus-5-5" }).source, "built-in");
+    assert.equal(effectiveTierModels({ type: "api", model: "claude-opus-5-6" }).source, "built-in");
   });
 
   it("validates, parses and serializes the stored JSON", () => {
@@ -65,8 +65,8 @@ describe("tier mapping per connection", () => {
 
 describe("resolveStageRun — model", () => {
   it("inherits the task's / connection's model when the stage sets nothing", () => {
-    const s = resolveStageRun(claude({ connectionModel: "claude-sonnet-5-5" }));
-    assert.equal(s.model, "claude-sonnet-5-5");
+    const s = resolveStageRun(claude({ connectionModel: "claude-sonnet-5-6" }));
+    assert.equal(s.model, "claude-sonnet-5-6");
     assert.equal(s.modelSource, "default");
     assert.match(s.modelReason, /inherited/);
     const none = resolveStageRun(claude());
@@ -74,7 +74,7 @@ describe("resolveStageRun — model", () => {
   });
 
   it("maps the stage's tier through a Claude connection", () => {
-    const s = resolveStageRun(claude({ member: { modelTier: "fast" }, connectionModel: "claude-opus-5-5" }));
+    const s = resolveStageRun(claude({ member: { modelTier: "fast" }, connectionModel: "claude-opus-5-6" }));
     assert.equal(s.model, "claude-haiku-5-5");
     assert.equal(s.modelSource, "tier");
     assert.equal(s.modelTier, "fast");
@@ -113,17 +113,17 @@ describe("resolveStageRun — model", () => {
   });
 
   it("lets a model pinned on the task win over the stage's tier", () => {
-    const s = resolveStageRun(claude({ taskModel: "claude-opus-5-5", member: { modelTier: "fast" } }));
-    assert.equal(s.model, "claude-opus-5-5");
+    const s = resolveStageRun(claude({ taskModel: "claude-opus-5-6", member: { modelTier: "fast" } }));
+    assert.equal(s.model, "claude-opus-5-6");
     assert.equal(s.modelSource, "task");
     assert.match(s.modelReason, /pinned on the task \(wins over the stage's "Fast" tier\)/);
   });
 
   it("prefers the stage's tier to the smart picker's per-role model", () => {
-    const tiered = resolveStageRun(claude({ member: { modelTier: "fast" }, smartPick: { model: "claude-opus-5-5", role: "planning" } }));
+    const tiered = resolveStageRun(claude({ member: { modelTier: "fast" }, smartPick: { model: "claude-opus-5-6", role: "planning" } }));
     assert.equal(tiered.model, "claude-haiku-5-5");
-    const smart = resolveStageRun(claude({ smartPick: { model: "claude-sonnet-5-5", role: "light" } }));
-    assert.equal(smart.model, "claude-sonnet-5-5");
+    const smart = resolveStageRun(claude({ smartPick: { model: "claude-sonnet-5-6", role: "light" } }));
+    assert.equal(smart.model, "claude-sonnet-5-6");
     assert.equal(smart.modelSource, "smart");
   });
 });
@@ -162,7 +162,7 @@ describe("resolveStageRun — effort", () => {
   });
 
   it("drops effort, with a note, where the provider or model can't take it", () => {
-    assert.deepEqual(fitEffortToProvider("cli", "claude-opus-5-5", "xhigh"), { effort: "xhigh" });
+    assert.deepEqual(fitEffortToProvider("cli", "claude-opus-5-6", "xhigh"), { effort: "xhigh" });
     const openai = fitEffortToProvider("openai", "gpt-4.1", "high");
     assert.equal(openai.effort, undefined);
     assert.match(openai.note!, /OpenAI connections don't take an effort setting/);

@@ -19,9 +19,9 @@
  * and parser as agent-created subtasks), with the agent's team, connectors and repos.
  *
  * Budgets are hard: before every wake, after every cycle and on every tick the agent's spend
- * (its tasks' cost — cycle runs included — plus triage calls) is checked; once a limit is reached
+ * (tokens of its tasks — cycle runs included — plus triage calls) is checked; once a limit is reached
  * the agent is set "blocked" and its queued, not-yet-started tasks are parked (isEnabled false).
- * Every run it starts is also capped (costBudget/tokenBudget) by the remaining headroom.
+ * Every run it starts is also capped (tokenBudget) by the remaining headroom. Cost is shown, never limited.
  */
 import fs from "fs";
 import path from "path";
@@ -708,7 +708,6 @@ export async function processQueuedCycle(cycleId: string, deps: CycleDeps = {}, 
       autoStart: true,
       ...(pick?.aiProviderId ? { aiProviderId: pick.aiProviderId } : {}),
       ...(pick?.model ? { model: pick.model } : {}),
-      ...(headroom.usd !== null ? { costBudget: headroom.usd } : {}),
       ...(headroom.tokens !== null ? { tokenBudget: Math.floor(headroom.tokens) } : {}),
     });
     if (!created.ok) return finish({ status: "failed", error: `Couldn't start the planning run: ${created.message}`, estimatedCost: cycleSpend.usd || null });
@@ -782,7 +781,6 @@ export async function finalizeCycle(cycleId: string, deps: CycleDeps = {}, now: 
       let prevId: string | null = null;
       for (const t of parsed.tasks) {
         const taskRepos = t.repos ? repos.filter((r) => t.repos!.includes(r.alias)) : repos;
-        const costBudget = capBudget(undefined, share(headroom.usd));
         const tokenBudget = capBudget(undefined, share(headroom.tokens));
         const created = await createTaskFromInput({
           createdByUserId: a.createdByUserId ?? null,
@@ -798,7 +796,6 @@ export async function finalizeCycle(cycleId: string, deps: CycleDeps = {}, now: 
           allowSubtasks: false,
           autoStart: true,
           ...(t.dependsOnPrevious && prevId ? { dependsOnTaskId: prevId } : {}),
-          ...(costBudget !== null ? { costBudget } : {}),
           ...(tokenBudget !== null ? { tokenBudget: Math.max(1, Math.floor(tokenBudget)) } : {}),
         });
         if (created.ok) {

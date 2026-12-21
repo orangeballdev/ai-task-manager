@@ -421,7 +421,7 @@ function SlackBotCard() {
                 <Input
                   value={model}
                   onChange={(e) => setModel(e.target.value)}
-                  placeholder="e.g. claude-sonnet-5-5"
+                  placeholder="e.g. claude-sonnet-5-6"
                 />
               )}
               <p className="text-xs text-muted-foreground">

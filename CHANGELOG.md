@@ -9,6 +9,13 @@ user-noticeable fixes. Each entry is a `## YYYY-MM-DD · Title` heading, a one-p
 summary (shown on the homepage and in the feed), then optional detail. Link docs pages
 as root paths, e.g. `/docs/teams`.
 
+## 2026-12-21 · Claude Opus 5.6 and Claude Sonnet 5.6
+
+Claude Opus 5.6 and Claude Sonnet 5.6 are now in the model pickers, and Opus 5.6 is the new default for the assistant and for strong-tier work in the smart model picker and teams. They cost the same as the 5.5 models they replace, and both default to Medium effort.
+
+- Connections and tasks pinned to Opus 5.5 or Sonnet 5.5 keep running on them; pick 5.6 in Settings → AI to move over.
+- The Claude CLI needs a release that knows the new models. An older CLI warns and carries on with the model you picked.
+
 ## 2026-12-21 · Agents own proposals, connectors and guardrails, not repositories
 
 Saved repositories no longer have default connectors, scheduled suggested-task scans or their own approval rules. Proposing work, choosing connected accounts and setting guardrails now live on agents, which already have repositories, connectors, a schedule, budgets and their own rules.
@@ -111,11 +118,11 @@ See [the MCP server](/docs/mcp) and [the REST API](/docs/api) docs.
 
 ## 2026-12-21 · Agents that work toward a goal
 
-You can now create agents: long-lived team members with a goal, a way to measure success and a budget, that plan and queue their own tasks. Each time an agent wakes, on a schedule, when one of its tasks finishes or fails, or when you press "Wake now", it takes a quick look at its goal, its notes and how its recent tasks went, and decides the next one to three things to do.
+You can now create agents: long-lived team members with a goal, a way to measure success and optional token limits, that plan and queue their own tasks. Each time an agent wakes, on a schedule, when one of its tasks finishes or fails, or when you press "Wake now", it takes a quick look at its goal, its notes and how its recent tasks went, and decides the next one to three things to do.
 
 - A cheap first check on a fast model decides whether there's anything to do; the stronger model only plans when there is.
 - An agent queues tasks it owns, or proposes riskier ones for you to accept in the Suggested inbox. Its tasks use its repositories, connectors and, optionally, a team.
-- Budgets per cycle, per week and for the whole goal are hard limits: when one runs out the agent stops and shows as blocked until you raise it.
+- Optional token limits per cycle, per week and for the whole goal are hard limits: when one runs out the agent stops and shows as blocked until you raise it. There are no dollar limits; what each cycle cost is still shown.
 - Every cycle is recorded with what the agent saw, what it did and what it cost. Agents can be managed from the Agents page, the REST API and the MCP server.
 
 See [the MCP server](/docs/mcp) and [the REST API](/docs/api) docs for the agent tools and endpoints.
