@@ -129,6 +129,8 @@ const AGENT_EXAMPLE = {
   successMetric: "documented endpoints",
   metricTarget: 40,
   metricCurrent: 31,
+  metricNote: null,
+  metricUpdatedAt: "2026-12-21T09:01:12.000Z",
   instructions: "Small PRs, one endpoint each. Match the existing docs style.",
   repos: [{ url: "https://github.com/acme/api.git", alias: "api" }],
   connectors: [],
@@ -477,6 +479,7 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
       { name: "allowSubtasks", type: "boolean", description: "Let the agent split the work into follow-up tasks of its own, created when it finishes (e.g. one task per item it discovered). Subtasks inherit this task's repos and settings and can't create further subtasks. Defaults to false." },
       { name: "autoStart", type: "boolean", description: "Queue immediately. Defaults to true; pass false to start it later." },
       { name: "notes", type: "string", description: "Private notes on the task (not shown to the agent)." },
+      { name: "agentId", type: "string", description: "Make an agent (GET /api/v1/agents) own the task: its cost counts toward the agent's budgets and its outcome can wake the agent. 404 `not_found` if the agent doesn't exist." },
       { name: "reviewOnly", type: "boolean", description: "true = a review-only ticket: created straight into In Review, never run by an agent. See above." },
       { name: "reviewMetadata", type: "object", description: "Review-only tickets: { repo?, branch?, commits?, prUrl? }, all optional. repo: a saved repo's URL or any Git URL; branch: a branch name; commits: an array of commit SHAs (7–40 hex chars, short or full, stored as given); prUrl: an http(s) link to the PR. A bad value is a 400 naming the field, e.g. 'reviewMetadata.commits'." },
     ],
@@ -640,6 +643,7 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
       { name: "q", type: "string", description: "Free text found in the title, description or context, or a commit SHA / PR URL (review metadata and agents' commits and PRs)." },
       { name: "reviewOnly", type: "boolean", description: "true = only review-only tickets; false = only agent tasks." },
       { name: "status", type: "string", description: "Filter to one status, e.g. 'pending', 'running', 'completed', 'failed'." },
+      { name: "agentId", type: "string", description: "Only tasks owned by this agent — its cycle runs and the tasks they created." },
       { name: "limit", type: "number", description: "Max results, 1-100. Defaults to 20." },
     ],
     successStatus: 200,
@@ -1473,9 +1477,58 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
       "total tokens and cost. Status: `queued`, `triaging`, `planning`, `processing`, `completed`, `idle` (triage found nothing " +
       "to do), `blocked` (a budget ran out) or `failed`.",
     pathParams: [AGENT_ID_PARAM],
-    queryParams: [{ name: "limit", type: "number", description: "At most this many (1–100, default 20)." }],
+    queryParams: [
+      { name: "limit", type: "number", description: "At most this many (1–100, default 20)." },
+      { name: "compact", type: "boolean", description: "true = a page of compact rows with the cost of each cycle (`costUsd` = triage + planning run, `triageCostUsd`, `tokens`) plus `total`, `nextOffset` and `totalCostUsd` — the same as the MCP list_agent_cycles tool." },
+      { name: "offset", type: "number", description: "With compact: skip this many (paging)." },
+      { name: "status", type: "string", description: "With compact: only cycles in this status." },
+    ],
     successStatus: 200,
     responseExample: JSON.stringify({ data: [CYCLE_EXAMPLE] }, null, 2),
+  },
+  {
+    id: "pause-agent",
+    method: "POST",
+    path: "/api/v1/agents/{id}/pause",
+    summary: "Pause an agent",
+    description:
+      "No scheduled or event-triggered wakes until it's resumed (a cycle already running finishes; `POST …/wake` still works). " +
+      "Its tasks keep running. Pausing a paused agent changes nothing.",
+    pathParams: [AGENT_ID_PARAM],
+    bodyParams: [{ name: "reason", type: "string", description: "Optional — shown as the agent's status reason." }],
+    bodyExample: JSON.stringify({ reason: "On hold until the redesign ships." }, null, 2),
+    successStatus: 200,
+    responseExample: JSON.stringify({ data: { ...AGENT_EXAMPLE, status: "paused", statusReason: "On hold until the redesign ships.", nextWakeAt: null, lastCycle: null } }, null, 2),
+  },
+  {
+    id: "resume-agent",
+    method: "POST",
+    path: "/api/v1/agents/{id}/resume",
+    summary: "Resume an agent",
+    description:
+      "Sets a paused or blocked agent active again. A blocked agent is only resumed when its budgets now allow it — raise the " +
+      "budget with PATCH first; otherwise 409 `budget_exceeded` and it stays blocked. 409 `agent_completed` for an agent that " +
+      "reached its goal (PATCH `status: \"active\"` instead). Resuming an active agent changes nothing.",
+    pathParams: [AGENT_ID_PARAM],
+    successStatus: 200,
+    responseExample: JSON.stringify({ data: { ...AGENT_EXAMPLE, status: "active", statusReason: null, lastCycle: null } }, null, 2),
+  },
+  {
+    id: "set-agent-metric",
+    method: "POST",
+    path: "/api/v1/agents/{id}/metric",
+    summary: "Set an agent's metric value",
+    description:
+      "Records the latest measured value of the success metric (`metricCurrent`; null clears it) with an optional note kept on the " +
+      "agent (`metricNote`) and the time it was set (`metricUpdatedAt`). The next cycle sees the new value.",
+    pathParams: [AGENT_ID_PARAM],
+    bodyParams: [
+      { name: "value", type: "number | null", required: true, description: "The current value; null clears it." },
+      { name: "note", type: "string", description: "Optional note, at most 1000 characters." },
+    ],
+    bodyExample: JSON.stringify({ value: 33, note: "Counted from docs/api.md after the last merge." }, null, 2),
+    successStatus: 200,
+    responseExample: JSON.stringify({ data: { ...AGENT_EXAMPLE, metricCurrent: 33, metricNote: "Counted from docs/api.md after the last merge.", lastCycle: null } }, null, 2),
   },
   {
     id: "get-agent-memory",

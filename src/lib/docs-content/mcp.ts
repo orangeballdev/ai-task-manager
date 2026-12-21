@@ -234,7 +234,12 @@ export const MCP_USE_CASES: { id: string; title: string; intro: string; prompts:
       "open to-dos, recent outcomes — and only when there is work does a read-only planning run on the strong model decide the " +
       "next actions: tasks it queues itself, or proposals for you in the Suggested inbox. Budgets are hard limits: once one is " +
       "reached the agent stops, its queued tasks are parked and it shows as blocked until you raise the budget and set it active. " +
-      "wake_agent runs a cycle now; get_agent with cycles: true shows what each cycle saw, did and cost. Memory is kept small: " +
+      "wake_agent runs a cycle now; pause_agent stops its wakes and resume_agent starts them again (a blocked agent only once its " +
+      "budgets allow it); set_agent_metric records the metric's current value with a note; list_agent_cycles pages through its " +
+      "cycles with the cost of each, and get_agent with cycles: true shows what each cycle saw and did. list_tasks and create_task " +
+      "take an agentId to see or assign the tasks an agent owns. Agent runs connect to this same MCP server with a per-run token " +
+      "tied to their task, so a run can't update, resume, wake or delete its own agent, edit its memory, change approval rules " +
+      "or decide approvals — those calls are refused. Memory is kept small: " +
       "pinned facts you write (update_agent_memory) and learned notes the agent proposes (propose_memory_note) that only count " +
       "once you approve them in the Inbox, capped in total size and forgotten after a number of cycles unused. get_agent_memory " +
       "shows both, the size against the cap and the exact block each cycle starts with.",
@@ -242,6 +247,8 @@ export const MCP_USE_CASES: { id: string; title: string; intro: string; prompts:
       "Create an agent that keeps acme/api's docs complete: wake weekdays at 9, at most $5 a week, and wake it when one of its tasks fails.",
       "Wake the docs agent now and tell me what it decided.",
       "Why is the growth agent blocked? Raise its weekly budget to $10 and resume it.",
+      "Pause the docs agent until Monday, and tell me what its last five cycles cost.",
+      "The docs agent's metric is now 33 — record it with a note that I counted it by hand.",
       "Pin a fact on the billing agent: use the Stripe connector for anything about payments.",
     ],
   },

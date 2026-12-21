@@ -9,6 +9,16 @@ user-noticeable fixes. Each entry is a `## YYYY-MM-DD · Title` heading, a one-p
 summary (shown on the homepage and in the feed), then optional detail. Link docs pages
 as root paths, e.g. `/docs/teams`.
 
+## 2026-12-21 · Agents: pause, resume, metrics and cycle costs from MCP and the API
+
+Agents can now be fully managed from an AI assistant or a script. Pause and resume an agent, record the latest value of its success metric with a note, and page through its cycles with the cost of each. Tasks can be assigned to an agent when you create them, and you can list the tasks an agent owns.
+
+- New MCP tools: `pause_agent`, `resume_agent`, `set_agent_metric` and `list_agent_cycles`. Matching REST endpoints: `POST /api/v1/agents/{id}/pause`, `/resume` and `/metric`, and `GET /api/v1/agents/{id}/cycles?compact=true`.
+- Resuming a blocked agent only works once its budget allows it. Raise the budget first. In the assistant chat, resuming asks for your approval.
+- `create_task`, `create_tasks` and `POST /api/v1/tasks` accept an `agentId`, and `list_tasks` and `GET /api/v1/tasks` can filter by it.
+- Agents can't change their own settings. When an agent's task connects to this app's MCP server, it gets a short-lived token tied to that task, not your own token. The task can't raise its agent's budget, unblock, wake or delete the agent, edit its memory, or change approval rules. It also can't approve its own requests.
+- Guide: /docs/mcp
+
 ## 2026-12-21 · Approval rules: you decide on risky actions
 
 Set rules that make risky actions wait for you — pushing straight to main, posting publicly, sending an email or support reply, running a task estimated over a dollar amount, or using a stored secret. When a rule applies, the task pauses and your Inbox says exactly what will happen and why; approve and it carries on, reject with a reason and the agent gets it.
