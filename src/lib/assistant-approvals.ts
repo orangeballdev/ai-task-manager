@@ -144,10 +144,11 @@ export interface PendingBannerView {
  */
 export function pendingBanner(
   actions: readonly ApprovalActionLike[],
-  opts: { now?: Date; decidingId?: string | null; busy?: boolean; loading?: boolean } = {},
+  opts: { now?: Date; decidingId?: string | null; decidingIds?: readonly string[]; busy?: boolean; loading?: boolean } = {},
 ): PendingBannerView | null {
   if (opts.loading) return null;
-  const pending = pendingApprovals(actions, opts.now).filter((a) => a.id !== opts.decidingId);
+  const deciding = new Set([...(opts.decidingIds ?? []), ...(opts.decidingId ? [opts.decidingId] : [])]);
+  const pending = pendingApprovals(actions, opts.now).filter((a) => !deciding.has(a.id));
   if (!pending.length) return null;
   return {
     count: pending.length,
@@ -160,7 +161,7 @@ export function pendingBanner(
       destructive: a.summary?.destructive ?? false,
       approveLabel: !a.summary?.destructive && (a.summary?.count ?? 1) > 1 ? `Approve ${a.summary!.count}` : "Approve",
     })),
-    disabled: !!opts.busy || !!opts.decidingId,
+    disabled: !!opts.busy || deciding.size > 0,
   };
 }
 
@@ -278,7 +279,7 @@ export function approvalOutcome(a: ApprovalActionLike & { result?: unknown }, no
     const tasks = tasksInResult(a.result);
     const created = a.result && typeof a.result === "object" && typeof (a.result as { created?: unknown }).created === "number" ? (a.result as { created: number }).created : null;
     const verb = DONE_VERB.find(([re]) => re.test(a.toolName))?.[1] ?? "done";
-    const n = created ?? (tasks.length > 1 ? tasks.length : null);
+    const n = created ?? (tasks.length || null);
     if (n !== null && n !== 1 && /task/.test(a.toolName)) return { label: `${head} · ${n} tasks ${verb}`, detail: null };
     if (n === 1 && /task/.test(a.toolName)) return { label: `${head} · 1 task ${verb}`, detail: null };
     return { label: `${head} · ${verb}`, detail: null };

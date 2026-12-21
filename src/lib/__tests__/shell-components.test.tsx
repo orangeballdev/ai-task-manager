@@ -189,3 +189,14 @@ test("pending chat approvals: an orange count on Assistant, linking to the chat 
   assert.doesNotMatch(rail(false), /rail-chat-approvals/);
   assert.doesNotMatch(rail(true, "chat"), /rail-chat-approvals/);
 });
+
+test("the Inbox badge shows the unread count (opened items stay in the Inbox without nagging)", () => {
+  const props = { activeTaskId: null, user: null, taskBoardEnabled: false, pendingProposals: 0, pendingSuggestions: 0, docsUrl: "d" } as const;
+  const unread = renderToStaticMarkup(<Sidebar data={data({ needsYouCount: 7, inboxUnread: 3 })} active={null} {...props} />);
+  assert.match(unread, /aria-label="3 unread"[^>]*>3</);
+  const allRead = renderToStaticMarkup(<Sidebar data={data({ needsYouCount: 7, inboxUnread: 0 })} active={null} {...props} />);
+  assert.doesNotMatch(allRead, /unread/);
+  // An older server without the field: the total, as before.
+  const old = renderToStaticMarkup(<Sidebar data={data({ needsYouCount: 7 })} active={null} {...props} />);
+  assert.match(old, /aria-label="7 need you"/);
+});

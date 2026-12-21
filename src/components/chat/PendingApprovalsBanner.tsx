@@ -1,71 +1,105 @@
 "use client";
-// The sticky bar above the chat input while any action in the conversation still waits for
-// Approve / Reject: "2 actions waiting for your approval", each with its title, inline
-// Approve / Reject and "Jump to" (scrolls to the card and highlights it). What it shows is
-// pendingBanner() in src/lib/assistant-approvals.ts; null renders nothing. Below it, the
-// subtle hint after a message was sent past the pending actions (pendingSendHint()).
-import { AlertTriangle, ArrowUpRight } from "lucide-react";
+// The persistent bar just above the chat's reply box while any action in the conversation
+// still waits for Approve / Reject: "5 actions waiting for approval", with Review (scrolls to
+// the first pending card and highlights it) and — when several wait — Approve all / Reject all,
+// each confirmed first with a list of what will happen. With one action it names it and offers
+// its Approve / Reject directly. What it shows is pendingBanner() in
+// src/lib/assistant-approvals.ts; null renders nothing. Below it, the subtle hint after a
+// message was sent past the pending actions (pendingSendHint()).
+import { useState } from "react";
+import { AlertTriangle, ArrowUp } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { PendingBannerView } from "@/lib/assistant-approvals";
+import { BulkConfirm } from "./ConfirmationCard";
 
-/** More rows than this scroll inside the bar, so it never pushes the composer off screen. */
-const MAX_ROWS_VISIBLE = 3;
+const DANGER = "bg-status-bad text-white hover:bg-status-bad/90 dark:bg-status-bad dark:hover:bg-status-bad/90";
 
-export function PendingApprovalsBanner({
+export function PendingApprovalsBar({
   view,
   onDecide,
-  onJump,
+  onDecideAll,
+  onReview,
 }: {
   view: PendingBannerView | null;
   onDecide: (actionId: string, decision: "approve" | "reject") => void;
-  onJump: (actionId: string) => void;
+  onDecideAll: (actionIds: string[], decision: "approve" | "reject") => void;
+  onReview: (actionId: string) => void;
 }) {
+  const [confirm, setConfirm] = useState<"approve" | "reject" | null>(null);
   if (!view) return null;
+  const single = view.items.length === 1 ? view.items[0] : null;
+  const anyDestructive = view.items.some((i) => i.destructive);
   return (
     <div
       data-testid="pending-approvals-banner"
       role="region"
       aria-label={view.heading}
-      className="mb-2 rounded-xl border border-status-needs/40 bg-status-needs-bg/60 px-3 py-2 shadow-sm"
+      className="mb-2 rounded-xl border-2 border-status-needs/50 bg-status-needs-bg px-3 py-2 shadow-sm"
     >
-      <p className="flex items-center gap-2 text-xs font-medium text-status-needs" aria-live="polite">
-        <span className="size-2 shrink-0 rounded-full bg-status-needs animate-pulse motion-reduce:animate-none" aria-hidden="true" />
-        {view.heading}
-      </p>
-      <ul className={`mt-1.5 flex flex-col divide-y divide-status-needs/15 ${view.items.length > MAX_ROWS_VISIBLE ? "max-h-[7.5rem] overflow-y-auto" : ""}`}>
-        {view.items.map((item) => (
-          <li key={item.id} data-testid="pending-approval-row" className="flex min-w-0 items-center gap-2 py-1">
-            {item.destructive && <AlertTriangle className="size-3.5 shrink-0 text-red-500" aria-label="Can't be undone" />}
-            <span className="min-w-0 flex-1 truncate text-sm text-foreground" title={item.title}>
-              {item.title}
-            </span>
-            <button
-              type="button"
-              onClick={() => onJump(item.id)}
-              className="hidden sm:inline-flex shrink-0 items-center gap-0.5 rounded px-1 text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
-            >
-              Jump to
-              <ArrowUpRight className="size-3" aria-hidden="true" />
-            </button>
-            <Button type="button" variant="ghost" size="sm" className="h-7 px-2 text-xs" disabled={view.disabled} onClick={() => onDecide(item.id, "reject")}>
-              Reject
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant={item.destructive ? "destructive" : "default"}
-              disabled={view.disabled}
-              onClick={() => onDecide(item.id, "approve")}
-              className={`h-7 px-2.5 text-xs ${item.destructive ? "" : "bg-[#c96442] text-white hover:bg-[#b85a3b]"}`}
-            >
-              {item.approveLabel}
-            </Button>
-            <button type="button" onClick={() => onJump(item.id)} className="sm:hidden shrink-0 rounded p-1 text-muted-foreground" aria-label={`Jump to ${item.title}`}>
-              <ArrowUpRight className="size-3.5" />
-            </button>
-          </li>
-        ))}
-      </ul>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <p className="flex min-w-0 flex-1 basis-56 items-center gap-2 text-sm font-semibold text-status-needs" aria-live="polite">
+          <span className="size-2 shrink-0 rounded-full bg-status-needs animate-pulse motion-reduce:animate-none" aria-hidden="true" />
+          <span className="min-w-0 truncate" data-testid="pending-approvals-heading">
+            {view.heading}
+            {single && <span className="font-normal text-foreground">: {single.title}</span>}
+          </span>
+          {single?.destructive && <AlertTriangle className="size-3.5 shrink-0 text-status-bad" aria-label="Can't be undone" />}
+        </p>
+        <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+          <Button type="button" variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => onReview(view.firstId)} data-testid="pending-review">
+            <ArrowUp className="size-3.5" aria-hidden="true" />
+            Review
+          </Button>
+          {single ? (
+            <>
+              <Button type="button" variant="outline" size="sm" className="h-7 px-2.5 text-xs" disabled={view.disabled} onClick={() => onDecide(single.id, "reject")} aria-label={`Reject: ${single.title}`}>
+                Reject
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant={single.destructive ? "destructive" : "default"}
+                className={`h-7 px-2.5 text-xs ${single.destructive ? DANGER : ""}`}
+                disabled={view.disabled}
+                onClick={() => onDecide(single.id, "approve")}
+                aria-label={`Approve: ${single.title}`}
+              >
+                {single.approveLabel}
+              </Button>
+            </>
+          ) : (
+            <>
+              <Button type="button" variant="outline" size="sm" className="h-7 px-2.5 text-xs" disabled={view.disabled} onClick={() => setConfirm("reject")} data-testid="pending-reject-all">
+                Reject all
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant={anyDestructive ? "destructive" : "default"}
+                className={`h-7 px-2.5 text-xs ${anyDestructive ? DANGER : ""}`}
+                disabled={view.disabled}
+                onClick={() => setConfirm("approve")}
+                data-testid="pending-approve-all"
+              >
+                Approve all ({view.count})
+              </Button>
+            </>
+          )}
+        </div>
+      </div>
+      {confirm && view.bulk && (
+        <div className="mt-2">
+          <BulkConfirm
+            items={view.items}
+            decision={confirm}
+            onCancel={() => setConfirm(null)}
+            onConfirm={() => {
+              setConfirm(null);
+              onDecideAll(view.items.map((i) => i.id), confirm);
+            }}
+          />
+        </div>
+      )}
     </div>
   );
 }

@@ -9,6 +9,15 @@ user-noticeable fixes. Each entry is a `## YYYY-MM-DD · Title` heading, a one-p
 summary (shown on the homepage and in the feed), then optional detail. Link docs pages
 as root paths, e.g. `/docs/teams`.
 
+## 2026-12-21 · Chat approvals in your Inbox, Inbox filters and unread items
+
+Actions the assistant is waiting for you to approve now show up in your Inbox next to everything else, and the chat makes them much harder to miss. The Inbox can also be filtered by workload and repository, and works like an email inbox: new items are unread until you open them.
+
+- Approve or reject a chat action from the Inbox and it runs exactly as if you'd clicked the card in the chat. The result appears in the conversation, and an action can never be decided twice.
+- In the chat, each pending action is a clearly marked "Needs your approval" card after the assistant's reply. Several actions from one reply are grouped into a single checklist with Approve all and Reject all, and a bar above the reply box shows how many are waiting.
+- Filter the Inbox by workload, repository or unread items. Filters are kept in the link, so you can bookmark or share a filtered view.
+- Opening an item marks it as read but keeps it in the Inbox until you decide it. Mark items unread again with `u`, or mark everything as read. The Inbox badge counts unread items.
+
 ## 2026-12-21 · Assistant replies keep going when you leave the chat
 
 The assistant now finishes its reply on the server even if you navigate away, close the tab or lose your connection. Come back to the conversation, from any tab or device, and you'll see the finished reply, or the reply still streaming live from where it is.

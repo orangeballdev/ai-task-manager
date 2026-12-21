@@ -1,14 +1,17 @@
 "use client";
 // The conversation column: user bubbles (with their attached files), the assistant's
 // markdown replies interleaved with its tool activity, the tasks it created, and the
-// confirmation cards for actions waiting on the user.
+// confirmation cards for actions waiting on the user. A turn's cards come after its text (so a
+// long reply never buries them): one action → a ConfirmationCard, several → one
+// ConfirmationGroup with a checklist and Approve all / Reject all.
 import { useState } from "react";
 import { AlertCircle, Check, ChevronRight, FileText, Image as ImageIcon, Loader2, RotateCcw, Wrench, X } from "lucide-react";
 import { MarkdownContent } from "@/components/MarkdownContent";
 import { CopyButton } from "@/components/CopyButton";
 import { toolCallLabel, type ChatAction, type ChatAttachment, type ChatMessageView, type ChatToolCall } from "@/lib/assistant-chat";
 import { formatBytes } from "@/lib/assistant-attachments";
-import { ConfirmationCard } from "./ConfirmationCard";
+import { ConfirmationCard, ConfirmationGroup } from "./ConfirmationCard";
+import { actionsForTurn } from "@/lib/assistant-approvals";
 import { TaskLinks } from "./TaskLinks";
 import { ClaudeSpark } from "./ClaudeSpark";
 
@@ -119,7 +122,7 @@ export function ToolCallRow({ call }: { call: ChatToolCall }) {
           ) : call.status === "error" ? (
             <AlertCircle className="size-3.5 text-red-400" />
           ) : call.result?.awaitingActionId ? (
-            <Wrench className="size-3.5 text-[#d97757]" />
+            <Wrench className="size-3.5 text-status-needs" />
           ) : (
             <Check className="size-3.5 text-emerald-400" />
           )}
@@ -176,11 +179,51 @@ function UserMessage({ message, conversationId }: { message: ChatMessageView; co
   );
 }
 
+type DecideAll = (actions: ChatAction[], decision: "approve" | "reject") => void;
+
+/** The approval cards for one turn's actions: one card, or one grouped card for several. */
+export function TurnApprovals({
+  actions,
+  onDecide,
+  onDecideAll,
+  decidingIds = [],
+  busy,
+  highlightedId,
+  now,
+}: {
+  actions: ChatAction[];
+  onDecide?: (action: ChatAction, decision: "approve" | "reject") => void;
+  onDecideAll?: DecideAll;
+  decidingIds?: readonly string[];
+  busy?: boolean;
+  highlightedId?: string | null;
+  now?: Date;
+}) {
+  if (!actions.length) return null;
+  if (actions.length === 1) {
+    const a = actions[0];
+    const deciding = decidingIds.includes(a.id);
+    return <ConfirmationCard action={a} onDecide={onDecide} deciding={deciding} disabled={busy && !deciding} highlighted={highlightedId === a.id} now={now} />;
+  }
+  return (
+    <ConfirmationGroup
+      actions={actions}
+      onDecide={onDecide}
+      onDecideAll={onDecideAll}
+      decidingIds={decidingIds}
+      disabled={busy && decidingIds.length === 0}
+      highlightedId={highlightedId}
+      now={now}
+    />
+  );
+}
+
 function AssistantMessage({
   message,
   actions,
   onDecide,
-  decidingId,
+  onDecideAll,
+  decidingIds,
   busy,
   isLast,
   highlightedId,
@@ -189,7 +232,8 @@ function AssistantMessage({
   message: ChatMessageView;
   actions: ChatAction[];
   onDecide?: (action: ChatAction, decision: "approve" | "reject") => void;
-  decidingId?: string | null;
+  onDecideAll?: DecideAll;
+  decidingIds?: readonly string[];
   busy?: boolean;
   isLast?: boolean;
   highlightedId?: string | null;
@@ -197,6 +241,8 @@ function AssistantMessage({
 }) {
   const plainText = message.parts.filter((p) => p.type === "text").map((p) => (p as { text: string }).text).join("\n\n");
   const empty = message.parts.length === 0;
+  // This turn's prepared actions, shown together after its text.
+  const turnActions = actionsForTurn(message.parts.map((p) => (p.type === "tool" ? p.call.result?.awaitingActionId : null)), actions);
   return (
     <div data-testid="message-assistant" className="group/msg">
       {message.parts.map((part, i) => {
@@ -207,23 +253,13 @@ function AssistantMessage({
             </div>
           );
         }
-        const actionId = part.call.result?.awaitingActionId;
-        const action = actionId ? actions.find((a) => a.id === actionId) : undefined;
         return (
           <div key={part.call.id}>
             <ToolCallRow call={part.call} />
-            {action && (
-              <ConfirmationCard
-                action={action}
-                onDecide={onDecide}
-                deciding={decidingId === action.id}
-                disabled={busy && decidingId !== action.id}
-                highlighted={highlightedId === action.id}
-              />
-            )}
           </div>
         );
       })}
+      <TurnApprovals actions={turnActions} onDecide={onDecide} onDecideAll={onDecideAll} decidingIds={decidingIds} busy={busy} highlightedId={highlightedId} />
       {message.streaming && (
         <div className="mt-2 flex items-center gap-2 text-sm text-muted-foreground" aria-live="polite">
           <ClaudeSpark className="size-5 animate-pulse" />
@@ -262,7 +298,9 @@ export function ChatMessageList({
   actions,
   conversationId,
   onDecide,
+  onDecideAll,
   decidingId,
+  decidingIds,
   busy,
   highlightedId,
   onRetry,
@@ -271,9 +309,13 @@ export function ChatMessageList({
   actions: ChatAction[];
   conversationId: string | null;
   onDecide?: (action: ChatAction, decision: "approve" | "reject") => void;
+  /** A grouped card's Approve all / Reject all. */
+  onDecideAll?: DecideAll;
+  /** Actions whose decision is being sent (decidingId: one). */
   decidingId?: string | null;
+  decidingIds?: readonly string[];
   busy?: boolean;
-  /** The card the pending-approvals banner just jumped to (briefly highlighted). */
+  /** The card the pending bar's Review just scrolled to (briefly highlighted). */
   highlightedId?: string | null;
   /** Retry after the last reply failed or was interrupted (its error shows the button). */
   onRetry?: () => void;
@@ -284,6 +326,7 @@ export function ChatMessageList({
   );
   const orphans = actions.filter((a) => a.status === "pending" && !shown.has(a.id));
   const lastAssistant = [...messages].reverse().find((m) => m.role === "assistant");
+  const deciding = decidingIds ?? (decidingId ? [decidingId] : []);
   return (
     <div className="flex flex-col gap-6">
       {messages.map((m) =>
@@ -301,7 +344,8 @@ export function ChatMessageList({
             message={m}
             actions={actions}
             onDecide={onDecide}
-            decidingId={decidingId}
+            onDecideAll={onDecideAll}
+            decidingIds={deciding}
             busy={busy}
             isLast={m === lastAssistant}
             highlightedId={highlightedId}
@@ -309,16 +353,7 @@ export function ChatMessageList({
           />
         ),
       )}
-      {orphans.map((a) => (
-        <ConfirmationCard
-          key={a.id}
-          action={a}
-          onDecide={onDecide}
-          deciding={decidingId === a.id}
-          disabled={busy && decidingId !== a.id}
-          highlighted={highlightedId === a.id}
-        />
-      ))}
+      <TurnApprovals actions={orphans} onDecide={onDecide} onDecideAll={onDecideAll} decidingIds={deciding} busy={busy} highlightedId={highlightedId} />
     </div>
   );
 }

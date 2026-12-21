@@ -53,7 +53,6 @@ import { estimateTokens } from "./agent-memory";
 import { approveVoiceSuggestion, dismissVoiceSuggestion, loadPendingVoiceSuggestions } from "./voice-store";
 import { VOICE_SOFT_LIMIT_CHARS, formatDiff, mergeVoiceRule, sentenceDiff } from "./voice";
 import { loadPendingChatActions } from "./assistant-store";
-import { decideChatActionNow } from "./chat-action-decisions";
 import { userPreferenceKey } from "./user-preferences";
 import { getEnabledPlugins } from "./workload-settings";
 import { WORKLOAD_PLUGINS, enabledWorkloads } from "@/plugins/registry";
@@ -280,6 +279,8 @@ const chatActionProvider: InboxProvider = {
   },
   async decide(_kind, ref, decision, _feedback, ctx) {
     if (decision === "reply") return fail(400, "invalid_request", "A chat action can't be replied to here — reply in its conversation, or approve / reject it.");
+    // Loaded lazily: it pulls in the assistant runtime, whose tools (MCP_TOOLS) import this module.
+    const { decideChatActionNow } = await import("./chat-action-decisions");
     const r = await decideChatActionNow(ref, decision, { userId: ctx.userId ?? null });
     if (!r.ok) return fail(r.status, r.code, r.message);
     return { ok: true, value: r.value.message };

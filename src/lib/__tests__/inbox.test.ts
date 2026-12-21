@@ -1,5 +1,6 @@
-// The Inbox's pure rules: items from task / proposal rows, ids, filters, counts, day groups,
-// decisions, the list ⇄ split preference and keyboard selection.
+// The Inbox's pure rules: items from task / proposal / chat-action rows, ids, filters (type,
+// source, workload, repository, unread), URL filters, counts, read state, day groups, decisions,
+// the list ⇄ split preference and keyboard selection.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -28,7 +29,25 @@ import {
   reconcileSelection,
   sortInbox,
   writeInboxView,
+  activeFilterChips,
+  applyReadState,
+  chatActionItem,
+  chatActionTargets,
+  hasActiveFilter,
+  idsToMarkRead,
+  inboxFilterQuery,
+  inboxItemVersion,
+  inboxRepos,
+  inboxWorkloads,
+  parseInboxFilters,
+  showRepoFilter,
+  singleWorkload,
+  unreadCount,
+  KIND_TYPE,
+  READ_DWELL_MS,
   type InboxAgentRef,
+  type InboxChatActionRow,
+  type InboxItem,
   type InboxTaskRow,
 } from "../inbox";
 
@@ -240,5 +259,192 @@ describe("voiceRuleItem", () => {
     const over = voiceRuleItem({ ...base, taskId: null, charsAfter: 3500 });
     assert.equal(over.tone, "bad");
     assert.equal(over.href, "/skills/voice");
+  });
+});
+
+function chatRow(p: Partial<InboxChatActionRow> = {}): InboxChatActionRow {
+  return {
+    id: "act1",
+    toolName: "delete_task",
+    input: { id: "t1" },
+    summary: { title: "Delete task: Document billing", lines: ["Task t1 — Document billing"], destructive: true, count: 1 },
+    createdAt: new Date("2026-12-21T14:00:00Z"),
+    conversation: { id: "conv 1", title: "Clean up the backlog", source: "app" },
+    ...p,
+  };
+}
+
+describe("chat_action items (pending assistant-chat actions)", () => {
+  it("is an approval with the summary, lines, destructive flag and its conversation", () => {
+    const it0 = chatActionItem(chatRow(), { workload: "coding", repos: ["api"] });
+    assert.equal(it0.id, "chat_action:act1");
+    assert.equal(it0.kind, "chat_action");
+    assert.equal(it0.type, "approval");
+    assert.equal(KIND_TYPE.chat_action, "approval");
+    assert.equal(it0.title, "Delete task: Document billing");
+    assert.match(it0.summary, /Task t1 — Document billing\. From “Clean up the backlog”/);
+    assert.match(it0.body ?? "", /can't be undone[\s\S]*- Task t1 — Document billing/);
+    assert.equal(it0.destructive, true);
+    assert.equal(it0.tone, "bad");
+    assert.equal(it0.tag, "Chat action · can't be undone");
+    assert.deepEqual(it0.conversation, { id: "conv 1", title: "Clean up the backlog", href: "/chat?c=conv%201", source: "app" });
+    assert.equal(it0.href, "/chat?c=conv%201");
+    assert.equal(it0.createdAt, "2026-12-21T14:00:00.000Z");
+    assert.equal(it0.actions.primary.label, "Approve");
+    assert.equal(it0.actions.primary.decision, "approve");
+    assert.equal(it0.actions.secondary.label, "Reject");
+    assert.equal(it0.actions.secondary.feedback, "none");
+    assert.equal(it0.actions.reply, null);
+    assert.equal(it0.workload, "coding");
+    assert.deepEqual(it0.repos, ["api"]);
+    assert.deepEqual(parseInboxId("chat_action:act1"), { kind: "chat_action", ref: "act1" });
+  });
+
+  it("a bulk create says how many, and isn't destructive", () => {
+    const it0 = chatActionItem(chatRow({
+      toolName: "create_tasks",
+      summary: { title: "Create 3 tasks in the backlog", lines: ["A — api", "B — web", "C — api", "D"], destructive: false, count: 3 },
+    }));
+    assert.equal(it0.actions.primary.label, "Approve 3");
+    assert.equal(it0.destructive, false);
+    assert.equal(it0.tone, "needs");
+    assert.match(it0.summary, /A — api · B — web · C — api · \+1 more/);
+    // No summary stored: the tool name stands in.
+    assert.equal(chatActionItem(chatRow({ summary: null })).title, "delete_task");
+  });
+
+  it("sorts with the other items, newest first, and counts as an approval", () => {
+    const review = itemsForTask(task(), null)[0]; // 09:00
+    const chat = chatActionItem(chatRow()); // 14:00Z
+    const sorted = sortInbox([review, chat]);
+    assert.deepEqual(sorted.map((i) => i.kind), ["chat_action", "review"]);
+    const c = inboxCounts(sorted);
+    assert.equal(c.all, 2);
+    assert.equal(c.approval, 1);
+    assert.equal(c.review, 1);
+    assert.equal(inboxSummary(c), "2 need you · 1 to approve · 1 to review");
+  });
+
+  it("chatActionTargets: workloads and repos of created tasks, repository tools, task ids", () => {
+    assert.deepEqual(chatActionTargets("create_tasks", { tasks: [
+      { description: "x", repos: ["https://github.com/acme/api.git"] },
+      { description: "y", repos: [{ url: "git@github.com:acme/web.git" }], workload: "coding" },
+      { description: "z", workload: "video" },
+    ] }), { workloads: ["coding", "video"], repos: ["api", "web"], taskIds: [] });
+    assert.deepEqual(chatActionTargets("remove_repository", { url: "https://github.com/acme/api" }), { workloads: ["coding"], repos: ["api"], taskIds: [] });
+    assert.deepEqual(chatActionTargets("update_task", { ids: ["t1", "t2"], priority: 1 }), { workloads: [], repos: [], taskIds: ["t1", "t2"] });
+    assert.deepEqual(chatActionTargets("delete_task", { id: "t9" }).taskIds, ["t9"]);
+    assert.deepEqual(chatActionTargets("delete_file", { path: "x" }), { workloads: [], repos: [], taskIds: [] });
+    assert.equal(singleWorkload(["coding", "coding", null]), "coding");
+    assert.equal(singleWorkload(["coding", "video"]), null);
+    assert.equal(singleWorkload([]), null);
+  });
+});
+
+describe("workload and repository filters", () => {
+  const items: InboxItem[] = [
+    itemsForTask(task({ id: "c1", repos: [{ alias: "api" }] }), null)[0],
+    itemsForTask(task({ id: "c2", repos: [{ alias: "web" }, { alias: "api" }] }), AGENT)[0],
+    itemsForTask(task({ id: "v1", workload: "video", repos: [] }), null)[0],
+    chatActionItem(chatRow({ id: "a1" }), { workload: "coding", repos: ["web"] }),
+    chatActionItem(chatRow({ id: "a2" })), // unknown workload
+  ];
+  const ids = (xs: InboxItem[]) => xs.map((i) => i.id).sort();
+
+  it("items carry their task's workload and repos", () => {
+    assert.equal(items[0].workload, "coding");
+    assert.deepEqual(items[1].repos, ["web", "api"]);
+    assert.equal(items[2].workload, "video");
+    assert.deepEqual(items[2].repos, []);
+    assert.equal(items[0].task?.repos[0], "api");
+  });
+
+  it("workload narrows; repo narrows and drops items with no repo; they combine with type and source", () => {
+    assert.deepEqual(ids(filterInbox(items, { workload: "coding" })), ["chat_action:a1", "review:c1", "review:c2"]);
+    assert.deepEqual(ids(filterInbox(items, { workload: "video" })), ["review:v1"]);
+    assert.deepEqual(ids(filterInbox(items, { repo: "api" })), ["review:c1", "review:c2"]);
+    assert.deepEqual(ids(filterInbox(items, { repo: "web" })), ["chat_action:a1", "review:c2"]);
+    assert.deepEqual(ids(filterInbox(items, { workload: "coding", repo: "web", type: "approval" })), ["chat_action:a1"]);
+    assert.deepEqual(ids(filterInbox(items, { workload: "coding", repo: "api", source: "ag1" })), ["review:c2"]);
+    assert.deepEqual(ids(filterInbox(items, { workload: "video", repo: "api" })), []);
+    assert.equal(filterInbox(items, { workload: "all", repo: "all" }).length, items.length);
+  });
+
+  it("options: enabled workloads with counts, repos by count", () => {
+    const enabled = [{ id: "coding", label: "Coding" }, { id: "general", label: "General" }, { id: "video", label: "Video" }];
+    assert.deepEqual(inboxWorkloads(items, enabled), [
+      { id: "coding", label: "Coding", count: 3 },
+      { id: "general", label: "General", count: 0 },
+      { id: "video", label: "Video", count: 1 },
+    ]);
+    assert.deepEqual(inboxRepos(items), [{ alias: "api", count: 2 }, { alias: "web", count: 2 }]);
+    assert.equal(showRepoFilter(null), true);
+    assert.equal(showRepoFilter("coding"), true);
+    assert.equal(showRepoFilter("video"), false);
+  });
+
+  it("the header says when the list is filtered; the counts stay unfiltered", () => {
+    const counts = inboxCounts(items);
+    const f = { workload: "coding" };
+    assert.equal(hasActiveFilter(f), true);
+    assert.equal(hasActiveFilter({ type: "all", source: null, workload: "all" }), false);
+    assert.equal(
+      inboxSummary(counts, { unread: 4, shown: filterInbox(items, f).length, filtered: true }),
+      "4 unread · 3 of 5 need you · 2 to approve · 3 to review",
+    );
+    assert.equal(inboxSummary(counts, { unread: 0 }), "0 unread · 5 need you · 2 to approve · 3 to review");
+  });
+});
+
+describe("filters in the URL", () => {
+  it("parse and serialise round-trip; junk is dropped", () => {
+    const f = parseInboxFilters(new URLSearchParams("type=approval&workload=coding&repo=api&unread=1&agent=ag1"));
+    assert.deepEqual(f, { type: "approval", agent: "ag1", workload: "coding", repo: "api", unread: true });
+    assert.equal(inboxFilterQuery(f), "type=approval&agent=ag1&workload=coding&repo=api&unread=1");
+    assert.deepEqual(parseInboxFilters(new URLSearchParams(inboxFilterQuery(f))), f);
+    assert.deepEqual(parseInboxFilters({ type: "nope", workload: "all", unread: "0", repo: ["web", "x"] }), { type: null, agent: null, workload: null, repo: "web", unread: false });
+    assert.equal(inboxFilterQuery({}), "");
+  });
+
+  it("active filters become removable chips", () => {
+    const chips = activeFilterChips(
+      { type: "approval", agent: "tasks", workload: "coding", repo: "api", unread: true },
+      { workload: (id) => (id === "coding" ? "Coding" : id) },
+    );
+    assert.deepEqual(chips, [
+      { key: "unread", label: "Unread" },
+      { key: "type", label: "Approvals" },
+      { key: "workload", label: "Workload: Coding" },
+      { key: "repo", label: "Repo: api" },
+      { key: "agent", label: "From: Tasks" },
+    ]);
+  });
+});
+
+describe("read / unread", () => {
+  const items = [itemsForTask(task({ id: "t1" }), null)[0], chatActionItem(chatRow({ id: "a1" }))];
+
+  it("new items are unread; a mark at the item's version reads it; a changed item is unread again", () => {
+    assert.equal(unreadCount(applyReadState(items, new Map())), 2);
+    const read = applyReadState(items, new Map([["review:t1", inboxItemVersion(items[0])]]));
+    assert.deepEqual(read.map((i) => i.read), [true, false]);
+    assert.equal(unreadCount(read), 1);
+    // The task finished again (new version): the old mark no longer counts.
+    const again = itemsForTask(task({ id: "t1", updatedAt: new Date("2026-12-21T13:00:00") }), null);
+    assert.equal(applyReadState(again, new Map([["review:t1", inboxItemVersion(items[0])]]))[0].read, false);
+  });
+
+  it("the Unread filter combines with the others; Mark all as read takes the shown unread ids", () => {
+    const read = applyReadState(items, new Map([["review:t1", inboxItemVersion(items[0])]]));
+    assert.deepEqual(filterInbox(read, { unread: true }).map((i) => i.id), ["chat_action:a1"]);
+    assert.deepEqual(filterInbox(read, { unread: true, type: "review" }), []);
+    assert.deepEqual(idsToMarkRead(read), ["chat_action:a1"]);
+    assert.deepEqual(idsToMarkRead(filterInbox(read, { type: "review" })), []);
+  });
+
+  it("u toggles read; the split view's dwell is short but longer than a j/k skim", () => {
+    assert.deepEqual(inboxKeyAction({ key: "u" }), { type: "toggle_read" });
+    assert.equal(inboxKeyAction({ key: "u", targetIsEditable: true }), null);
+    assert.ok(READ_DWELL_MS >= 1000 && READ_DWELL_MS <= 3000);
   });
 });

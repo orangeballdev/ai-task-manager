@@ -8,7 +8,7 @@
 // and go out one by one as each reply finishes. "Clear history" empties the conversation
 // (src/lib/assistant-chat-clear.ts): resetView() + the stored queue + the server.
 // Actions still waiting for Approve / Reject get a sticky bar above the input
-// (PendingApprovalsBanner, derived from the stored actions by src/lib/assistant-approvals.ts).
+// (PendingApprovalsBar, derived from the stored actions by src/lib/assistant-approvals.ts).
 // Replies run on the server whatever this page does (src/lib/assistant-turns.ts): leaving,
 // reloading or switching conversations only stops following one, Stop asks the server to
 // end it, and opening a conversation whose reply is still running reattaches to it.
@@ -70,7 +70,7 @@ import { ChatMessageList, attachmentUrl } from "./ChatMessages";
 import { ChatComposer, type ComposerAttachment } from "./ChatComposer";
 import { ClaudeSpark } from "./ClaudeSpark";
 import { ChatModelPicker, useChatModelChoice } from "./ChatModelPicker";
-import { PendingApprovalsBanner, PendingSendHint } from "./PendingApprovalsBanner";
+import { PendingApprovalsBar, PendingSendHint } from "./PendingApprovalsBanner";
 
 const API = "/api/assistant/conversations";
 
@@ -173,7 +173,8 @@ export function ChatApp() {
   const [input, setInput] = useState("");
   const [attachments, setAttachments] = useState<ComposerAttachment[]>([]);
   const [busy, setBusy] = useState(false);
-  const [decidingId, setDecidingId] = useState<string | null>(null);
+  // Actions whose decision is being sent (one card, or a group's / the bar's "all").
+  const [decidingIds, setDecidingIds] = useState<string[]>([]);
   // Messages waiting for the current reply to finish, the reason the queue is paused
   // (error / stop), and pending actions the user chose to send past ("Send anyway").
   // `conv` is the conversation the queue belongs to (it's stored per conversation).
@@ -239,7 +240,7 @@ export function ChatApp() {
     setChat(EMPTY);
     setAttachments([]);
     setBusy(false);
-    setDecidingId(null);
+    setDecidingIds([]);
     setQueueState({ conv, items: queueItems });
     setQueuePaused(null);
     setIgnoredActions(new Set());
@@ -403,6 +404,25 @@ export function ChatApp() {
     // syncConversation() only uses refs and state setters.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Decided elsewhere (the Inbox, another tab, Slack): while the open conversation shows pending
+  // actions and nothing is streaming here, check now and then whether the server still has them
+  // pending — or a decision turn started — and re-read the conversation if not.
+  const localPending = pendingApprovals(chat.actions).length;
+  useEffect(() => {
+    if (!conversationId || localPending === 0) return;
+    const id = conversationId;
+    const t = setInterval(async () => {
+      if (document.visibilityState === "hidden" || abortRef.current || sendingRef.current || activeRef.current !== id) return;
+      const list = await loadList();
+      const row = list?.find((c) => c.id === id);
+      if (!row || activeRef.current !== id || abortRef.current || sendingRef.current) return;
+      if (row.running || row.pendingActions !== localPending) void syncConversation(id, { quiet: true });
+    }, 10_000);
+    return () => clearInterval(t);
+    // syncConversation() only uses refs and state setters.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [conversationId, localPending, loadList]);
 
   // While a reply runs in any listed conversation, keep the list's indicators fresh.
   const anyRunning = conversations.some((c) => c.running);
@@ -821,12 +841,12 @@ export function ChatApp() {
     () =>
       queueStatus({
         queue,
-        busy: busy || sending || clearing || loadingConversation || resyncing || decidingId !== null || queueState.conv !== conversationId,
+        busy: busy || sending || clearing || loadingConversation || resyncing || decidingIds.length > 0 || queueState.conv !== conversationId,
         paused: queuePaused,
         state: chat,
         ignoredActions,
       }),
-    [queue, busy, sending, clearing, loadingConversation, resyncing, decidingId, queueState.conv, conversationId, queuePaused, chat, ignoredActions],
+    [queue, busy, sending, clearing, loadingConversation, resyncing, decidingIds, queueState.conv, conversationId, queuePaused, chat, ignoredActions],
   );
   useEffect(() => {
     if (status.kind !== "ready" || sendingRef.current || !conversationId) return;
@@ -857,47 +877,67 @@ export function ChatApp() {
     }
   }
 
-  async function decide(action: ChatAction, decision: "approve" | "reject") {
-    if (!conversationId || busy || clearing || sendingRef.current) return;
+  /**
+   * Approve / Reject one or several pending actions — a card, a grouped card's "all" or the
+   * pending bar. One request (…/actions/:id, or …/actions for several), one decision turn: the
+   * server claims each action atomically, runs or discards it, posts the results into the
+   * conversation and the assistant reports back once. The same path as the Inbox's chat items.
+   */
+  async function decideMany(targets: ChatAction[], decision: "approve" | "reject") {
+    if (!conversationId || busy || clearing || sendingRef.current || !targets.length) return;
     const id = conversationId;
-    setDecidingId(action.id);
+    const ids = targets.map((a) => a.id);
+    setDecidingIds(ids);
     const epoch = epochRef.current.current();
-    // The "Approved: …" line arrives as the turn's first event (a `note`), so every tab shows it once.
+    // The "Approved: …" lines arrive as the turn's first events (notes), so every tab shows them once.
     setChat((s) => ({
       ...s,
-      actions: s.actions.map((a) => (a.id === action.id ? { ...a, status: decision === "approve" ? "running" : "rejected" } : a)),
+      actions: s.actions.map((a) => (ids.includes(a.id) ? { ...a, status: decision === "approve" ? "running" : "rejected" } : a)),
     }));
     try {
+      const url = ids.length === 1
+        ? `${API}/${encodeURIComponent(id)}/actions/${encodeURIComponent(ids[0])}`
+        : `${API}/${encodeURIComponent(id)}/actions`;
       const outcome = await streamTurn(id, (signal) =>
-        fetch(`${API}/${encodeURIComponent(id)}/actions/${encodeURIComponent(action.id)}`, {
+        fetch(url, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ decision }),
+          body: JSON.stringify(ids.length === 1 ? { decision } : { decision, actionIds: ids }),
           signal,
         }),
       );
       // Switched away or cleared meanwhile: this decision's outcome no longer belongs on screen.
       if (activeRef.current !== id || !epochRef.current.isCurrent(epoch)) return;
-      // Already decided elsewhere (another tab), or cleared there: show the real state.
-      if (outcome.res && (outcome.res.status === 409 || outcome.res.status === 404)) await openConversation(id);
-      else setQueuePaused(pauseReason(outcome));
+      // Already decided elsewhere (another tab, the Inbox), or cleared there: show the real state.
+      if (outcome.res && (outcome.res.status === 409 || outcome.res.status === 404)) {
+        toast.error(outcome.error ?? "This was already decided elsewhere (another tab or the Inbox).");
+        await openConversation(id);
+      } else setQueuePaused(pauseReason(outcome));
     } finally {
-      if (epochRef.current.isCurrent(epoch)) setDecidingId(null);
+      if (epochRef.current.isCurrent(epoch)) setDecidingIds([]);
+      if (typeof window !== "undefined") window.dispatchEvent(new Event(SHELL_REFRESH_EVENT));
     }
   }
 
-  /** The banner's inline Approve / Reject: the same decision as the card's buttons. */
-  function decideById(actionId: string, decision: "approve" | "reject") {
-    const action = chat.actions.find((a) => a.id === actionId);
-    if (action) void decide(action, decision);
+  function decide(action: ChatAction, decision: "approve" | "reject") {
+    return decideMany([action], decision);
   }
 
-  /** The banner's "Jump to": scroll the original card into view and highlight it briefly. */
+  /** The bar's Approve / Reject (one) and Approve all / Reject all: the same decision as the cards. */
+  function decideByIds(actionIds: string[], decision: "approve" | "reject") {
+    const targets = chat.actions.filter((a) => actionIds.includes(a.id) && a.status === "pending");
+    if (targets.length) void decideMany(targets, decision);
+  }
+
+  /** The bar's "Review": scroll the first pending card into view and highlight it briefly. */
   function jumpToAction(actionId: string) {
     const el = typeof document !== "undefined" ? document.getElementById(approvalCardDomId(actionId)) : null;
     if (!el) return;
     stickToBottomRef.current = false;
     el.scrollIntoView({ behavior: "smooth", block: "center" });
+    // Keyboard users land on the card's first button.
+    const first = el.querySelector<HTMLElement>("button:not([disabled])");
+    first?.focus({ preventScroll: true });
     if (highlightTimer.current) clearTimeout(highlightTimer.current);
     setHighlightedId(actionId);
     highlightTimer.current = setTimeout(() => setHighlightedId(null), JUMP_HIGHLIGHT_MS);
@@ -1006,7 +1046,7 @@ export function ChatApp() {
   const empty = chat.messages.length === 0 && queue.length === 0 && !loadingConversation;
   // The open conversation shows as running while its reply streams here, before the list catches up.
   const sidebarConversations = busy && conversationId ? conversations.map((c) => (c.id === conversationId && !c.running ? { ...c, running: true } : c)) : conversations;
-  const banner = pendingBanner(chat.actions, { now, decidingId, busy: busy || clearing || sending, loading: loadingConversation });
+  const banner = pendingBanner(chat.actions, { now, decidingIds, busy: busy || clearing || sending, loading: loadingConversation });
   const sendHint = pendingSendHint(banner?.count ?? 0, sentWhilePending);
   const composer = (
     <ChatComposer
@@ -1126,7 +1166,8 @@ export function ChatApp() {
                     actions={chat.actions}
                     conversationId={conversationId}
                     onDecide={(a, d) => void decide(a, d)}
-                    decidingId={decidingId}
+                    onDecideAll={(list, d) => void decideMany(list, d)}
+                    decidingIds={decidingIds}
                     busy={busy}
                     highlightedId={highlightedId}
                     onRetry={() => void retry()}
@@ -1147,7 +1188,12 @@ export function ChatApp() {
               </div>
             </div>
             <div className={`${CHAT_COLUMN_CLASS} shrink-0 px-3 sm:px-6 pb-3 sm:pb-4`}>
-              <PendingApprovalsBanner view={banner} onDecide={decideById} onJump={jumpToAction} />
+              <PendingApprovalsBar
+                view={banner}
+                onDecide={(id, d) => decideByIds([id], d)}
+                onDecideAll={decideByIds}
+                onReview={jumpToAction}
+              />
               <PendingSendHint hint={sendHint} />
               {composer}
               <p className="mt-2 min-w-0 text-center text-[11px] text-pretty break-words text-muted-foreground" data-testid="chat-disclaimer">

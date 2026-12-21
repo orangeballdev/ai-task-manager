@@ -11,12 +11,14 @@ import {
   chatApprovalsBadge,
   chatApprovalsSummary,
   isActionExpired,
-  needsYouTotal,
   NO_CHAT_APPROVALS,
   pendingApprovals,
   pendingBanner,
   pendingHeading,
   pendingSendHint,
+  actionsForTurn,
+  approvalOutcome,
+  bulkDecisionConfirm,
   type ApprovalActionLike,
 } from "../assistant-approvals";
 import { awaitingConfirmation } from "../assistant-chat-queue";
@@ -88,7 +90,7 @@ test("the banner shows while anything is pending and hides once nothing is", () 
   const view = pendingBanner(two, { now: NOW })!;
   assert.ok(view);
   assert.equal(view.count, 2);
-  assert.equal(view.heading, "2 actions waiting for your approval");
+  assert.equal(view.heading, "2 actions waiting for approval");
   assert.deepEqual(view.items.map((i) => [i.id, i.title, i.destructive, i.approveLabel]), [
     ["a1", "Create 3 tasks", false, "Approve 3"],
     ["a2", "Cancel a task", true, "Approve"],
@@ -98,7 +100,7 @@ test("the banner shows while anything is pending and hides once nothing is", () 
   // Approving one: its row leaves at once, the rest are disabled until the decision finishes.
   const deciding = pendingBanner(two, { now: NOW, decidingId: "a1" });
   assert.equal(deciding?.count, 1);
-  assert.equal(deciding?.heading, "1 action waiting for your approval");
+  assert.equal(deciding?.heading, "1 action waiting for approval");
   assert.equal(deciding?.disabled, true);
   // The last one decided: gone.
   assert.equal(pendingBanner([two[0]], { now: NOW, decidingId: "a1" }), null);
@@ -130,23 +132,19 @@ test("pendingSendHint only after sending past pending actions", () => {
 });
 
 test("pendingHeading pluralises", () => {
-  assert.equal(pendingHeading(1), "1 action waiting for your approval");
-  assert.equal(pendingHeading(4), "4 actions waiting for your approval");
+  assert.equal(pendingHeading(1), "1 action waiting for approval");
+  assert.equal(pendingHeading(4), "4 actions waiting for approval");
 });
 
-test("outside the chat: summary, nav badge and the needs-you total", () => {
+test("outside the chat: summary and the Assistant nav badge", () => {
   assert.deepEqual(chatApprovalsSummary([]), NO_CHAT_APPROVALS);
   assert.deepEqual(chatApprovalsSummary([{ conversationId: "c 1" }, { conversationId: "c2" }]), { count: 2, href: "/chat?c=c%201" });
 
   const summary = { count: 2, href: "/chat?c=c1" };
-  assert.deepEqual(chatApprovalsBadge(summary, "inbox"), { count: 2, label: "2 actions waiting for your approval" });
+  assert.deepEqual(chatApprovalsBadge(summary, "inbox"), { count: 2, label: "2 actions waiting for approval" });
   assert.equal(chatApprovalsBadge(summary, "chat"), null); // the banner covers it there
   assert.equal(chatApprovalsBadge(NO_CHAT_APPROVALS, "inbox"), null);
   assert.equal(chatApprovalsBadge(undefined, null), null); // an older server without the field
-
-  assert.equal(needsYouTotal(3, 2), 5);
-  assert.equal(needsYouTotal(0, 0), 0);
-  assert.equal(needsYouTotal(-1, 2), 2);
 });
 
 test("the message queue isn't held by an expired action", () => {
@@ -158,4 +156,55 @@ test("the message queue isn't held by an expired action", () => {
   };
   assert.equal(awaitingConfirmation(state), null);
   assert.equal(awaitingConfirmation({ ...state, actions: [{ ...pending, createdAt: new Date().toISOString() }] })?.id, "a1");
+});
+
+test("the pending bar: count, Review target and Approve all / Reject all only with several", () => {
+  const five = Array.from({ length: 5 }, (_, i) => action({
+    id: `d${i}`,
+    toolName: "delete_task",
+    summary: { title: `Delete task ${i}`, destructive: true, count: 1 },
+    createdAt: minutesAgo(10 - i),
+  }));
+  const view = pendingBanner(five, { now: NOW })!;
+  assert.equal(view.count, 5);
+  assert.equal(view.heading, "5 actions waiting for approval");
+  assert.equal(view.firstId, "d0"); // the oldest: where Review scrolls
+  assert.equal(view.bulk, true);
+  assert.equal(pendingBanner([five[0]], { now: NOW })!.bulk, false);
+  // Approve all in flight: every row it covers leaves the bar, which is then hidden.
+  assert.equal(pendingBanner(five, { now: NOW, decidingIds: five.map((a) => a.id) }), null);
+  const some = pendingBanner(five, { now: NOW, decidingIds: ["d0", "d1"] })!;
+  assert.equal(some.count, 3);
+  assert.equal(some.firstId, "d2");
+  assert.equal(some.disabled, true);
+});
+
+test("bulk decisions are confirmed with a list of what will happen", () => {
+  const items = [{ title: "Delete task A", destructive: true }, { title: "Create 3 tasks", destructive: false }];
+  const approve = bulkDecisionConfirm(items, "approve");
+  assert.match(approve.heading, /^Approve all 2 actions\? Some can't be undone\./);
+  assert.deepEqual(approve.lines, ["Will run (can't be undone): Delete task A", "Will run: Create 3 tasks"]);
+  assert.equal(approve.confirmLabel, "Approve 2");
+  assert.equal(approve.destructive, true);
+  const reject = bulkDecisionConfirm(items, "reject");
+  assert.match(reject.heading, /Reject all 2 actions\? Nothing will be changed\./);
+  assert.deepEqual(reject.lines, ["Won't run: Delete task A", "Won't run: Create 3 tasks"]);
+  assert.equal(reject.destructive, false);
+});
+
+test("actionsForTurn: a turn's actions in tool-call order, once each, known ones only", () => {
+  const acts = [action({ id: "x" }), action({ id: "y" }), action({ id: "z" })];
+  assert.deepEqual(actionsForTurn(["z", null, "x", undefined, "x", "gone"], acts).map((a) => a.id), ["z", "x"]);
+  assert.deepEqual(actionsForTurn([], acts), []);
+});
+
+test("approvalOutcome: the result a decided card shows in place", () => {
+  const created = { created: 3, failed: 0, results: [0, 1, 2].map((i) => ({ index: i, ok: true, task: { id: `t${i}`, title: `T${i}` } })) };
+  assert.equal(approvalOutcome({ ...action({ status: "executed" }), result: created }, NOW).label, "Approved · 3 tasks created");
+  assert.equal(approvalOutcome({ ...action({ status: "executed", autoApproved: true }), result: created }, NOW).label, "Auto-approved · 3 tasks created");
+  assert.equal(approvalOutcome({ ...action({ status: "executed", toolName: "delete_task" }), result: { ok: true } }, NOW).label, "Approved · deleted");
+  assert.equal(approvalOutcome({ ...action({ status: "executed", toolName: "cancel_task" }), result: { task: { id: "t1", title: "X" } } }, NOW).label, "Approved · 1 task cancelled");
+  assert.deepEqual(approvalOutcome(action({ status: "rejected" }), NOW), { label: "Rejected · nothing was changed", detail: null });
+  assert.deepEqual(approvalOutcome({ ...action({ status: "failed", toolName: "delete_task" }), result: { error: "No task found with id 't9'" } }, NOW), { label: "Failed", detail: "No task found with id 't9'" });
+  assert.equal(approvalOutcome(action(), NOW).label, "Waiting for your approval");
 });

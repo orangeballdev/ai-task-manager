@@ -5,13 +5,13 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ChatMessageList, AttachmentChip, ToolCallRow } from "@/components/chat/ChatMessages";
-import { ConfirmationCard } from "@/components/chat/ConfirmationCard";
+import { ConfirmationCard, ConfirmationGroup } from "@/components/chat/ConfirmationCard";
 import { ChatComposer, canSend, composerFiles, type ComposerAttachment } from "@/components/chat/ChatComposer";
 import { ChatModelPicker, chatPickerLabels, type ChatModelOptions } from "@/components/chat/ChatModelPicker";
 import { ChatSidebar } from "@/components/chat/ChatSidebar";
 import { TaskLinks } from "@/components/chat/TaskLinks";
 import { ChatQueue } from "@/components/chat/ChatQueue";
-import { PendingApprovalsBanner, PendingSendHint } from "@/components/chat/PendingApprovalsBanner";
+import { PendingApprovalsBar, PendingSendHint } from "@/components/chat/PendingApprovalsBanner";
 import { pendingBanner, pendingSendHint } from "@/lib/assistant-approvals";
 import type { QueuedMessage } from "@/lib/assistant-chat-queue";
 import { applyEvent, startTurn, type ChatAction, type ChatState } from "@/lib/assistant-chat";
@@ -84,7 +84,7 @@ test("a turn error is shown as an alert", () => {
   assert.match(html, /Anthropic API connection/);
 });
 
-test("a pending bulk action shows its confirmation card inline, under the tool call", () => {
+test("a pending bulk action shows its confirmation card after the turn's text", () => {
   let s = startTurn({ messages: [], actions: [] }, { text: "rename on all repos" });
   s = applyEvent(s, { type: "tool_call", id: "tu1", name: "create_tasks", input: {} });
   s = applyEvent(s, { type: "tool_result", id: "tu1", name: "create_tasks", isError: false, result: { status: "awaiting_confirmation", actionId: "act1" } });
@@ -98,6 +98,63 @@ test("a pending bulk action shows its confirmation card inline, under the tool c
   assert.match(html, /Approve 3/);
   assert.match(html, />Reject</);
   assert.match(html, /Prepared tasks for your approval/);
+  // A distinct card with a clear heading and labelled buttons.
+  assert.match(html, /Needs your approval/);
+  assert.match(html, /aria-label="Approve: Create 3 tasks in the backlog"/);
+  assert.match(html, /aria-label="Reject: Create 3 tasks in the backlog"/);
+});
+
+test("the card comes after the assistant's reply text, not above it", () => {
+  let s = startTurn({ messages: [], actions: [] }, { text: "delete the old ones" });
+  s = applyEvent(s, { type: "tool_call", id: "tu1", name: "delete_task", input: { id: "t1" } });
+  s = applyEvent(s, { type: "tool_result", id: "tu1", name: "delete_task", isError: false, result: { status: "awaiting_confirmation", actionId: "act1" } });
+  s = applyEvent(s, { type: "confirmation_required", action: pendingAction({ toolName: "delete_task", summary: { title: "Delete task: Old", lines: ["Task t1 — Old"], destructive: true, count: 1 } }) });
+  s = applyEvent(s, { type: "text", text: "I've prepared the deletion — a long explanation follows here." });
+  s = applyEvent(s, { type: "done", conversationId: "c", stopReason: "end_turn" });
+  const html = renderToStaticMarkup(<ChatMessageList messages={s.messages} actions={s.actions} conversationId="c" onDecide={noop} />);
+  assert.ok(html.indexOf("a long explanation follows") < html.indexOf('data-testid="confirmation-card"'));
+});
+
+test("several actions from one turn render as one grouped card with per-item and all-at-once buttons", () => {
+  let s = startTurn({ messages: [], actions: [] }, { text: "delete these five" });
+  for (let i = 0; i < 5; i++) {
+    s = applyEvent(s, { type: "tool_call", id: `tu${i}`, name: "delete_task", input: { id: `t${i}` } });
+    s = applyEvent(s, { type: "tool_result", id: `tu${i}`, name: "delete_task", isError: false, result: { status: "awaiting_confirmation", actionId: `d${i}` } });
+    s = applyEvent(s, {
+      type: "confirmation_required",
+      action: pendingAction({ id: `d${i}`, toolName: "delete_task", summary: { title: `Delete task: T${i}`, lines: [`Task t${i}`], destructive: true, count: 1 } }),
+    });
+  }
+  s = applyEvent(s, { type: "text", text: "Approve them when ready." });
+  s = applyEvent(s, { type: "done", conversationId: "c", stopReason: "end_turn" });
+  const html = renderToStaticMarkup(<ChatMessageList messages={s.messages} actions={s.actions} conversationId="c" onDecide={noop} onDecideAll={noop} />);
+  assert.equal(count(html, 'data-testid="confirmation-group"'), 1);
+  assert.equal(count(html, 'data-testid="confirmation-card"'), 0);
+  assert.equal(count(html, 'data-testid="confirmation-group-item"'), 5);
+  assert.match(html, /Needs your approval · 5 of 5 actions/);
+  assert.equal(count(html, ">Approve delete<"), 5);
+  assert.match(html, /Approve all \(5\)/);
+  assert.match(html, /Reject all/);
+  // Each row keeps its card id, so the bar's Review lands on it.
+  assert.match(html, /id="approval-d0"/);
+  assert.ok(html.indexOf("Approve them when ready") < html.indexOf('data-testid="confirmation-group"'));
+});
+
+test("a group shows each decided item's result in place, without its buttons", () => {
+  const acts = [
+    pendingAction({ id: "g1", status: "executed", decidedAt: new Date().toISOString(), result: { created: 3, failed: 0, results: [] } }),
+    pendingAction({ id: "g2", status: "rejected", decidedAt: new Date().toISOString() }),
+    pendingAction({ id: "g3" }),
+  ];
+  const html = renderToStaticMarkup(<ConfirmationGroup actions={acts} onDecide={noop} onDecideAll={noop} />);
+  assert.match(html, /Approved · 3 tasks created/);
+  assert.match(html, /Rejected · nothing was changed/);
+  assert.match(html, /Needs your approval · 1 of 3 actions/);
+  assert.equal(count(html, 'aria-label="Approve: '), 1); // only the pending one
+  assert.doesNotMatch(html, /Approve all/); // one left: no "all"
+  const done = renderToStaticMarkup(<ConfirmationGroup actions={acts.slice(0, 2)} onDecide={noop} />);
+  assert.match(done, /2 actions · all decided/);
+  assert.doesNotMatch(done, /aria-label="Approve: /);
 });
 
 test("a pending action with no visible tool row still gets a card", () => {
@@ -110,7 +167,9 @@ test("confirmation card states: destructive, executed with links, failed, reject
     <ConfirmationCard action={pendingAction({ toolName: "cancel_task", summary: { title: "Cancel a task", lines: ["Task t1"], destructive: true, count: 1 } })} />,
   );
   assert.match(destructive, /can&#x27;t be undone/);
-  assert.match(destructive, /border-red-500/);
+  assert.match(destructive, /border-status-bad/);
+  assert.match(destructive, /Will delete \/ change — can&#x27;t be undone/);
+  assert.match(destructive, /Task t1/);
 
   const executed = renderToStaticMarkup(
     <ConfirmationCard
@@ -128,7 +187,7 @@ test("confirmation card states: destructive, executed with links, failed, reject
       })}
     />,
   );
-  assert.match(executed, /Approved/);
+  assert.match(executed, /Approved · 2 tasks created/); // the result in place
   assert.match(executed, /href="\/tasks\/t1"/);
   assert.match(executed, /href="\/tasks\/t2"/);
   assert.match(executed, /Task 3: Workload &#x27;video&#x27; is disabled/);
@@ -438,23 +497,30 @@ test("a card highlighted by Jump to gets a ring", () => {
   assert.match(list, /ring-status-needs/);
 });
 
-test("the pending-approvals banner: hidden with nothing pending, rows with Approve / Reject / Jump to otherwise", () => {
-  assert.equal(renderToStaticMarkup(<PendingApprovalsBanner view={null} onDecide={noop} onJump={noop} />), "");
+test("the pending bar: hidden with nothing pending; a count with Review and Approve all / Reject all", () => {
+  assert.equal(renderToStaticMarkup(<PendingApprovalsBar view={null} onDecide={noop} onDecideAll={noop} onReview={noop} />), "");
   const view = pendingBanner(
     [pendingAction({ createdAt: T0 }), pendingAction({ createdAt: T0, id: "act2", toolName: "cancel_task", summary: { title: "Cancel a task", lines: [], destructive: true, count: 1 } })],
     { now: new Date("2026-12-18T10:05:00.000Z") },
   );
-  const html = renderToStaticMarkup(<PendingApprovalsBanner view={view} onDecide={noop} onJump={noop} />);
+  const html = renderToStaticMarkup(<PendingApprovalsBar view={view} onDecide={noop} onDecideAll={noop} onReview={noop} />);
   assert.match(html, /data-testid="pending-approvals-banner"/);
-  assert.match(html, /2 actions waiting for your approval/);
-  assert.equal(count(html, 'data-testid="pending-approval-row"'), 2);
-  assert.match(html, /Create 3 tasks in the backlog/);
-  assert.match(html, />Approve 3</);
-  assert.match(html, /Cancel a task/);
-  assert.match(html, />Jump to/);
+  assert.match(html, /2 actions waiting for approval/);
+  assert.match(html, /data-testid="pending-review"/);
+  assert.match(html, />Review</);
+  assert.match(html, /Approve all \(2\)/);
+  assert.match(html, /Reject all/);
   assert.doesNotMatch(html, / disabled=""/);
-  const busy = renderToStaticMarkup(<PendingApprovalsBanner view={{ ...view!, disabled: true }} onDecide={noop} onJump={noop} />);
-  assert.equal(count(busy, ' disabled=""'), 4);
+  const busy = renderToStaticMarkup(<PendingApprovalsBar view={{ ...view!, disabled: true }} onDecide={noop} onDecideAll={noop} onReview={noop} />);
+  assert.equal(count(busy, ' disabled=""'), 2); // Approve all / Reject all; Review still works
+
+  // One action: named, with its own Approve / Reject (no "all").
+  const one = pendingBanner([pendingAction({ createdAt: T0 })], { now: new Date("2026-12-18T10:05:00.000Z") });
+  const single = renderToStaticMarkup(<PendingApprovalsBar view={one} onDecide={noop} onDecideAll={noop} onReview={noop} />);
+  assert.match(single, /1 action waiting for approval/);
+  assert.match(single, /Create 3 tasks in the backlog/);
+  assert.match(single, />Approve 3</);
+  assert.doesNotMatch(single, /Approve all/);
 
   assert.equal(renderToStaticMarkup(<PendingSendHint hint={null} />), "");
   assert.match(renderToStaticMarkup(<PendingSendHint hint={pendingSendHint(2, true)} />), /2 actions above are still waiting/);

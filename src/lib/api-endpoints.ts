@@ -190,7 +190,10 @@ const INBOX_ITEM_EXAMPLE = {
   createdAt: "2026-12-21T09:30:00.000Z",
   tone: "review",
   agent: { id: "cmagent0001", name: "Docs keeper", href: "/agents/cmagent0001", initials: "DK", avatarBg: "#e7efff", avatarFg: "#2f4fb3" },
-  task: { id: "clt9task0001", title: "Document the /billing endpoints", href: "/tasks/clt9task0001", workload: "coding", context: "api", contextIsRepo: true, status: "completed" },
+  task: { id: "clt9task0001", title: "Document the /billing endpoints", href: "/tasks/clt9task0001", workload: "coding", context: "api", contextIsRepo: true, status: "completed", repos: ["api"] },
+  workload: "coding",
+  repos: ["api"],
+  read: false,
   href: "/tasks/clt9task0001",
   actions: {
     primary: { decision: "approve", label: "Mark done", feedback: "optional", done: "Marked done" },
@@ -1249,21 +1252,36 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     summary: "List the Inbox",
     description:
       "Everything waiting for a human, newest first: team stage approvals and tool requests (tasks `awaiting_approval`), " +
-      "finished tasks In Review with no decision yet, and pending proposals from agents. Each item has an `id` " +
-      "(`<kind>:<task or proposal id>`), its `kind` and filter `type`, the source `agent` and `task`, a `summary`, the full " +
-      "`body`, `createdAt` and its `actions` — the primary (`approve`), secondary (`reject`) and `reply` decisions with " +
-      "their labels and whether feedback is required. `needsYou` is the total number of open items (the Inbox badge); `counts` " +
-      "has it by type, and `counts` and `sources` cover every open item, whatever the filter. Read one in full with " +
-      "`GET /api/v1/inbox/{id}`; decide it with `POST /api/v1/inbox/decide`.",
+      "finished tasks In Review with no decision yet, pending proposals from agents, and the key owner's assistant-chat " +
+      "actions waiting for Approve / Reject (`kind: \"chat_action\"`, with the `conversation` it came from and `destructive`). " +
+      "Each item has an `id` (`<kind>:<task, proposal or action id>`), its `kind` and filter `type`, the source `agent` and " +
+      "`task`, its `workload` and `repos` (aliases), a `summary`, the full `body`, `createdAt`, `read` (whether the key owner " +
+      "opened it since it last changed) and its `actions` — the primary (`approve`), secondary (`reject`) and `reply` decisions " +
+      "with their labels and whether feedback is required. `needsYou` is the total number of open items and `unread` how many " +
+      "are unread (the Inbox badge); `counts` has them by type. `needsYou`, `unread`, `counts` and `sources` cover every open " +
+      "item whatever the filter; `workloads` and `repos` list the filter options with counts. Read one in full with " +
+      "`GET /api/v1/inbox/{id}`; decide it with `POST /api/v1/inbox/decide`; mark items read with `POST /api/v1/inbox/read`.",
     queryParams: [
       { name: "type", type: "string", description: "approval, proposal, review or question." },
       { name: "agent", type: "string", description: "Only this agent's items (an agent id), or `tasks` for items no agent owns." },
       { name: "task", type: "string", description: "Only items about this task (a task id)." },
+      { name: "workload", type: "string", description: "Only items of this workload (`coding`, `general`, `design`, `video`)." },
+      { name: "repo", type: "string", description: "Only items about this repository (its alias); items with no repo are left out." },
+      { name: "unread", type: "boolean", description: "`true`: only items not opened since they last changed." },
       { name: "status", type: "string", description: "`open` (the only value — decided items leave the Inbox)." },
       { name: "limit", type: "number", description: "At most this many items (1–500, default 200)." },
     ],
     successStatus: 200,
-    responseExample: JSON.stringify({ data: [INBOX_ITEM_EXAMPLE], needsYou: 1, counts: { all: 1, approval: 0, proposal: 0, review: 1, question: 0 }, sources: [{ key: "cmagent0001", name: "Docs keeper", count: 1, agent: INBOX_ITEM_EXAMPLE.agent }], total: 1 }, null, 2),
+    responseExample: JSON.stringify({
+      data: [INBOX_ITEM_EXAMPLE],
+      needsYou: 1,
+      unread: 1,
+      counts: { all: 1, approval: 0, proposal: 0, review: 1, question: 0 },
+      sources: [{ key: "cmagent0001", name: "Docs keeper", count: 1, agent: INBOX_ITEM_EXAMPLE.agent }],
+      workloads: [{ id: "coding", label: "Coding", count: 1 }],
+      repos: [{ alias: "api", count: 1 }],
+      total: 1,
+    }, null, 2),
   },
   {
     id: "get-inbox-item",
@@ -1275,8 +1293,9 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
       "`preview`, the source `agent` and `task` (repo/workload context and status), `createdAt` and its `actions`. `feedback` " +
       "says per decision (`approve`, `reject`, `reply`) whether feedback is `required`, `optional` or `none` (`null` = not " +
       "available for this item); `feedbackRequired` is true when any decision requires it, and `decisions` lists the ones " +
-      "`POST /api/v1/inbox/decide` accepts. URL-encode the id (`review%3Aclt9task0001`). Errors: 400 `invalid_request`, 404 " +
-      "`not_found` when there's no such open item (it may have been decided).",
+      "`POST /api/v1/inbox/decide` accepts. `read` says whether the key owner has opened it; reading it here doesn't mark it " +
+      "read. URL-encode the id (`review%3Aclt9task0001`). Errors: 400 `invalid_request`, 404 `not_found` when there's no such " +
+      "open item (it may have been decided).",
     pathParams: [{ name: "id", type: "string", required: true, description: "Inbox item id from `GET /api/v1/inbox`, e.g. `review:clt9task0001`." }],
     successStatus: 200,
     responseExample: JSON.stringify({
@@ -1298,9 +1317,14 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
       "item's primary action (approve a team stage, approve or retry a tool request, mark a review done, accept a proposal); " +
       "`reject` the secondary one (ask for a stage revision, decline a tool request, request changes, dismiss a proposal); " +
       "`reply` sends `feedback` to the task's agent as a message. `feedback` is notes / a reason / the reply text, and is " +
-      "required for revisions, change requests and replies. Errors: 400 `invalid_request`, 404 `not_found`, 409 " +
-      "`invalid_state` when the item was already decided. (The MCP `decide_inbox_item` tool additionally refuses a task run's own " +
-      "session for its own items — an agent never approves its own requests.)",
+      "required for revisions, change requests and replies. A `chat_action` is approved or rejected exactly like its card in " +
+      "the chat: it runs, its result is posted back into the conversation (the assistant reports on it there) and the " +
+      "response's `message` says what happened (\"Approved · 3 tasks created\"). Errors: 400 `invalid_request`, 404 " +
+      "`not_found` (for a chat action: its conversation was deleted or cleared), 409 `invalid_state` / `already_decided` when " +
+      "the item was already decided (in the chat, another tab or here), `expired` or `busy` (a reply is running in that chat), " +
+      "422 `action_failed` when an approved chat action failed (its target no longer exists, say). (The MCP `decide_inbox_item` " +
+      "tool additionally refuses a task run's own session for its own items — an agent never approves its own requests — and " +
+      "never lets a task run or the assistant itself decide a chat action.)",
     bodyParams: [
       { name: "id", type: "string", required: true, description: "Inbox item id, e.g. `review:clt9task0001`." },
       { name: "decision", type: "string", required: true, description: "approve, reject or reply." },
@@ -1309,6 +1333,25 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     bodyExample: JSON.stringify({ id: "review:clt9task0001", decision: "reject", feedback: "Add an example error response for each endpoint." }, null, 2),
     successStatus: 200,
     responseExample: JSON.stringify({ data: { id: "review:clt9task0001", decision: "reject", message: "Changes requested — the task runs again." } }, null, 2),
+  },
+  {
+    id: "mark-inbox-read",
+    method: "POST",
+    path: "/api/v1/inbox/read",
+    summary: "Mark Inbox items read or unread",
+    description:
+      "Marks items read (`read: true`, the default) or unread for the account that created the API key — what opening an item " +
+      "in the app, \"Mark all as read\" and \"Mark unread\" do. Read state is per account and syncs across tabs and devices; it " +
+      "only affects `read` / `unread` and the badge, never whether an item is in the Inbox (deciding removes it). An item that " +
+      "changes later (a task back in review after another run) is unread again. Ids that aren't open items are ignored. " +
+      "Returns how many were changed and the remaining `unread` count.",
+    bodyParams: [
+      { name: "ids", type: "string[]", required: true, description: "Inbox item ids (at most 1000)." },
+      { name: "read", type: "boolean", description: "false to mark them unread again (default true)." },
+    ],
+    bodyExample: JSON.stringify({ ids: ["review:clt9task0001", "chat_action:cmact0001"], read: true }, null, 2),
+    successStatus: 200,
+    responseExample: JSON.stringify({ data: { updated: 2, ids: ["review:clt9task0001", "chat_action:cmact0001"], read: true, unread: 3 } }, null, 2),
   },
   {
     id: "list-recent",
