@@ -32,6 +32,7 @@ import {
 } from "@/lib/inbox";
 import type { InboxListing } from "@/lib/inbox-store";
 import { SHELL_REFRESH_EVENT, timeAgo } from "@/lib/shell";
+import { NO_CHAT_APPROVALS, pendingHeading, type ChatApprovalsSummary } from "@/lib/assistant-approvals";
 import { WorkloadIcon } from "@/components/shell/icons";
 import { MarkdownContent } from "@/components/MarkdownContent";
 
@@ -376,9 +377,29 @@ function isEditable(t: EventTarget | null): boolean {
   return el.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName);
 }
 
-export function InboxClient({ initial, initialType, initialAgent }: { initial: InboxListing; initialType: InboxType | null; initialAgent: string | null }) {
+/**
+ * Pending assistant-chat approvals count toward "needs you" but are decided in their chat
+ * (the decision runs a reply turn there), so the Inbox links to them instead of listing them.
+ */
+export function ChatApprovalsCallout({ summary }: { summary: ChatApprovalsSummary }) {
+  if (summary.count <= 0) return null;
+  return (
+    <Link
+      href={summary.href}
+      data-testid="inbox-chat-approvals"
+      className="flex max-w-[920px] items-center gap-2.5 rounded-card border border-status-needs/40 bg-status-needs-bg px-4 py-2.5 text-sm outline-none hover:border-status-needs focus-visible:ring-2 focus-visible:ring-ring"
+    >
+      <span className="size-2 shrink-0 rounded-full bg-status-needs" aria-hidden="true" />
+      <span className="font-[550] text-status-needs">{pendingHeading(summary.count)} in the assistant chat</span>
+      <span className="ml-auto text-muted-foreground">Open chat →</span>
+    </Link>
+  );
+}
+
+export function InboxClient({ initial, initialType, initialAgent, initialChatApprovals = NO_CHAT_APPROVALS }: { initial: InboxListing; initialType: InboxType | null; initialAgent: string | null; initialChatApprovals?: ChatApprovalsSummary }) {
   const router = useRouter();
   const [listing, setListing] = useState<InboxListing>(initial);
+  const [chatApprovals, setChatApprovals] = useState<ChatApprovalsSummary>(initialChatApprovals);
   const [type, setType] = useState<InboxType | null>(initialType);
   const [source, setSource] = useState<string | null>(initialAgent);
   const [pending, setPending] = useState<Record<string, Pending>>({});
@@ -416,7 +437,11 @@ export function InboxClient({ initial, initialType, initialAgent }: { initial: I
     if (document.visibilityState === "hidden") return;
     try {
       const res = await fetch("/api/inbox", { cache: "no-store" });
-      if (res.ok) setListing((await res.json()) as InboxListing);
+      if (res.ok) {
+        const body = (await res.json()) as InboxListing & { chatApprovals?: ChatApprovalsSummary };
+        setListing(body);
+        if (body.chatApprovals) setChatApprovals(body.chatApprovals);
+      }
       setNow(new Date());
     } catch { /* keep the last copy */ }
   }, []);
@@ -596,6 +621,7 @@ export function InboxClient({ initial, initialType, initialAgent }: { initial: I
     return (
       <div className="w-full flex flex-col gap-3" data-view="split">
         {header}
+        <ChatApprovalsCallout summary={chatApprovals} />
         <div className="grid min-h-[calc(100vh-160px)] grid-cols-[420px_1fr] overflow-hidden rounded-card border border-line bg-background">
           <div className="max-h-[calc(100vh-160px)] overflow-auto border-r border-line px-3 pb-10 pt-4">
             <div className="mb-3 px-1.5">{filters}</div>
@@ -623,6 +649,7 @@ export function InboxClient({ initial, initialType, initialAgent }: { initial: I
   return (
     <div className="w-full flex flex-col gap-4" data-view="list">
       {header}
+      <ChatApprovalsCallout summary={chatApprovals} />
       {filters}
       {shown.length === 0 ? empty : (
         <div className="max-w-[920px]">

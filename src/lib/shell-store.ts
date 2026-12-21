@@ -8,6 +8,8 @@ import { enabledWorkloads } from "../plugins/registry";
 import { getSavedRepos } from "./repos";
 import { loadShellAgents } from "./agents-store";
 import { loadInboxItems } from "./inbox-store";
+import { loadChatApprovals } from "./assistant-store";
+import { NO_CHAT_APPROVALS, needsYouTotal } from "./assistant-approvals";
 import { recentRowContext, recentRowStatus, type ShellData, type ShellTask } from "./shell";
 
 export type { ShellAgent, ShellData, ShellTask, ShellWorkload } from "./shell";
@@ -74,9 +76,13 @@ async function monthSpend(): Promise<number> {
   return (tasks._sum.estimatedCost ?? 0) + (usage._sum.estimatedCost ?? 0);
 }
 
-export async function loadShellData(): Promise<ShellData> {
+/**
+ * `userId` is the signed-in account (null while sign-in is off): pending chat approvals are
+ * per conversation owner, so they count only for the caller.
+ */
+export async function loadShellData(userId: string | null = null): Promise<ShellData> {
   const inbox = await loadInboxItems().catch(() => []);
-  const [recentRows, taskCount, spend, enabled, agents] = await Promise.all([
+  const [recentRows, taskCount, spend, enabled, agents, chatApprovals] = await Promise.all([
     prisma.task.findMany({
       where: { isRecurringTemplate: false },
       select: SHELL_TASK_SELECT,
@@ -87,11 +93,13 @@ export async function loadShellData(): Promise<ShellData> {
     monthSpend().catch(() => 0),
     getEnabledPlugins(prisma),
     loadShellAgents(new Date(), undefined, inbox),
+    loadChatApprovals(userId).catch(() => NO_CHAT_APPROVALS),
   ]);
   const now = new Date();
   return {
     recent: recentRows.map((r) => toShellTask(r, now)),
-    needsYouCount: inbox.length,
+    needsYouCount: needsYouTotal(inbox.length, chatApprovals.count),
+    chatApprovals,
     taskCount,
     monthSpend: spend,
     workloads: enabledWorkloads(enabled).map((p) => ({ id: p.id, label: p.label, icon: p.icon })),

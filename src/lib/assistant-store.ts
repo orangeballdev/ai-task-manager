@@ -9,6 +9,7 @@ import type Anthropic from "@anthropic-ai/sdk";
 import { prisma } from "./db";
 import { conversationOwnerFilter, transcriptForDisplay, type ActionSummary } from "./assistant";
 import { publicAttachment } from "./assistant-attachments-store";
+import { actionExpiresAt, chatApprovalsSummary, expiryCutoff, type ChatApprovalsSummary } from "./assistant-approvals";
 import type { AssistantAction, AssistantConversation } from "@/generated/prisma/client";
 
 export type ActionStatus = "pending" | "running" | "executed" | "failed" | "rejected";
@@ -49,6 +50,8 @@ export function publicAction(a: AssistantAction) {
     autoApproved: a.autoApproved ?? false,
     createdAt: a.createdAt.toISOString(),
     decidedAt: a.decidedAt?.toISOString() ?? null,
+    // A pending action can't be approved after this (src/lib/assistant-approvals.ts): its card says Expired.
+    expiresAt: actionExpiresAt(a.createdAt),
   };
 }
 
@@ -70,7 +73,7 @@ export async function listConversations(userId: string | null, limit = 50) {
     where: conversationOwnerFilter(userId),
     orderBy: { updatedAt: "desc" },
     take: limit,
-    select: { id: true, title: true, model: true, source: true, createdAt: true, updatedAt: true, _count: { select: { actions: { where: { status: "pending" } } } } },
+    select: { id: true, title: true, model: true, source: true, createdAt: true, updatedAt: true, _count: { select: { actions: { where: { status: "pending", createdAt: { gte: expiryCutoff() } } } } } },
   });
   return rows.map((r: (typeof rows)[number]) => ({
     id: r.id,
@@ -189,7 +192,8 @@ export async function claimAction(conversationId: string, generation: number, ac
   const conversation = await prisma.assistantConversation.findUnique({ where: { id: conversationId }, select: { generation: true } });
   if (conversation?.generation !== generation) return null;
   const claimed = await prisma.assistantAction.updateMany({
-    where: { id: actionId, conversationId, generation, status: "pending" },
+    // An expired action (proposed more than ACTION_EXPIRY_MS ago) can't be claimed either.
+    where: { id: actionId, conversationId, generation, status: "pending", createdAt: { gte: expiryCutoff() } },
     data: { status: "running" },
   });
   if (claimed.count === 0) return null;
@@ -205,4 +209,22 @@ export async function finishAction(actionId: string, status: Exclude<ActionStatu
 
 export async function findAction(conversationId: string, actionId: string) {
   return prisma.assistantAction.findFirst({ where: { id: actionId, conversationId } });
+}
+
+/**
+ * The caller's chat actions still waiting for Approve / Reject — current generation, not
+ * expired — across their conversations, for the app shell's indicator (the Assistant nav
+ * badge and the Inbox "needs you" count). Derived from the stored rows, so it's right after
+ * a reload and on every page.
+ */
+export async function loadChatApprovals(userId: string | null, now: Date = new Date()): Promise<ChatApprovalsSummary> {
+  const rows = await prisma.assistantAction.findMany({
+    where: { status: "pending", createdAt: { gte: expiryCutoff(now) }, conversation: conversationOwnerFilter(userId) },
+    select: { conversationId: true, generation: true, conversation: { select: { generation: true } } },
+    orderBy: { createdAt: "asc" },
+    take: 500,
+  });
+  return chatApprovalsSummary(
+    rows.filter((r: (typeof rows)[number]) => r.generation === r.conversation.generation),
+  );
 }

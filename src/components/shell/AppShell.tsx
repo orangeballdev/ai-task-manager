@@ -174,6 +174,7 @@ export function AppShell({ initialData, user, taskBoardEnabled, pendingProposals
           onToggleSidebar={() => dispatch({ type: "toggle-sidebar", width: window.innerWidth })}
           onSearch={() => setPaletteOpen(true)}
           onNavigate={closeDrawer}
+          chatApprovals={data.chatApprovals}
         />
         <Sidebar
           data={data}

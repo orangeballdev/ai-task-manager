@@ -165,3 +165,23 @@ test("without a board, Tasks links to the list; without sign-in the footer still
   assert.doesNotMatch(html, /need you/);
   assert.match(html, />You</);
 });
+
+test("pending chat approvals: an orange count on Assistant, linking to the chat — not on /chat itself", () => {
+  const props = { activeTaskId: null, user: null, taskBoardEnabled: true, pendingProposals: 0, pendingSuggestions: 0, docsUrl: "d", feedbackUrl: "f" };
+  const withApprovals = data({ chatApprovals: { count: 2, href: "/chat?c=c1" } });
+  const html = renderToStaticMarkup(<Sidebar data={withApprovals} active="inbox" {...props} />);
+  assert.match(html, /href="\/chat\?c=c1"/);
+  assert.match(html, /aria-label="2 actions waiting for your approval"[^>]*>2</);
+  const onChat = renderToStaticMarkup(<Sidebar data={withApprovals} active="chat" {...props} />);
+  assert.doesNotMatch(onChat, /actions waiting for your approval/);
+  const none = renderToStaticMarkup(<Sidebar data={data({ chatApprovals: { count: 0, href: "/chat" } })} active="inbox" {...props} />);
+  assert.doesNotMatch(none, /waiting for your approval/);
+
+  // Collapsed sidebar: the rail shows it instead; expanded, the sidebar does.
+  const rail = (collapsed: boolean, active: string | null = null) =>
+    renderToStaticMarkup(<IconRail active={active} workloads={[]} collapsed={collapsed} drawerOpen={false} onToggleSidebar={noop} onSearch={noop} chatApprovals={{ count: 2, href: "/chat?c=c1" }} />);
+  assert.match(rail(true), /data-testid="rail-chat-approvals"/);
+  assert.match(rail(true), /aria-label="Assistant — 2 actions waiting for your approval"/);
+  assert.doesNotMatch(rail(false), /rail-chat-approvals/);
+  assert.doesNotMatch(rail(true, "chat"), /rail-chat-approvals/);
+});

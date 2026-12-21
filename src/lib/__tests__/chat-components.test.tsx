@@ -11,6 +11,8 @@ import { ChatModelPicker, chatPickerLabels, type ChatModelOptions } from "@/comp
 import { ChatSidebar } from "@/components/chat/ChatSidebar";
 import { TaskLinks } from "@/components/chat/TaskLinks";
 import { ChatQueue } from "@/components/chat/ChatQueue";
+import { PendingApprovalsBanner, PendingSendHint } from "@/components/chat/PendingApprovalsBanner";
+import { pendingBanner, pendingSendHint } from "@/lib/assistant-approvals";
 import type { QueuedMessage } from "@/lib/assistant-chat-queue";
 import { applyEvent, startTurn, type ChatAction, type ChatState } from "@/lib/assistant-chat";
 
@@ -27,10 +29,13 @@ const pendingAction = (over: Partial<ChatAction> = {}): ChatAction => ({
   summary: { title: "Create 3 tasks in the backlog", lines: ["Rename CLAUDE.md (api) — api", "Rename CLAUDE.md (web) — web", "Rename CLAUDE.md (infra) — infra"], destructive: false, count: 3 },
   input: {},
   result: null,
-  createdAt: "2026-12-18T10:00:00.000Z",
+  // Relative to now, so a pending card never reads as expired (assistant-approvals.ts) whenever the suite runs.
+  createdAt: new Date(Date.now() - 60_000).toISOString(),
   decidedAt: null,
   ...over,
 });
+/** A fixed proposal time for tests that pass their own `now`. */
+const T0 = "2026-12-18T10:00:00.000Z";
 
 test("a conversation renders user bubbles with files, markdown replies and tool rows", () => {
   let s: ChatState = { messages: [], actions: [] };
@@ -349,4 +354,65 @@ test("sidebar shows the Manage history menu only when its actions are wired", ()
   );
   assert.equal(count(html, 'data-testid="manage-history"'), 1);
   assert.match(html, /aria-label="Manage history"/);
+});
+
+test("approval cards carry a state badge and time; resolved ones collapse to one line", () => {
+  const now = new Date("2026-12-18T10:05:00.000Z");
+  const pending = renderToStaticMarkup(<ConfirmationCard action={pendingAction({ createdAt: T0 })} now={now} />);
+  assert.match(pending, /id="approval-act1"/);
+  assert.match(pending, /data-state="pending"/);
+  assert.match(pending, /Waiting for your approval/);
+  assert.match(pending, /Requested 5 min ago/);
+  assert.doesNotMatch(pending, /data-compact/);
+
+  const approved = renderToStaticMarkup(<ConfirmationCard action={pendingAction({ createdAt: T0, status: "executed", decidedAt: "2026-12-18T10:04:00.000Z" })} now={now} />);
+  assert.match(approved, /data-compact="true"/);
+  assert.match(approved, /data-state="approved"/);
+  assert.match(approved, /Approved 1 min ago/);
+  assert.doesNotMatch(approved, /Rename CLAUDE\.md \(infra\)/); // the item list is behind "expand"
+
+  const rejected = renderToStaticMarkup(<ConfirmationCard action={pendingAction({ createdAt: T0, status: "rejected", decidedAt: "2026-12-18T10:04:00.000Z" })} now={now} />);
+  assert.match(rejected, /data-state="rejected"/);
+  assert.match(rejected, />Rejected</);
+
+  const failed = renderToStaticMarkup(<ConfirmationCard action={pendingAction({ createdAt: T0, status: "failed", result: { error: "boom" } })} now={now} />);
+  assert.match(failed, /data-state="failed"/);
+  assert.match(failed, /bg-status-bad-bg/);
+});
+
+test("an expired pending action shows Expired and can't be approved", () => {
+  const html = renderToStaticMarkup(<ConfirmationCard action={pendingAction({ createdAt: T0 })} now={new Date("2026-12-26T10:00:00.000Z")} onDecide={noop} />);
+  assert.match(html, /data-state="expired"/);
+  assert.match(html, /Expired/);
+  assert.doesNotMatch(html, />Approve/);
+  assert.doesNotMatch(html, />Reject</);
+});
+
+test("a card highlighted by Jump to gets a ring", () => {
+  const html = renderToStaticMarkup(<ConfirmationCard action={pendingAction()} highlighted />);
+  assert.match(html, /ring-status-needs/);
+  const list = renderToStaticMarkup(<ChatMessageList messages={[]} actions={[pendingAction()]} conversationId="c" highlightedId="act1" />);
+  assert.match(list, /ring-status-needs/);
+});
+
+test("the pending-approvals banner: hidden with nothing pending, rows with Approve / Reject / Jump to otherwise", () => {
+  assert.equal(renderToStaticMarkup(<PendingApprovalsBanner view={null} onDecide={noop} onJump={noop} />), "");
+  const view = pendingBanner(
+    [pendingAction({ createdAt: T0 }), pendingAction({ createdAt: T0, id: "act2", toolName: "cancel_task", summary: { title: "Cancel a task", lines: [], destructive: true, count: 1 } })],
+    { now: new Date("2026-12-18T10:05:00.000Z") },
+  );
+  const html = renderToStaticMarkup(<PendingApprovalsBanner view={view} onDecide={noop} onJump={noop} />);
+  assert.match(html, /data-testid="pending-approvals-banner"/);
+  assert.match(html, /2 actions waiting for your approval/);
+  assert.equal(count(html, 'data-testid="pending-approval-row"'), 2);
+  assert.match(html, /Create 3 tasks in the backlog/);
+  assert.match(html, />Approve 3</);
+  assert.match(html, /Cancel a task/);
+  assert.match(html, />Jump to/);
+  assert.doesNotMatch(html, / disabled=""/);
+  const busy = renderToStaticMarkup(<PendingApprovalsBanner view={{ ...view!, disabled: true }} onDecide={noop} onJump={noop} />);
+  assert.equal(count(busy, ' disabled=""'), 4);
+
+  assert.equal(renderToStaticMarkup(<PendingSendHint hint={null} />), "");
+  assert.match(renderToStaticMarkup(<PendingSendHint hint={pendingSendHint(2, true)} />), /2 actions above are still waiting/);
 });

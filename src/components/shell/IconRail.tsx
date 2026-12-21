@@ -6,6 +6,7 @@
 import Link from "next/link";
 import { PanelLeft, Plus, Search } from "lucide-react";
 import type { ShellIcon, ShellWorkload } from "@/lib/shell";
+import { chatApprovalsBadge, type ChatApprovalsSummary } from "@/lib/assistant-approvals";
 import { ShellIconView, WorkloadIcon } from "./icons";
 
 const ITEM =
@@ -35,10 +36,14 @@ export interface IconRailProps {
   onToggleSidebar: () => void;
   onSearch: () => void;
   onNavigate?: () => void;
+  /** Pending assistant-chat approvals: with the sidebar collapsed, the rail shows them. */
+  chatApprovals?: ChatApprovalsSummary;
 }
 
-export function IconRail({ active, workloads, collapsed, drawerOpen, onToggleSidebar, onSearch, onNavigate }: IconRailProps) {
+export function IconRail({ active, workloads, collapsed, drawerOpen, onToggleSidebar, onSearch, onNavigate, chatApprovals }: IconRailProps) {
   const toggleLabel = drawerOpen ? "Close menu" : collapsed ? "Expand sidebar" : "Collapse sidebar";
+  // The sidebar's Assistant entry carries the badge; collapsed, the rail shows it instead.
+  const chatBadge = collapsed && !drawerOpen ? chatApprovalsBadge(chatApprovals, active) : null;
   return (
     <nav
       aria-label="Workspace"
@@ -54,6 +59,21 @@ export function IconRail({ active, workloads, collapsed, drawerOpen, onToggleSid
       <button type="button" onClick={onSearch} aria-label="Search" aria-keyshortcuts="Control+K Meta+K" data-tip="Search  ⌘K" className={railClass(false)}>
         <Search className="size-[19px]" aria-hidden="true" />
       </button>
+      {chatBadge && (
+        <Link
+          href={chatApprovals!.href}
+          aria-label={`Assistant — ${chatBadge.label}`}
+          data-tip={`Assistant — ${chatBadge.label}`}
+          data-testid="rail-chat-approvals"
+          className={`${railClass(false)} relative`}
+          onClick={onNavigate}
+        >
+          <ShellIconView name="chat" className="size-[19px]" />
+          <span className="absolute -right-0.5 -top-0.5 grid h-4 min-w-4 place-items-center rounded-full bg-status-needs px-1 text-[10px] font-[650] leading-none text-white" aria-hidden="true">
+            {chatBadge.count}
+          </span>
+        </Link>
+      )}
       {workloads.length > 0 && <Sep />}
       {workloads.map((w) => {
         const on = active === `workload:${w.id}`;

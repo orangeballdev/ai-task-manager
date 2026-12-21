@@ -7,9 +7,12 @@
 // Messages sent while a reply is still running wait in a queue (src/lib/assistant-chat-queue.ts)
 // and go out one by one as each reply finishes. "Clear history" empties the conversation
 // (src/lib/assistant-chat-clear.ts): resetView() + the stored queue + the server.
+// Actions still waiting for Approve / Reject get a sticky bar above the input
+// (PendingApprovalsBanner, derived from the stored actions by src/lib/assistant-approvals.ts).
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { assistantMessageFor, homePromptFromParams } from "@/lib/shell";
+import { assistantMessageFor, homePromptFromParams, SHELL_REFRESH_EVENT } from "@/lib/shell";
+import { approvalCardDomId, JUMP_HIGHLIGHT_MS, pendingApprovals, pendingBanner, pendingSendHint } from "@/lib/assistant-approvals";
 import { getWorkloadPlugin } from "@/plugins/registry";
 import Link from "next/link";
 import { Eraser, Menu, SquarePen } from "lucide-react";
@@ -52,6 +55,7 @@ import { ChatMessageList } from "./ChatMessages";
 import { ChatComposer, type ComposerAttachment } from "./ChatComposer";
 import { ClaudeSpark } from "./ClaudeSpark";
 import { ChatModelPicker, useChatModelOptions } from "./ChatModelPicker";
+import { PendingApprovalsBanner, PendingSendHint } from "./PendingApprovalsBanner";
 import { DEFAULT_ASSISTANT_MODEL } from "@/lib/models";
 import type { TaskEffort } from "@/lib/effort";
 
@@ -143,6 +147,17 @@ export function ChatApp() {
   // The history is being cleared: new messages wait in the queue until it's done.
   const [clearing, setClearing] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  // The card "Jump to" scrolled to (highlighted briefly), and whether a message was sent
+  // while actions were still waiting (the hint above the input).
+  const [highlightedId, setHighlightedId] = useState<string | null>(null);
+  const highlightTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [sentWhilePending, setSentWhilePending] = useState(false);
+  // Re-derive expiry now and then, so a card left open turns "Expired" on its own.
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const t = setInterval(() => setNow(new Date()), 60_000);
+    return () => clearInterval(t);
+  }, []);
   // Composer pickers: "" = automatic provider / the connection's own model. They carry over
   // to a new chat; opening a conversation switches to what it last used.
   const [providerChoice, setProviderChoice] = useState("");
@@ -184,6 +199,8 @@ export function ChatApp() {
     setQueueState({ conv, items: queueItems });
     setQueuePaused(null);
     setIgnoredActions(new Set());
+    setHighlightedId(null);
+    setSentWhilePending(false);
     stickToBottomRef.current = true;
   }, []);
 
@@ -454,6 +471,8 @@ export function ChatApp() {
       if (abortRef.current === controller) abortRef.current = null;
       if (live()) setBusy(false);
       void loadList();
+      // The shell's Assistant badge / "needs you" count follow pending approvals.
+      if (typeof window !== "undefined") window.dispatchEvent(new Event(SHELL_REFRESH_EVENT));
     }
   }
 
@@ -477,6 +496,7 @@ export function ChatApp() {
       return;
     }
     const files: ChatAttachment[] = ready.map((a) => ({ id: a.attachmentId!, name: a.name, mimeType: a.mimeType, size: a.size }));
+    if (pendingApprovals(chat.actions).length > 0) setSentWhilePending(true);
     // Failed uploads stay so the user sees why; sent (or queued) ones leave the composer.
     const clearComposer = () => {
       setInput("");
@@ -629,6 +649,26 @@ export function ChatApp() {
     }
   }
 
+  /** The banner's inline Approve / Reject: the same decision as the card's buttons. */
+  function decideById(actionId: string, decision: "approve" | "reject") {
+    const action = chat.actions.find((a) => a.id === actionId);
+    if (action) void decide(action, decision);
+  }
+
+  /** The banner's "Jump to": scroll the original card into view and highlight it briefly. */
+  function jumpToAction(actionId: string) {
+    const el = typeof document !== "undefined" ? document.getElementById(approvalCardDomId(actionId)) : null;
+    if (!el) return;
+    stickToBottomRef.current = false;
+    el.scrollIntoView({ behavior: "smooth", block: "center" });
+    if (highlightTimer.current) clearTimeout(highlightTimer.current);
+    setHighlightedId(actionId);
+    highlightTimer.current = setTimeout(() => setHighlightedId(null), JUMP_HIGHLIGHT_MS);
+  }
+  useEffect(() => () => {
+    if (highlightTimer.current) clearTimeout(highlightTimer.current);
+  }, []);
+
   async function rename(id: string, newTitle: string) {
     const res = await fetch(`${API}/${encodeURIComponent(id)}`, {
       method: "PATCH",
@@ -727,6 +767,8 @@ export function ChatApp() {
   }
 
   const empty = chat.messages.length === 0 && queue.length === 0 && !loadingConversation;
+  const banner = pendingBanner(chat.actions, { now, decidingId, busy: busy || clearing || sending, loading: loadingConversation });
+  const sendHint = pendingSendHint(banner?.count ?? 0, sentWhilePending);
   const composer = (
     <ChatComposer
       value={input}
@@ -860,6 +902,7 @@ export function ChatApp() {
                     onDecide={(a, d) => void decide(a, d)}
                     decidingId={decidingId}
                     busy={busy}
+                    highlightedId={highlightedId}
                   />
                 )}
                 {!loadingConversation && (
@@ -877,6 +920,8 @@ export function ChatApp() {
               </div>
             </div>
             <div className={`${CHAT_COLUMN_CLASS} shrink-0 px-3 sm:px-6 pb-3 sm:pb-4`}>
+              <PendingApprovalsBanner view={banner} onDecide={decideById} onJump={jumpToAction} />
+              <PendingSendHint hint={sendHint} />
               {composer}
               <p className="mt-2 min-w-0 text-center text-[11px] text-pretty break-words text-muted-foreground" data-testid="chat-disclaimer">
                 The assistant acts on your behalf and can make mistakes — check what it prepares before approving.

@@ -5,6 +5,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { assistantToolContext, callerUserId, resolveAssistantModel, sseResponse, traceAssistant } from "@/lib/assistant-http";
 import { findAction, findConversation } from "@/lib/assistant-store";
 import { decideAssistantAction } from "@/lib/assistant-runtime";
+import { isActionExpired } from "@/lib/assistant-approvals";
 
 export const dynamic = "force-dynamic";
 
@@ -25,6 +26,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   }
   if (action.status !== "pending") {
     return NextResponse.json({ error: `This action was already ${action.status}.` }, { status: 409 });
+  }
+  if (isActionExpired({ status: action.status, createdAt: action.createdAt.toISOString() })) {
+    return NextResponse.json({ error: "This action expired before it was approved — ask the assistant to prepare it again.", code: "expired" }, { status: 409 });
   }
 
   // The follow-up reply needs a model; the decision itself doesn't, so it still goes

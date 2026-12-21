@@ -31,6 +31,8 @@ export interface ChatAction {
   autoApproved?: boolean;
   createdAt: string;
   decidedAt: string | null;
+  /** When a pending action stops being approvable (src/lib/assistant-approvals.ts); older servers leave it out. */
+  expiresAt?: string | null;
 }
 
 /** A file attached to a message or waiting in the composer. */

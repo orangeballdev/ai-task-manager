@@ -132,8 +132,16 @@ export interface ShellWorkload {
 
 export interface ShellData {
   recent: ShellTask[];
-  /** Open Inbox items (src/lib/inbox-store.ts) — the Inbox badge. */
+  /**
+   * Everything that needs the user — the Inbox badge: open Inbox items (src/lib/inbox-store.ts)
+   * plus the caller's pending chat approvals (needsYouTotal() in src/lib/assistant-approvals.ts).
+   */
   needsYouCount: number;
+  /**
+   * The caller's assistant-chat actions waiting for Approve / Reject (loadChatApprovals() in
+   * src/lib/assistant-store.ts) — the Assistant nav badge. Older servers leave it out.
+   */
+  chatApprovals?: { count: number; href: string };
   /** Tasks on the board (excluding recurring templates). */
   taskCount: number;
   /** Estimated spend since the 1st of this month: task runs + gateway + assistant chat. */

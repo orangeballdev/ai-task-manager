@@ -11,6 +11,7 @@
 //   dropped. A message the server refused before storing it goes back to the front.
 //   Resume (or sending another message) continues.
 // - The queue is per conversation and kept in localStorage, like the history it belongs to.
+import { isActionExpired } from "./assistant-approvals";
 import type { ChatAction, ChatAttachment, ChatState } from "./assistant-chat";
 
 /** A message waiting to be sent. Its files are already uploaded (unsent) to the conversation. */
@@ -64,7 +65,7 @@ export function awaitingConfirmation(state: ChatState, ignored: ReadonlySet<stri
     const id = part.type === "tool" ? part.call.result?.awaitingActionId : undefined;
     if (!id || ignored.has(id)) continue;
     const action = state.actions.find((a) => a.id === id);
-    if (action?.status === "pending") return action;
+    if (action?.status === "pending" && !isActionExpired(action)) return action;
   }
   return null;
 }

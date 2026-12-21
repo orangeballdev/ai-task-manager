@@ -176,6 +176,7 @@ function AssistantMessage({
   decidingId,
   busy,
   isLast,
+  highlightedId,
 }: {
   message: ChatMessageView;
   actions: ChatAction[];
@@ -183,6 +184,7 @@ function AssistantMessage({
   decidingId?: string | null;
   busy?: boolean;
   isLast?: boolean;
+  highlightedId?: string | null;
 }) {
   const plainText = message.parts.filter((p) => p.type === "text").map((p) => (p as { text: string }).text).join("\n\n");
   const empty = message.parts.length === 0;
@@ -202,7 +204,13 @@ function AssistantMessage({
           <div key={part.call.id}>
             <ToolCallRow call={part.call} />
             {action && (
-              <ConfirmationCard action={action} onDecide={onDecide} deciding={decidingId === action.id} disabled={busy && decidingId !== action.id} />
+              <ConfirmationCard
+                action={action}
+                onDecide={onDecide}
+                deciding={decidingId === action.id}
+                disabled={busy && decidingId !== action.id}
+                highlighted={highlightedId === action.id}
+              />
             )}
           </div>
         );
@@ -235,6 +243,7 @@ export function ChatMessageList({
   onDecide,
   decidingId,
   busy,
+  highlightedId,
 }: {
   messages: ChatMessageView[];
   actions: ChatAction[];
@@ -242,6 +251,8 @@ export function ChatMessageList({
   onDecide?: (action: ChatAction, decision: "approve" | "reject") => void;
   decidingId?: string | null;
   busy?: boolean;
+  /** The card the pending-approvals banner just jumped to (briefly highlighted). */
+  highlightedId?: string | null;
 }) {
   // Pending actions no tool row shows (e.g. the transcript was cut short) still get a card.
   const shown = new Set(
@@ -269,11 +280,19 @@ export function ChatMessageList({
             decidingId={decidingId}
             busy={busy}
             isLast={m === lastAssistant}
+            highlightedId={highlightedId}
           />
         ),
       )}
       {orphans.map((a) => (
-        <ConfirmationCard key={a.id} action={a} onDecide={onDecide} deciding={decidingId === a.id} disabled={busy && decidingId !== a.id} />
+        <ConfirmationCard
+          key={a.id}
+          action={a}
+          onDecide={onDecide}
+          deciding={decidingId === a.id}
+          disabled={busy && decidingId !== a.id}
+          highlighted={highlightedId === a.id}
+        />
       ))}
     </div>
   );

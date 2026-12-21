@@ -31,7 +31,7 @@ const pending = (id = "act1"): ChatAction => ({
   summary: { title: "Create 2 tasks", lines: ["A", "B"], destructive: false, count: 2 },
   input: {},
   result: null,
-  createdAt: "2026-12-19T10:00:00.000Z",
+  createdAt: new Date(Date.now() - 60_000).toISOString(), // recent: an expired action wouldn't hold the queue
   decidedAt: null,
 });
 

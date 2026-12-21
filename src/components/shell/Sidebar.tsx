@@ -15,6 +15,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { formatSpend, initialsOf, type ShellData, type ShellIcon } from "@/lib/shell";
+import { chatApprovalsBadge } from "@/lib/assistant-approvals";
 import { AgentsSection } from "./AgentsSection";
 import { RecentTaskRow } from "./RecentTaskRow";
 import { ShellIconView } from "./icons";
@@ -74,6 +75,8 @@ const MENU_LINKS: { href: string; label: string; icon: ShellIcon }[] = [
 export function Sidebar({ data, active, activeTaskId, user, taskBoardEnabled, pendingProposals, pendingSuggestions, docsUrl, feedbackUrl, onNavigate }: SidebarProps) {
   const tasksHref = taskBoardEnabled ? "/tasks/kanban" : "/tasks";
   const displayName = user?.name || user?.email || "You";
+  // Pending chat approvals: an orange count on Assistant (not on /chat, where the banner shows them).
+  const chatBadge = chatApprovalsBadge(data.chatApprovals, active);
 
   async function signOut() {
     await fetch("/api/auth/logout", { method: "POST" }).catch(() => {});
@@ -136,7 +139,15 @@ export function Sidebar({ data, active, activeTaskId, user, taskBoardEnabled, pe
           <NavItem href="/inbox" icon="inbox" label="Inbox" on={active === "inbox"} badge={data.needsYouCount} onNavigate={onNavigate} />
           <NavItem href={tasksHref} icon="board" label="Tasks" on={active === "tasks"} count={data.taskCount} onNavigate={onNavigate} />
           <NavItem href="/home" icon="new" label="New" on={active === "new"} onNavigate={onNavigate} />
-          <NavItem href="/chat" icon="chat" label="Assistant" on={active === "chat"} onNavigate={onNavigate} />
+          <NavItem
+            href={chatBadge ? data.chatApprovals!.href : "/chat"}
+            icon="chat"
+            label="Assistant"
+            on={active === "chat"}
+            badge={chatBadge?.count}
+            badgeLabel={chatBadge?.label}
+            onNavigate={onNavigate}
+          />
           {pendingProposals > 0 && (
             <NavItem href="/suggested-tasks" icon="suggestions" label="Suggested tasks" on={active === "suggested-tasks"} badge={pendingProposals} badgeLabel={`${pendingProposals} suggested`} onNavigate={onNavigate} />
           )}

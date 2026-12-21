@@ -9,6 +9,15 @@ user-noticeable fixes. Each entry is a `## YYYY-MM-DD · Title` heading, a one-p
 summary (shown on the homepage and in the feed), then optional detail. Link docs pages
 as root paths, e.g. `/docs/teams`.
 
+## 2026-12-21 · Assistant chat: pending approvals you can't miss
+
+When the assistant prepares something that needs your approval, it no longer gets lost as the conversation scrolls on. A bar above the chat input lists every action still waiting, with Approve and Reject right there, and the Assistant entry in the sidebar shows an orange count from any page.
+
+- Each approval card shows its state and when it happened: Waiting for your approval, Approved, Rejected, Failed or Expired. Decided cards shrink to a single line.
+- "Jump to" scrolls to the original card and highlights it.
+- Pending chat approvals also count toward the Inbox badge, and the Inbox links to the chat that holds them.
+- An action left waiting for 7 days expires and can't be approved any more. Ask the assistant to prepare it again.
+
 ## 2026-12-21 · Agents: pause, resume, metrics and cycle costs from MCP and the API
 
 Agents can now be fully managed from an AI assistant or a script. Pause and resume an agent, record the latest value of its success metric with a note, and page through its cycles with the cost of each. Tasks can be assigned to an agent when you create them, and you can list the tasks an agent owns.

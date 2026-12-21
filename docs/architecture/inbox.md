@@ -35,7 +35,7 @@ Task runs connect to this app's own MCP server with a per-run token (`src/lib/mc
 
 The error names the calling task and why ("… belongs to task X, which is the task this decision is about. An agent can never approve or decide its own requests — ask the user …"). On top of this, `decide_inbox_item` and `decide_approval_request` refuse every agent run (`agentRunRulesRefusal()`); plain task runs may decide other tasks' items. The REST API uses API keys, not run tokens, and isn't reachable by a run's MCP session. Tests: `src/lib/__tests__/inbox-mcp.test.ts`.
 
-The sidebar's Inbox badge is `loadInboxItems().length` (`loadShellData()`); the page polls `GET /api/inbox` every 10 s and, after a decision, dispatches `SHELL_REFRESH_EVENT` so the sidebar refetches `/api/shell` at once.
+The sidebar's Inbox badge is `loadInboxItems().length` plus the caller's pending assistant-chat approvals (`needsYouCount` in `loadShellData()`, see "Pending approvals" in `docs/architecture/assistant.md`). Chat approvals aren't Inbox items — they're per conversation owner and deciding one runs a reply turn in its chat — so the page shows a callout linking to the chat (`ChatApprovalsCallout`, `chatApprovals` in `GET /api/inbox`); to list them as items later, add an `InboxProvider` whose `decide` calls `decideAssistantAction()`. the page polls `GET /api/inbox` every 10 s and, after a decision, dispatches `SHELL_REFRESH_EVENT` so the sidebar refetches `/api/shell` at once.
 
 ## The page
 

@@ -95,7 +95,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   const monitoringRows = await prisma.setting.findMany({ where: { key: { in: Object.values(USER_MONITORING_KEYS) } } });
   const userMonitoring = resolveUserMonitoring(Object.fromEntries(monitoringRows.map((r: { key: string; value: string }) => [r.key, r.value])));
   // The shell's first copy of Recent / the Inbox badge / spend; the sidebar refreshes it from /api/shell.
-  const shellData = await loadShellData();
+  const shellData = await loadShellData(session?.user.id ?? null);
 
   return (
     // suppressHydrationWarning: SIDEBAR_BOOT_SCRIPT sets data-sidebar on <html> before React hydrates.
