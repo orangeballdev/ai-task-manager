@@ -801,7 +801,7 @@ export function ChatApp() {
   );
 
   return (
-    <div className="w-full flex h-[calc(100dvh-8.5rem)] min-h-[420px] overflow-hidden rounded-xl border border-border bg-background">
+    <div className="w-full flex min-h-[320px] flex-1 overflow-hidden rounded-xl border border-border bg-background">
       <ChatSidebar
         conversations={conversations}
         activeId={conversationId}

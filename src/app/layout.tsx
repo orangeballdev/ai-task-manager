@@ -99,12 +99,12 @@ export default async function RootLayout({ children }: { children: React.ReactNo
 
   return (
     // suppressHydrationWarning: SIDEBAR_BOOT_SCRIPT sets data-sidebar on <html> before React hydrates.
-    <html lang="en" className={`${inter.variable} ${jetbrainsMono.variable} antialiased`} suppressHydrationWarning>
+    <html lang="en" className={`app-frame ${inter.variable} ${jetbrainsMono.variable} antialiased`} suppressHydrationWarning>
       <head>
         {/* Applies the remembered collapsed sidebar before first paint (no flash). */}
         <script dangerouslySetInnerHTML={{ __html: SIDEBAR_BOOT_SCRIPT }} />
       </head>
-      <body className="min-h-screen bg-background text-foreground">
+      <body className="bg-background text-foreground">
         <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-[200] focus:rounded-md focus:bg-background focus:px-3 focus:py-2 focus:ring-2 focus:ring-ring">
           Skip to content
         </a>

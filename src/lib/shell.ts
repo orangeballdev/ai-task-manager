@@ -315,6 +315,34 @@ export function pageMetaFor(pathname: string): { title: string; icon: ShellIcon 
   return { title: "Task Manager", icon: "home" };
 }
 
+// ---------------------------------------------------------------------------------------
+// App frame: the shell fills exactly the viewport
+// ---------------------------------------------------------------------------------------
+
+/**
+ * Pages whose content fills the area under the page header instead of scrolling (the chat:
+ * its conversation scrolls in its own panel, the reply box stays pinned at the bottom).
+ */
+export function fillsViewport(pathname: string): boolean {
+  return pathname === "/chat" || pathname.startsWith("/chat/");
+}
+
+/**
+ * The shell's layout classes. The shell is exactly the viewport (html/body are `height:100%`
+ * and don't scroll — `html.app-frame` in globals.css); the rail and the sidebar stretch to its
+ * full height; only the content column scrolls (page header sticky inside it, footer after
+ * the page). A fill page's <main> takes the remaining height and never makes the column scroll.
+ */
+export function shellFrame(pathname: string): { shell: string; column: string; main: string } {
+  return {
+    shell: "shell flex h-full w-full overflow-hidden",
+    column: "flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto overflow-x-hidden bg-background",
+    main: fillsViewport(pathname)
+      ? "flex min-h-0 flex-1 flex-col p-3 sm:p-6 lg:px-8"
+      : "flex-[1_0_auto] p-3 sm:p-6 lg:px-8",
+  };
+}
+
 /** Which rail / sidebar item is "on" for a route (and, for the board, its ?workload filter). */
 export function activeNavKey(pathname: string, workload?: string | null): string | null {
   const path = pathname.replace(/\/+$/, "") || "/";

@@ -254,13 +254,17 @@
 }
 
 /* ---------------------------------------------------------------------------------------
-   Calm Duet app shell (src/components/shell/*). Window scrolling is kept (the rail and the
-   sidebar are sticky), so every existing page behaves as before.
+   Calm Duet app shell (src/components/shell/*). The signed-in app is a fixed frame: html and
+   body are exactly the viewport and never scroll, the shell fills them (h-full), the rail and
+   the sidebar stretch to its full height and only the content column scrolls (shellFrame()
+   in src/lib/shell.ts). So nothing after the shell (toasts, dialogs, analytics) can add blank
+   page height, and there is one scrollbar. `100%` (not 100vh) also matches iOS Safari's
+   visible area.
    --------------------------------------------------------------------------------------- */
-.shell-rail, .shell-side {
-  position: sticky;
-  top: 0;
-  height: 100dvh;
+html.app-frame, html.app-frame body {
+  height: 100%;
+  overflow: hidden;
+  overscroll-behavior: none;
 }
 /* Collapsed (remembered in localStorage, applied before paint by the inline script in the
    root layout): icon rail only, main area full width. */

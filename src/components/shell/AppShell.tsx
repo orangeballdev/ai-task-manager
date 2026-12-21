@@ -1,5 +1,6 @@
 "use client";
 // The Calm Duet app shell: dark icon rail + light sidebar + main area with a page header.
+// The shell fills exactly the viewport; only the content column scrolls (shellFrame()).
 // Collapsing (icon rail only) is remembered in localStorage and applied before paint via
 // <html data-sidebar> (SIDEBAR_BOOT_SCRIPT in the root layout). Below 900px the rail and
 // the sidebar become one drawer opened from the page header; Esc, the scrim or following
@@ -11,6 +12,7 @@ import {
   buildPaletteItems,
   pageMetaFor,
   readSidebarCollapsed,
+  shellFrame,
   shellReducer,
   SHELL_REFRESH_EVENT,
   writeSidebarCollapsed,
@@ -64,6 +66,7 @@ export function AppShell({ initialData, user, taskBoardEnabled, pendingProposals
   const [data, setData] = useState<ShellData>(initialData);
   const menuButtonRef = useRef<HTMLButtonElement>(null);
   const drawerRef = useRef<HTMLDivElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
   const hydrated = useRef(false);
 
   // Restore the remembered collapsed state (the boot script already applied it to <html>).
@@ -89,6 +92,12 @@ export function AppShell({ initialData, user, taskBoardEnabled, pendingProposals
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- a no-op unless the drawer is open
     dispatch({ type: "navigate" });
+  }, [pathname]);
+
+  // The page scrolls inside the content column (not the window), so a new page starts at the
+  // top — unless the URL points at an anchor.
+  useEffect(() => {
+    if (scrollRef.current && !window.location.hash) scrollRef.current.scrollTop = 0;
   }, [pathname]);
 
   // Growing past the breakpoint closes the drawer.
@@ -158,9 +167,10 @@ export function AppShell({ initialData, user, taskBoardEnabled, pendingProposals
     [data, taskBoardEnabled, pendingProposals, pendingSuggestions, docsUrl],
   );
   const closeDrawer = () => dispatch({ type: "close-drawer" });
+  const frame = shellFrame(pathname);
 
   return (
-    <div className="shell flex min-h-dvh w-full" data-drawer={state.drawerOpen ? "open" : "closed"} data-testid="app-shell">
+    <div className={frame.shell} data-drawer={state.drawerOpen ? "open" : "closed"} data-testid="app-shell">
       <Suspense fallback={null}>
         <WorkloadParam onChange={setWorkload} />
       </Suspense>
@@ -189,7 +199,7 @@ export function AppShell({ initialData, user, taskBoardEnabled, pendingProposals
       </div>
       <div className="shell-scrim" onClick={closeDrawer} aria-hidden="true" data-testid="drawer-scrim" />
       {/* While the drawer is open the page behind it is inert, so Tab stays in the drawer. */}
-      <div className="flex min-w-0 flex-1 flex-col bg-background" inert={state.drawerOpen || undefined}>
+      <div ref={scrollRef} className={frame.column} data-testid="shell-scroll" inert={state.drawerOpen || undefined}>
         <PageHeader
           title={meta.title}
           icon={meta.icon}
@@ -199,7 +209,7 @@ export function AppShell({ initialData, user, taskBoardEnabled, pendingProposals
           right={headerRight}
         />
         {banner}
-        <main id="main" className="flex-1 p-3 sm:p-6 lg:px-8">{children}</main>
+        <main id="main" className={frame.main}>{children}</main>
         {footer}
       </div>
       <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} items={paletteItems} />
