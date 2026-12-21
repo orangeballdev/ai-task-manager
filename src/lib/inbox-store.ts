@@ -18,6 +18,7 @@ import {
   parseInboxId,
   memoryNoteItem,
   proposalItem,
+  voiceRuleItem,
   sortInbox,
   type InboxAgentRef,
   type InboxCounts,
@@ -30,6 +31,8 @@ import { decideTeamApproval, decideToolRequest, reviewTask, sendTaskMessage } fr
 import { acceptProposal, dismissProposal } from "./task-suggestions-store";
 import { approveMemoryNote, discardMemoryNote, loadPendingMemoryNotes } from "./agent-memory-store";
 import { estimateTokens } from "./agent-memory";
+import { approveVoiceSuggestion, dismissVoiceSuggestion, loadPendingVoiceSuggestions } from "./voice-store";
+import { VOICE_SOFT_LIMIT_CHARS, formatDiff, mergeVoiceRule, sentenceDiff } from "./voice";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Db = any;
@@ -153,11 +156,41 @@ const memoryNoteProvider: InboxProvider = {
   },
 };
 
+const voiceRuleProvider: InboxProvider = {
+  kinds: ["voice_rule"],
+  async load(_agentRef, db) {
+    const { suggestions, content, taskTitles } = await loadPendingVoiceSuggestions(db);
+    return suggestions.map((s) => voiceRuleItem({
+      id: s.id,
+      origin: s.origin,
+      rule: s.rule,
+      reason: s.reason,
+      taskId: s.taskId,
+      taskTitle: s.taskId ? taskTitles.get(s.taskId) ?? null : null,
+      evidence: s.before !== null && s.after !== null ? formatDiff(sentenceDiff(s.before, s.after), 20) : s.feedback,
+      charsAfter: mergeVoiceRule(content, s.rule).length,
+      limit: VOICE_SOFT_LIMIT_CHARS,
+      createdAt: s.createdAt,
+    }));
+  },
+  async decide(_kind, ref, decision, feedback) {
+    if (decision === "reply") return fail(400, "invalid_request", "Reword the rule in the box and press Save rule instead.");
+    if (decision === "approve") {
+      const r = await approveVoiceSuggestion(ref, feedback);
+      if (!r.ok) return fail(r.status, r.status === 404 ? "not_found" : r.status === 409 ? "conflict" : "invalid_request", r.error);
+      return { ok: true, value: `Saved to your Voice skill (v${r.value.version}).${r.value.size.warning ? " It's now over the ~1 page limit — tidy it on Skills → Voice." : ""}` };
+    }
+    const r = await dismissVoiceSuggestion(ref);
+    if (!r.ok) return fail(r.status, r.status === 404 ? "not_found" : "conflict", r.error);
+    return { ok: true, value: "Dismissed — your Voice skill is unchanged." };
+  },
+};
+
 // Extension points with no producer yet: agent questions ("Refund outside the policy?") and
 // approval requests from rules ("merge to main", "post publicly", "send a customer reply").
 // Their kinds exist in INBOX_KINDS so ids, filters and the UI already handle them; a provider
 // added here supplies the rows and the decision.
-const PROVIDERS: InboxProvider[] = [taskProvider, proposalProvider, memoryNoteProvider];
+const PROVIDERS: InboxProvider[] = [taskProvider, proposalProvider, memoryNoteProvider, voiceRuleProvider];
 
 function providerFor(kind: InboxKind): InboxProvider | null {
   return PROVIDERS.find((p) => p.kinds.includes(kind)) ?? null;

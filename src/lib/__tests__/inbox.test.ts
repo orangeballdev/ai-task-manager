@@ -18,6 +18,7 @@ import {
   inboxSummary,
   itemsForTask,
   memoryNoteItem,
+  voiceRuleItem,
   moveInboxSelection,
   openItemsByAgent,
   parseInboxId,
@@ -205,5 +206,22 @@ describe("view preference and keyboard", () => {
     assert.equal(reconcileSelection(ids, ["a", "b"], "c"), "b");
     assert.equal(reconcileSelection(ids, ["a"], null), "a");
     assert.equal(reconcileSelection(ids, [], "a"), null);
+  });
+});
+
+describe("voiceRuleItem", () => {
+  it("is an approval with an optional reword and a size check", () => {
+    const base = { id: "vs1", origin: "edit", rule: "Shorter sentences", reason: "You cut every sentence in half.", taskId: "t1", taskTitle: "Reply to Sam", evidence: "- Long one.\n+ Short.", charsAfter: 1200, limit: 3000, createdAt: "2026-12-21T10:00:00.000Z" };
+    const it1 = voiceRuleItem(base);
+    assert.equal(it1.id, "voice_rule:vs1");
+    assert.equal(it1.type, "approval");
+    assert.equal(it1.tone, "needs");
+    assert.equal(it1.actions.primary.feedback, "optional");
+    assert.equal(it1.href, "/tasks/t1");
+    assert.match(it1.body ?? "", /\+ Shorter sentences/);
+    assert.deepEqual(parseInboxId(it1.id), { kind: "voice_rule", ref: "vs1" });
+    const over = voiceRuleItem({ ...base, taskId: null, charsAfter: 3500 });
+    assert.equal(over.tone, "bad");
+    assert.equal(over.href, "/skills/voice");
   });
 });

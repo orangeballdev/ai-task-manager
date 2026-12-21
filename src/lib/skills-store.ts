@@ -4,7 +4,9 @@
 // so tests can hand in a throwaway database.
 import { prisma } from "@/lib/db";
 import {
+  BUILT_IN_SKILL_PROTECTED,
   GIT_SKILL_READ_ONLY,
+  isBuiltInSkill,
   duplicateSkillNameError,
   filterSkills,
   isReadOnlySkill,
@@ -57,12 +59,44 @@ export async function createSkill(body: unknown, db: Db = prisma): Promise<Skill
   }
 }
 
-export async function updateSkill(idOrName: string, body: unknown, db: Db = prisma): Promise<SkillResult<SkillRecord>> {
+/** What a built-in skill's new version is labelled with in its history. */
+export interface SkillVersionMeta {
+  note?: string;
+  /** "onboarding" | "edit" | "learned" | "rollback" | "agent" */
+  source?: string;
+}
+
+/**
+ * Saves a version of a built-in skill (SkillVersion). The first change of a skill that has no
+ * history yet also records what it was before, so the very first edit can be rolled back.
+ */
+async function recordSkillVersion(before: SkillRecord, after: SkillRecord, meta: SkillVersionMeta, db: Db): Promise<void> {
+  if (before.content === after.content && before.description === after.description) return;
+  const last: { version: number } | null = await db.skillVersion.findFirst({ where: { skillId: after.id }, orderBy: { version: "desc" }, select: { version: true } });
+  let version = last?.version ?? 0;
+  if (!last && before.content.trim()) {
+    version += 1;
+    await db.skillVersion.create({ data: { skillId: after.id, version, description: before.description, content: before.content, note: "Before the first tracked change", source: "edit" } });
+  }
+  await db.skillVersion.create({
+    data: {
+      skillId: after.id,
+      version: version + 1,
+      description: after.description,
+      content: after.content,
+      note: (meta.note ?? "").trim().slice(0, 200) || "Edited",
+      source: meta.source ?? "edit",
+    },
+  });
+}
+
+export async function updateSkill(idOrName: string, body: unknown, db: Db = prisma, meta: SkillVersionMeta = {}): Promise<SkillResult<SkillRecord>> {
   const existing = await findSkill(idOrName, db);
   if (!existing) return fail(404, "Skill not found");
   if (isReadOnlySkill(existing)) return fail(403, GIT_SKILL_READ_ONLY);
   const input = parseSkillInput(body, true);
   if (!input.ok) return fail(400, input.error);
+  if (isBuiltInSkill(existing) && input.value.name && input.value.name !== existing.name) return fail(403, BUILT_IN_SKILL_PROTECTED);
   if (input.value.name && input.value.name !== existing.name) {
     if (await db.skill.findUnique({ where: { name: input.value.name } })) {
       return fail(409, duplicateSkillNameError(input.value.name));
@@ -70,6 +104,7 @@ export async function updateSkill(idOrName: string, body: unknown, db: Db = pris
   }
   try {
     const skill = await db.skill.update({ where: { id: existing.id }, data: input.value });
+    if (isBuiltInSkill(existing)) await recordSkillVersion(existing, skill, meta, db);
     return { ok: true, value: skill };
   } catch (err) {
     if (isUniqueViolation(err)) return fail(409, duplicateSkillNameError(input.value.name ?? existing.name));
@@ -83,6 +118,7 @@ export async function deleteSkill(idOrName: string, db: Db = prisma): Promise<Sk
   if (isReadOnlySkill(existing)) {
     return fail(403, `${GIT_SKILL_READ_ONLY} To remove it, delete its file from the repository or stop watching the repository.`);
   }
+  if (isBuiltInSkill(existing)) return fail(403, BUILT_IN_SKILL_PROTECTED);
   await db.skill.delete({ where: { id: existing.id } });
   return { ok: true, value: { id: existing.id, name: existing.name } };
 }

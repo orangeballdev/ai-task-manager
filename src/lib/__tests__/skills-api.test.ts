@@ -53,7 +53,18 @@ describe("manual skills CRUD", () => {
     id = body.id;
 
     const list = await (await collection.GET(req("/api/skills"))).json();
-    assert.deepEqual(list.skills.map((s: { name: string }) => s.name), ["pdf-forms"]);
+    // The built-in Voice skill is always listed.
+    assert.deepEqual(list.skills.map((s: { name: string }) => s.name), ["pdf-forms", "voice"]);
+    assert.equal(list.skills.find((s: { name: string }) => s.name === "voice").builtIn, "voice");
+  });
+
+  it("refuses to delete or rename the built-in Voice skill", async () => {
+    const del = await item.DELETE(req("/api/skills/voice", "DELETE"), ctx("voice"));
+    assert.equal(del.status, 403);
+    const rename = await item.PATCH(req("/api/skills/voice", "PATCH", { name: "tone" }), ctx("voice"));
+    assert.equal(rename.status, 403);
+    const edit = await item.PATCH(req("/api/skills/voice", "PATCH", { content: "Be brief." }), ctx("voice"));
+    assert.equal(edit.status, 200);
   });
 
   it("returns 409 for a duplicate name, on create and on rename", async () => {

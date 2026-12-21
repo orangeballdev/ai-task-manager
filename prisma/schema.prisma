@@ -1122,10 +1122,57 @@ model Skill {
   repoUrl     String?
   repoPath    String?
   commitSha   String?
+  // Built-in system skill key ("voice"), null for ordinary skills. A built-in skill can't be
+  // deleted or renamed, keeps a version history (SkillVersion) and isn't staged for every task
+  // — see src/lib/voice.ts.
+  builtIn     String?    @unique
+  versions    SkillVersion[]
   createdAt   DateTime   @default(now())
   updatedAt   DateTime   @updatedAt
 
   @@index([repoId])
+}
+
+// One saved version of a built-in skill (the Voice skill's changelog). Written on every change
+// of its content/description; rolling back writes a new version with the old text.
+model SkillVersion {
+  id          String   @id @default(cuid())
+  skillId     String
+  skill       Skill    @relation(fields: [skillId], references: [id], onDelete: Cascade)
+  version     Int
+  description String   @default("")
+  content     String   @default("")
+  // One line: what changed ("Onboarding", "Learned: shorter sentences", "Rolled back to v2").
+  note        String   @default("")
+  // "onboarding" | "edit" | "learned" | "rollback" | "agent"
+  source      String   @default("edit")
+  createdAt   DateTime @default(now())
+
+  @@unique([skillId, version])
+}
+
+// A writing-style rule proposed for the Voice skill from a before/after edit or from
+// request-changes feedback on a task that wrote external communication. Waits in the Inbox
+// (kind voice_rule) until approved (merged into the skill as a new version) or dismissed.
+model VoiceSuggestion {
+  id              String    @id @default(cuid())
+  // "pending" | "approved" | "dismissed"
+  status          String    @default("pending")
+  // "edit" (before/after) | "feedback" (request changes)
+  origin          String    @default("edit")
+  taskId          String?
+  rule            String
+  reason          String?
+  before          String?
+  after           String?
+  feedback        String?
+  // The skill version the rule was proposed against (shown if the skill moved on since).
+  baseVersion     Int       @default(0)
+  model           String?
+  createdAt       DateTime  @default(now())
+  decidedAt       DateTime?
+
+  @@index([status])
 }
 
 // A Git repository watched for skills (pull-only). Credentials are never stored here: the

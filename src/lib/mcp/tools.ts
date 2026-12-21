@@ -82,6 +82,7 @@ import {
   type McpToolDefinition,
 } from "./protocol";
 import { SKILL_TOOLS } from "./skill-tools";
+import { VOICE_TOOLS } from "./voice-tools";
 import { REPO_TOOLS } from "./repo-tools";
 import { MEMORY_TOOLS } from "./memory-tools";
 import { PREFERENCE_TOOLS } from "./preference-tools";
@@ -1718,6 +1719,9 @@ export const MCP_TOOLS: Tool[] = [
   reviewTask,
   // Skills Library: list_skills, get_skill (read); create_skill, update_skill, delete_skill (write).
   ...SKILL_TOOLS,
+  // Voice (the built-in writing-style skill): get_voice, start_voice_onboarding (read);
+  // draft_voice_skill, update_voice, rollback_voice, learn_voice_from_edit (write).
+  ...VOICE_TOOLS,
 ];
 
 // ---------------------------------------------------------------------------
@@ -1827,6 +1831,10 @@ export const MCP_INSTRUCTIONS = [
     "them. A member with requiresApproval pauses the pipeline after its stage until approved (approve_team_stage).",
   "The Skills Library holds reusable agent instructions: list_skills/get_skill read them, and create_skill, " +
     "update_skill and delete_skill manage manual ones. Skills synced from a Git repository are read-only.",
+  "The built-in Voice skill describes how the user writes. Read it with get_voice whenever you write emails, posts, replies " +
+    "or captions as the user. If it isn't set up, offer start_voice_onboarding (ask its questions, collect 3–5 samples, then " +
+    "draft_voice_skill). When the user edits text you wrote for them, call learn_voice_from_edit with before/after — the " +
+    "proposed rule waits in the Inbox for their approval. rollback_voice restores an earlier version.",
   "To change things: create_task, update_task, start_task, cancel_task, delete_task, approve_team_stage, send_task_message, review_task, decide_inbox_item. " +
     "Confirm with the user before cancelling or deleting tasks or teams, or creating more than a couple of tasks at once.",
 ].join("\n\n");

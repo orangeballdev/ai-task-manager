@@ -30,7 +30,9 @@ export interface StagedSkills {
  * for SKILL_UPDATES_FILE (applied after the run by applyRequestedSkillUpdates()).
  */
 export async function stageSkillsForTask(workspacePath: string, options: { allowUpdates?: boolean } = {}): Promise<StagedSkills> {
-  const rows = await prisma.skill.findMany({ select: { name: true, description: true, content: true } });
+  // Built-in skills (Voice) aren't staged for every task: the Voice skill goes into the prompt
+  // of external-communication tasks only (src/lib/voice-store.ts, resolveVoiceForTask()).
+  const rows = await prisma.skill.findMany({ where: { builtIn: null }, select: { name: true, description: true, content: true } });
   const skills = planAgentSkills(rows);
   const root = path.join(workspacePath, AGENT_SKILLS_DIR);
   await fs.rm(root, { recursive: true, force: true });
@@ -92,7 +94,7 @@ export async function applyRequestedSkillUpdates(
         continue;
       }
       const result = existing
-        ? await updateSkill(existing.id, fields, db)
+        ? await updateSkill(existing.id, fields, db, { source: "agent", note: "Changed by a task's agent" })
         : await createSkill({ name: req.skill, ...fields }, db);
       await log(
         result.ok

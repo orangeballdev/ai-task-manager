@@ -115,6 +115,7 @@ import { teamStageFilesNote } from "../lib/stage-files";
 import { collectStageFiles } from "../lib/stage-files-runtime";
 import { syncDueSkillRepos } from "../lib/skills-sync";
 import { applyRequestedSkillUpdates, stageSkillsForTask } from "../lib/skills-runtime";
+import { resolveVoiceForTask } from "../lib/voice-store";
 import {
   classifyTask,
   describeSmartPick,
@@ -1523,6 +1524,18 @@ async function runTaskOnce(taskId: string) {
   } catch (err) {
     await log(taskId, `Couldn't prepare the Skills Library, continuing without it: ${err instanceof Error ? err.message : String(err)}`, "error");
   }
+  // Voice: the built-in writing-style skill, pasted in whole for tasks that write external
+  // communication (labelled external-comms, or detected and then labelled). See src/lib/voice.ts.
+  let voicePrompt = "";
+  if (!isRebaseOnly && !isReviewPr) {
+    try {
+      const voice = await resolveVoiceForTask({ id: taskId, title: task.title, description: task.description, workload: task.workload, labels: task.labels ?? null });
+      voicePrompt = voice.promptSection;
+      if (voice.logLine) await log(taskId, voice.logLine, "system");
+    } catch (err) {
+      await log(taskId, `Couldn't prepare the Voice skill, continuing without it: ${err instanceof Error ? err.message : String(err)}`, "error");
+    }
+  }
   // Every workload: how to ask for a missing tool (the task pauses for approval instead of the
   // agent installing or working around it), what earlier approvals installed, and — once —
   // what the user decided about this task's own request. See src/lib/agent-packages.ts.
@@ -1540,7 +1553,7 @@ async function runTaskOnce(taskId: string) {
   // Where output/ ends up, and how to keep something for later tasks (.library-save.json,
   // saved after the run by saveRequestedLibraryFiles()).
   const librarySavePrompt = isRebaseOnly || isReviewPr ? "" : buildLibrarySaveSection();
-  for (const section of [toolsPrompt, libraryPrompt, skillsPrompt, fileRequestsPrompt, librarySavePrompt, ...toolRequestSections, LONG_RUNNING_COMMANDS_GUIDANCE]) {
+  for (const section of [toolsPrompt, libraryPrompt, skillsPrompt, voicePrompt, fileRequestsPrompt, librarySavePrompt, ...toolRequestSections, LONG_RUNNING_COMMANDS_GUIDANCE]) {
     if (section) prompt.system = `${prompt.system}\n\n${section}`;
   }
 
@@ -1794,7 +1807,7 @@ async function runTaskOnce(taskId: string) {
         getNextMessage,
         isCancelled,
         onTokenUpdate,
-        [agentTools.promptSection, mcpServers.promptSection, connectors.promptSection, toolsPrompt, libraryPrompt, skillsPrompt, fileRequestsPrompt, librarySavePrompt, subtasksPrompt].filter(Boolean).join("\n\n"),
+        [agentTools.promptSection, mcpServers.promptSection, connectors.promptSection, toolsPrompt, libraryPrompt, skillsPrompt, voicePrompt, fileRequestsPrompt, librarySavePrompt, subtasksPrompt].filter(Boolean).join("\n\n"),
         agentSpan,
         parseTeamProgress(task.teamProgress),
         teamStageProvider,

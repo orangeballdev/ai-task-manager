@@ -8,7 +8,7 @@ import {
   AlertTriangle, Bot, CalendarClock, CheckCircle2, ClipboardList, Clock, ExternalLink, FileText, FolderOpen,
   GitBranch, GitCommitHorizontal, GitPullRequest, Info, MinusCircle, Pencil, PlayCircle, Repeat, ScrollText,
   ListTree, SquareTerminal, Tag, Users, Eye, StickyNote, Clapperboard, Database,
-  Package, Settings2, Brain, SlidersHorizontal,
+  Package, Settings2, Brain, SlidersHorizontal, Sparkles,
 } from "lucide-react";
 import { taskMemoryStats } from "@/lib/repo-memory";
 import { taskPreferenceStats } from "@/lib/user-preferences";
@@ -54,6 +54,8 @@ import { TaskActionsDropdown } from "@/components/TaskActionsDropdown";
 import { RecurringAdvancedOptions } from "@/components/RecurringAdvancedOptions";
 import { BackLink } from "@/components/BackLink";
 import { TaskDetailTabs, type TaskDetailTab } from "@/components/TaskDetailTabs";
+import { VoiceTeachPanel } from "@/components/VoiceTeachPanel";
+import { taskUsesVoice } from "@/lib/voice";
 import { getCheckoutCommand, getCommitUrl, getBranchUrl, getCompareUrl, parseCommitShas, parsePRUrls } from "@/lib/git-urls";
 import { TestPlanDisplay } from "@/components/TestPlanDisplay";
 import { loadGitProviderSettings } from "@/lib/git-auth";
@@ -468,6 +470,11 @@ export default async function TaskDetailPage({ params, searchParams }: { params:
           )}
           {task.status === "completed" && !lastAiMessage && !changesSummary && !task.testPlan && (
             <p className="text-sm text-muted-foreground">The agent didn&apos;t leave a written result for this run.</p>
+          )}
+          {isTerminalTask && lastAiMessage && taskUsesVoice(typedTask.labels) && (
+            <PanelSection title="Your voice" icon={<Sparkles className="size-4" />}>
+              <VoiceTeachPanel taskId={task.id} written={lastAiMessage.content} />
+            </PanelSection>
           )}
           {isTerminalTask && <EarlierRuns runs={earlierRuns} />}
         </PanelStack>

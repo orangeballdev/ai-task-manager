@@ -40,6 +40,8 @@ export interface SkillRecord {
   repoUrl: string | null;
   repoPath: string | null;
   commitSha: string | null;
+  /** Built-in system skill key ("voice"); null/absent for ordinary skills. */
+  builtIn?: string | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -53,6 +55,7 @@ export function publicSkill(skill: SkillRecord) {
     content: skill.content,
     source: skill.source as SkillSource,
     readOnly: isReadOnlySkill(skill),
+    builtIn: skill.builtIn ?? null,
     repoId: skill.repoId,
     repoUrl: skill.repoUrl,
     repoPath: skill.repoPath,
@@ -66,6 +69,14 @@ export type PublicSkill = ReturnType<typeof publicSkill>;
 export function isReadOnlySkill(skill: { source: string }): boolean {
   return skill.source === "git";
 }
+
+/** A built-in system skill (the Voice skill): can't be deleted or renamed, and keeps versions. */
+export function isBuiltInSkill(skill: { builtIn?: string | null }): boolean {
+  return !!skill.builtIn;
+}
+
+export const BUILT_IN_SKILL_PROTECTED =
+  "This is a built-in skill: it can't be deleted or renamed. Edit its content instead (its version history lets you roll back).";
 
 // ---------------------------------------------------------------------------
 // Input validation (create/update from the UI, REST API and MCP)

@@ -12,6 +12,7 @@ import { recordTaskReview } from "./task-evaluation";
 import { triggerMemoryExtraction } from "./repo-memory-runtime";
 import { triggerPreferenceLearning } from "./user-preferences-runtime";
 import { triggerFeedbackSignal } from "./rule-suggestions-runtime";
+import { triggerVoiceLearning } from "./voice-runtime";
 import { isExplicitPreferenceStatement } from "./user-preferences";
 import { buildFollowUpContext } from "./follow-up-context";
 import { latestRunStart } from "./run-history-runtime";
@@ -671,6 +672,9 @@ export async function requestTaskChanges(id: string, description: string): Promi
   // Rule suggestions: repeated feedback becomes a suggested permanent rule (keyword grouping;
   // a model runs only when a group crosses the threshold).
   triggerFeedbackSignal(id, text);
+  // Voice: on a task that wrote external communication, feedback about how it sounds becomes a
+  // proposed rule for the Voice skill (Inbox, approved before it's saved).
+  triggerVoiceLearning(id, text);
   return { ok: true, value: updated };
 }
 
@@ -928,6 +932,7 @@ export async function reviewTaskFiles(
     triggerMemoryExtraction(id, { kind: "changes_requested", feedback: fileChangesContext(result.changes), previous: { title: task.title, prSummary: task.prSummary } });
     triggerPreferenceLearning({ kind: "review_feedback", text: result.changes.map((c) => c.comment).join("\n") }, { taskId: id });
     triggerFeedbackSignal(id, result.changes.map((c) => c.comment).join("\n"));
+    triggerVoiceLearning(id, result.changes.map((c) => c.comment).join("\n"));
   } else if (result.allApproved && task.reviewStatus !== "done") {
     recordTaskReview(id, "approved");
     triggerMemoryExtraction(id, { kind: "approved" });

@@ -9,6 +9,16 @@ user-noticeable fixes. Each entry is a `## YYYY-MM-DD · Title` heading, a one-p
 summary (shown on the homepage and in the feed), then optional detail. Link docs pages
 as root paths, e.g. `/docs/teams`.
 
+## 2026-12-21 · Your Voice: tasks that write like you
+
+A new built-in Voice skill describes how you write, and tasks that produce emails, blog posts, support replies or social captions get it automatically, so their drafts sound like you. Set it up in a few minutes by answering about ten questions and pasting a few things you've written. After that it keeps learning from the edits you make.
+
+- Skills → Voice has a guided setup: questions about tone, formality, length, openers, sign-offs and phrases to use or avoid, plus 3–5 writing samples, then a one-page draft you can edit.
+- Tasks that look like external communication are labelled `external-comms` and get your voice. Add the label yourself to opt a task in, or add `no-voice` to leave it out.
+- When you rewrite text a task wrote, or request changes on it, the difference becomes one short proposed rule (for example "Shorter sentences; never open with 'I hope this finds you well'"). Nothing changes until you approve it in the Inbox.
+- The skill stays short, and you get a warning once it grows past about a page. Every change is versioned with a changelog, and you can roll back to any version. Voice is built in, so it can't be deleted by accident.
+- The MCP server can run the same setup and learning: `start_voice_onboarding`, `draft_voice_skill`, `learn_voice_from_edit`, `get_voice`, `update_voice` and `rollback_voice`.
+
 ## 2026-12-21 · Agent memory: pinned facts and approved notes
 
 Agents now have a small, deliberate memory. Pin the facts an agent must always know, such as which connector to use or your brand colours, and approve or discard the lessons it proposes to remember. Everything else, like task history and logs, stays out of memory and is looked up when needed.

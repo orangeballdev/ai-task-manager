@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createSkill, listSkills } from "@/lib/skills-store";
 import { parseSkillListFilter, publicSkill } from "@/lib/skills";
+import { ensureVoiceSkill } from "@/lib/voice-store";
 
 // Skills Library (/skills). See src/lib/skills.ts.
 
@@ -9,6 +10,7 @@ export async function GET(req: NextRequest) {
   const params = req.nextUrl.searchParams;
   const filter = parseSkillListFilter(params.get("q") ?? undefined, params.get("source") ?? undefined);
   if (!filter.ok) return NextResponse.json({ error: filter.error }, { status: 400 });
+  await ensureVoiceSkill(); // the built-in Voice skill is always listed
   const skills = await listSkills(filter.value);
   return NextResponse.json({ skills: skills.map(publicSkill) });
 }

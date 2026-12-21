@@ -20,7 +20,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { Card } from "@/components/ui/card";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
@@ -324,11 +324,20 @@ function SkillCard({ skill, onEdit, onDelete }: { skill: PublicSkill; onEdit: ()
                   <Lock />Read-only
                 </Badge>
               )}
+              {skill.builtIn && (
+                <Badge variant="outline" title="Built-in: can't be deleted; changes are versioned">
+                  <Lock />Built-in
+                </Badge>
+              )}
             </div>
             {skill.description && <p className="text-sm text-muted-foreground mt-0.5">{skill.description}</p>}
           </div>
         </button>
-        {!skill.readOnly && (
+        {skill.builtIn ? (
+          <Link href="/skills/voice" className={buttonVariants({ size: "sm", variant: "outline", className: "shrink-0" })}>
+            <Pencil className="size-3.5 mr-1" />Open
+          </Link>
+        ) : !skill.readOnly && (
           <div className="flex items-center gap-1 shrink-0">
             <Button size="icon-sm" variant="ghost" onClick={onEdit} aria-label={`Edit ${skill.name}`}><Pencil className="size-3.5" /></Button>
             <Button size="icon-sm" variant="ghost" onClick={onDelete} aria-label={`Delete ${skill.name}`}><Trash2 className="size-3.5" /></Button>
@@ -418,6 +427,8 @@ export default function SkillsPage() {
   const visibleSkills = useMemo(() => {
     const q = query.trim().toLowerCase();
     return skills
+      .slice()
+      .sort((a, b) => Number(!!b.builtIn) - Number(!!a.builtIn))
       .filter((s) => source === "all" || s.source === source)
       .filter((s) => !q || [s.name, s.description, s.content].some((v) => v.toLowerCase().includes(q)));
   }, [skills, query, source]);
@@ -520,7 +531,8 @@ export default function SkillsPage() {
             Reusable instructions, written here or synced from a Git repository. Every task&apos;s agent gets them, and you
             can connect your other AI assistants (Claude Code, Claude Desktop, Cursor, …) through the{" "}
             <Link href="/docs/mcp" className="underline underline-offset-2">MCP server</Link> to use the same library, so all
-            your skills are managed in one place. Feedback you give repeatedly in reviews is offered as a new rule on the{" "}
+            your skills are managed in one place. Your <Link href="/skills/voice" className="underline underline-offset-2">Voice</Link> is a
+            built-in skill that tasks writing emails, posts and replies get automatically. Feedback you give repeatedly in reviews is offered as a new rule on the{" "}
             <Link href="/suggestions" className="underline underline-offset-2">Suggestions</Link> page.
           </p>
         </div>

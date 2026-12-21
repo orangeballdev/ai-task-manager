@@ -183,6 +183,25 @@ export const MCP_USE_CASES: { id: string; title: string; intro: string; prompts:
     ],
   },
   {
+    id: "voice",
+    title: "Write in your voice",
+    intro:
+      "The built-in Voice skill is a one-page guide to how you write — tone, formality, length, openers, sign-offs, " +
+      "phrases to use and avoid. It's added automatically to tasks that write external communication (emails, blog posts, " +
+      "support replies, social captions): tasks labelled external-comms, or detected from their title and description " +
+      "and then labelled, so you can see it; the no-voice label opts a task out. start_voice_onboarding returns about ten " +
+      "questions and asks for 3–5 writing samples; draft_voice_skill turns the answers into a draft (save: true stores " +
+      "it). When you edit text written for you, learn_voice_from_edit diffs the before and after and proposes one concise " +
+      "rule, which waits in the Inbox until you approve it — request-changes feedback on a labelled task is learned from " +
+      "the same way. get_voice shows the text, its size against the one-page limit and the changelog; update_voice edits " +
+      "it and rollback_voice restores an earlier version. It's built in, so it can't be deleted.",
+    prompts: [
+      "Set up my voice — ask me the onboarding questions.",
+      "I rewrote your draft email like this: … — learn from it.",
+      "Show my Voice changelog and roll back the last learned rule.",
+    ],
+  },
+  {
     id: "suggested-tasks",
     title: "Suggested tasks from repository scans",
     intro:

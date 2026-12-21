@@ -10,7 +10,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { Brain, CheckCircle2, Columns2, Hand, HelpCircle, Inbox as InboxIcon, Lightbulb, List, Send, Wrench } from "lucide-react";
+import { Brain, CheckCircle2, Columns2, Hand, HelpCircle, Inbox as InboxIcon, Lightbulb, List, PenLine, Send, Wrench } from "lucide-react";
 import {
   INBOX_TYPES,
   INBOX_TYPE_LABELS,
@@ -48,6 +48,7 @@ const TONE_CLASS: Record<InboxItem["tone"], string> = {
 function KindIcon({ item, className }: { item: InboxItem; className?: string }) {
   if (item.kind === "tool_request") return <Wrench className={className} />;
   if (item.kind === "memory_note") return <Brain className={className} />;
+  if (item.kind === "voice_rule") return <PenLine className={className} />;
   if (item.type === "review") return <CheckCircle2 className={className} />;
   if (item.type === "proposal") return <Lightbulb className={className} />;
   if (item.type === "question") return <HelpCircle className={className} />;
@@ -215,7 +216,7 @@ function InboxCard({ item, pending, onAct, onUndo, selected, now, cardRef, onSel
                   value={text}
                   onChange={(e) => setText(e.target.value)}
                   onKeyDown={(e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) press(composer); }}
-                  placeholder={composer.decision === "reply" ? item.replyPlaceholder : composer.feedback === "required" ? "What should change?" : "Add a note (optional)"}
+                  placeholder={composer.decision === "reply" || item.kind === "voice_rule" ? item.replyPlaceholder : composer.feedback === "required" ? "What should change?" : "Add a note (optional)"}
                   rows={3}
                   className="w-full max-w-[680px] resize-y rounded-[12px] border border-line2 bg-background px-3 py-2 text-[14px] outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 />
@@ -234,6 +235,9 @@ function InboxCard({ item, pending, onAct, onUndo, selected, now, cardRef, onSel
                   <button type="button" className={`${btnPri} h-[30px] px-[11px] text-[13px]`} onClick={() => press(primary)}>{primary.label}</button>
                   <button type="button" className={`${btnSec} h-[30px] px-[11px] text-[13px]`} onClick={() => press(secondary)}>{secondary.label}</button>
                   {reply ? <button type="button" className={`${btnGhost} h-[30px] px-[11px] text-[13px]`} onClick={() => setComposer(reply)}>Reply</button> : null}
+                  {item.kind === "voice_rule" && primary.feedback === "optional" ? (
+                    <button type="button" className={`${btnGhost} h-[30px] px-[11px] text-[13px]`} onClick={() => setComposer(primary)}>Reword…</button>
+                  ) : null}
                   {secondary.feedback === "optional" && !reply ? (
                     <button type="button" className={`${btnGhost} h-[30px] px-[11px] text-[13px]`} onClick={() => setComposer(secondary)}>{secondary.label} with a reason…</button>
                   ) : null}

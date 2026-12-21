@@ -35,7 +35,7 @@ export const INBOX_TYPE_LABELS: Record<InboxType, string> = {
 };
 
 /** Where an item comes from. Each kind maps to one type and one way of deciding it. */
-export const INBOX_KINDS = ["team_stage", "tool_request", "rule_approval", "memory_note", "review", "proposal", "question"] as const;
+export const INBOX_KINDS = ["team_stage", "tool_request", "rule_approval", "memory_note", "voice_rule", "review", "proposal", "question"] as const;
 export type InboxKind = (typeof INBOX_KINDS)[number];
 
 export const KIND_TYPE: Record<InboxKind, InboxType> = {
@@ -43,6 +43,7 @@ export const KIND_TYPE: Record<InboxKind, InboxType> = {
   tool_request: "approval",
   rule_approval: "approval",
   memory_note: "approval",
+  voice_rule: "approval",
   review: "review",
   proposal: "proposal",
   question: "question",
@@ -342,6 +343,56 @@ export function memoryNoteItem(n: InboxMemoryNoteRow, agent: InboxAgentRef | nul
       reply: null,
     },
     replyPlaceholder: "Edit the note on the agent's Memory tab…",
+  };
+}
+
+/** A writing rule proposed for the Voice skill from an edit or feedback (VoiceSuggestion, pending). */
+export interface InboxVoiceRuleRow {
+  id: string;
+  origin: string;
+  rule: string;
+  reason: string | null;
+  taskId: string | null;
+  taskTitle: string | null;
+  /** "-"/"+" lines of the user's edit, or their feedback. */
+  evidence: string | null;
+  /** Characters of the skill after the rule is added, and the ~1 page limit. */
+  charsAfter: number;
+  limit: number;
+  createdAt: string;
+}
+
+/** A proposed Voice rule → one item: Save rule (optionally edited in the box) or Dismiss. */
+export function voiceRuleItem(r: InboxVoiceRuleRow): InboxItem {
+  const over = r.charsAfter > r.limit;
+  const size = `Voice skill would be ${r.charsAfter.toLocaleString("en-US")} / ${r.limit.toLocaleString("en-US")} characters`;
+  const from = r.origin === "feedback" ? "From your feedback" : "From your edit";
+  return {
+    id: `voice_rule:${r.id}`,
+    kind: "voice_rule",
+    type: "approval",
+    tag: "Voice rule",
+    title: `Add to your voice: “${clip(r.rule, 120)}”`,
+    summary: clip(`${from}${r.taskTitle ? ` on “${r.taskTitle}”` : ""}. ${r.reason ? `${r.reason} ` : ""}${over ? `Over the ~1 page limit (${size}) — tidy the skill on Skills → Voice.` : size}.`, SUMMARY_LIMIT),
+    body: [
+      `Proposed change to the Voice skill (under “Learned from edits”):\n+ ${r.rule}`,
+      r.reason ? `Why: ${r.reason}` : null,
+      r.evidence ? `${r.origin === "feedback" ? "Your feedback" : "Your edit"}:\n${r.evidence}` : null,
+      size,
+      "Type a different wording in the box to save that instead.",
+    ].filter(Boolean).join("\n\n"),
+    preview: { kind: "text", label: "Rule", text: r.rule },
+    createdAt: r.createdAt,
+    tone: over ? "bad" : "needs",
+    agent: null,
+    task: null,
+    href: r.taskId ? `/tasks/${r.taskId}` : "/skills/voice",
+    actions: {
+      primary: { decision: "approve", label: "Save rule", feedback: "optional", done: "Saved to your voice" },
+      secondary: { decision: "reject", label: "Dismiss", feedback: "none", done: "Dismissed" },
+      reply: null,
+    },
+    replyPlaceholder: "Optional: reword the rule before saving…",
   };
 }
 

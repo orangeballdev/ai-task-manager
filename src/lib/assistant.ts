@@ -133,6 +133,12 @@ export const CHAT_CONFIRMATION: Readonly<Record<string, ConfirmationRule>> = {
   create_skill: true,
   update_skill: true,
   delete_skill: true,
+  // Voice: drafting without saving and proposing a learned rule (it waits in the Inbox) change
+  // nothing the user hasn't approved; saving, editing or rolling back the skill asks.
+  draft_voice_skill: (args) => args.save === true,
+  update_voice: true,
+  rollback_voice: true,
+  learn_voice_from_edit: false,
 };
 
 /** What the policy needs to know about a tool (a subset of an MCP tool definition). */
