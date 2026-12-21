@@ -1,4 +1,5 @@
 import { resolveConnectorsForNewTask } from "@/lib/connectors/defaults-runtime";
+import { grantSecretsToTask } from "@/lib/vault/store";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { releaseTaskResourcesInBackground, resourcesOfTasks } from "@/lib/task-cleanup-store";
@@ -112,7 +113,7 @@ export async function DELETE() {
 
 export async function POST(req: NextRequest) {
   const body = await req.json();
-  const { title, description, context, repos = [], scheduledFor, cronExpression, maxRuns, isRecurringTemplate = false, pushToMain, targetBranch, createPR, isEnabled = true, tokenBudget, costBudget, attachments, attachmentsFolder, contextFiles, aiProviderId, useSmartProvider, model, dependsOnTaskId, teamId, labels, systemPrompt, createValidationTask, allowSubtasks, outputType, priority, effort, toolAccess, connectors, workload, workloadOptions, storageInputs, storageOutput, sourceTaskId } = body;
+  const { title, description, context, repos = [], scheduledFor, cronExpression, maxRuns, isRecurringTemplate = false, pushToMain, targetBranch, createPR, isEnabled = true, tokenBudget, costBudget, attachments, attachmentsFolder, contextFiles, aiProviderId, useSmartProvider, model, dependsOnTaskId, teamId, labels, systemPrompt, createValidationTask, allowSubtasks, outputType, priority, effort, toolAccess, connectors, workload, workloadOptions, storageInputs, storageOutput, sourceTaskId, secrets } = body;
 
   if (!description) {
     return NextResponse.json({ error: "description is required" }, { status: 400 });
@@ -190,6 +191,17 @@ export async function POST(req: NextRequest) {
   // repo's / workload's default (src/lib/connectors/defaults-runtime.ts).
   const conn = await resolveConnectorsForNewTask(connectors, repoDefaults.defaultConnectors, wl.value.workload);
   if (!conn.ok) return NextResponse.json({ error: conn.message }, { status: 400 });
+  // Vault secrets granted to this task, by name (docs/design/secrets-vault.md). Values are
+  // never part of the task; the worker injects them as env vars at run time.
+  if (secrets !== undefined && (!Array.isArray(secrets) || secrets.some((n: unknown) => typeof n !== "string"))) {
+    return NextResponse.json({ error: "secrets must be an array of vault secret names" }, { status: 400 });
+  }
+  const secretNames = (secrets as string[] | undefined)?.map((n) => n.trim()).filter(Boolean) ?? [];
+  if (secretNames.length > 0) {
+    const found = await prisma.vaultSecret.findMany({ where: { name: { in: secretNames } }, select: { name: true } });
+    const missing = secretNames.filter((n) => !found.some((f: { name: string }) => f.name === n));
+    if (missing.length > 0) return NextResponse.json({ error: `Unknown vault secret(s): ${missing.join(", ")}` }, { status: 400 });
+  }
 
   const task = await prisma.task.create({
     data: {
@@ -248,6 +260,7 @@ export async function POST(req: NextRequest) {
     },
     include: { repos: true, team: { select: { id: true, name: true } } },
   });
+  if (secretNames.length > 0) await grantSecretsToTask(task.id, secretNames, { userId: createdByUserId ?? null, via: "Task form" });
 
   return NextResponse.json(task, { status: 201 });
 }

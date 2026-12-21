@@ -422,5 +422,5 @@ export function describeInjection(plan: InjectionPlanEntry[]): string {
   const parts: string[] = [];
   if (injected.length) parts.push(injected.join(", "));
   if (skipped.length) parts.push(`not injected: ${skipped.join("; ")}`);
-  return `Vault: ${parts.join(" · ")}`;
+  return `Vault — ${parts.join(" · ")}`;
 }

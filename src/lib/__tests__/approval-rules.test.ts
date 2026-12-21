@@ -50,6 +50,7 @@ describe("normalizeRuleConfig", () => {
   it("checks secret ids", () => {
     assert.equal(normalizeRuleConfig("use_secret", "require", { secrets: ["connector:gmail", "mcp:*"] }).ok, true);
     assert.equal(normalizeRuleConfig("use_secret", "require", { secrets: ["gmail"] }).ok, false);
+    assert.equal(normalizeRuleConfig("use_secret", "require", { secrets: ["vault:stripe-*", "vault:portal"] }).ok, true);
   });
   it("accepts a JSON string and rejects junk", () => {
     assert.equal(normalizeRuleConfig("public_post", "require", "{}").ok, true);
@@ -131,6 +132,8 @@ describe("evaluateRules", () => {
   it("matches secrets by id or glob, and an empty list means any", () => {
     assert.equal(evaluateRules([rule({ action: "use_secret", config: { secrets: ["mcp:*"] } })], TASK, { action: "use_secret", secret: "mcp:social" }).required, true);
     assert.equal(evaluateRules([rule({ action: "use_secret", config: { secrets: ["mcp:*"] } })], TASK, { action: "use_secret", secret: "connector:gmail" }).required, false);
+    assert.equal(evaluateRules([rule({ action: "use_secret", config: { secrets: ["vault:stripe-*"] } })], TASK, { action: "use_secret", secret: "vault:stripe-live" }).required, true);
+    assert.equal(evaluateRules([rule({ action: "use_secret", config: { secrets: ["vault:stripe-*"] } })], TASK, { action: "use_secret", secret: "vault:sendgrid" }).required, false);
     assert.equal(evaluateRules([rule({ action: "use_secret", config: { secrets: [] } })], TASK, { action: "use_secret", secret: "tool:github-cli" }).required, true);
   });
 });

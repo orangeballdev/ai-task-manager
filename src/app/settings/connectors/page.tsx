@@ -16,6 +16,7 @@ import { toast } from "sonner";
 import { confirm } from "@/components/ui/confirm-dialog";
 import { CheckCircle2, Copy, ExternalLink, Loader2, LogIn, PlugZap, RefreshCw, Trash2, TriangleAlert } from "lucide-react";
 import type { ConnectorTypeDef, PublicConnector } from "@/lib/connectors/registry";
+import { VaultSection } from "./VaultSection";
 
 interface OAuthAppInfo {
   id: "google" | "notion";
@@ -406,6 +407,7 @@ export default function ConnectorsSettingsPage() {
           ))}
         </CardContent>
       </Card>
+      <VaultSection />
     </div>
   );
 }
