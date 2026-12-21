@@ -9,7 +9,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { AGENT_TRIGGER_LABELS, type PublicCycle } from "@/lib/agents";
 import type { AgentDetails } from "@/lib/agents-store";
-import { AgentStatusWord, CycleStatusWord, formatUsd, formatWhen } from "../agent-ui";
+import { AgentLiveStatusWord, AgentStatusWord, CycleStatusWord, formatUsd, formatWhen } from "../agent-ui";
 
 type Detail = AgentDetails & { recentCycles: PublicCycle[]; openTasks: { id: string; title: string; status: string; reviewStatus: string | null }[] };
 
@@ -72,7 +72,7 @@ export default function AgentPage({ params }: { params: Promise<{ id: string }> 
         <div className="min-w-0">
           <Link href="/agents" className="text-sm text-muted-foreground hover:underline">Agents</Link>
           <h1 className="text-2xl font-semibold">{agent.name}</h1>
-          <div className="text-sm"><AgentStatusWord status={agent.status} reason={agent.statusReason} /></div>
+          <div className="text-sm">{agent.liveStatus ? <AgentLiveStatusWord live={agent.liveStatus} agentId={agent.id} inboxCount={agent.inboxCount} /> : <AgentStatusWord status={agent.status} reason={agent.statusReason} />}</div>
         </div>
         <div className="flex flex-wrap gap-2">
           <Button onClick={() => act(() => fetch(`/api/agents/${id}/wake`, { method: "POST" }), "Cycle queued — it runs within about 30 seconds")} disabled={busy || agent.status === "completed"}>

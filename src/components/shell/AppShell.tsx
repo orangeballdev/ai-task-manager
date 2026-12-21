@@ -12,6 +12,7 @@ import {
   pageMetaFor,
   readSidebarCollapsed,
   shellReducer,
+  SHELL_REFRESH_EVENT,
   writeSidebarCollapsed,
   type ShellData,
 } from "@/lib/shell";
@@ -137,9 +138,12 @@ export function AppShell({ initialData, user, taskBoardEnabled, pendingProposals
   useEffect(() => {
     const t = setInterval(refresh, REFRESH_MS);
     document.addEventListener("visibilitychange", refresh);
+    // A page that just changed what the sidebar shows (an Inbox decision) asks for a refresh now.
+    window.addEventListener(SHELL_REFRESH_EVENT, refresh);
     return () => {
       clearInterval(t);
       document.removeEventListener("visibilitychange", refresh);
+      window.removeEventListener(SHELL_REFRESH_EVENT, refresh);
     };
   }, [refresh]);
   const firstPath = useRef(pathname);

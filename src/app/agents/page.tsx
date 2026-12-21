@@ -12,7 +12,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { AGENT_TRIGGERS, AGENT_TRIGGER_LABELS, type AgentTrigger } from "@/lib/agents";
 import type { AgentDetails } from "@/lib/agents-store";
-import { AgentStatusWord, formatUsd, formatWhen } from "./agent-ui";
+import { AgentLiveStatusWord, AgentStatusWord, formatUsd, formatWhen } from "./agent-ui";
 
 // Agents: long-lived, goal-driven team members that own tasks (src/lib/agents.ts). Same service
 // layer (src/lib/agents-store.ts) as /api/v1/agents and the MCP agent tools.
@@ -50,12 +50,20 @@ export default function AgentsPage() {
     try {
       setAgents(await fetchJson<AgentDetails[]>("/api/agents"));
     } catch {
-      toast.error("Couldn't load agents");
-      setAgents([]);
+      // A failed background refresh keeps the last list; only the first load reports it.
+      setAgents((prev) => {
+        if (prev === null) toast.error("Couldn't load agents");
+        return prev ?? [];
+      });
     }
   }, []);
 
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    void load();
+    // Live status dots (Working / Idle / Needs you / Blocked) move with the worker and the Inbox.
+    const t = setInterval(() => { if (document.visibilityState !== "hidden") void load(); }, 15_000);
+    return () => clearInterval(t);
+  }, [load]);
   // The sidebar's "New agent" links here with ?new=1.
   useEffect(() => {
     try {
@@ -164,7 +172,7 @@ export default function AgentsPage() {
               <CardContent className="flex flex-wrap items-start justify-between gap-4 py-4">
                 <div className="min-w-0 flex-1">
                   <Link href={`/agents/${a.id}`} className="text-base font-semibold hover:underline">{a.name}</Link>
-                  <div className="text-sm"><AgentStatusWord status={a.status} reason={a.statusReason} /></div>
+                  <div className="text-sm">{a.liveStatus ? <AgentLiveStatusWord live={a.liveStatus} agentId={a.id} inboxCount={a.inboxCount} /> : <AgentStatusWord status={a.status} reason={a.statusReason} />}</div>
                   <p className="mt-1 text-sm text-muted-foreground line-clamp-2">{a.goal}</p>
                   <p className="mt-1 text-xs text-muted-foreground">
                     {a.openTaskCount} open task{a.openTaskCount === 1 ? "" : "s"} · {formatUsd(a.spend.week.usd)} this week

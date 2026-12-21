@@ -63,7 +63,7 @@ import {
   decideToolRequest,
   sendTaskMessage,
   startTask,
-  reviewTask,
+  reviewTask as reviewTaskAction,
   reviewTaskFiles,
   resolveTaskWorkload,
   workloadColumns,
@@ -87,7 +87,8 @@ import { MEMORY_TOOLS } from "./memory-tools";
 import { PREFERENCE_TOOLS } from "./preference-tools";
 import { SUGGESTION_TOOLS } from "./suggestion-tools";
 import { TASK_PROPOSAL_TOOLS } from "./task-proposal-tools";
-import { AGENT_TOOLS } from "./agent-tools";
+import { AGENT_TOOLS as AGENT_MCP_TOOLS } from "./agent-tools";
+import { INBOX_TOOLS } from "./inbox-tools";
 import { sumMemoryStats, taskMemoryStats } from "@/lib/repo-memory";
 import { sumPreferenceStats, taskPreferenceStats } from "@/lib/user-preferences";
 import { TEAM_TOOLS } from "./team-tools";
@@ -1617,7 +1618,7 @@ const reviewTask: Tool = {
     if (!decision) throw new McpToolError("'decision' (or 'files') is required.");
     const feedback = argString(args, "feedback");
     await requireTask(id);
-    const updated = unwrap(await reviewTask(id, decision, feedback, `MCP · ${ctx.tokenName}`));
+    const updated = unwrap(await reviewTaskAction(id, decision, feedback, `MCP · ${ctx.tokenName}`));
     if (decision === "request_changes") {
       return {
         ok: true,
@@ -1634,8 +1635,6 @@ const reviewTask: Tool = {
       message: decision === "approve" ? "Marked as reviewed (moved to Done)." : "Moved back to In Review.",
       task: summarizeTask(updated),
     };
-  },
-};
   },
 };
 
@@ -1696,7 +1695,9 @@ export const MCP_TOOLS: Tool[] = [
   ...TASK_PROPOSAL_TOOLS,
   // Agents (long-lived, goal-driven owners of tasks): list_agents, get_agent (read); create_agent,
   // update_agent, wake_agent, delete_agent (write).
-  ...AGENT_TOOLS,
+  ...AGENT_MCP_TOOLS,
+  // The Inbox (everything waiting for a human): list_inbox (read); decide_inbox_item (write).
+  ...INBOX_TOOLS,
   // Agent teams: list_teams, get_team (read); create_team, update_team, delete_team, add_team_member,
   // update_team_member, remove_team_member, reorder_team_members (write).
   ...TEAM_TOOLS,
@@ -1826,7 +1827,7 @@ export const MCP_INSTRUCTIONS = [
     "them. A member with requiresApproval pauses the pipeline after its stage until approved (approve_team_stage).",
   "The Skills Library holds reusable agent instructions: list_skills/get_skill read them, and create_skill, " +
     "update_skill and delete_skill manage manual ones. Skills synced from a Git repository are read-only.",
-  "To change things: create_task, update_task, start_task, cancel_task, delete_task, approve_team_stage, send_task_message, review_task. " +
+  "To change things: create_task, update_task, start_task, cancel_task, delete_task, approve_team_stage, send_task_message, review_task, decide_inbox_item. " +
     "Confirm with the user before cancelling or deleting tasks or teams, or creating more than a couple of tasks at once.",
 ].join("\n\n");
 

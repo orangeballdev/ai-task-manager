@@ -115,6 +115,9 @@ export const CHAT_CONFIRMATION: Readonly<Record<string, ConfirmationRule>> = {
   update_agent: true,
   wake_agent: false,
   delete_agent: true,
+  // Inbox: a decision may approve a team stage or install a package (as approve_team_stage /
+  // decide_tool_request do), so it asks.
+  decide_inbox_item: true,
   // Teams and skills: shared configuration.
   create_team: true,
   update_team: true,

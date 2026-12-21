@@ -58,6 +58,7 @@ Detailed design notes are split by area so an agent only loads what it needs. **
 | Saved repositories | `docs/architecture/repo-defaults.md` | per-repo task/git/team defaults, concurrency limits, repo memory (lessons from reviews), user output preferences, rule suggestions (repeated review feedback → permanent rules), suggested tasks (scheduled repo scans → proposed to-dos), repo Q&A |
 | Agent environment | `docs/architecture/agent-environment.md` | external CLI tool access, external MCP servers, connectors (Gmail/Calendar/Drive/Notion), Skills Library |
 | Agents | `docs/architecture/agents.md` | goal-driven agents that own tasks: wake rules (cron, event triggers, wake now), the one-shot cycle (triage on the fast model → one read-only planning run → tasks/proposals), hard budgets, REST/MCP |
+| Inbox | `docs/architecture/inbox.md` | the Inbox (approvals, tool requests, reviews, agent proposals; extension points for questions and rule approvals), decisions through the existing actions, list ⇄ split view, the derived agent status (Working / Idle / Needs you / Blocked) |
 | Review-only tickets | `docs/architecture/review-only.md` | tickets that never run |
 | Email | `docs/architecture/email.md` | SMTP/SES transport and every outgoing email |
 | Platform assistant | `docs/architecture/assistant.md` | `/api/assistant` tool-calling chat, the `/chat` page, chat file attachments, bulk task fan-out, confirmation of bulk/destructive actions, conversation history, assistant-mode webhooks (non-interactive runs, auto-approval guardrails) |

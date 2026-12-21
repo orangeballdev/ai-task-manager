@@ -9,6 +9,17 @@ user-noticeable fixes. Each entry is a `## YYYY-MM-DD · Title` heading, a one-p
 summary (shown on the homepage and in the feed), then optional detail. Link docs pages
 as root paths, e.g. `/docs/teams`.
 
+## 2026-12-21 · An Inbox you can act on, and live agent status
+
+The Inbox now collects everything that needs you in one place: team stages waiting for approval, tool requests, finished work to review and proposals from your agents. Approve, reject or reply right from the list, without opening each task.
+
+- Every item shows where it came from (the agent or task), what it is and when it arrived, with the action that fits it: Approve, Retry, Mark done, Accept, Request changes, Decline or Dismiss. Approve and Reject wait a few seconds with Undo before they take effect.
+- On wide screens (1280px and up) the Inbox opens as a split view: the list on the left and the selected item in full on the right, with its context and a reply box. Switch between list and split at any time; the app remembers your choice. Use j/k or the arrow keys to move and Enter to open.
+- Agents now show a live status dot everywhere they appear: Working, Idle (with the next wake), Needs you (something of theirs is in your Inbox) or Blocked (over budget, a failed cycle or a connector that isn't connected).
+- The Inbox is also available from the REST API and the MCP server (`list_inbox`, `decide_inbox_item`).
+
+See [the MCP server](/docs/mcp) and [the REST API](/docs/api) docs.
+
 ## 2026-12-21 · Agents that work toward a goal
 
 You can now create agents: long-lived team members with a goal, a way to measure success and a budget, that plan and queue their own tasks. Each time an agent wakes, on a schedule, when one of its tasks finishes or fails, or when you press "Wake now", it takes a quick look at its goal, its notes and how its recent tasks went, and decides the next one to three things to do.

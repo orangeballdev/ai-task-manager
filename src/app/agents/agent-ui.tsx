@@ -1,6 +1,8 @@
 // Small shared bits of the Agents pages.
 import { StatusWord } from "@/components/shell/StatusWord";
+import Link from "next/link";
 import type { StatusTone } from "@/lib/shell";
+import type { AgentLiveStatus } from "@/lib/agents";
 
 const AGENT_STATUS: Record<string, { label: string; tone: StatusTone }> = {
   active: { label: "Active", tone: "running" },
@@ -26,6 +28,24 @@ export function AgentStatusWord({ status, reason }: { status: string; reason?: s
     <span>
       <StatusWord label={s.label} tone={s.tone} />
       {reason ? <span className="text-muted-foreground"> · {reason}</span> : null}
+    </span>
+  );
+}
+
+/**
+ * The derived live status (Working / Idle / Needs you / Blocked, deriveAgentStatus) as a coloured
+ * dot + word, with its detail, and a link to the agent's Inbox items when there are any.
+ */
+export function AgentLiveStatusWord({ live, agentId, inboxCount = 0 }: { live: AgentLiveStatus; agentId: string; inboxCount?: number }) {
+  return (
+    <span className="inline-flex flex-wrap items-center gap-x-1" data-state={live.state} data-testid="agent-live-status">
+      <StatusWord label={live.label} tone={live.tone} />
+      {live.detail && !(live.state === "needs_you" && inboxCount > 0) ? <span className="text-muted-foreground">· {live.detail}</span> : null}
+      {inboxCount > 0 ? (
+        <span className="text-muted-foreground">
+          · <Link href={`/inbox?agent=${encodeURIComponent(agentId)}`} className="text-status-needs hover:underline">{inboxCount} in your inbox</Link>
+        </span>
+      ) : null}
     </span>
   );
 }

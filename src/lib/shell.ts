@@ -161,6 +161,9 @@ export interface ShellAgent {
   state?: "working" | "idle" | "needs_you" | "blocked";
 }
 
+/** Window event a page dispatches to make the sidebar refetch /api/shell at once (badge, agents). */
+export const SHELL_REFRESH_EVENT = "ctm:shell-refresh";
+
 // ---------------------------------------------------------------------------------------
 // Relative time ("Edited 2 min ago")
 // ---------------------------------------------------------------------------------------
