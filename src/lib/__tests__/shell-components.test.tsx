@@ -53,11 +53,11 @@ const rail = (over: Partial<IconRailProps> = {}) =>
 
 test("the icon rail labels every item and gives it a tooltip", () => {
   const html = rail({ active: "tasks" });
-  for (const label of ["Search", "Inbox — 7 need you", "Assistant", "Task board, 38 tasks", "Task list", "Agents", "Files", "Skills", "Repositories", "Vault", "More pages", "New task"]) {
+  for (const label of ["Search", "Inbox — 7 need you", "Assistant", "Task board, 38 tasks", "Agents", "Files", "Skills", "Repositories", "Vault", "Analytics", "Teams", "Webhooks", "New task"]) {
     assert.ok(html.includes(`aria-label="${label}"`), label);
   }
   assert.match(html, /data-tip="Search  ⌘K"/);
-  for (const href of ["/inbox", "/chat", "/tasks/kanban", "/tasks", "/agents", "/files", "/skills", "/repositories", "/settings/connectors", "/tasks/new"]) {
+  for (const href of ["/inbox", "/chat", "/tasks/kanban", "/agents", "/files", "/skills", "/repositories", "/settings/connectors", "/analytics", "/teams", "/webhooks", "/tasks/new"]) {
     assert.ok(html.includes(`href="${href}"`), href);
   }
   // Workloads are the board's own filter chips, not rail items.
@@ -65,9 +65,14 @@ test("the icon rail labels every item and gives it a tooltip", () => {
   assert.equal(count(html, 'aria-current="page"'), 1);
   // Without a board, Tasks opens the list.
   assert.match(rail({ taskBoardEnabled: false }), /aria-label="Tasks, 38 tasks"/);
-  // The remaining pages are behind More (its popup isn't rendered while closed).
-  const source = read("src/components/shell/IconRail.tsx");
-  for (const href of ["/analytics", "/teams", "/webhooks"]) assert.ok(source.includes(`href: "${href}"`), href);
+  // The task list isn't a rail item (the palette's Jump to has it); the board item stays lit on it.
+  assert.doesNotMatch(html, /aria-label="Task list"/);
+  assert.doesNotMatch(html, /href="\/tasks"/);
+  assert.equal(count(rail({ active: "task-list" }), 'aria-current="page"'), 1);
+  // No overflow menu: every page is a rail item.
+  assert.doesNotMatch(html, /More pages/);
+  assert.equal(count(rail({ active: "teams" }), 'aria-current="page"'), 1);
+  assert.match(rail({ active: "teams" }), /aria-current="page"[^>]*href="\/teams"|href="\/teams"[^>]*aria-current="page"/);
 });
 
 test("the rail is the only nav bar", () => {

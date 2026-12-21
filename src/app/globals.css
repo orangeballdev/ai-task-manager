@@ -325,7 +325,7 @@ html.app-frame, html.app-frame body {
     top: 0;
     bottom: 0;
     left: 0;
-    z-index: 50; /* no higher: the More and You menus (z-50, later in the page) open over it */
+    z-index: 50; /* no higher: the You menu (z-50, later in the page) opens over it */
     width: min(300px, calc(100vw - 56px));
     transform: translateX(-120%);
     transition: transform .25s ease;
