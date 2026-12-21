@@ -1,7 +1,9 @@
 "use client";
 // The Home hero: one prompt whose removable chips pick the workload and the repo (from the
-// enabled workloads and saved repositories). Submitting opens the assistant chat with the
-// prompt and chips pre-filled; the chat turns it into tasks (src/lib/shell.ts → /chat?q=…).
+// enabled workloads and saved repositories), with the chat reply box's provider / model /
+// effort pickers (ChatModelPicker, same state hook). Submitting opens the assistant chat with
+// the prompt, chips and picks pre-filled; the chat sends it as its first message with those
+// picks and turns it into tasks (src/lib/shell.ts → /chat?q=…&provider=…&model=…&effort=…).
 import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowUp, GitBranch, Plus, X } from "lucide-react";
@@ -15,6 +17,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { WorkloadIcon } from "@/components/shell/icons";
+import { ChatModelPicker, useChatModelChoice } from "@/components/chat/ChatModelPicker";
 import { assistantHrefFor, INITIAL_COMPOSER, type ShellWorkload } from "@/lib/shell";
 
 export interface RepoChoice {
@@ -57,6 +60,8 @@ export function HomeHero({ workloads, repos }: {
   const [workload, setWorkload] = useState<string | null>(INITIAL_COMPOSER.workload);
   const [repo, setRepo] = useState<string | null>(INITIAL_COMPOSER.repo);
   const [submitting, setSubmitting] = useState(false);
+  // Same defaults as a new chat: automatic provider, the connection's own model, medium effort.
+  const { providerChoice, modelChoice, effort, pickerProps } = useChatModelChoice();
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const wl = workloads.find((w) => w.id === workload) ?? null;
   const rp = repos.find((r) => r.url === repo) ?? null;
@@ -65,7 +70,7 @@ export function HomeHero({ workloads, repos }: {
     e?.preventDefault();
     if (!text.trim() || submitting) return;
     setSubmitting(true);
-    router.push(assistantHrefFor({ text, workload, repo }));
+    router.push(assistantHrefFor({ text, workload, repo, providerId: providerChoice, model: modelChoice, effort }));
   }
 
   return (
@@ -150,7 +155,10 @@ export function HomeHero({ workloads, repos }: {
           className="min-h-[84px] w-full resize-none bg-transparent py-1.5 text-[18px] leading-normal text-foreground outline-none placeholder:text-faint"
         />
         <div className="flex items-center gap-1.5">
-          <span className="ml-auto mr-1.5 hidden text-[12.5px] text-faint sm:inline">
+          <div className="flex min-w-0 flex-1 items-center text-xs text-muted-foreground">
+            <ChatModelPicker {...pickerProps} disabled={submitting} />
+          </div>
+          <span className="mr-1.5 hidden whitespace-nowrap text-[12.5px] text-faint md:inline">
             Shift+<kbd className="rounded-[5px] border border-b-2 border-line2 px-1 text-[11.5px] text-muted-foreground">↵</kbd> new line ·{" "}
             <kbd className="rounded-[5px] border border-b-2 border-line2 px-1 text-[11.5px] text-muted-foreground">↵</kbd> to send
           </span>
@@ -159,7 +167,7 @@ export function HomeHero({ workloads, repos }: {
             disabled={!text.trim() || submitting}
             aria-label="Send to the assistant"
             title="Send"
-            className="ml-auto grid size-[38px] place-items-center rounded-xl bg-primary text-primary-foreground outline-none transition hover:brightness-125 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:opacity-40 sm:ml-0"
+            className="grid size-[38px] flex-none place-items-center rounded-xl bg-primary text-primary-foreground outline-none transition hover:brightness-125 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:opacity-40"
           >
             <ArrowUp className="size-[18px]" aria-hidden="true" />
           </button>

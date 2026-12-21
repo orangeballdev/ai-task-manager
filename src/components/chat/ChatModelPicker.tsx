@@ -6,7 +6,8 @@
 import { useEffect, useState } from "react";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { EFFORT_LABELS, type TaskEffort } from "@/lib/effort";
-import { getModelsForProviderType, type ModelOption } from "@/lib/models";
+import { DEFAULT_ASSISTANT_MODEL, getModelsForProviderType, type ModelOption } from "@/lib/models";
+import { chatEffortLevels, DEFAULT_CHAT_EFFORT, fitChatEffort } from "@/lib/assistant-chat";
 
 interface ProviderOption {
   id: string;
@@ -68,6 +69,45 @@ export function useChatModelOptions(providerChoice: string): ChatModelOptions {
   const loaded = modelInfo && modelInfo.forId === effectiveId ? modelInfo : null;
   const models = loaded?.models.length ? loaded.models : getModelsForProviderType(effective?.type ?? "api");
   return { providers, effective, models, defaultModel: loaded?.defaultModel ?? null };
+}
+
+/** The composer's starting choice ("" = automatic provider / the connection's own model). */
+export interface ChatModelInitial {
+  providerId?: string | null;
+  model?: string | null;
+  effort?: TaskEffort | null;
+}
+
+/**
+ * The pickers' state, shared by the chat reply box (ChatApp) and the Home composer (HomeHero):
+ * the raw choices, the options loaded for them, the effort levels on offer and the effort
+ * fitted to them (what to send). `pickerProps` wires ChatModelPicker to it; changing the
+ * provider resets the model, since another connection's models differ.
+ */
+export function useChatModelChoice(initial: ChatModelInitial = {}) {
+  const [providerChoice, setProviderChoice] = useState(initial.providerId ?? "");
+  const [modelChoice, setModelChoice] = useState(initial.model ?? "");
+  const [effortChoice, setEffortChoice] = useState<TaskEffort>(initial.effort ?? DEFAULT_CHAT_EFFORT);
+  const options = useChatModelOptions(providerChoice);
+  const levels = chatEffortLevels(
+    options.effective?.type,
+    modelChoice || options.defaultModel || (options.effective?.type === "api" ? DEFAULT_ASSISTANT_MODEL : null),
+  );
+  const effort = fitChatEffort(effortChoice, levels);
+  const pickerProps: Omit<Props, "disabled"> = {
+    options,
+    providerChoice,
+    onProviderChange: (id) => {
+      setProviderChoice(id);
+      setModelChoice(""); // another connection's models differ
+    },
+    modelChoice,
+    onModelChange: setModelChoice,
+    effort,
+    levels,
+    onEffortChange: setEffortChoice,
+  };
+  return { providerChoice, setProviderChoice, modelChoice, setModelChoice, setEffortChoice, effort, levels, options, pickerProps };
 }
 
 interface Props {

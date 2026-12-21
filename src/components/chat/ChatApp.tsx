@@ -11,7 +11,7 @@
 // (PendingApprovalsBanner, derived from the stored actions by src/lib/assistant-approvals.ts).
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { assistantMessageFor, homePromptFromParams, SHELL_REFRESH_EVENT } from "@/lib/shell";
+import { assistantMessageFor, homeModelChoice, homePromptFromParams, SHELL_REFRESH_EVENT } from "@/lib/shell";
 import { approvalCardDomId, JUMP_HIGHLIGHT_MS, pendingApprovals, pendingBanner, pendingSendHint } from "@/lib/assistant-approvals";
 import { getWorkloadPlugin } from "@/plugins/registry";
 import Link from "next/link";
@@ -22,7 +22,7 @@ import { checkAttachment } from "@/lib/assistant-attachments";
 import type { DisplayMessage } from "@/lib/assistant";
 import {
   applyEvent,
-  chatEffortLevels,
+  chatMessageBody,
   chatModelChoice,
   DEFAULT_CHAT_EFFORT,
   finishTurn,
@@ -54,10 +54,8 @@ import { ChatSidebar } from "./ChatSidebar";
 import { ChatMessageList } from "./ChatMessages";
 import { ChatComposer, type ComposerAttachment } from "./ChatComposer";
 import { ClaudeSpark } from "./ClaudeSpark";
-import { ChatModelPicker, useChatModelOptions } from "./ChatModelPicker";
+import { ChatModelPicker, useChatModelChoice } from "./ChatModelPicker";
 import { PendingApprovalsBanner, PendingSendHint } from "./PendingApprovalsBanner";
-import { DEFAULT_ASSISTANT_MODEL } from "@/lib/models";
-import type { TaskEffort } from "@/lib/effort";
 
 const API = "/api/assistant/conversations";
 
@@ -159,16 +157,12 @@ export function ChatApp() {
     return () => clearInterval(t);
   }, []);
   // Composer pickers: "" = automatic provider / the connection's own model. They carry over
-  // to a new chat; opening a conversation switches to what it last used.
-  const [providerChoice, setProviderChoice] = useState("");
-  const [modelChoice, setModelChoice] = useState("");
-  const [effortChoice, setEffortChoice] = useState<TaskEffort>(DEFAULT_CHAT_EFFORT);
-  const modelOptions = useChatModelOptions(providerChoice);
-  const effortLevels = chatEffortLevels(
-    modelOptions.effective?.type,
-    modelChoice || modelOptions.defaultModel || (modelOptions.effective?.type === "api" ? DEFAULT_ASSISTANT_MODEL : null),
+  // to a new chat; opening a conversation switches to what it last used. A hand-off from
+  // Home (?q=…&provider=…&model=…&effort=…) starts with what was picked there, so its first
+  // message (sent on mount, below) and the reply box use the same choice.
+  const { providerChoice, setProviderChoice, modelChoice, setModelChoice, setEffortChoice, effort, pickerProps } = useChatModelChoice(
+    !searchParams.get("c") && homePromptFromParams(searchParams) ? homeModelChoice(searchParams) : {},
   );
-  const effort = fitChatEffort(effortChoice, effortLevels);
   const abortRef = useRef<AbortController | null>(null);
   const creatingRef = useRef<Promise<string> | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -552,13 +546,7 @@ export function ChatApp() {
         fetch(`${API}/${encodeURIComponent(id)}/messages`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            content: text,
-            attachmentIds: files.map((a) => a.id),
-            providerId: providerChoice,
-            model: modelChoice,
-            ...(effort ? { effort } : {}),
-          }),
+          body: JSON.stringify(chatMessageBody(text, files.map((a) => a.id), { providerId: providerChoice, model: modelChoice, effort })),
           signal,
         }),
       );
@@ -782,20 +770,7 @@ export function ChatApp() {
       autoFocus
       placeholder={empty ? "How can I help you today?" : busy ? "Queue a message — it's sent when the reply finishes…" : "Reply…"}
       footer={
-        <ChatModelPicker
-          options={modelOptions}
-          providerChoice={providerChoice}
-          onProviderChange={(id) => {
-            setProviderChoice(id);
-            setModelChoice(""); // another connection's models differ
-          }}
-          modelChoice={modelChoice}
-          onModelChange={setModelChoice}
-          effort={effort}
-          levels={effortLevels}
-          onEffortChange={setEffortChoice}
-          disabled={busy}
-        />
+        <ChatModelPicker {...pickerProps} disabled={busy} />
       }
     />
   );

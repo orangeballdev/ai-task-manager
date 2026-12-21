@@ -653,3 +653,42 @@ describe("clearing a conversation's history", () => {
     assert.ok(fresh.some((e) => e.type === "done"), JSON.stringify(fresh));
   });
 });
+
+describe("starting a chat from Home with the composer's provider, model and effort", () => {
+  it("the first message runs on the picked connection, model and effort, and the chat keeps them", async () => {
+    const { assistantHrefFor, assistantMessageFor, homeModelChoice, homePromptFromParams } = await import("../shell");
+    const { chatMessageBody } = await import("../assistant-chat");
+    // A second, non-default connection: "Auto" would never pick it.
+    const second = await prisma.aIProvider.create({
+      data: { name: "Second Anthropic", type: "api", isDefault: false, isEnabled: true, apiKey: "sk-second", baseUrl, model: "claude-opus-5-5" },
+    });
+    try {
+      // Home → /chat?q=…&provider=…&model=…&effort=… → the chat's first message, as ChatApp sends it.
+      const href = assistantHrefFor({ text: "Plan the release", providerId: second.id, model: "claude-sonnet-5-5", effort: "high" });
+      const params = new URLSearchParams(href.split("?")[1]);
+      const body = chatMessageBody(assistantMessageFor(homePromptFromParams(params)!), [], homeModelChoice(params));
+
+      const created = await conversationsRoute.POST(request("/api/assistant/conversations", { method: "POST", token: tokenA, json: {} }));
+      const convId = (await created.json()).id;
+      const calls: { model?: string; output_config?: { effort?: string } }[] = [];
+      replies.push((b) => {
+        calls.push(b);
+        return [{ type: "text", text: "Planned." }];
+      });
+      const res = await messagesRoute.POST(request(`/x`, { method: "POST", token: tokenA, json: body }), p({ id: convId }));
+      assert.equal(res.status, 200);
+      assert.ok((await events(res)).some((e) => e.type === "done"));
+      assert.equal(calls.length, 1, "the model was called once");
+      assert.equal(calls[0].model, "claude-sonnet-5-5");
+      assert.equal(calls[0].output_config?.effort, "high");
+
+      // The conversation remembers the picks, so the chat's reply box shows them when reopened.
+      const detail = await (await conversationRoute.GET(request(`/x`, { token: tokenA }), p({ id: convId }))).json();
+      assert.equal(detail.providerId, second.id);
+      assert.equal(detail.model, "claude-sonnet-5-5");
+      assert.equal(detail.effort, "high");
+    } finally {
+      await prisma.aIProvider.delete({ where: { id: second.id } });
+    }
+  });
+});

@@ -8,6 +8,7 @@ import { attachmentMarker } from "../assistant-attachments";
 import {
   applyEvent,
   chatEffortLevels,
+  chatMessageBody,
   chatModelChoice,
   fitChatEffort,
   describeSystemNote,
@@ -215,4 +216,16 @@ test("chatModelChoice: default aliases mean the connection's own model", () => {
   assert.equal(chatModelChoice("default"), "");
   assert.equal(chatModelChoice("Auto"), "");
   assert.equal(chatModelChoice("claude-opus-5-5"), "claude-opus-5-5");
+});
+
+test("chatMessageBody: the composer's picks go with every message; no effort when none is on offer", () => {
+  assert.deepEqual(chatMessageBody("Hi", ["a1"], { providerId: "p1", model: "claude-sonnet-5-5", effort: "high" }), {
+    content: "Hi",
+    attachmentIds: ["a1"],
+    providerId: "p1",
+    model: "claude-sonnet-5-5",
+    effort: "high",
+  });
+  // "" = automatic provider / the connection's own model (sent, so the server doesn't fall back to the last one used).
+  assert.deepEqual(chatMessageBody("Hi", [], { providerId: "", model: "", effort: null }), { content: "Hi", attachmentIds: [], providerId: "", model: "" });
 });

@@ -351,6 +351,25 @@ export function fitChatEffort(current: string | null | undefined, levels: readon
   return below.length ? below[below.length - 1] : levels[0];
 }
 
+/**
+ * The JSON body of POST /api/assistant/conversations/:id/messages: the text, the files, and
+ * the composer's pickers — provider "" = automatic, model "" = the connection's own, and the
+ * effort (already fitted to the levels on offer) left out when there's none.
+ */
+export function chatMessageBody(
+  text: string,
+  attachmentIds: string[],
+  choice: { providerId: string; model: string; effort: TaskEffort | null },
+): { content: string; attachmentIds: string[]; providerId: string; model: string; effort?: TaskEffort } {
+  return {
+    content: text,
+    attachmentIds,
+    providerId: choice.providerId,
+    model: choice.model,
+    ...(choice.effort ? { effort: choice.effort } : {}),
+  };
+}
+
 /** The composer's model choice from a saved conversation model ("default" etc. = the connection's own). */
 export function chatModelChoice(saved: string | null | undefined): string {
   const m = saved?.trim() ?? "";

@@ -12,6 +12,7 @@ import {
   buildPaletteItems,
   filterPalette,
   formatSpend,
+  homeModelChoice,
   homePromptFromParams,
   initialsOf,
   isDrawerViewport,
@@ -210,9 +211,23 @@ test("the hero's prompt and chips round-trip through the /chat URL", () => {
   const href = assistantHrefFor({ text: "  Fix the share sheet  ", workload: "coding", repo: "git@github.com:me/app.git" });
   assert.match(href, /^\/chat\?/);
   const params = new URLSearchParams(href.split("?")[1]);
-  assert.deepEqual(homePromptFromParams(params), { text: "Fix the share sheet", workload: "coding", repo: "git@github.com:me/app.git" });
+  assert.deepEqual(homePromptFromParams(params), { text: "Fix the share sheet", workload: "coding", repo: "git@github.com:me/app.git", providerId: "", model: "", effort: null });
   assert.equal(homePromptFromParams(new URLSearchParams("c=conv1")), null);
-  assert.deepEqual(homePromptFromParams(new URLSearchParams("q=hi")), { text: "hi", workload: null, repo: null });
+  assert.deepEqual(homePromptFromParams(new URLSearchParams("q=hi")), { text: "hi", workload: null, repo: null, providerId: "", model: "", effort: null });
+});
+
+test("the composer's provider, model and effort round-trip through the /chat URL", () => {
+  const href = assistantHrefFor({ text: "Plan the release", providerId: "prov_1", model: "claude-sonnet-5-5", effort: "high" });
+  const params = new URLSearchParams(href.split("?")[1]);
+  assert.equal(params.get("provider"), "prov_1");
+  assert.equal(params.get("model"), "claude-sonnet-5-5");
+  assert.equal(params.get("effort"), "high");
+  assert.deepEqual(homePromptFromParams(params), { text: "Plan the release", workload: null, repo: null, providerId: "prov_1", model: "claude-sonnet-5-5", effort: "high" });
+  assert.deepEqual(homeModelChoice(params), { providerId: "prov_1", model: "claude-sonnet-5-5", effort: "high" });
+  // Automatic provider / default model aren't written: the chat's own defaults apply.
+  assert.equal(assistantHrefFor({ text: "Hi", providerId: "", model: "", effort: null }), "/chat?q=Hi");
+  // A bad effort in a hand-edited URL is dropped, not passed on.
+  assert.deepEqual(homeModelChoice(new URLSearchParams("q=hi&effort=turbo")), { providerId: "", model: "", effort: null });
 });
 
 test("the first chat message carries the chosen chips as context lines", () => {

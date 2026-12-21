@@ -6,6 +6,7 @@
 import { columnFor } from "./kanban-column";
 import { parseFileReviews } from "./file-review";
 import type { Task } from "./types";
+import { normalizeEffort, type TaskEffort } from "./effort";
 
 // ---------------------------------------------------------------------------------------
 // Status words
@@ -369,6 +370,21 @@ export interface HomePrompt {
   text: string;
   workload?: string | null;
   repo?: string | null;
+  /**
+   * The composer's provider / model / effort pickers (the chat reply box's, ChatModelPicker).
+   * Provider and model use the picker's values: "" or left out = automatic provider / the
+   * connection's own model. Effort is a level; left out = the chat's default.
+   */
+  providerId?: string | null;
+  model?: string | null;
+  effort?: TaskEffort | null;
+}
+
+/** The pickers' part of a hand-off, as the chat composer's initial choice. */
+export interface HomeModelChoice {
+  providerId: string;
+  model: string;
+  effort: TaskEffort | null;
 }
 
 /**
@@ -384,6 +400,11 @@ export function assistantHrefFor(prompt: HomePrompt): string {
   params.set("q", prompt.text.trim());
   if (prompt.workload) params.set("workload", prompt.workload);
   if (prompt.repo) params.set("repo", prompt.repo);
+  // Only real choices go in the URL: automatic provider / default model are the chat's own defaults.
+  if (prompt.providerId) params.set("provider", prompt.providerId);
+  if (prompt.model) params.set("model", prompt.model);
+  const effort = normalizeEffort(prompt.effort);
+  if (effort) params.set("effort", effort);
   return `/chat?${params.toString()}`;
 }
 
@@ -391,7 +412,24 @@ export function assistantHrefFor(prompt: HomePrompt): string {
 export function homePromptFromParams(params: { get(name: string): string | null }): HomePrompt | null {
   const text = (params.get("q") ?? "").trim();
   if (!text) return null;
-  return { text, workload: params.get("workload") || null, repo: params.get("repo") || null };
+  return {
+    text,
+    workload: params.get("workload") || null,
+    repo: params.get("repo") || null,
+    ...homeModelChoice(params),
+  };
+}
+
+/**
+ * The provider / model / effort a hand-off carries, as the chat composer's starting choice:
+ * "" for automatic provider / default model, and an effort only when it's a valid level.
+ */
+export function homeModelChoice(params: { get(name: string): string | null }): HomeModelChoice {
+  return {
+    providerId: (params.get("provider") ?? "").trim(),
+    model: (params.get("model") ?? "").trim(),
+    effort: normalizeEffort(params.get("effort")),
+  };
 }
 
 /**
