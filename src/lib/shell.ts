@@ -449,7 +449,7 @@ export function buildPaletteItems(opts: {
     { id: "chat", group: "Jump to", label: "Assistant chat", href: "/chat", icon: "chat", keywords: "assistant" },
     ...opts.workloads.map((w) => ({ id: `wl:${w.id}`, group: "Jump to" as const, label: `${w.label} tasks`, href: `/tasks/kanban?workload=${encodeURIComponent(w.id)}`, icon: `workload:${w.id}` as const, keywords: "workload" })),
     { id: "files", group: "Jump to", label: "Files", href: "/files", icon: "files" },
-    { id: "skills", group: "Jump to", label: "Skills & Voice", href: "/skills", icon: "skills" },
+    { id: "skills", group: "Jump to", label: "Skills", href: "/skills", icon: "skills" },
     { id: "voice", group: "Jump to", label: "Voice", href: "/skills/voice", icon: "skills", keywords: "writing style tone onboarding" },
     { id: "repos", group: "Jump to", label: "Repositories", href: "/repositories", icon: "repos" },
     { id: "connectors", group: "Jump to", label: "Connectors & Vault", href: "/settings/connectors", icon: "connectors" },

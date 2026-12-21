@@ -48,10 +48,13 @@ test("the icon rail labels every icon-only item and gives it a tooltip", () => {
   const html = renderToStaticMarkup(
     <IconRail active="workload:video" workloads={data().workloads} collapsed={false} drawerOpen={false} onToggleSidebar={noop} onSearch={noop} />,
   );
-  for (const label of ["Collapse sidebar", "Home", "Search", "Coding tasks", "Video tasks", "Files", "Skills &amp; Voice", "Repositories", "Connectors &amp; Vault", "Settings", "New task"]) {
+  for (const label of ["Collapse sidebar", "Home", "Search", "Coding tasks", "Video tasks", "Files", "Skills", "Repositories", "Connectors &amp; Vault", "Settings", "New task"]) {
     assert.match(html, new RegExp(`aria-label="${label}"`), label);
   }
   assert.match(html, /data-tip="Search  ⌘K"/);
+  // The Skills item reads just "Skills" (tooltip and label); the route is unchanged.
+  assert.match(html, /href="\/skills" aria-label="Skills" data-tip="Skills"/);
+  assert.doesNotMatch(html, /Voice/);
   // One icon per enabled workload, opening the board filtered to it; the current one is "on".
   assert.match(html, /href="\/tasks\/kanban\?workload=coding"/);
   assert.match(html, /href="\/tasks\/kanban\?workload=video"[^>]*aria-current="page"/);
@@ -130,7 +133,6 @@ test("the sidebar: Inbox badge, Tasks count, Recent rows, Show all, and the foot
       pendingProposals={0}
       pendingSuggestions={2}
       docsUrl="https://example.test/docs/"
-      feedbackUrl="https://example.test/issues/new"
     />,
   );
   assert.match(html, /href="\/inbox"[^>]*aria-current="page"/);
@@ -146,7 +148,9 @@ test("the sidebar: Inbox badge, Tasks count, Recent rows, Show all, and the foot
   assert.match(html, /\$214\.80 this month/);
   assert.match(html, />Joe Cobain</);
   assert.match(html, />JC</);
-  assert.match(html, /aria-label="Send feedback"/);
+  // The footer keeps the Settings gear; the "Create issue" / feedback button is gone.
+  assert.match(html, /href="\/settings" aria-label="Settings"/);
+  assert.doesNotMatch(html, /Send feedback|Create issue|issues\/new/);
   assert.match(html, /aria-label="Workspace menu"/);
   // Pending rule suggestions get their own nav item, proposals (0) don't.
   assert.match(html, /href="\/suggestions"/);
@@ -158,7 +162,7 @@ test("the sidebar: Inbox badge, Tasks count, Recent rows, Show all, and the foot
 
 test("without a board, Tasks links to the list; without sign-in the footer still names the user", () => {
   const html = renderToStaticMarkup(
-    <Sidebar data={data({ needsYouCount: 0, recent: [] })} active={null} activeTaskId={null} user={null} taskBoardEnabled={false} pendingProposals={0} pendingSuggestions={0} docsUrl="d" feedbackUrl="f" />,
+    <Sidebar data={data({ needsYouCount: 0, recent: [] })} active={null} activeTaskId={null} user={null} taskBoardEnabled={false} pendingProposals={0} pendingSuggestions={0} docsUrl="d" />,
   );
   assert.doesNotMatch(html, /href="\/tasks\/kanban"/);
   assert.match(html, /No tasks yet/);
@@ -167,7 +171,7 @@ test("without a board, Tasks links to the list; without sign-in the footer still
 });
 
 test("pending chat approvals: an orange count on Assistant, linking to the chat — not on /chat itself", () => {
-  const props = { activeTaskId: null, user: null, taskBoardEnabled: true, pendingProposals: 0, pendingSuggestions: 0, docsUrl: "d", feedbackUrl: "f" };
+  const props = { activeTaskId: null, user: null, taskBoardEnabled: true, pendingProposals: 0, pendingSuggestions: 0, docsUrl: "d" };
   const withApprovals = data({ chatApprovals: { count: 2, href: "/chat?c=c1" } });
   const html = renderToStaticMarkup(<Sidebar data={withApprovals} active="inbox" {...props} />);
   assert.match(html, /href="\/chat\?c=c1"/);

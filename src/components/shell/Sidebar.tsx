@@ -2,9 +2,9 @@
 // The light secondary sidebar: "Task Manager" header with a "…" menu (the pages that used
 // to sit in the top nav), primary nav (Inbox with its needs-you badge, Tasks, New), the
 // Agents section (empty until the Agent feature fills it), Recent tasks, and the footer
-// (avatar, name, this month's spend, Settings and feedback).
+// (avatar, name, this month's spend and Settings).
 import Link from "next/link";
-import { Bot, LogOut, MessageSquareText, MoreHorizontal, Plus, Settings, Shield, UserRound } from "lucide-react";
+import { Bot, LogOut, MoreHorizontal, Plus, Settings, Shield, UserRound } from "lucide-react";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -35,7 +35,6 @@ export interface SidebarProps {
   pendingProposals: number;
   pendingSuggestions: number;
   docsUrl: string;
-  feedbackUrl: string;
   onNavigate?: () => void;
 }
 
@@ -72,7 +71,7 @@ const MENU_LINKS: { href: string; label: string; icon: ShellIcon }[] = [
   { href: "/webhooks", label: "Webhooks", icon: "webhooks" },
 ];
 
-export function Sidebar({ data, active, activeTaskId, user, taskBoardEnabled, pendingProposals, pendingSuggestions, docsUrl, feedbackUrl, onNavigate }: SidebarProps) {
+export function Sidebar({ data, active, activeTaskId, user, taskBoardEnabled, pendingProposals, pendingSuggestions, docsUrl, onNavigate }: SidebarProps) {
   const tasksHref = taskBoardEnabled ? "/tasks/kanban" : "/tasks";
   const displayName = user?.name || user?.email || "You";
   // Pending chat approvals: an orange count on Assistant (not on /chat, where the banner shows them).
@@ -221,9 +220,6 @@ export function Sidebar({ data, active, activeTaskId, user, taskBoardEnabled, pe
         <Link href="/settings" onClick={onNavigate} aria-label="Settings" title="Settings" className={`grid size-[30px] place-items-center rounded-lg text-muted-foreground hover:bg-hover hover:text-foreground ${FOCUS}`}>
           <Settings className="size-[18px]" aria-hidden="true" />
         </Link>
-        <a href={feedbackUrl} target="_blank" rel="noopener noreferrer" aria-label="Send feedback" title="Send feedback" className={`grid size-[30px] place-items-center rounded-lg text-muted-foreground hover:bg-hover hover:text-foreground ${FOCUS}`}>
-          <MessageSquareText className="size-[18px]" aria-hidden="true" />
-        </a>
       </div>
     </aside>
   );

@@ -1,6 +1,6 @@
 "use client";
 // The dark ~52px icon rail: sidebar toggle, Home, Search (command palette), one icon per
-// enabled workload (the Tasks board filtered to it), Files, Skills & Voice, Repositories,
+// enabled workload (the Tasks board filtered to it), Files, Skills, Repositories,
 // Connectors & Vault, Settings, and "+" (new task). Every item is icon-only, so each has an
 // aria-label and a tooltip (hover and keyboard focus).
 import Link from "next/link";
@@ -93,7 +93,7 @@ export function IconRail({ active, workloads, collapsed, drawerOpen, onToggleSid
       })}
       <Sep />
       <RailLink href="/files" label="Files" icon="files" on={active === "files"} onNavigate={onNavigate} />
-      <RailLink href="/skills" label="Skills & Voice" icon="skills" on={active === "skills"} onNavigate={onNavigate} />
+      <RailLink href="/skills" label="Skills" icon="skills" on={active === "skills"} onNavigate={onNavigate} />
       <RailLink href="/repositories" label="Repositories" icon="repos" on={active === "repos"} onNavigate={onNavigate} />
       <RailLink href="/settings/connectors" label="Connectors & Vault" icon="connectors" on={active === "connectors"} onNavigate={onNavigate} />
       <RailLink href="/settings" label="Settings" icon="settings" on={active === "settings"} onNavigate={onNavigate} />

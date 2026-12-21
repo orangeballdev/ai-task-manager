@@ -17,7 +17,7 @@ import { AppFooter } from "@/components/AppFooter";
 import { AppShell } from "@/components/shell/AppShell";
 import { getCurrentSession } from "@/lib/auth/session";
 import { authRequired } from "@/lib/auth/http";
-import { GITHUB_URL, PUBLIC_DOCS_URL } from "@/lib/public-site";
+import { PUBLIC_DOCS_URL } from "@/lib/public-site";
 import { USER_MONITORING_KEYS, resolveUserMonitoring } from "@/lib/user-monitoring";
 import { countPendingSuggestions } from "@/lib/rule-suggestions-store";
 import { countPendingProposals } from "@/lib/task-suggestions-store";
@@ -115,7 +115,6 @@ export default async function RootLayout({ children }: { children: React.ReactNo
           pendingProposals={pendingProposals}
           pendingSuggestions={pendingSuggestions}
           docsUrl={PUBLIC_DOCS_URL}
-          feedbackUrl={`${GITHUB_URL}/issues/new`}
           headerRight={
             <>
               <HealthIndicator />

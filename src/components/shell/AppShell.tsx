@@ -47,7 +47,6 @@ export interface AppShellProps {
   pendingProposals: number;
   pendingSuggestions: number;
   docsUrl: string;
-  feedbackUrl: string;
   /** Right side of the page header (health, help). */
   headerRight?: React.ReactNode;
   /** Shown above the page (e.g. the "change your initial password" banner). */
@@ -57,7 +56,7 @@ export interface AppShellProps {
   children: React.ReactNode;
 }
 
-export function AppShell({ initialData, user, taskBoardEnabled, pendingProposals, pendingSuggestions, docsUrl, feedbackUrl, headerRight, banner, footer, children }: AppShellProps) {
+export function AppShell({ initialData, user, taskBoardEnabled, pendingProposals, pendingSuggestions, docsUrl, headerRight, banner, footer, children }: AppShellProps) {
   const pathname = usePathname() ?? "/";
   const [workload, setWorkload] = useState<string | null>(null);
   const [state, dispatch] = useReducer(shellReducer, { collapsed: false, drawerOpen: false });
@@ -185,7 +184,6 @@ export function AppShell({ initialData, user, taskBoardEnabled, pendingProposals
           pendingProposals={pendingProposals}
           pendingSuggestions={pendingSuggestions}
           docsUrl={docsUrl}
-          feedbackUrl={feedbackUrl}
           onNavigate={closeDrawer}
         />
       </div>
