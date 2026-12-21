@@ -1,5 +1,5 @@
 // The DB half of the Calm Duet app shell: what the icon rail, the sidebar (Inbox badge,
-// Recent tasks, this month's spend). The Inbox's items come from src/lib/inbox-store.ts. Rendered once by the root
+// Recent tasks). The Inbox's items come from src/lib/inbox-store.ts. Rendered once by the root
 // layout and then refreshed by the sidebar through GET /api/shell. Pure rules in
 // src/lib/shell.ts.
 import { prisma } from "./db";
@@ -64,19 +64,6 @@ export function toShellTask(row: ShellTaskRow, now = new Date()): ShellTask {
   };
 }
 
-function startOfMonth(now = new Date()): Date {
-  return new Date(now.getFullYear(), now.getMonth(), 1);
-}
-
-async function monthSpend(): Promise<number> {
-  const since = startOfMonth();
-  const [tasks, usage] = await Promise.all([
-    prisma.task.aggregate({ _sum: { estimatedCost: true }, where: { isRecurringTemplate: false, createdAt: { gte: since } } }),
-    prisma.llmGatewayUsage.aggregate({ _sum: { estimatedCost: true }, where: { createdAt: { gte: since } } }),
-  ]);
-  return (tasks._sum.estimatedCost ?? 0) + (usage._sum.estimatedCost ?? 0);
-}
-
 /**
  * `userId` is the signed-in account (null while sign-in is off): pending chat approvals are
  * per conversation owner, so they count only for the caller.
@@ -84,7 +71,7 @@ async function monthSpend(): Promise<number> {
 export async function loadShellData(userId: string | null = null): Promise<ShellData> {
   // The caller's Inbox: shared items plus their chat actions, with their read flags.
   const inbox = await loadInboxItems(prisma, { userId }).catch(() => []);
-  const [recentRows, taskCount, spend, enabled, agents, chatApprovals, chatRunning] = await Promise.all([
+  const [recentRows, taskCount, enabled, agents, chatApprovals, chatRunning] = await Promise.all([
     prisma.task.findMany({
       where: { isRecurringTemplate: false },
       select: SHELL_TASK_SELECT,
@@ -92,7 +79,6 @@ export async function loadShellData(userId: string | null = null): Promise<Shell
       take: RECENT_LIMIT,
     }) as Promise<ShellTaskRow[]>,
     prisma.task.count({ where: { isRecurringTemplate: false } }),
-    monthSpend().catch(() => 0),
     getEnabledPlugins(prisma),
     loadShellAgents(new Date(), undefined, inbox),
     loadChatApprovals(userId).catch(() => NO_CHAT_APPROVALS),
@@ -106,7 +92,6 @@ export async function loadShellData(userId: string | null = null): Promise<Shell
     chatApprovals,
     chatRunning,
     taskCount,
-    monthSpend: spend,
     workloads: enabledWorkloads(enabled).map((p) => ({ id: p.id, label: p.label, icon: p.icon })),
     agents,
   };

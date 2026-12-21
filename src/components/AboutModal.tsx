@@ -1,6 +1,6 @@
 "use client";
-import { useState } from "react";
-import { BookOpen, Bot, Bug, CircleQuestionMark, ExternalLink, Globe, X } from "lucide-react";
+import { useEffect } from "react";
+import { BookOpen, Bot, Bug, ExternalLink, Globe, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { BuildInfo } from "@/lib/build-info";
 import { GITHUB_URL, PUBLIC_DOCS_URL, PUBLIC_SITE_URL } from "@/lib/public-site";
@@ -13,9 +13,11 @@ const LINKS = [
   { href: `${GITHUB_URL}/issues`, label: "Report an issue", icon: Bug },
 ];
 
-export function AboutButton({ buildInfo }: { buildInfo: BuildInfo }) {
-  const [open, setOpen] = useState(false);
-
+/**
+ * The Help dialog (what the app is, links, version). Opened from the "You" menu's Help item;
+ * AppShell owns the open state.
+ */
+export function AboutDialog({ buildInfo, open, onClose }: { buildInfo: BuildInfo; open: boolean; onClose: () => void }) {
   const { buildTime, version, commit } = buildInfo;
   const formattedBuildTime = buildTime
     ? new Date(buildTime).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })
@@ -23,29 +25,31 @@ export function AboutButton({ buildInfo }: { buildInfo: BuildInfo }) {
   // A published image shows its tag (sha-xxxxxxx); a local build shows its commit if known.
   const versionLabel = version ?? (commit ? `local build (${commit.slice(0, 7)})` : "local build");
 
+  // Esc closes it (the menu that opened it has already closed).
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, onClose]);
+
   return (
     <>
-      <button
-        onClick={() => setOpen(true)}
-        className="text-muted-foreground hover:text-foreground transition-colors flex items-center justify-center"
-        aria-label="Help and version"
-        title="Help and version"
-      >
-        <CircleQuestionMark size={20} />
-      </button>
-
       {open && (
         <BodyPortal>
         <div
           className="fixed inset-0 z-50 flex items-start sm:items-center justify-center bg-black/60 backdrop-blur-sm overflow-y-auto p-4 sm:p-6"
-          onClick={() => setOpen(false)}
+          onClick={() => onClose()}
         >
           <div
             className="relative bg-card border border-border rounded-xl shadow-2xl max-w-md w-full mx-auto my-auto p-4 sm:p-6 max-h-[calc(100vh-2rem)] overflow-y-auto"
             onClick={(e) => e.stopPropagation()}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Help"
           >
             <button
-              onClick={() => setOpen(false)}
+              onClick={() => onClose()}
               className="absolute top-4 right-4 text-muted-foreground hover:text-foreground transition-colors"
               aria-label="Close"
             >
@@ -109,7 +113,7 @@ export function AboutButton({ buildInfo }: { buildInfo: BuildInfo }) {
               </dl>
             </div>
 
-            <Button className="mt-5 w-full" onClick={() => setOpen(false)}>
+            <Button className="mt-5 w-full" onClick={() => onClose()}>
               Close
             </Button>
           </div>

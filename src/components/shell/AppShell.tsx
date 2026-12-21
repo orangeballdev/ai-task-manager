@@ -25,6 +25,9 @@ import { IconRail } from "./IconRail";
 import { Sidebar, type ShellUser } from "./Sidebar";
 import { PageHeader } from "./PageHeader";
 import { CommandPalette } from "./CommandPalette";
+import { AboutDialog } from "@/components/AboutModal";
+import { useProviderHealth } from "@/components/provider-health/useProviderHealth";
+import type { BuildInfo } from "@/lib/build-info";
 
 /** How often the sidebar refreshes Recent / the Inbox badge / spend while the tab is visible. */
 const REFRESH_MS = 30_000;
@@ -47,13 +50,19 @@ function WorkloadParam({ onChange }: { onChange: (w: string | null) => void }) {
 
 export interface AppShellProps {
   initialData: ShellData;
+  /** The signed-in user (null without a session, or while sign-in is off). */
   user: ShellUser | null;
+  /**
+   * "Require sign-in" (authRequired(), Settings → Security). Off: no Sign in, Sign out or
+   * account items anywhere in the shell.
+   */
+  authEnabled: boolean;
+  /** For the Help dialog (version, build time). */
+  buildInfo: BuildInfo;
   taskBoardEnabled: boolean;
   pendingProposals: number;
   pendingSuggestions: number;
   docsUrl: string;
-  /** Right side of the page header (health, help). */
-  headerRight?: React.ReactNode;
   /** Shown above the page (e.g. the "change your initial password" banner). */
   banner?: React.ReactNode;
   /** Below the page (copyright footer). */
@@ -61,12 +70,18 @@ export interface AppShellProps {
   children: React.ReactNode;
 }
 
-export function AppShell({ initialData, user, taskBoardEnabled, pendingProposals, pendingSuggestions, docsUrl, headerRight, banner, footer, children }: AppShellProps) {
+export function AppShell({ initialData, user, authEnabled, buildInfo, taskBoardEnabled, pendingProposals, pendingSuggestions, docsUrl, banner, footer, children }: AppShellProps) {
   const pathname = usePathname() ?? "/";
   const router = useRouter();
   const [workload, setWorkload] = useState<string | null>(null);
   const [state, dispatch] = useReducer(shellReducer, { collapsed: false, drawerOpen: false });
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
+  const openHelp = useCallback(() => setHelpOpen(true), []);
+  const closeHelp = useCallback(() => setHelpOpen(false), []);
+  // Mounted once here: drives the You menu's Provider health item and its warning dot, and
+  // keeps the periodic health checks running.
+  const health = useProviderHealth();
   const [data, setData] = useState<ShellData>(initialData);
   const menuButtonRef = useRef<HTMLButtonElement>(null);
   const drawerRef = useRef<HTMLDivElement>(null);
@@ -189,6 +204,9 @@ export function AppShell({ initialData, user, taskBoardEnabled, pendingProposals
     [data, taskBoardEnabled, pendingProposals, pendingSuggestions, docsUrl],
   );
   const closeDrawer = () => dispatch({ type: "close-drawer" });
+  // Help opens a dialog over the page: close the drawer first so the page isn't inert behind it.
+  const onHelp = () => { closeDrawer(); openHelp(); };
+  const you = { authEnabled, user: authEnabled ? user : null, health, docsUrl, onHelp, onNavigate: closeDrawer };
   const frame = shellFrame(pathname);
 
   return (
@@ -206,12 +224,17 @@ export function AppShell({ initialData, user, taskBoardEnabled, pendingProposals
           onSearch={() => setPaletteOpen(true)}
           onNavigate={closeDrawer}
           chatApprovals={data.chatApprovals}
+          taskBoardEnabled={taskBoardEnabled}
+          you={you}
         />
         <Sidebar
           data={data}
           active={active}
           activeTaskId={activeTaskId}
-          user={user}
+          user={you.user}
+          authEnabled={authEnabled}
+          health={health}
+          onHelp={onHelp}
           taskBoardEnabled={taskBoardEnabled}
           pendingProposals={pendingProposals}
           pendingSuggestions={pendingSuggestions}
@@ -228,13 +251,13 @@ export function AppShell({ initialData, user, taskBoardEnabled, pendingProposals
           drawerOpen={state.drawerOpen}
           onMenu={() => dispatch({ type: "toggle-drawer" })}
           menuButtonRef={menuButtonRef}
-          right={headerRight}
         />
         {banner}
         <main id="main" className={frame.main}>{children}</main>
         {footer}
       </div>
       <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} items={paletteItems} />
+      <AboutDialog buildInfo={buildInfo} open={helpOpen} onClose={closeHelp} />
     </div>
   );
 }

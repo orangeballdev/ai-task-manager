@@ -2,11 +2,8 @@ import type { Metadata, Viewport } from "next";
 import { Inter, JetBrains_Mono } from "next/font/google";
 import "./globals.css";
 import Link from "next/link";
-import { BookOpen } from "lucide-react";
 import { prisma } from "@/lib/db";
-import { AboutButton } from "@/components/AboutModal";
 import { getBuildInfo } from "@/lib/build-info";
-import { ProviderHealthLink } from "@/components/provider-health/ProviderHealthLink";
 import { Toaster } from "@/components/ui/sonner";
 import { ConfirmDialogHost } from "@/components/ui/confirm-dialog";
 import { RunningTasksTitle } from "@/components/RunningTasksTitle";
@@ -72,7 +69,10 @@ export const metadata: Metadata = {
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
   const session = await getCurrentSession();
-  if (!session && (await authRequired())) {
+  // The one source of truth for "is sign-in on" (Settings → Security → Require sign-in).
+  // Off: the shell shows no Sign in, Sign out or account items anywhere.
+  const authEnabled = await authRequired();
+  if (!session && authEnabled) {
     // Signed out (and sign-in is required): only /login, /signup (and other public pages) can render here — the
     // proxy redirects everything else. Skip the nav and its polling widgets, whose
     // API calls would just 401.
@@ -115,21 +115,15 @@ export default async function RootLayout({ children }: { children: React.ReactNo
           </a>
           <AppShell
             initialData={shellData}
-            user={session ? { name: session.user.name, email: session.user.email } : null}
+            user={authEnabled && session ? { name: session.user.name, email: session.user.email } : null}
+            authEnabled={authEnabled}
+            buildInfo={buildInfo}
             taskBoardEnabled={taskBoardEnabled}
             pendingProposals={pendingProposals}
             pendingSuggestions={pendingSuggestions}
             docsUrl={PUBLIC_DOCS_URL}
-            headerRight={
-              <>
-                <ProviderHealthLink />
-                <a href={PUBLIC_DOCS_URL} target="_blank" rel="noopener noreferrer" className="hidden items-center rounded-md hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:flex" aria-label="Docs" title="Docs"><BookOpen size={19} aria-hidden="true" /></a>
-                <AboutButton buildInfo={buildInfo} />
-                {!session && <Link href="/login" className="whitespace-nowrap text-sm hover:text-foreground">Sign in</Link>}
-              </>
-            }
             banner={
-              session?.user.mustChangePassword ? (
+              authEnabled && session?.user.mustChangePassword ? (
                 <div className="border-b border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-[#8a4b00] dark:text-[#f5b56b] sm:px-8">
                   You&apos;re still using the initial password for {session.user.email}.{" "}
                   <Link href="/settings/account" className="underline underline-offset-4">Change it now</Link>

@@ -12,7 +12,6 @@ import {
   buildPaletteItems,
   filterPalette,
   finishedChats,
-  formatSpend,
   homeModelChoice,
   homePromptFromParams,
   initialsOf,
@@ -269,14 +268,12 @@ test("keyboard selection wraps around", () => {
 
 // --- Formatting ------------------------------------------------------------------------
 
-test("relative time, spend and initials", () => {
+test("relative time and initials", () => {
   assert.equal(timeAgo(new Date(NOW.getTime() - 20_000), NOW), "just now");
   assert.equal(timeAgo(new Date(NOW.getTime() - 2 * 60_000), NOW), "2 min ago");
   assert.equal(timeAgo(new Date(NOW.getTime() - 14 * 3600_000), NOW), "14 hr ago");
   assert.equal(timeAgo(new Date(NOW.getTime() - 24 * 3600_000), NOW), "1 day ago");
   assert.equal(timeAgo(new Date(NOW.getTime() - 3 * 86400_000).toISOString(), NOW), "3 days ago");
-  assert.equal(formatSpend(214.8), "$214.80");
-  assert.equal(formatSpend(0), "$0.00");
   assert.equal(initialsOf("Joe Cobain"), "JC");
   assert.equal(initialsOf(null, "joe@example.com"), "JE");
   assert.equal(initialsOf(""), "?");

@@ -17,7 +17,7 @@ import {
   type ProviderListEntry,
 } from "@/lib/provider-health-view";
 import { ProviderHealthView } from "@/components/provider-health/ProviderHealthView";
-import { ProviderHealthIndicatorLink } from "@/components/provider-health/ProviderHealthLink";
+import { YOU_MENU_HEALTH_HREF, youMenuEntries } from "@/lib/you-menu";
 import ProviderHealthPage from "@/app/settings/ai/health/page";
 import { findSettingsPage } from "@/app/settings/settings-sections";
 import { buildPaletteItems } from "@/lib/shell";
@@ -228,7 +228,8 @@ test("empty, error, loading and checks-off states", () => {
 
 // --- Entry points ----------------------------------------------------------------------
 
-test("the header indicator is a link to the page in every state (no modal)", () => {
+test("the You menu's Provider health item links to the page in every state (no modal)", () => {
+  assert.equal(YOU_MENU_HEALTH_HREF, PROVIDER_HEALTH_HREF);
   const cases: [ProviderHealthStatus[], string][] = [
     [[], "unknown"],
     [[status()], "ok"],
@@ -236,19 +237,20 @@ test("the header indicator is a link to the page in every state (no modal)", () 
     [[status({ healthy: false })], "bad"],
   ];
   for (const [results, tone] of cases) {
-    const html = renderToStaticMarkup(<ProviderHealthIndicatorLink results={results} />);
-    assert.match(html, /^<a [^>]*href="\/settings\/ai\/health"/, tone);
-    assert.match(html, new RegExp(`data-tone="${tone}"`));
-    assert.match(html, /aria-label="Provider health: /);
-    assert.doesNotMatch(html, /<button/);
+    const { tone: t, title } = healthSummary(results);
+    const item = youMenuEntries({ authEnabled: false, user: null, health: { tone: t, title }, docsUrl: "d" }).find((e) => e.kind === "item" && e.id === "provider-health");
+    assert.ok(item && item.kind === "item");
+    assert.equal(item.href, PROVIDER_HEALTH_HREF, tone);
+    assert.equal(item.tone, tone);
+    assert.equal(item.action, undefined);
   }
 });
 
 test("every former way into the modal now links to the page, and the modal is gone", () => {
   assert.ok(!existsSync(path.join(root, "src/components/HealthIndicator.tsx")), "modal component removed");
   const layout = read("src/app/layout.tsx");
-  assert.match(layout, /<ProviderHealthLink \/>/);
-  assert.doesNotMatch(layout, /HealthIndicator/);
+  assert.doesNotMatch(layout, /HealthIndicator|ProviderHealthLink/);
+  assert.match(read("src/components/shell/AppShell.tsx"), /useProviderHealth\(\)/);
   // Settings → AI Providers: the providers card, the Health Checks card and the "sign-in failing" badge.
   const ai = read("src/app/settings/ai/page.tsx");
   assert.ok((ai.match(/href=\{PROVIDER_HEALTH_HREF\}/g) ?? []).length >= 3);

@@ -1,13 +1,15 @@
 "use client";
-// The dark ~52px icon rail: sidebar toggle, Home, Search (command palette), one icon per
-// enabled workload (the Tasks board filtered to it), Files, Skills, Repositories,
-// Connectors & Vault, Settings, and "+" (new task). Every item is icon-only, so each has an
+// The dark ~52px icon rail: sidebar toggle, Home, Search (command palette), Task board,
+// one icon per enabled workload (the Tasks board filtered to it), Files, Skills,
+// Repositories, Connectors & Vault, Settings, "+" (new task) and — while the sidebar is
+// collapsed, so its footer is hidden — the "You" menu. Every item is icon-only, so each has an
 // aria-label and a tooltip (hover and keyboard focus).
 import Link from "next/link";
 import { PanelLeft, Plus, Search } from "lucide-react";
 import type { ShellIcon, ShellWorkload } from "@/lib/shell";
 import { chatApprovalsBadge, type ChatApprovalsSummary } from "@/lib/assistant-approvals";
 import { ShellIconView, WorkloadIcon } from "./icons";
+import { YouMenu, type YouMenuProps } from "./YouMenu";
 
 const ITEM =
   "rail-tip grid size-9 place-items-center rounded-[10px] outline-none transition-colors hover:bg-rail-hover hover:text-white focus-visible:ring-2 focus-visible:ring-focus-soft";
@@ -38,12 +40,17 @@ export interface IconRailProps {
   onNavigate?: () => void;
   /** Pending assistant-chat approvals: with the sidebar collapsed, the rail shows them. */
   chatApprovals?: ChatApprovalsSummary;
+  /** The Task board when it's on (default), else the task list. */
+  taskBoardEnabled?: boolean;
+  /** The "You" menu, shown at the foot of the rail while the sidebar is collapsed. */
+  you?: Omit<YouMenuProps, "variant">;
 }
 
-export function IconRail({ active, workloads, collapsed, drawerOpen, onToggleSidebar, onSearch, onNavigate, chatApprovals }: IconRailProps) {
+export function IconRail({ active, workloads, collapsed, drawerOpen, onToggleSidebar, onSearch, onNavigate, chatApprovals, taskBoardEnabled = true, you }: IconRailProps) {
   const toggleLabel = drawerOpen ? "Close menu" : collapsed ? "Expand sidebar" : "Collapse sidebar";
   // The sidebar's Assistant entry carries the badge; collapsed, the rail shows it instead.
-  const chatBadge = collapsed && !drawerOpen ? chatApprovalsBadge(chatApprovals, active) : null;
+  const sidebarHidden = collapsed && !drawerOpen;
+  const chatBadge = sidebarHidden ? chatApprovalsBadge(chatApprovals, active) : null;
   return (
     <nav
       aria-label="Workspace"
@@ -59,6 +66,13 @@ export function IconRail({ active, workloads, collapsed, drawerOpen, onToggleSid
       <button type="button" onClick={onSearch} aria-label="Search" aria-keyshortcuts="Control+K Meta+K" data-tip="Search  ⌘K" className={railClass(false)}>
         <Search className="size-[19px]" aria-hidden="true" />
       </button>
+      <RailLink
+        href={taskBoardEnabled ? "/tasks/kanban" : "/tasks"}
+        label={taskBoardEnabled ? "Task board" : "Tasks"}
+        icon={taskBoardEnabled ? "board" : "tasks"}
+        on={active === "tasks"}
+        onNavigate={onNavigate}
+      />
       {chatBadge && (
         <Link
           href={chatApprovals!.href}
@@ -101,6 +115,11 @@ export function IconRail({ active, workloads, collapsed, drawerOpen, onToggleSid
       <Link href="/tasks/new" aria-label="New task" data-tip="New task  N" className={railClass(false, "border border-dashed border-rail-sep")} onClick={onNavigate}>
         <Plus className="size-[19px]" aria-hidden="true" />
       </Link>
+      {sidebarHidden && you && (
+        <div className="mt-1.5" data-testid="rail-you">
+          <YouMenu variant="rail" {...you} />
+        </div>
+      )}
     </nav>
   );
 }

@@ -1,17 +1,17 @@
 "use client";
 // The main area's simple page header: the menu button that opens the drawer (below 900px),
-// the section's icon and title, and the small status/help controls on the right.
+// and the section's icon and title. (Provider health, Docs, Help and Sign in moved into the
+// "You" menu at the bottom of the nav.)
 import { Menu } from "lucide-react";
 import type { ShellIcon } from "@/lib/shell";
 import { ShellIconView } from "./icons";
 
-export function PageHeader({ title, icon, drawerOpen, onMenu, menuButtonRef, right }: {
+export function PageHeader({ title, icon, drawerOpen, onMenu, menuButtonRef }: {
   title: string;
   icon: ShellIcon;
   drawerOpen: boolean;
   onMenu: () => void;
   menuButtonRef?: React.Ref<HTMLButtonElement>;
-  right?: React.ReactNode;
 }) {
   return (
     <header
@@ -33,9 +33,7 @@ export function PageHeader({ title, icon, drawerOpen, onMenu, menuButtonRef, rig
         <Menu className="size-5" aria-hidden="true" />
       </button>
       <ShellIconView name={icon} className="size-5 shrink-0 text-muted-foreground" />
-      <span className="truncate text-[19px] font-semibold tracking-[-0.015em]" data-testid="page-title">{title}</span>
-      <span className="flex-1" />
-      {right && <div className="flex shrink-0 items-center gap-3 text-muted-foreground">{right}</div>}
+      <span className="min-w-0 truncate text-[19px] font-semibold tracking-[-0.015em]" data-testid="page-title">{title}</span>
     </header>
   );
 }

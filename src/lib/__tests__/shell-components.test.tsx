@@ -1,7 +1,9 @@
 // The Calm Duet shell's components (src/components/shell/*) rendered to HTML with
 // react-dom/server: the icon rail's labels/tooltips and toggle state, the drawer button,
 // the sidebar's Inbox badge, Recent rows (status word colour + needs-you dot), the Agents
-// empty state and the footer's spend. Behaviour (collapse persistence, the drawer state
+// empty state, the "You" menu (provider health, Docs, Help; sign-in items only when sign-in
+// is on; the unhealthy-provider dot; staying inside the viewport) and the header without
+// those controls. Behaviour (collapse persistence, the drawer state
 // machine, the status mapping) is covered by shell.test.ts.
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -13,6 +15,15 @@ import { RecentTaskRow } from "@/components/shell/RecentTaskRow";
 import { AgentsSection } from "@/components/shell/AgentsSection";
 import { StatusWord } from "@/components/shell/StatusWord";
 import type { ShellData, ShellTask } from "@/lib/shell";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { YOU_MENU_HEALTH_HREF, YOU_MENU_POSITION, youMenuAlert, youMenuEntries, type YouMenuEntry } from "@/lib/you-menu";
+import { PROVIDER_HEALTH_HREF } from "@/lib/provider-health-view";
+
+const root = path.resolve(__dirname, "../../..");
+const read = (p: string) => readFileSync(path.join(root, p), "utf8");
+/** The props the sidebar needs for the You menu (sign-in off, health checks off). */
+const youProps = { authEnabled: false, health: null, onHelp: () => {} } as const;
 
 const noop = () => {};
 const count = (html: string, needle: string) => html.split(needle).length - 1;
@@ -35,7 +46,6 @@ const data = (over: Partial<ShellData> = {}): ShellData => ({
   recent: [row(), row({ id: "t2", title: "Duet shell", status: "running", statusLabel: "Running", tone: "running", needsYou: false, context: "design", contextIsRepo: false })],
   needsYouCount: 7,
   taskCount: 38,
-  monthSpend: 214.8,
   workloads: [
     { id: "coding", label: "Coding", icon: "Code2" },
     { id: "video", label: "Video", icon: "Clapperboard" },
@@ -48,7 +58,7 @@ test("the icon rail labels every icon-only item and gives it a tooltip", () => {
   const html = renderToStaticMarkup(
     <IconRail active="workload:video" workloads={data().workloads} collapsed={false} drawerOpen={false} onToggleSidebar={noop} onSearch={noop} />,
   );
-  for (const label of ["Collapse sidebar", "Home", "Search", "Coding tasks", "Video tasks", "Files", "Skills", "Repositories", "Connectors &amp; Vault", "Settings", "New task"]) {
+  for (const label of ["Collapse sidebar", "Home", "Search", "Task board", "Coding tasks", "Video tasks", "Files", "Skills", "Repositories", "Connectors &amp; Vault", "Settings", "New task"]) {
     assert.match(html, new RegExp(`aria-label="${label}"`), label);
   }
   assert.match(html, /data-tip="Search  ⌘K"/);
@@ -56,6 +66,10 @@ test("the icon rail labels every icon-only item and gives it a tooltip", () => {
   assert.match(html, /href="\/skills" aria-label="Skills" data-tip="Skills"/);
   assert.doesNotMatch(html, /Voice/);
   // One icon per enabled workload, opening the board filtered to it; the current one is "on".
+  // The Task board sits on the rail (the list when the board is off).
+  assert.match(html, /href="\/tasks\/kanban" aria-label="Task board" data-tip="Task board"/);
+  const noBoard = renderToStaticMarkup(<IconRail active={null} workloads={[]} collapsed={false} drawerOpen={false} onToggleSidebar={noop} onSearch={noop} taskBoardEnabled={false} />);
+  assert.match(noBoard, /href="\/tasks" aria-label="Tasks"/);
   assert.match(html, /href="\/tasks\/kanban\?workload=coding"/);
   assert.match(html, /href="\/tasks\/kanban\?workload=video"[^>]*aria-current="page"/);
   assert.equal(count(html, 'aria-current="page"'), 1);
@@ -129,6 +143,8 @@ test("the sidebar: Inbox badge, Tasks count, Recent rows, Show all, and the foot
       active="inbox"
       activeTaskId="t2"
       user={{ name: "Joe Cobain", email: "joe@example.com" }}
+      {...youProps}
+      authEnabled
       taskBoardEnabled
       pendingProposals={0}
       pendingSuggestions={2}
@@ -145,7 +161,8 @@ test("the sidebar: Inbox badge, Tasks count, Recent rows, Show all, and the foot
   assert.match(html, /href="\/tasks\/t2"[^>]*aria-current="page"/);
   assert.equal(count(html, 'data-testid="needs-you-dot"'), 1);
   assert.match(html, />Show all</);
-  assert.match(html, /\$214\.80 this month/);
+  // No monthly spend in the nav.
+  assert.doesNotMatch(html, /this month|month-spend/);
   assert.match(html, />Joe Cobain</);
   assert.match(html, />JC</);
   // The footer keeps the Settings gear; the "Create issue" / feedback button is gone.
@@ -162,7 +179,7 @@ test("the sidebar: Inbox badge, Tasks count, Recent rows, Show all, and the foot
 
 test("without a board, Tasks links to the list; without sign-in the footer still names the user", () => {
   const html = renderToStaticMarkup(
-    <Sidebar data={data({ needsYouCount: 0, recent: [] })} active={null} activeTaskId={null} user={null} taskBoardEnabled={false} pendingProposals={0} pendingSuggestions={0} docsUrl="d" />,
+    <Sidebar data={data({ needsYouCount: 0, recent: [] })} active={null} activeTaskId={null} user={null} {...youProps} taskBoardEnabled={false} pendingProposals={0} pendingSuggestions={0} docsUrl="d" />,
   );
   assert.doesNotMatch(html, /href="\/tasks\/kanban"/);
   assert.match(html, /No tasks yet/);
@@ -171,7 +188,7 @@ test("without a board, Tasks links to the list; without sign-in the footer still
 });
 
 test("pending chat approvals: an orange count on Assistant, linking to the chat — not on /chat itself", () => {
-  const props = { activeTaskId: null, user: null, taskBoardEnabled: true, pendingProposals: 0, pendingSuggestions: 0, docsUrl: "d" };
+  const props = { activeTaskId: null, user: null, ...youProps, taskBoardEnabled: true, pendingProposals: 0, pendingSuggestions: 0, docsUrl: "d" };
   const withApprovals = data({ chatApprovals: { count: 2, href: "/chat?c=c1" } });
   const html = renderToStaticMarkup(<Sidebar data={withApprovals} active="inbox" {...props} />);
   assert.match(html, /href="\/chat\?c=c1"/);
@@ -191,7 +208,7 @@ test("pending chat approvals: an orange count on Assistant, linking to the chat 
 });
 
 test("the Inbox badge shows the unread count (opened items stay in the Inbox without nagging)", () => {
-  const props = { activeTaskId: null, user: null, taskBoardEnabled: false, pendingProposals: 0, pendingSuggestions: 0, docsUrl: "d" } as const;
+  const props = { activeTaskId: null, user: null, ...youProps, taskBoardEnabled: false, pendingProposals: 0, pendingSuggestions: 0, docsUrl: "d" } as const;
   const unread = renderToStaticMarkup(<Sidebar data={data({ needsYouCount: 7, inboxUnread: 3 })} active={null} {...props} />);
   assert.match(unread, /aria-label="3 unread"[^>]*>3</);
   const allRead = renderToStaticMarkup(<Sidebar data={data({ needsYouCount: 7, inboxUnread: 0 })} active={null} {...props} />);
@@ -199,4 +216,122 @@ test("the Inbox badge shows the unread count (opened items stay in the Inbox wit
   // An older server without the field: the total, as before.
   const old = renderToStaticMarkup(<Sidebar data={data({ needsYouCount: 7 })} active={null} {...props} />);
   assert.match(old, /aria-label="7 need you"/);
+});
+
+// --- The "You" menu --------------------------------------------------------------------
+
+const items = (entries: YouMenuEntry[]) => entries.flatMap((e) => (e.kind === "item" ? [e] : []));
+const ids = (entries: YouMenuEntry[]) => items(entries).map((e) => e.id);
+const sidebarWith = (over: { authEnabled?: boolean; user?: { name: string | null; email: string } | null; health?: { tone: "unknown" | "ok" | "warn" | "bad"; title: string } | null }) =>
+  renderToStaticMarkup(
+    <Sidebar
+      data={data()}
+      active={null}
+      activeTaskId={null}
+      user={over.user ?? null}
+      authEnabled={over.authEnabled ?? false}
+      health={over.health ?? null}
+      onHelp={noop}
+      taskBoardEnabled
+      pendingProposals={0}
+      pendingSuggestions={0}
+      docsUrl="https://example.test/docs/"
+    />,
+  );
+
+test("the page header no longer renders provider health, Docs, Help or Sign in", () => {
+  const html = renderToStaticMarkup(<PageHeader title="Inbox" icon="inbox" drawerOpen={false} onMenu={noop} />);
+  assert.doesNotMatch(html, /Provider health|aria-label="Docs"|Help and version|Sign in|href="\/login"/);
+  assert.doesNotMatch(html, /<a /);
+  // Only the drawer button is left as a control.
+  assert.equal(count(html, "<button"), 1);
+  // Nothing in the layout feeds the header any more.
+  const layout = read("src/app/layout.tsx");
+  assert.doesNotMatch(layout, /headerRight|ProviderHealthLink|AboutButton|BookOpen|href="\/login"/);
+  assert.doesNotMatch(read("src/components/shell/PageHeader.tsx"), /right\?:/);
+});
+
+test("the You menu contains Provider health, Docs, Help and Settings", () => {
+  const entries = youMenuEntries({ authEnabled: false, user: null, health: null, docsUrl: "https://example.test/docs/" });
+  assert.deepEqual(ids(entries), ["provider-health", "docs", "help", "settings"]);
+  const byId = Object.fromEntries(items(entries).map((e) => [e.id, e]));
+  assert.equal(byId["provider-health"].href, PROVIDER_HEALTH_HREF);
+  assert.equal(YOU_MENU_HEALTH_HREF, PROVIDER_HEALTH_HREF);
+  assert.equal(byId.docs.href, "https://example.test/docs/");
+  assert.equal(byId.docs.external, true);
+  assert.equal(byId.help.action, "help");
+  assert.equal(byId.settings.href, "/settings");
+  // The footer's trigger is labelled for screen readers.
+  assert.match(sidebarWith({}), /data-testid="you-menu-trigger"[^>]*aria-label="You — account and help menu"|aria-label="You — account and help menu"[^>]*data-testid="you-menu-trigger"/);
+});
+
+test("Sign in / Sign out and account items appear only when sign-in is on", () => {
+  const user = { name: "Joe Cobain", email: "joe@example.com" };
+  // Sign-in off: nothing about accounts, even if a session exists.
+  for (const u of [null, user]) {
+    const off = youMenuEntries({ authEnabled: false, user: u, health: null, docsUrl: "d" });
+    assert.ok(!off.some((e) => e.kind === "identity"));
+    for (const id of ["sign-in", "sign-out", "account", "security"]) assert.ok(!ids(off).includes(id), id);
+    const html = sidebarWith({ authEnabled: false, user: u });
+    assert.doesNotMatch(html, /Sign in|Sign out|joe@example\.com|Joe Cobain|>JC</);
+    assert.match(html, />You</);
+  }
+  // Sign-in on and signed in: identity, account items and Sign out.
+  const on = youMenuEntries({ authEnabled: true, user, health: null, docsUrl: "d" });
+  assert.deepEqual(on[0], { kind: "identity", name: "Joe Cobain", email: "joe@example.com" });
+  assert.deepEqual(ids(on), ["account", "security", "provider-health", "docs", "help", "settings", "sign-out"]);
+  assert.equal(items(on).find((e) => e.id === "sign-out")?.action, "sign-out");
+  const html = sidebarWith({ authEnabled: true, user });
+  assert.match(html, />Joe Cobain</);
+  assert.match(html, />JC</);
+  // Sign-in on, no session: Sign in.
+  const signedOut = youMenuEntries({ authEnabled: true, user: null, health: null, docsUrl: "d" });
+  assert.ok(ids(signedOut).includes("sign-in"));
+  assert.ok(!ids(signedOut).includes("sign-out"));
+  assert.equal(items(signedOut).find((e) => e.id === "sign-in")?.href, "/login");
+});
+
+test("an unhealthy or rate-limited provider shows on the You item and the menu item", () => {
+  assert.equal(youMenuAlert(null), null);
+  assert.equal(youMenuAlert({ tone: "ok", title: "All providers healthy" }), null);
+  assert.equal(youMenuAlert({ tone: "unknown", title: "?" }), null);
+  assert.deepEqual(youMenuAlert({ tone: "bad", title: "1 provider unhealthy" }), { tone: "bad", label: "1 provider unhealthy" });
+  assert.equal(youMenuAlert({ tone: "warn", title: "Usage limit reached" })?.tone, "warn");
+
+  const bad = sidebarWith({ health: { tone: "bad", title: "2 providers unhealthy" } });
+  assert.match(bad, /data-testid="you-alert" data-tone="bad"/);
+  assert.match(bad, /aria-label="You — account and help menu\. 2 providers unhealthy"/);
+  assert.doesNotMatch(sidebarWith({ health: { tone: "ok", title: "All providers healthy" } }), /you-alert/);
+  assert.doesNotMatch(sidebarWith({}), /you-alert/);
+  assert.match(sidebarWith({ health: { tone: "warn", title: "Usage limit reached" } }), /data-tone="warn"/);
+
+  const item = items(youMenuEntries({ authEnabled: false, user: null, health: { tone: "bad", title: "2 providers unhealthy" }, docsUrl: "d" })).find((e) => e.id === "provider-health");
+  assert.equal(item?.tone, "bad");
+  assert.equal(item?.detail, "2 providers unhealthy");
+
+  // Collapsed sidebar: the You menu (and its dot) sits at the foot of the rail instead.
+  const you = { authEnabled: false, user: null, health: { tone: "bad" as const, title: "1 provider unhealthy" }, docsUrl: "d", onHelp: noop };
+  const rail = (collapsed: boolean, drawerOpen = false) =>
+    renderToStaticMarkup(<IconRail active={null} workloads={[]} collapsed={collapsed} drawerOpen={drawerOpen} onToggleSidebar={noop} onSearch={noop} you={you} />);
+  assert.match(rail(true), /data-testid="rail-you"/);
+  assert.match(rail(true), /data-testid="you-alert" data-tone="bad"/);
+  assert.doesNotMatch(rail(false), /rail-you/);
+  // The mobile drawer shows the sidebar footer, so the rail doesn't repeat it.
+  assert.doesNotMatch(rail(true, true), /rail-you/);
+});
+
+test("the You menu opens inside the viewport", () => {
+  for (const variant of ["sidebar", "rail"] as const) {
+    assert.ok(YOU_MENU_POSITION[variant].collisionPadding > 0, variant);
+  }
+  // Opens upwards from the footer, and to the right of the rail.
+  assert.equal(YOU_MENU_POSITION.sidebar.side, "top");
+  assert.equal(YOU_MENU_POSITION.rail.side, "right");
+  const menu = read("src/components/shell/YouMenu.tsx");
+  assert.match(menu, /\{\.\.\.YOU_MENU_POSITION\[variant\]\}/);
+  assert.match(menu, /max-w-\[calc\(100vw-16px\)\]/);
+  // The shared popup forwards the collision padding and caps its height to the space available.
+  const dropdown = read("src/components/ui/dropdown-menu.tsx");
+  assert.match(dropdown, /collisionPadding=\{collisionPadding\}/);
+  assert.match(dropdown, /max-h-\(--available-height\)/);
 });

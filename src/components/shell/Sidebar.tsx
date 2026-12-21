@@ -2,23 +2,24 @@
 // The light secondary sidebar: "Task Manager" header with a "…" menu (the pages that used
 // to sit in the top nav), primary nav (Inbox with its needs-you badge, Tasks, New), the
 // Agents section (empty until the Agent feature fills it), Recent tasks, and the footer
-// (avatar, name, this month's spend and Settings).
+// (the "You" menu — account, provider health, Docs, Help, sign-in — and Settings).
 import Link from "next/link";
-import { Bot, LogOut, MoreHorizontal, Plus, Settings, Shield, UserRound } from "lucide-react";
+import { Bot, MoreHorizontal, Plus, Settings } from "lucide-react";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuGroup,
   DropdownMenuItem,
-  DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { formatSpend, initialsOf, type ShellData, type ShellIcon } from "@/lib/shell";
+import type { ShellData, ShellIcon } from "@/lib/shell";
+import type { YouMenuHealth } from "@/lib/you-menu";
 import { chatApprovalsBadge } from "@/lib/assistant-approvals";
 import { AgentsSection } from "./AgentsSection";
 import { RecentTaskRow } from "./RecentTaskRow";
 import { ShellIconView } from "./icons";
+import { YouMenu } from "./YouMenu";
 
 export interface ShellUser {
   name: string | null;
@@ -30,7 +31,14 @@ export interface SidebarProps {
   active: string | null;
   /** The task page being viewed (highlights its Recent row). */
   activeTaskId: string | null;
+  /** The signed-in user (null without a session or while sign-in is off). */
   user: ShellUser | null;
+  /** "Require sign-in" is on: the You menu shows the account and Sign in/out items. */
+  authEnabled: boolean;
+  /** Overall provider health for the You menu (null while health checks are off). */
+  health: YouMenuHealth | null;
+  /** Opens the Help dialog (AppShell owns it). */
+  onHelp: () => void;
   taskBoardEnabled: boolean;
   pendingProposals: number;
   pendingSuggestions: number;
@@ -71,17 +79,10 @@ const MENU_LINKS: { href: string; label: string; icon: ShellIcon }[] = [
   { href: "/webhooks", label: "Webhooks", icon: "webhooks" },
 ];
 
-export function Sidebar({ data, active, activeTaskId, user, taskBoardEnabled, pendingProposals, pendingSuggestions, docsUrl, onNavigate }: SidebarProps) {
+export function Sidebar({ data, active, activeTaskId, user, authEnabled, health, onHelp, taskBoardEnabled, pendingProposals, pendingSuggestions, docsUrl, onNavigate }: SidebarProps) {
   const tasksHref = taskBoardEnabled ? "/tasks/kanban" : "/tasks";
-  const displayName = user?.name || user?.email || "You";
   // Pending chat approvals: an orange count on Assistant (not on /chat, where the banner shows them).
   const chatBadge = chatApprovalsBadge(data.chatApprovals, active);
-
-  async function signOut() {
-    await fetch("/api/auth/logout", { method: "POST" }).catch(() => {});
-    // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- full reload drops all signed-in UI and client state
-    window.location.assign("/login");
-  }
 
   const item = (href: string) => <Link href={href} onClick={onNavigate} />;
 
@@ -183,49 +184,9 @@ export function Sidebar({ data, active, activeTaskId, user, taskBoardEnabled, pe
         </section>
       </div>
 
-      <div className="flex items-center gap-2.5 border-t border-line py-3 pl-4 pr-3" style={{ paddingBottom: "max(12px, env(safe-area-inset-bottom))" }}>
-        <div className="flex min-w-0 flex-1 items-center gap-2.5">
-          {user ? (
-            <DropdownMenu>
-              <DropdownMenuTrigger className={`grid size-8 shrink-0 place-items-center rounded-full bg-me text-xs font-bold text-me-fg ${FOCUS}`} aria-label="Account" title={user.email}>
-                {initialsOf(user.name, user.email)}
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="start" side="top" className="min-w-56">
-                <DropdownMenuGroup>
-                  <DropdownMenuLabel className="flex flex-col">
-                    {user.name && <span className="text-foreground">{user.name}</span>}
-                    <span className="truncate text-xs text-muted-foreground">{user.email}</span>
-                  </DropdownMenuLabel>
-                </DropdownMenuGroup>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem render={item("/settings/account")}>
-                  <UserRound className="size-4" />
-                  Account &amp; passkeys
-                </DropdownMenuItem>
-                <DropdownMenuItem render={item("/settings/security")}>
-                  <Shield className="size-4" />
-                  Security &amp; sign-in log
-                </DropdownMenuItem>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem onClick={signOut}>
-                  <LogOut className="size-4" />
-                  Sign out
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          ) : (
-            <span className="grid size-8 shrink-0 place-items-center rounded-full bg-me text-xs font-bold text-me-fg" aria-hidden="true">
-              {initialsOf(displayName)}
-            </span>
-          )}
-          <div className="min-w-0">
-            <div className="truncate text-sm font-[550]">{displayName}</div>
-            <Link href="/analytics" onClick={onNavigate} className={`block truncate rounded text-[12.5px] text-muted-foreground hover:text-foreground ${FOCUS}`} data-testid="month-spend">
-              {formatSpend(data.monthSpend)} this month
-            </Link>
-          </div>
-        </div>
-        <Link href="/settings" onClick={onNavigate} aria-label="Settings" title="Settings" className={`grid size-[30px] place-items-center rounded-lg text-muted-foreground hover:bg-hover hover:text-foreground ${FOCUS}`}>
+      <div className="flex items-center gap-2.5 border-t border-line py-3 pl-4 pr-3" style={{ paddingBottom: "max(12px, env(safe-area-inset-bottom))" }} data-testid="sidebar-footer">
+        <YouMenu variant="sidebar" authEnabled={authEnabled} user={user} health={health} docsUrl={docsUrl} onHelp={onHelp} onNavigate={onNavigate} />
+        <Link href="/settings" onClick={onNavigate} aria-label="Settings" title="Settings" className={`grid size-[30px] shrink-0 place-items-center rounded-lg text-muted-foreground hover:bg-hover hover:text-foreground ${FOCUS}`}>
           <Settings className="size-[18px]" aria-hidden="true" />
         </Link>
       </div>

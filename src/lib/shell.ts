@@ -157,8 +157,6 @@ export interface ShellData {
   chatRunning?: { id: string; title: string }[];
   /** Tasks on the board (excluding recurring templates). */
   taskCount: number;
-  /** Estimated spend since the 1st of this month: task runs + gateway + assistant chat. */
-  monthSpend: number;
   workloads: ShellWorkload[];
   /** Agents for the sidebar's Agents section (loadShellAgents() in src/lib/agents-store.ts). */
   agents: ShellAgent[];
@@ -504,14 +502,6 @@ export function moveSelection(index: number, delta: number, count: number): numb
   if (count <= 0) return -1;
   if (index < 0) return delta > 0 ? 0 : count - 1;
   return (((index + delta) % count) + count) % count;
-}
-
-// ---------------------------------------------------------------------------------------
-// Money
-// ---------------------------------------------------------------------------------------
-
-export function formatSpend(amount: number): string {
-  return `$${(Math.round(amount * 100) / 100).toFixed(2)}`;
 }
 
 export function initialsOf(name: string | null | undefined, email?: string | null): string {
