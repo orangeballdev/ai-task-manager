@@ -437,6 +437,10 @@ const TOOL_LABELS: Record<string, [string, string]> = {
   get_team: ["Reading a team", "Read a team"],
   list_storage_connections: ["Looking up storage", "Looked up storage"],
   get_docs: ["Reading the docs", "Read the docs"],
+  list_mcp_servers: ["Looking up MCP servers", "Looked up MCP servers"],
+  list_secrets: ["Looking up Vault secrets", "Looked up Vault secrets"],
+  grant_agent_secret: ["Granting a secret", "Prepared a secret grant"],
+  revoke_agent_secret: ["Revoking a secret", "Prepared a secret revocation"],
 };
 
 /** Every MCP tool the chat offers gets a row label; unlisted ones read "Running list skills…" / "Ran list skills". */

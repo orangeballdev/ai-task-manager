@@ -35,6 +35,7 @@ import { openItemsByAgent, type InboxItem } from "./inbox";
 import { activeConnectors, getConnectorType } from "./connectors/registry";
 import { MAX_CATALOG_REPOS, MAX_PLANNING_REPOS, buildRepoCatalog, matchRepos, mentionedRepos, resolveActionRepos, type CatalogRepo } from "./agent-repos";
 import { getSavedRepos } from "./repos";
+import { toMcpServerSummary, type McpServerRow, type McpServerSummary } from "./mcp-servers";
 import { listRecentRepositories } from "./repo-service";
 import { applyCycleMemory, loadMemoryBlock, memorySummaryFor } from "./agent-memory-store";
 import {
@@ -61,6 +62,8 @@ import {
   nextScheduledWake,
   parseAgentActions,
   parseAgentInput,
+  parseMcpServerSelection,
+  resolveMcpServerSelection,
   parseStoredRepos,
   parseStoredStringList,
   parseStoredTriggers,
@@ -211,6 +214,46 @@ export interface AgentDetails extends PublicAgent {
   liveStatus: AgentLiveStatus;
   /** Open Inbox items from this agent. */
   inboxCount: number;
+  /** The MCP servers attached to it (credential-free; mcpServerIds without the deleted ones). */
+  mcpServers: AgentMcpServer[];
+  /** Vault secrets granted to it — names and env vars only, never values. */
+  secrets: AgentSecretGrant[];
+}
+
+export type AgentMcpServer = Pick<McpServerSummary, "id" | "name" | "transport" | "url" | "enabled" | "authStatus">;
+export interface AgentSecretGrant {
+  grantId: string;
+  name: string;
+  kind: string;
+  /** The env var it's injected as for this agent's runs (the grant's override, else the secret's). */
+  envVar: string | null;
+  requireApproval: boolean;
+}
+
+/** The attached servers, in the stored order, skipping ids whose server was deleted. */
+async function attachedMcpServers(ids: string[], db: Db): Promise<AgentMcpServer[]> {
+  if (ids.length === 0) return [];
+  const rows: McpServerRow[] = await db.mcpServer.findMany({ where: { id: { in: ids } } });
+  const now = new Date();
+  return ids.flatMap((id) => {
+    const row = rows.find((r) => r.id === id);
+    if (!row) return [];
+    const { name, transport, url, enabled, authStatus } = toMcpServerSummary(row, now);
+    return [{ id, name, transport, url, enabled, authStatus }];
+  });
+}
+
+/** Secrets granted to the agent (agent-scope Vault grants), by name. */
+export async function agentSecretGrants(agentId: string, db: Db = prisma): Promise<AgentSecretGrant[]> {
+  const rows: { id: string; envVar: string | null; secret: { name: string; kind: string; envVar: string | null; requireApproval: boolean } }[] =
+    await db.vaultGrant.findMany({
+      where: { agentId, scope: "agent" },
+      include: { secret: { select: { name: true, kind: true, envVar: true, requireApproval: true } } },
+      orderBy: { createdAt: "asc" },
+    });
+  return rows
+    .map((g) => ({ grantId: g.id, name: g.secret.name, kind: g.secret.kind, envVar: g.envVar ?? g.secret.envVar ?? null, requireApproval: g.secret.requireApproval }))
+    .sort((x, y) => x.name.localeCompare(y.name));
 }
 
 /** What the derived status needs beyond the agent row: open Inbox items per agent and connected connectors. */
@@ -255,13 +298,15 @@ async function liveStatusOf(a: any, ctx: AgentLiveContext, inFlight: boolean, ne
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 async function details(a: any, now: Date, db: Db, live?: AgentLiveContext): Promise<AgentDetails> {
-  const [spend, openTaskCount, last, inFlight, team, memory] = await Promise.all([
+  const [spend, openTaskCount, last, inFlight, team, memory, mcpServers, secrets] = await Promise.all([
     agentSpend(a.id, now, db),
     db.task.count({ where: { agentId: a.id, status: { in: ACTIVE_TASK_STATUSES }, isRecurringTemplate: false } }),
     db.agentCycle.findFirst({ where: { agentId: a.id }, orderBy: { createdAt: "desc" } }),
     inFlightCycle(a.id, db),
     a.teamId ? db.team.findUnique({ where: { id: a.teamId }, select: { id: true, name: true } }) : null,
     memorySummaryFor(a, db),
+    attachedMcpServers(parseStoredStringList(a.mcpServers), db),
+    agentSecretGrants(a.id, db),
   ]);
   const next = nextScheduledWake({ status: a.status, schedule: a.schedule, createdAt: a.createdAt, lastWokeAt: a.lastWokeAt, inFlight: !!inFlight }, now, nextCronAfter);
   const ctx = live ?? (await loadAgentLiveContext(db));
@@ -276,6 +321,8 @@ async function details(a: any, now: Date, db: Db, live?: AgentLiveContext): Prom
     openTaskCount,
     nextWakeAt: next ? next.toISOString() : null,
     lastCycle: last ? serializeCycle(last, { includeInput: false }) : null,
+    mcpServers,
+    secrets,
   };
 }
 
@@ -361,8 +408,26 @@ async function resolveRepoNames(body: unknown): Promise<AgentServiceResult<unkno
   return { ok: true, value: { ...(body as object), repos: list.map((r) => (isName(r) ? matchRepos([r], catalog).repos[0] : r)) } };
 }
 
+/**
+ * Replaces `mcpServers` in a create/update body — ids or names, or { add, remove } — with the
+ * resulting list of server ids. Refused (400) when a server named doesn't exist.
+ */
+async function resolveMcpServerRefs(body: unknown, current: string[], db: Db): Promise<AgentServiceResult<unknown>> {
+  if (!body || typeof body !== "object" || Array.isArray(body)) return { ok: true, value: body };
+  const b = body as Record<string, unknown>;
+  if (b.mcpServers === undefined) return { ok: true, value: body };
+  const selection = parseMcpServerSelection(b.mcpServers, "mcpServers");
+  if (!selection.ok) return fail(400, "invalid_request", selection.message);
+  const servers: { id: string; name: string }[] = await db.mcpServer.findMany({ select: { id: true, name: true }, orderBy: { name: "asc" } });
+  const ids = resolveMcpServerSelection(selection.value, current, servers, "mcpServers");
+  if (!ids.ok) return fail(400, "invalid_request", ids.message);
+  return { ok: true, value: { ...b, mcpServers: ids.value } };
+}
+
 export async function createAgent(body: unknown, createdByUserId: string | null = null, db: Db = prisma): Promise<AgentServiceResult<AgentDetails>> {
-  const named = await resolveRepoNames(body);
+  const servers = await resolveMcpServerRefs(body, [], db);
+  if (!servers.ok) return servers;
+  const named = await resolveRepoNames(servers.value);
   if (!named.ok) return named;
   const parsed = parseAgentInput(named.value, "create", { cronError: cronExpressionError });
   if (!parsed.ok) return fail(400, "invalid_request", parsed.message);
@@ -375,7 +440,9 @@ export async function createAgent(body: unknown, createdByUserId: string | null 
 export async function updateAgent(id: unknown, body: unknown, db: Db = prisma): Promise<AgentServiceResult<AgentDetails>> {
   const loaded = await loadAgent(id, db);
   if (!loaded.ok) return loaded;
-  const named = await resolveRepoNames(body);
+  const servers = await resolveMcpServerRefs(body, parseStoredStringList(loaded.value.mcpServers), db);
+  if (!servers.ok) return servers;
+  const named = await resolveRepoNames(servers.value);
   if (!named.ok) return named;
   const parsed = parseAgentInput(named.value, "update", { cronError: cronExpressionError });
   if (!parsed.ok) return fail(400, "invalid_request", parsed.message);

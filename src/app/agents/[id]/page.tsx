@@ -185,6 +185,13 @@ export default function AgentPage({ params }: { params: Promise<{ id: string }> 
             <p><span className="text-muted-foreground">Also wakes when: </span>{agent.triggers.length ? agent.triggers.map((t) => AGENT_TRIGGER_LABELS[t].toLowerCase()).join("; ") : "—"}</p>
             <p><span className="text-muted-foreground">Repositories: </span>{agent.repos.length ? agent.repos.map((r) => r.alias).join(", ") : "automatic, chosen from the goal"}</p>
             {agent.team && <p><span className="text-muted-foreground">Team: </span>{agent.team.name}</p>}
+            <p>
+              <span className="text-muted-foreground">MCP servers: </span>
+              {agent.mcpServers?.length
+                ? agent.mcpServers.map((m) => `${m.name}${m.enabled ? "" : " (off for other tasks)"}${m.authStatus === "sign_in_required" || m.authStatus === "expired" ? " — needs sign-in" : ""}`).join(", ")
+                : "only the ones enabled for every task"}
+            </p>
+            <p><span className="text-muted-foreground">Vault secrets: </span>{agent.secrets?.length ? agent.secrets.map((g) => g.name).join(", ") : "none"}</p>
             <p><span className="text-muted-foreground">Max new tasks per cycle <InfoTip text={CYCLE_EXPLAINER} label="What is a cycle?" />: </span>{agent.maxNewTasksPerCycle}</p>
             <p><span className="text-muted-foreground">Triage on the fast model: </span>{agent.triageEnabled ? "on" : "off"}</p>
             <table className="mt-2 w-full text-left">

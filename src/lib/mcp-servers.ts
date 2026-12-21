@@ -184,6 +184,51 @@ export function toPublicMcpServer(row: McpServerRow) {
 export type PublicMcpServer = ReturnType<typeof toPublicMcpServer>;
 
 /**
+ * Whether the app can authenticate to a server, as the agent tools show it (never the tokens):
+ * "none" — no sign-in needed (headers or env only); "signed_in" — OAuth token present and usable;
+ * "sign_in_required" — OAuth chosen but not signed in; "expired" — the OAuth token ran out and
+ * can't be refreshed; "auth_required" — the last connection test was refused for credentials.
+ */
+export type McpServerAuthStatus = "none" | "signed_in" | "sign_in_required" | "expired" | "auth_required";
+
+export function mcpServerAuthStatus(
+  row: Pick<McpServerRow, "transport" | "authType" | "oauthAccessToken" | "oauthRefreshToken" | "oauthExpiresAt" | "lastTestStatus">,
+  now: Date = new Date(),
+): McpServerAuthStatus {
+  if (rowAuthType({ transport: row.transport, authType: row.authType ?? null }) === "oauth") {
+    if (!row.oauthAccessToken) return "sign_in_required";
+    const expires = row.oauthExpiresAt ? new Date(row.oauthExpiresAt).getTime() : null;
+    if (expires !== null && expires <= now.getTime() && !row.oauthRefreshToken) return "expired";
+    return "signed_in";
+  }
+  return row.lastTestStatus === "auth_required" ? "auth_required" : "none";
+}
+
+/**
+ * The credential-free summary of a server the MCP tools return: no command args, env, headers,
+ * guardrails or OAuth client details — `url` for remote servers, `command` (the executable only)
+ * for local ones.
+ */
+export function toMcpServerSummary(row: McpServerRow, now: Date = new Date()) {
+  const transport = isMcpTransport(row.transport) ? row.transport : "stdio";
+  return {
+    id: row.id,
+    name: row.name,
+    description: row.description ?? null,
+    transport,
+    url: transport === "stdio" ? null : row.url ?? null,
+    command: transport === "stdio" ? row.command ?? null : null,
+    enabled: row.enabled,
+    authType: rowAuthType(row),
+    authStatus: mcpServerAuthStatus(row, now),
+    lastTest: row.lastTestedAt && isMcpTestStatus(row.lastTestStatus)
+      ? { status: row.lastTestStatus, message: row.lastTestMessage ?? "", testedAt: new Date(row.lastTestedAt).toISOString() }
+      : null,
+  };
+}
+export type McpServerSummary = ReturnType<typeof toMcpServerSummary>;
+
+/**
  * Merge an incoming secret map with the stored one: a value equal to the mask
  * keeps the stored value for that key, keys left out are removed.
  */

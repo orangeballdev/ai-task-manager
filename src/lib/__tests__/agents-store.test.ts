@@ -644,3 +644,153 @@ describe("self-modification guard", () => {
     assert.equal(await prisma.mcpToken.count({}), 1);
   });
 });
+
+describe("connectors (MCP servers) and Vault secrets through MCP", () => {
+  let obi: { id: string };
+  let social: { id: string };
+
+  beforeEach(async () => {
+    await prisma.vaultAccess.deleteMany({});
+    await prisma.vaultGrant.deleteMany({});
+    await prisma.vaultSecret.deleteMany({});
+    await prisma.mcpServer.deleteMany({});
+    obi = await prisma.mcpServer.create({
+      data: { name: "obi", transport: "http", url: "https://obi.example.com/mcp", headers: JSON.stringify({ Authorization: "Bearer obi-secret-header" }), enabled: true },
+    });
+    social = await prisma.mcpServer.create({
+      data: { name: "social-media-manager", transport: "http", url: "https://social.example.com/mcp", enabled: false, authType: "oauth", oauthAccessToken: "oauth-access-token", oauthRefreshToken: "oauth-refresh-token" },
+    });
+    await prisma.mcpServer.create({ data: { name: "local-tool", transport: "stdio", command: "npx", args: JSON.stringify(["tool", "--key", "argv-secret"]), env: JSON.stringify({ KEY: "env-secret" }) } });
+    await prisma.vaultSecret.create({
+      data: { id: "vs_stripe", name: "stripe-api-key", kind: "api_key", envVar: "STRIPE_API_KEY", ciphertext: "v1:sealed-value", wrappedKey: "k1:wrapped", keyId: "k1", hint: "••••abcd" },
+    });
+  });
+
+  it("list_mcp_servers lists ids, names, URLs and auth status — never credentials", async () => {
+    const r = await call("list_mcp_servers", {});
+    assert.equal(r.isError, false, r.text);
+    assert.deepEqual(r.data.servers.map((s: { name: string }) => s.name), ["local-tool", "obi", "social-media-manager"]);
+    const s = r.data.servers.find((x: { name: string }) => x.name === "social-media-manager");
+    assert.equal(s.id, social.id);
+    assert.equal(s.url, "https://social.example.com/mcp");
+    assert.equal(s.enabled, false);
+    assert.equal(s.authStatus, "signed_in");
+    assert.equal(r.data.servers.find((x: { name: string }) => x.name === "local-tool").command, "npx");
+    for (const secret of ["obi-secret-header", "oauth-access-token", "oauth-refresh-token", "argv-secret", "env-secret"]) {
+      assert.ok(!r.text.includes(secret), `${secret} leaked`);
+    }
+  });
+
+  it("create_agent / update_agent attach and detach connectors by id or name, validating each one", async () => {
+    const created = await call("create_agent", { name: "Growth", goal: "More signups", connectors: ["obi", social.id] });
+    assert.equal(created.isError, false, created.text);
+    const id = created.data.agent.id;
+    assert.deepEqual(created.data.agent.connectors.map((c: { name: string }) => c.name), ["obi", "social-media-manager"]);
+    assert.equal(created.data.agent.mcpServers, undefined, "MCP results call them connectors");
+    assert.deepEqual(JSON.parse((await prisma.agent.findUnique({ where: { id } })).mcpServers), [obi.id, social.id]);
+
+    const unknown = await call("create_agent", { name: "Bad", goal: "x", connectors: ["obi", "no-such-server"] });
+    assert.equal(unknown.isError, true);
+    assert.match(unknown.text, /'connectors': no MCP server 'no-such-server'/);
+    assert.equal(await prisma.agent.count({ where: { name: "Bad" } }), 0);
+    assert.equal((await call("update_agent", { id, connectors: "obi" })).isError, true);
+    assert.equal((await call("update_agent", { id, connectors: { remove: ["ghost"] } })).isError, true);
+
+    const removed = await call("update_agent", { id, connectors: { remove: ["OBI"] } });
+    assert.equal(removed.isError, false, removed.text);
+    assert.deepEqual(removed.data.agent.connectors.map((c: { name: string }) => c.name), ["social-media-manager"]);
+    const added = await call("update_agent", { id, connectors: { add: ["local-tool"] } });
+    assert.deepEqual(added.data.agent.connectors.map((c: { name: string }) => c.name), ["social-media-manager", "local-tool"]);
+
+    const got = await call("get_agent", { id });
+    assert.equal(got.data.connectors.length, 2);
+    assert.equal(got.data.connectors[0].enabled, false);
+    assert.ok(!got.text.includes("oauth-access-token"));
+    const attached = await call("list_mcp_servers", { agentId: id });
+    assert.deepEqual(attached.data.servers.map((s: { name: string }) => s.name), ["local-tool", "social-media-manager"]);
+    assert.deepEqual(attached.data.servers[0].attachedAgents, [{ id, name: "Growth" }]);
+
+    // A deleted server drops out; null detaches everything.
+    await prisma.mcpServer.delete({ where: { id: social.id } });
+    assert.deepEqual((await call("get_agent", { id })).data.connectors.map((c: { name: string }) => c.name), ["local-tool"]);
+    assert.deepEqual((await call("update_agent", { id, connectors: null })).data.agent.connectors, []);
+  });
+
+  it("an agent's runs get its attached servers, even one switched off for other tasks", async () => {
+    const { agentMcpServerIdsForTask, loadEnabledMcpServers } = await import("../mcp-servers-runtime");
+    const a = await newAgent({ mcpServers: ["social-media-manager"] });
+    const own = await prisma.task.create({ data: { title: "run", description: "x", agentId: a.id } });
+    const sub = await prisma.task.create({ data: { title: "sub", description: "x", parentTaskId: own.id } });
+    const plain = await prisma.task.create({ data: { title: "plain", description: "x" } });
+    assert.deepEqual(await agentMcpServerIdsForTask(own.id), [social.id]);
+    assert.deepEqual(await agentMcpServerIdsForTask(sub.id), [social.id]);
+    assert.deepEqual(await agentMcpServerIdsForTask(plain.id), []);
+    const names = async (ids: string[]) => {
+      const loaded = await loadEnabledMcpServers(ids);
+      return [...loaded.servers.map((s) => s.name), ...loaded.unavailable.map((u) => u.name)].sort();
+    };
+    assert.deepEqual(await names([]), ["local-tool", "obi"]);
+    assert.deepEqual(await names([social.id]), ["local-tool", "obi", "social-media-manager"]);
+  });
+
+  it("grant_agent_secret / revoke_agent_secret change an agent's grants, by name, without values", async () => {
+    const a = await newAgent();
+    const listed = await call("list_secrets", {});
+    assert.equal(listed.isError, false, listed.text);
+    assert.equal(listed.data.secrets[0].name, "stripe-api-key");
+    for (const leak of ["sealed-value", "wrapped", "abcd"]) assert.ok(!listed.text.includes(leak), `${leak} leaked`);
+
+    const granted = await call("grant_agent_secret", { id: a.id, secret: "stripe-api-key", envVar: "STRIPE_KEY" });
+    assert.equal(granted.isError, false, granted.text);
+    assert.deepEqual(granted.data.secrets.map((g: { name: string; envVar: string }) => [g.name, g.envVar]), [["stripe-api-key", "STRIPE_KEY"]]);
+    assert.ok(!granted.text.includes("sealed-value"));
+    // Granting again only updates the env var.
+    await call("grant_agent_secret", { id: a.id, secret: "vs_stripe" });
+    assert.equal(await prisma.vaultGrant.count({ where: { agentId: a.id } }), 1);
+    assert.deepEqual((await call("get_agent", { id: a.id })).data.secrets.map((g: { name: string }) => g.name), ["stripe-api-key"]);
+    assert.equal((await call("list_secrets", { agentId: a.id })).data.secrets.length, 1);
+    assert.ok(await prisma.vaultAccess.count({ where: { action: "grant", agentId: a.id } }) >= 1, "logged in the Vault access log");
+
+    assert.match((await call("grant_agent_secret", { id: a.id, secret: "nope" })).text, /No Vault secret 'nope'/);
+    assert.match((await call("grant_agent_secret", { id: "missing", secret: "stripe-api-key" })).text, /No agent with id 'missing'/);
+    assert.equal((await call("grant_agent_secret", { id: a.id, secret: "stripe-api-key", envVar: "lower case" })).isError, true);
+
+    const revoked = await call("revoke_agent_secret", { id: a.id, secret: "stripe-api-key" });
+    assert.equal(revoked.isError, false, revoked.text);
+    assert.deepEqual(revoked.data.secrets, []);
+    assert.match((await call("revoke_agent_secret", { id: a.id, secret: "stripe-api-key" })).text, /has no grant for 'stripe-api-key'/);
+  });
+
+  it("refuses an agent's runs changing connectors or secret grants — its own agent or any other", async () => {
+    const a = await newAgent({ mcpServers: ["obi"] });
+    const b = await newAgent({ name: "Other" });
+    const own = await prisma.task.create({ data: { title: "run", description: "x", status: "running", agentId: a.id } });
+    const ofOther = await prisma.task.create({ data: { title: "run", description: "x", status: "running", agentId: b.id } });
+
+    const self = await call("update_agent", { id: a.id, connectors: { add: ["social-media-manager"] } }, { callerTaskId: own.id });
+    assert.equal(self.isError, true);
+    assert.match(self.text, /update_agent refused: this MCP session belongs to task/);
+    // A run owned by another agent may rename agent a, but not change its connectors.
+    const cross = await call("update_agent", { id: a.id, connectors: ["social-media-manager"] }, { callerTaskId: ofOther.id });
+    assert.equal(cross.isError, true);
+    assert.match(cross.text, /attach MCP servers/);
+    assert.equal((await call("update_agent", { id: a.id, name: "Renamed" }, { callerTaskId: ofOther.id })).isError, false);
+    assert.equal((await call("create_agent", { name: "Spawn", goal: "x", connectors: ["obi"] }, { callerTaskId: own.id })).isError, true);
+    assert.deepEqual(JSON.parse((await prisma.agent.findUnique({ where: { id: a.id } })).mcpServers), [obi.id]);
+
+    for (const [tool, args] of [
+      ["grant_agent_secret", { id: a.id, secret: "stripe-api-key" }],
+      ["grant_agent_secret", { id: b.id, secret: "stripe-api-key" }],
+      ["revoke_agent_secret", { id: a.id, secret: "stripe-api-key" }],
+    ] as const) {
+      const r = await call(tool, args, { callerTaskId: own.id });
+      assert.equal(r.isError, true, `${tool} must be refused`);
+      assert.match(r.text, new RegExp(`${tool} refused: .*grant or revoke Vault secrets`));
+    }
+    assert.equal(await prisma.vaultGrant.count({}), 0);
+    // Reads stay allowed, and the user (no run token) can do it.
+    assert.equal((await call("list_mcp_servers", {}, { callerTaskId: own.id })).isError, false);
+    assert.equal((await call("list_secrets", {}, { callerTaskId: own.id })).isError, false);
+    assert.equal((await call("grant_agent_secret", { id: a.id, secret: "stripe-api-key" })).isError, false);
+  });
+});
