@@ -1475,6 +1475,7 @@ model Agent {
   cycles              AgentCycle[]
   tasks               Task[]
   memoryNotes         AgentMemoryNote[]
+  approvalRules       ApprovalRule[]
 
   @@index([status])
 }
@@ -1539,4 +1540,78 @@ model AgentCycle {
   @@index([agentId, createdAt])
   @@index([status])
   @@index([taskId])
+}
+
+// Approval rules (src/lib/approval-rules.ts): risky actions that need the user's go-ahead —
+// pushing to a protected branch, posting publicly, sending an external message, a task estimated
+// over $X, using a stored secret. Set globally, per saved repository (scopeKey = the repo's
+// normalizeScope()) or per agent. The most specific matching rule decides; an "allow" rule
+// exempts what a broader "require" rule would catch. See docs/architecture/approval-rules.md.
+model ApprovalRule {
+  id          String    @id @default(cuid())
+  // "global" | "repository" | "agent"
+  scope       String    @default("global")
+  // repository: normalizeScope(url) (SSH and HTTPS share rules); agent: unused (agentId); global: "".
+  scopeKey    String    @default("")
+  // The URL the rule was saved with (display only).
+  repoUrl     String?
+  agentId     String?
+  agent       Agent?    @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  // push_protected_branch | public_post | external_message | cost_over | use_secret
+  action      String
+  // "require" (ask first) | "allow" (exempt from a broader rule)
+  effect      String    @default("require")
+  // Action-specific JSON (branches, usd, secrets) — normalizeRuleConfig().
+  config      String    @default("{}")
+  note        String?
+  enabled     Boolean   @default(true)
+  createdByUserId String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@index([scope, scopeKey])
+  @@index([agentId])
+}
+
+// One time a rule stopped a task: what would happen, why, and the decision. Doubles as the
+// audit log, so it outlives its task (taskId is a plain id; the title is kept). Pending rows
+// are Inbox items (kind rule_approval). An approved row is a one-off grant the worker consumes.
+model ApprovalRequest {
+  id             String    @id @default(cuid())
+  taskId         String
+  taskTitle      String    @default("")
+  agentId        String?
+  // JSON array of the task's repo URLs when it was asked.
+  repoUrls       String?
+  action         String
+  // "before_run" | "before_push" | "during_run"
+  phase          String
+  // One line: what will happen ("Push 3 commits to main on api").
+  title          String
+  // The full detail shown in the Inbox (the email, the post, the diff stat, the estimate).
+  details        String?
+  // Why: the rule(s) that matched, as text, and their ids (JSON array).
+  reason         String
+  ruleIds        String    @default("[]")
+  // Action-specific JSON payload (branch, tool + args, secret ids, estimate).
+  payload        String    @default("{}")
+  // Identifies "the same action again" so an approval is a grant for exactly it.
+  fingerprint    String    @default("")
+  // pending | approved | rejected | cancelled
+  status         String    @default("pending")
+  decisionNote   String?
+  // Who decided: a user id, or null for API/MCP/automatic decisions.
+  decidedByUserId String?
+  // Where: "Inbox", "Task page", "API · key", "MCP · token", "Cancelled"
+  decidedVia     String?
+  requestedAt    DateTime  @default(now())
+  decidedAt      DateTime?
+  // When the agent was told about the decision (prompt section), once.
+  toldAt         DateTime?
+  // When the worker used the grant (a push, a connector call).
+  consumedAt     DateTime?
+
+  @@index([status])
+  @@index([taskId])
+  @@index([requestedAt])
 }
