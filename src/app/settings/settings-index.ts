@@ -21,6 +21,23 @@ export interface SettingsIndexEntry {
 }
 
 export const SETTINGS_INDEX: SettingsIndexEntry[] = [
+  // ---- Rules & Permissions ----
+  {
+    title: "Global Approval Rules",
+    href: "/settings/approvals",
+    section: "Rules & Permissions",
+    anchor: "global-approval-rules",
+    description: "Make risky actions wait for your approval: pushing to protected branches, posting publicly, external messages, tasks over a cost, using secrets.",
+    keywords: ["approval", "approve", "permission", "rules", "protected branch", "main", "social", "email", "cost", "secret", "vault", "guardrail"],
+  },
+  {
+    title: "Approval Decisions",
+    href: "/settings/approvals",
+    section: "Rules & Permissions",
+    anchor: "approval-decisions",
+    description: "The audit log of every request an approval rule raised and how it was decided.",
+    keywords: ["audit", "log", "history", "approved", "rejected"],
+  },
   // ---- General ----
   {
     title: "Task Timeout",

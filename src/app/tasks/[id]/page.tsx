@@ -8,7 +8,7 @@ import {
   AlertTriangle, Bot, CalendarClock, CheckCircle2, ClipboardList, Clock, ExternalLink, FileText, FolderOpen,
   GitBranch, GitCommitHorizontal, GitPullRequest, Info, MinusCircle, Pencil, PlayCircle, Repeat, ScrollText,
   ListTree, SquareTerminal, Tag, Users, Eye, StickyNote, Clapperboard, Database,
-  Package, Settings2, Brain, SlidersHorizontal, Sparkles,
+  Package, Settings2, Brain, SlidersHorizontal, Sparkles, ShieldCheck,
 } from "lucide-react";
 import { taskMemoryStats } from "@/lib/repo-memory";
 import { taskPreferenceStats } from "@/lib/user-preferences";
@@ -23,6 +23,8 @@ import { PriorityBadge } from "@/components/PriorityBadge";
 import { LogViewer } from "@/components/LogViewer";
 import { TeamProgressTracker } from "@/components/TeamProgressTracker";
 import { ToolRequestCard } from "@/components/ToolRequestCard";
+import { TaskApprovalsPanel } from "@/components/approvals/TaskApprovalsPanel";
+import { toPublicRequest, type ApprovalRequestRow } from "@/lib/approval-rules-store";
 import { parseToolRequestState } from "@/lib/agent-packages";
 import { parseTeamProgress } from "@/lib/team-progress";
 import { TaskComposer } from "@/components/TaskComposer";
@@ -185,6 +187,8 @@ export default async function TaskDetailPage({ params, searchParams }: { params:
   const aiProvider = typedTask.aiProvider ?? null;
   const team = typedTask.team ?? null;
   const toolRequest = parseToolRequestState((task as { toolRequest?: string | null }).toolRequest);
+  // What approval rules stopped on this task (src/lib/approval-rules.ts) — the Approvals tab.
+  const approvalRequests = ((await prisma.approvalRequest.findMany({ where: { taskId: task.id }, orderBy: { requestedAt: "desc" }, take: 50 })) as ApprovalRequestRow[]).map(toPublicRequest);
 
   // If no task-specific provider, the worker resolves one at run time — via the per-task
   // useSmartProvider flag or the global smart_provider_picker setting — rather than always
@@ -432,7 +436,8 @@ export default async function TaskDetailPage({ params, searchParams }: { params:
   const showTeamTab = !!team && !task.isRecurringTemplate;
   const showActivityTab = showLogs;
   const toolRequestNeedsUser = toolRequest?.status === "pending";
-  const teamNeedsUser = showTeamTab && task.status === "awaiting_approval" && !toolRequestNeedsUser;
+  const approvalsNeedUser = task.status === "awaiting_approval" && approvalRequests.some((r) => r.status === "pending");
+  const teamNeedsUser = showTeamTab && task.status === "awaiting_approval" && !toolRequestNeedsUser && !approvalsNeedUser;
   const promptLabel = task.isRecurringTemplate ? "Prompt template" : reviewOnly ? "Description" : "Prompt";
 
   const tabs: TaskDetailTab[] = [];
@@ -502,6 +507,16 @@ export default async function TaskDetailPage({ params, searchParams }: { params:
           )}
         </PanelStack>
       ),
+    });
+  }
+  if (approvalRequests.length > 0) {
+    tabs.push({
+      id: "approvals",
+      label: "Approvals",
+      icon: <ShieldCheck />,
+      attention: approvalsNeedUser,
+      count: approvalsNeedUser ? approvalRequests.filter((r) => r.status === "pending").length : undefined,
+      content: <TaskApprovalsPanel requests={approvalRequests} taskAwaiting={task.status === "awaiting_approval"} />,
     });
   }
   if (toolRequest) {
@@ -626,7 +641,8 @@ export default async function TaskDetailPage({ params, searchParams }: { params:
   // task's state (live activity while it runs or after it failed, the result once it's
   // done, the prompt while it waits to start).
   const defaultTab =
-    toolRequestNeedsUser ? "tools"
+    approvalsNeedUser ? "approvals"
+    : toolRequestNeedsUser ? "tools"
     : teamNeedsUser ? "team"
     : showFileReview ? "deliverables"
     : reviewOnly ? "prompt"

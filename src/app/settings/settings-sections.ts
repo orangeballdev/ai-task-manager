@@ -75,6 +75,11 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
         label: "Connectors",
         description: "Google Calendar, Gmail, Google Drive and Notion accounts agents can use, read-only by default.",
       },
+      {
+        href: "/settings/approvals",
+        label: "Rules & Permissions",
+        description: "Approval rules for risky actions — pushing to main, posting publicly, external messages, expensive tasks, secrets — and the log of every decision.",
+      },
     ],
   },
   {

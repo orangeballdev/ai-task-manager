@@ -11,10 +11,13 @@ import { AGENT_TRIGGER_LABELS, type PublicCycle } from "@/lib/agents";
 import type { AgentDetails } from "@/lib/agents-store";
 import { AgentLiveStatusWord, AgentStatusWord, CycleStatusWord, formatUsd, formatWhen } from "../agent-ui";
 import { MemoryTab } from "./MemoryTab";
+import { ApprovalRulesPanel } from "@/components/approvals/ApprovalRulesPanel";
+import { ApprovalDecisionsLog } from "@/components/approvals/ApprovalDecisionsLog";
 
 const TABS = [
   { id: "overview", label: "Overview" },
   { id: "memory", label: "Memory" },
+  { id: "rules", label: "Rules & Permissions" },
 ] as const;
 type TabId = (typeof TABS)[number]["id"];
 
@@ -36,7 +39,7 @@ export default function AgentPage({ params }: { params: Promise<{ id: string }> 
   // The selected tab is mirrored in the URL hash (/agents/<id>#memory), like the task page.
   const [tab, setTab] = useState<TabId>("overview");
   useEffect(() => {
-    const fromHash = () => setTab(window.location.hash === "#memory" ? "memory" : "overview");
+    const fromHash = () => setTab(window.location.hash === "#memory" ? "memory" : window.location.hash === "#rules" ? "rules" : "overview");
     fromHash();
     window.addEventListener("hashchange", fromHash);
     return () => window.removeEventListener("hashchange", fromHash);
@@ -135,6 +138,17 @@ export default function AgentPage({ params }: { params: Promise<{ id: string }> 
             )}
           </button>
         ))}
+      </div>
+
+      <div role="tabpanel" id="agent-panel-rules" aria-labelledby="agent-tab-rules" hidden={tab !== "rules"}>
+        {tab === "rules" && (
+          <Card>
+            <CardContent className="flex flex-col gap-6 pt-6">
+              <ApprovalRulesPanel scope="agent" agentId={agent.id} />
+              <ApprovalDecisionsLog agentId={agent.id} title="This agent's approval decisions" />
+            </CardContent>
+          </Card>
+        )}
       </div>
 
       <div role="tabpanel" id="agent-panel-memory" aria-labelledby="agent-tab-memory" hidden={tab !== "memory"}>

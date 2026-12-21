@@ -23,6 +23,8 @@ import {
 import { RepoBranchInput } from "@/components/TaskFormContent";
 import { WORKLOAD_PLUGINS } from "@/plugins/registry";
 import { RepoMemorySection } from "./RepoMemorySection";
+import { ApprovalRulesPanel } from "@/components/approvals/ApprovalRulesPanel";
+import { ApprovalDecisionsLog } from "@/components/approvals/ApprovalDecisionsLog";
 import { RepoSuggestionsEditor, type SuggestionValues } from "./RepoSuggestionsEditor";
 import {
   Trash2,
@@ -527,6 +529,8 @@ function SavedRepoRow({ repo, onSaved, defaultBaseBranch, teams, teamsLoaded }: 
   const [suggestions, setSuggestions] = useState<SuggestionValues>(() => toSuggestionValues(repo));
   const [saving, setSaving] = useState(false);
   const [removing, setRemoving] = useState(false);
+  // The open panel's two tabs: the repo's settings, and its approval rules (which save on their own).
+  const [panelTab, setPanelTab] = useState<"settings" | "rules">("settings");
   const panelId = useId();
 
   const savedAdvanced = toAdvancedValues(repo);
@@ -821,6 +825,29 @@ function SavedRepoRow({ repo, onSaved, defaultBaseBranch, teams, teamsLoaded }: 
           id={panelId}
           className="flex flex-col gap-4 border-t border-border/60 bg-muted/20 px-3 pb-4 pt-4 sm:px-4"
         >
+          <div role="tablist" aria-label="Repository sections" className="flex items-center gap-1 border-b border-border">
+            {([["settings", "Settings"], ["rules", "Rules & Permissions"]] as const).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                role="tab"
+                aria-selected={panelTab === id}
+                onClick={() => setPanelTab(id)}
+                className={`-mb-px border-b-2 px-3 py-2 text-sm font-medium transition-colors ${panelTab === id ? "border-primary text-foreground" : "border-transparent text-muted-foreground hover:text-foreground"}`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          {panelTab === "rules" && (
+            <div role="tabpanel" className="flex flex-col gap-6">
+              <ApprovalRulesPanel scope="repository" repoUrl={repo.url} />
+              <ApprovalDecisionsLog repoUrl={repo.url} title="This repository's approval decisions" limit={25} />
+            </div>
+          )}
+
+          <div role="tabpanel" hidden={panelTab !== "settings"} className="flex flex-col gap-4">
           <div className="flex flex-col gap-1.5">
             <Label htmlFor={`${panelId}-alias`} className="text-xs">
               Name
@@ -1037,6 +1064,7 @@ function SavedRepoRow({ repo, onSaved, defaultBaseBranch, teams, teamsLoaded }: 
                 {saving ? "Saving..." : "Save changes"}
               </Button>
             </div>
+          </div>
           </div>
         </div>
       )}
