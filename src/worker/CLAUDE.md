@@ -4,7 +4,9 @@ Loaded automatically when you work in this folder; the root `CLAUDE.md` has the 
 
 ## Task lifecycle
 
-`pending` → `running` → `completed` | `failed` | `paused` (rate-limited, will retry at `nextRetryAt`) | `awaiting_approval` (team stage or tool request waiting on a human — shown in To Do and holding no concurrency slot; approving re-queues it as `pending`)
+`pending` → `running` → `completed` | `failed` | `paused` (rate-limited, will retry at `nextRetryAt`) | `awaiting_approval` (team stage, tool request or approval-rule request waiting on a human — shown in To Do and holding no concurrency slot; approving re-queues it as `pending`)
+
+**Approval rules** (`docs/architecture/approval-rules.md`) hook into `runTaskOnce()` at four points: `preRunApprovalGate()` before the atomic claim (cost / secrets; a check that throws fails the task), `approvalPromptSections()` with the other prompt sections, `connectorApprovalGate()` passed to `prepareConnectors()`, `collectAgentApprovalRequests()` right after `collectToolRequest()`, and `pushApprovalGate()` in the commit loop before `pushBranch()` for targetBranch/pushToMain tasks. An approved push makes the next run push-only (`pushOnlyApproval()`: no agent, no "Resuming task:" line, `runStartedAt` = the previous run's start).
 
 **Repos are cloned at run time, and resumes re-sync with the base.** A first run always clones fresh from the task's base branch (repo branch, else Settings → Git default). A resumed run (`retryCount > 0` — rate-limit pause, auto-retry, re-run from the backlog) reuses the old workspace, so for agent branches `pullAndSyncWorkingRepo(git, branch, baseBranch)` also rebases onto the *latest* `origin/<base>` via `syncWithBaseBranch()`; otherwise a task cloned days ago would build on a stale base and its PR would conflict. On conflicts it aborts (never leaves a rebase in flight) and the worker appends a "Base Branch Has Moved" section to the prompt context asking the agent to rebase. Tasks on `targetBranch`/`pushToMain` only pull their own branch.
 

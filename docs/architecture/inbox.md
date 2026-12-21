@@ -4,7 +4,7 @@ Everything that needs the user, in one list. Pure rules in `src/lib/inbox.ts` (i
 
 ## Items
 
-An item's id is `<kind>:<task or proposal id>`. Kinds and where they come from (`InboxProvider`s in `inbox-store.ts`):
+An item's id is `<kind>:<task, proposal or request id>`. Kinds and where they come from (`InboxProvider`s in `inbox-store.ts`):
 
 | Kind | Type chip | Source | approve / reject / reply |
 |---|---|---|---|
@@ -14,7 +14,8 @@ An item's id is `<kind>:<task or proposal id>`. Kinds and where they come from (
 | `memory_note` | Approvals | pending `AgentMemoryNote` (a learned note an agent proposed — see `docs/architecture/agents.md` "Memory"); summary shows its size against the agent's cap, tone `bad` when it wouldn't fit | `approveMemoryNote` (409 `memory_full` over the cap) / `discardMemoryNote` / none |
 | `voice_rule` | Approvals | pending `VoiceSuggestion` (a writing rule proposed for the built-in Voice skill from a before/after edit or request-changes feedback — see `docs/architecture/agent-environment.md` "Voice"); body shows the proposed `+` line, the edit's diff or the feedback, and the skill's size after it against the ~1 page limit (tone `bad` when over) | `approveVoiceSuggestion` — optional feedback rewords the rule before it's merged (list mode: "Reword…") / `dismissVoiceSuggestion` / none |
 | `proposal` | Proposals | pending `TaskProposal` with an `agentId` (repo-scan proposals stay on the Suggested page) | `acceptProposal` / `dismissProposal` (feedback = reason) / none |
-| `question`, `rule_approval` | Questions / Approvals | **extension points, no producer yet** — agent questions and approval requests from rules ("merge to main", "post publicly", "send a customer reply") | — (501 `not_supported` until a provider exists) |
+| `rule_approval` | Approvals | pending `ApprovalRequest` whose task is `awaiting_approval` (an approval rule stopped it — see `docs/architecture/approval-rules.md`); id is `rule_approval:<requestId>`, title = what will happen, body = details + why + what rejecting does | `decideApprovalRequest` approve / reject (feedback required — the reason goes to the agent) / `sendTaskMessage` |
+| `question` | Questions | **extension point, no producer yet** — agent questions | — (501 `not_supported` until a provider exists) |
 
 To add a kind: a builder in `inbox.ts` returning an `InboxItem` (title, summary, full `body`, optional `preview` — steps, packages, text draft, media, links — `agent`/`task` refs, `actions` with labels and whether feedback is required) and an `InboxProvider` (`load` + `decide`) in `PROVIDERS`. The page, the sidebar badge, the agent status and REST/MCP follow automatically.
 

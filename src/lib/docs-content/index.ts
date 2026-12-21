@@ -4,6 +4,7 @@ import { API_ENDPOINTS } from "@/lib/api-endpoints";
 import { buildDocsSearchIndex, type DocsSearchEntry } from "@/lib/docs-search";
 import { WORKLOAD_PLUGINS } from "@/plugins/registry";
 import { apiDocsMarkdown } from "./api";
+import { approvalsDocsMarkdown } from "./approvals";
 import { connectorsDocsMarkdown } from "./connectors";
 import { designWorkflowDocsMarkdown } from "./design-workflow";
 import { filesDocsMarkdown } from "./files";
@@ -142,6 +143,22 @@ export const DOCS_TOPICS: DocsTopic[] = [
       "Example: a weekly report": "example",
       "Security and audit": "security",
       Troubleshooting: "troubleshooting",
+    },
+  },
+  {
+    id: "approvals",
+    title: "Approval rules",
+    path: "/docs/approvals",
+    summary: "Approval rules that make risky actions wait for you — pushing to a protected branch, posting publicly, sending external messages, tasks estimated over a cost, using stored secrets: global, per-repository and per-agent rules and which one wins, deciding in the Inbox, what the agent is told, the audit log, and the REST/MCP equivalents.",
+    render: (origin) => approvalsDocsMarkdown(origin),
+    anchors: {
+      "": "overview",
+      "What rules cover": "actions",
+      "Where rules live": "scopes",
+      Deciding: "deciding",
+      "What the agent sees": "agent",
+      "Audit log": "audit",
+      "API and MCP": "api",
     },
   },
   {

@@ -249,7 +249,7 @@ export const MCP_USE_CASES: { id: string; title: string; intro: string; prompts:
     id: "inbox",
     title: "Work through your Inbox",
     intro:
-      "list_inbox returns everything waiting for you, newest first — team stages to approve, tool requests, finished tasks to " +
+      "list_inbox returns everything waiting for you, newest first — team stages to approve, tool requests, actions approval rules stopped, finished tasks to " +
       "review, proposals from agents and notes agents want to remember — each with the agent or task it comes from, a summary, the full content and the " +
       "actions it offers. Filter by type (approval, proposal, review, question) or by agent. decide_inbox_item carries out one " +
       "decision exactly like the Inbox's buttons: approve (Approve, Retry, Mark done, Accept), reject (Request changes, Decline, " +
@@ -258,6 +258,21 @@ export const MCP_USE_CASES: { id: string; title: string; intro: string; prompts:
       "What's in my inbox?",
       "Approve the docs agent's pending stage, and mark the two finished review tasks done.",
       "Decline the whisperx tool request and tell the agent to use the existing transcription instead.",
+    ],
+  },
+  {
+    id: "approvals",
+    title: "Set approval rules",
+    intro:
+      "Approval rules make risky actions wait for you: pushing straight to a protected branch, posting publicly, sending an " +
+      "external message, a task estimated over a cost, or a run using stored secrets — globally, per saved repository or per " +
+      "agent. list_approval_rules shows them; create_approval_rule, update_approval_rule and delete_approval_rule change them. " +
+      "list_approval_decisions is the audit log of every request a rule raised and how it was decided, and " +
+      "decide_approval_request approves one or rejects it with a reason the agent gets.",
+    prompts: [
+      "Require my approval before anything is pushed to main on the api repo.",
+      "Any task estimated over $5 should wait for me — except the docs agent, which may spend up to $15.",
+      "What did I approve or reject this week, and why?",
     ],
   },
   {

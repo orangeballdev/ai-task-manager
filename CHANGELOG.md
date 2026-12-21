@@ -9,6 +9,15 @@ user-noticeable fixes. Each entry is a `## YYYY-MM-DD · Title` heading, a one-p
 summary (shown on the homepage and in the feed), then optional detail. Link docs pages
 as root paths, e.g. `/docs/teams`.
 
+## 2026-12-21 · Approval rules: you decide on risky actions
+
+Set rules that make risky actions wait for you — pushing straight to main, posting publicly, sending an email or support reply, running a task estimated over a dollar amount, or using a stored secret. When a rule applies, the task pauses and your Inbox says exactly what will happen and why; approve and it carries on, reject with a reason and the agent gets it.
+
+- Rules can be global (Settings → Rules & Permissions), per repository or per agent (their Rules & Permissions tabs). The most specific rule wins, so a repository or agent can be exempted from a global rule.
+- An approval covers exactly what you saw: the same email, the same post, the next push. An approved push goes out as-is without running the agent again.
+- Every request and decision is kept in an audit log, and rules and decisions are available over the REST API and MCP.
+- Guide: /docs/approvals
+
 ## 2026-12-21 · Your Voice: tasks that write like you
 
 A new built-in Voice skill describes how you write, and tasks that produce emails, blog posts, support replies or social captions get it automatically, so their drafts sound like you. Set it up in a few minutes by answering about ten questions and pasting a few things you've written. After that it keeps learning from the edits you make.

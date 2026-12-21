@@ -93,7 +93,7 @@ async function referencePages(): Promise<DocPage[]> {
   const titles: Record<string, string> = { "llm-gateway": "API proxy reference", api: "REST API", mcp: "MCP server" };
   // Workload/storage topics read as how-to guides rather than API reference, so the site lists
   // them with the hand-written guides (the in-app /docs shows the same text).
-  const guideTopics = new Set(["workloads", "storage", "connectors", "files", "design-workflow", "video-workflow"]);
+  const guideTopics = new Set(["workloads", "storage", "connectors", "approvals", "files", "design-workflow", "video-workflow"]);
   return DOCS_TOPICS.map((t) => {
     const r = renderDocsTopic(t.id, EXAMPLE_ORIGIN, { tools: MCP_TOOLS, prompts: MCP_PROMPTS })!;
     const group = guideTopics.has(t.id) ? ("Guides" as const) : ("Reference" as const);

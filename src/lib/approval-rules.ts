@@ -98,6 +98,24 @@ export const MAX_REQUEST_SUMMARY_CHARS = 200;
 export const MAX_REQUEST_DETAILS_CHARS = 8000;
 export const MAX_AGENT_REQUESTS_PER_RUN = 10;
 
+/**
+ * Labels of the app's own read-only planning runs — an agent's planning cycle
+ * (CYCLE_TASK_LABEL) and a repo scan for suggested tasks (SCAN_TASK_LABEL). They have budgets of
+ * their own and change nothing, so the before-run gates (cost, secrets) skip them.
+ */
+export const INTERNAL_RUN_LABELS = ["agent-cycle", "suggestion-scan"];
+
+/** Whether a task (by its labels JSON) is one of the app's own planning runs. */
+export function isInternalPlanningRun(labels: string | null | undefined): boolean {
+  let list: unknown = [];
+  try {
+    list = labels ? JSON.parse(labels) : [];
+  } catch {
+    return false;
+  }
+  return Array.isArray(list) && list.some((l) => typeof l === "string" && INTERNAL_RUN_LABELS.includes(l.trim().toLowerCase()));
+}
+
 export function isApprovalAction(v: unknown): v is ApprovalAction {
   return typeof v === "string" && (APPROVAL_ACTIONS as readonly string[]).includes(v);
 }

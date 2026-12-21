@@ -1,0 +1,101 @@
+// Content of the /docs/approvals page, shared with the MCP get_docs tool.
+// Keep it in step with src/lib/approval-rules.ts (pure), approval-rules-store.ts and
+// approval-gates-runtime.ts (the worker's gates).
+import { absoluteLinks, mdDoc, mdList, mdTable } from "./markdown";
+
+export const APPROVALS_DOC = {
+  title: "Approval rules",
+  intro:
+    "**Approval rules** keep you in charge of risky actions. When a rule applies, the task stops as **Needs you** " +
+    "and an item lands in your [Inbox](/inbox) saying exactly what will happen and why. **Approve** and it carries on; " +
+    "**reject** with a reason and the task goes back to the agent with it. Every request and decision is kept as an audit log.",
+
+  actionsIntro: "Each rule covers one kind of action:",
+  actionsHead: ["Action", "When it's checked", "If you reject"],
+  actionsRows: [
+    ["**Push to a protected branch** (branches such as `main`, `release/*`)", "After the agent finishes, before the worker pushes a task that works straight on that branch. The request lists the commits and changed files. Tasks that open a pull request aren't affected.", "Nothing is pushed; the agent gets your reason. Approve and the work is pushed as-is — the agent doesn't run again."],
+    ["**Post publicly** (social media posts, replies, scheduled content)", "While the agent works: it prepares the exact post and asks instead of publishing.", "Nothing is posted; the agent gets your reason."],
+    ["**Send an external message** (email, support replies)", "While the agent works. Gmail's send tool is blocked until you approve that exact email; other channels are asked for by the agent with the exact message.", "Nothing is sent; the agent gets your reason."],
+    ["**Expensive task** (estimated over $X)", "Before the task starts. The estimate is the task's cost budget when it has one, else the median cost of similar finished tasks (same agent, repository or workload).", "The task is cancelled before it spends anything."],
+    ["**Use a stored secret** (a connected account, an MCP server's credentials, an agent tool's token)", "Before the task starts, once per task.", "The task runs without those credentials, and the agent is told why."],
+  ],
+
+  scopesIntro:
+    "Rules can be set in three places, all under **Rules & Permissions**:",
+  scopes: [
+    "**Global** — [Settings → Rules & Permissions](/settings/approvals), for every task.",
+    "**Repository** — the Rules & Permissions tab of a saved repository on the [Repositories](/repositories) page, for tasks on it.",
+    "**Agent** — the Rules & Permissions tab on an agent's page, for the tasks it owns.",
+  ],
+  precedence:
+    "A rule either **needs approval** or **allows** an action. The most specific matching rule wins: agent over repository " +
+    "over global, and *needs approval* over *allowed* at the same level. So rules that need approval add up, and an " +
+    "*allowed* rule on a repository or agent exempts it from a broader one — for example, a global \"tasks over $2 need " +
+    "approval\" with an agent rule \"allow up to $10\".",
+
+  decidingIntro: "A waiting request can be decided from:",
+  deciding: [
+    "the [Inbox](/inbox) (type **Approvals**) — a rejection needs a reason, which goes to the agent;",
+    "the task's **Approvals** tab;",
+    "the REST API (`POST /api/v1/approval-requests/{id}/decide`, or `POST /api/v1/inbox/decide` with id `rule_approval:<id>`);",
+    "MCP (`decide_approval_request`, or `decide_inbox_item`).",
+  ],
+  decidingAfter:
+    "An approval is a one-off grant for exactly what was shown: the same email, the same post, the next push to that " +
+    "branch. If the agent changes the content, it has to ask again. Cancelling the task cancels its waiting requests.",
+
+  agentIntro:
+    "Agents are told which actions need approval in their instructions. For posts and messages they write the request " +
+    "themselves — a `.approval-requests.json` file in the workspace with a one-line summary, the target and the exact " +
+    "content — and end their turn. The next run is told each decision, with your note.",
+  agentNote:
+    "Gmail's send tool and pushes to protected branches are enforced by the app itself. Posting through an external MCP " +
+    "server (for example a social media manager) relies on the agent asking first, so also keep that server's own " +
+    "approval settings or guardrails on.",
+
+  auditIntro:
+    "Every request is recorded with what would happen, the rules behind it, the decision, the note, who decided and " +
+    "where (Inbox, task page, API key, MCP token) and when an approval was used. See it on Settings → Rules & " +
+    "Permissions, the repository and agent tabs, `GET /api/v1/approval-requests` or MCP `list_approval_decisions`.",
+
+  apiIntro: "Rules and decisions are also available programmatically:",
+  apiHead: ["REST", "MCP", "What it does"],
+  apiRows: [
+    ["`GET /api/v1/approval-rules`", "`list_approval_rules`", "List rules (filter by scope, repository, agent, action)."],
+    ["`POST /api/v1/approval-rules`", "`create_approval_rule`", "Add a rule."],
+    ["`PATCH /api/v1/approval-rules/{id}`", "`update_approval_rule`", "Change its effect, settings, note or turn it off."],
+    ["`DELETE /api/v1/approval-rules/{id}`", "`delete_approval_rule`", "Remove it (its requests stay in the log)."],
+    ["`GET /api/v1/approval-requests`", "`list_approval_decisions`", "The requests and decisions log."],
+    ["`POST /api/v1/approval-requests/{id}/decide`", "`decide_approval_request`", "Approve or reject a waiting request."],
+  ],
+};
+
+export function approvalsDocsMarkdown(origin: string): string {
+  const d = APPROVALS_DOC;
+  return absoluteLinks(
+    mdDoc(
+      `# ${d.title}`,
+      d.intro,
+      "## What rules cover",
+      d.actionsIntro,
+      mdTable(d.actionsHead, d.actionsRows),
+      "## Where rules live",
+      d.scopesIntro,
+      mdList(d.scopes),
+      d.precedence,
+      "## Deciding",
+      d.decidingIntro,
+      mdList(d.deciding),
+      d.decidingAfter,
+      "## What the agent sees",
+      d.agentIntro,
+      d.agentNote,
+      "## Audit log",
+      d.auditIntro,
+      "## API and MCP",
+      d.apiIntro,
+      mdTable(d.apiHead, d.apiRows),
+    ),
+    origin,
+  );
+}

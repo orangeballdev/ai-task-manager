@@ -2,8 +2,11 @@
 // fingerprints and grants, the agent's request file, prompt sections and decision outcomes.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { CYCLE_TASK_LABEL } from "../agents";
+import { SCAN_TASK_LABEL } from "../task-suggestions";
 import {
   APPROVAL_REQUESTS_FILE,
+  INTERNAL_RUN_LABELS,
   buildApprovalDecisionsPromptSection,
   buildApprovalRulesPromptSection,
   canonicalJson,
@@ -12,6 +15,7 @@ import {
   evaluateRules,
   findGrant,
   globMatch,
+  isInternalPlanningRun,
   normalizeRuleConfig,
   outcomeAfterDecision,
   parseAgentApprovalRequests,
@@ -225,5 +229,18 @@ describe("outcomeAfterDecision", () => {
     assert.equal(outcomeAfterDecision([{ action: "use_secret", phase: "before_run", status: "approved" }, { action: "cost_over", phase: "before_run", status: "pending" }]).kind, "wait");
     assert.deepEqual(outcomeAfterDecision([{ action: "use_secret", phase: "before_run", status: "rejected" }]), { kind: "requeue", bumpRetry: false });
     assert.deepEqual(outcomeAfterDecision([{ action: "push_protected_branch", phase: "before_push", status: "approved" }]), { kind: "requeue", bumpRetry: true });
+  });
+});
+
+describe("isInternalPlanningRun", () => {
+  it("uses the real planning-run labels", () => {
+    assert.deepEqual([...INTERNAL_RUN_LABELS].sort(), [CYCLE_TASK_LABEL, SCAN_TASK_LABEL].sort());
+  });
+  it("spots agent cycles and suggestion scans", () => {
+    assert.equal(isInternalPlanningRun(JSON.stringify(["agent-cycle"])), true);
+    assert.equal(isInternalPlanningRun(JSON.stringify(["x", "suggestion-scan"])), true);
+    assert.equal(isInternalPlanningRun(JSON.stringify(["deploy"])), false);
+    assert.equal(isInternalPlanningRun(null), false);
+    assert.equal(isInternalPlanningRun("not json"), false);
   });
 });

@@ -393,6 +393,46 @@ const SUGGESTION_EXAMPLE = {
   updatedAt: "2026-12-20T12:00:00.000Z",
 };
 
+const APPROVAL_RULE_EXAMPLE = {
+  id: "clt9rule0001",
+  scope: "repository",
+  repoUrl: "https://github.com/acme/api.git",
+  agentId: null,
+  targetName: "api",
+  action: "push_protected_branch",
+  actionLabel: "Push to a protected branch",
+  effect: "require",
+  config: { branches: ["main", "release/*"] },
+  note: null,
+  enabled: true,
+  description: "Repository rule (api): pushing to main, release/* needs approval",
+  createdAt: "2026-12-21T09:00:00.000Z",
+  updatedAt: "2026-12-21T09:00:00.000Z",
+};
+
+const APPROVAL_REQUEST_EXAMPLE = {
+  id: "clt9areq0001",
+  taskId: "clt9task0001",
+  taskTitle: "Announce the 2.0 release",
+  agentId: "cmagent0001",
+  repoUrls: [],
+  action: "public_post",
+  actionLabel: "Post publicly",
+  phase: "during_run",
+  title: "Post the 2.0 launch announcement (Instagram @acme)",
+  details: "Acme 2.0 is out today: …",
+  reason: "Global rule: posting publicly needs approval",
+  ruleIds: ["clt9rule0002"],
+  payload: { target: "Instagram @acme", declared: true },
+  status: "pending",
+  decisionNote: null,
+  decidedByUserId: null,
+  decidedVia: null,
+  requestedAt: "2026-12-21T10:00:00.000Z",
+  decidedAt: null,
+  consumedAt: null,
+};
+
 export const API_ENDPOINTS: ApiEndpoint[] = [
   {
     id: "create-task",
@@ -1238,6 +1278,115 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     bodyExample: JSON.stringify({ id: "review:clt9task0001", decision: "reject", feedback: "Add an example error response for each endpoint." }, null, 2),
     successStatus: 200,
     responseExample: JSON.stringify({ data: { id: "review:clt9task0001", decision: "reject", message: "Changes requested — the task runs again." } }, null, 2),
+  },
+  {
+    id: "list-approval-rules",
+    method: "GET",
+    path: "/api/v1/approval-rules",
+    summary: "List approval rules",
+    description:
+      "Rules that make risky actions wait for a human: `push_protected_branch` (the worker pushing straight to a branch in " +
+      "`config.branches`), `public_post`, `external_message` (Gmail's send tool is blocked until approved), `cost_over` (a task " +
+      "estimated over `config.usd` before it starts) and `use_secret` (a run being handed stored credentials matching " +
+      "`config.secrets`: `connector:<type>`, `mcp:<server>`, `tool:<id>`, globs allowed, empty = any). Each rule has a `scope` " +
+      "(`global`, `repository` with `repoUrl`, `agent` with `agentId`) and an `effect`: `require` asks first, `allow` exempts from " +
+      "a broader rule. The most specific matching rule decides (agent > repository > global; `require` beats `allow` within a scope).",
+    queryParams: [
+      { name: "scope", type: "string", description: "global, repository or agent." },
+      { name: "repoUrl", type: "string", description: "Only this saved repository's rules." },
+      { name: "agentId", type: "string", description: "Only this agent's rules." },
+      { name: "action", type: "string", description: "Only rules for this action." },
+    ],
+    successStatus: 200,
+    responseExample: JSON.stringify({ data: [APPROVAL_RULE_EXAMPLE] }, null, 2),
+  },
+  {
+    id: "create-approval-rule",
+    method: "POST",
+    path: "/api/v1/approval-rules",
+    summary: "Create an approval rule",
+    description: "Adds a rule. A repository rule needs a saved repository's `repoUrl`; an agent rule an existing `agentId`. A `cost_over` rule that requires approval needs `config.usd`.",
+    bodyParams: [
+      { name: "action", type: "string", required: true, description: "push_protected_branch, public_post, external_message, cost_over or use_secret." },
+      { name: "scope", type: "string", description: "global (default), repository or agent." },
+      { name: "repoUrl", type: "string", description: "For scope repository." },
+      { name: "agentId", type: "string", description: "For scope agent." },
+      { name: "effect", type: "string", description: "require (default) or allow." },
+      { name: "config", type: "object", description: "{ branches } | { usd, requireWhenUnknown } | { secrets } | {}." },
+      { name: "note", type: "string", description: "Why the rule exists (shown with every request it raises)." },
+      { name: "enabled", type: "boolean", description: "Default true." },
+    ],
+    bodyExample: JSON.stringify({ action: "push_protected_branch", scope: "repository", repoUrl: "https://github.com/acme/api.git", config: { branches: ["main", "release/*"] } }, null, 2),
+    successStatus: 201,
+    responseExample: JSON.stringify({ data: APPROVAL_RULE_EXAMPLE }, null, 2),
+  },
+  {
+    id: "update-approval-rule",
+    method: "PATCH",
+    path: "/api/v1/approval-rules/{id}",
+    summary: "Update an approval rule",
+    description: "Changes `effect`, `config`, `note` or `enabled`; omitted fields stay as they are. The scope can't change — delete and re-create.",
+    pathParams: [{ name: "id", type: "string", required: true, description: "Rule id." }],
+    bodyParams: [
+      { name: "effect", type: "string", description: "require or allow." },
+      { name: "config", type: "object", description: "Action-specific settings." },
+      { name: "note", type: "string", description: "null clears it." },
+      { name: "enabled", type: "boolean", description: "Turn the rule off without deleting it." },
+    ],
+    bodyExample: JSON.stringify({ enabled: false }, null, 2),
+    successStatus: 200,
+    responseExample: JSON.stringify({ data: { ...APPROVAL_RULE_EXAMPLE, enabled: false } }, null, 2),
+  },
+  {
+    id: "delete-approval-rule",
+    method: "DELETE",
+    path: "/api/v1/approval-rules/{id}",
+    summary: "Delete an approval rule",
+    description: "Removes the rule. Requests it already raised stay in the decisions log.",
+    pathParams: [{ name: "id", type: "string", required: true, description: "Rule id." }],
+    successStatus: 200,
+    responseExample: JSON.stringify({ data: { id: APPROVAL_RULE_EXAMPLE.id } }, null, 2),
+  },
+  {
+    id: "list-approval-requests",
+    method: "GET",
+    path: "/api/v1/approval-requests",
+    summary: "List approval requests and decisions",
+    description:
+      "The audit log, newest first: every request a rule raised — the task, the `action`, the `phase` (`before_run`, " +
+      "`during_run`, `before_push`), what would happen (`title`, `details`), why (`reason`, `ruleIds`), the `status` " +
+      "(`pending`, `approved`, `rejected`, `cancelled`), the `decisionNote`, where it was decided (`decidedVia`), when, and " +
+      "when an approved grant was used (`consumedAt`). Pending requests are also Inbox items with id `rule_approval:<id>`.",
+    queryParams: [
+      { name: "status", type: "string", description: "pending, approved, rejected, cancelled, decided or all (default)." },
+      { name: "taskId", type: "string", description: "Only this task's requests." },
+      { name: "agentId", type: "string", description: "Only this agent's tasks." },
+      { name: "repoUrl", type: "string", description: "Only tasks on this repository." },
+      { name: "action", type: "string", description: "Only this action." },
+      { name: "limit", type: "number", description: "1–500, default 100." },
+    ],
+    successStatus: 200,
+    responseExample: JSON.stringify({ data: [APPROVAL_REQUEST_EXAMPLE] }, null, 2),
+  },
+  {
+    id: "decide-approval-request",
+    method: "POST",
+    path: "/api/v1/approval-requests/{id}/decide",
+    summary: "Approve or reject an approval request",
+    description:
+      "Same as Approve / Reject in the Inbox. `approve` lets exactly the requested action happen and the task carries on " +
+      "(an approved push is carried out without running the agent again). `reject` needs a `note`: the task goes back to the " +
+      "agent with it — except a rejected cost approval, which cancels the task, and rejected secrets, which are left out of " +
+      "the run. `outcome` is `queued`, `waiting` (another request of the task is still pending), `cancelled` or `recorded` " +
+      "(the task wasn't waiting). Errors: 404 `not_found`, 409 `invalid_state` when it was already decided.",
+    pathParams: [{ name: "id", type: "string", required: true, description: "Approval request id." }],
+    bodyParams: [
+      { name: "decision", type: "string", required: true, description: "approve or reject." },
+      { name: "note", type: "string", description: "Notes for the agent; required to reject." },
+    ],
+    bodyExample: JSON.stringify({ decision: "reject", note: "Too salesy — keep it to the changelog facts." }, null, 2),
+    successStatus: 200,
+    responseExample: JSON.stringify({ data: { request: { ...APPROVAL_REQUEST_EXAMPLE, status: "rejected", decisionNote: "Too salesy — keep it to the changelog facts.", decidedVia: "API · ci", decidedAt: "2026-12-21T10:05:00.000Z" }, outcome: "queued" } }, null, 2),
   },
   {
     id: "list-agents",

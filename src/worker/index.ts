@@ -106,6 +106,7 @@ import {
   type GateTask,
 } from "../lib/approval-gates-runtime";
 import { latestRunStart } from "../lib/run-history-runtime";
+import { isInternalPlanningRun } from "../lib/approval-rules";
 import { buildLibraryPrompt, buildLibrarySaveSection, libraryFilesForWorkload, LIBRARY_SAVE_FILE, LIBRARY_SAVE_PROCESSED_FILE, parseLibrarySaveRequests } from "../lib/library";
 import { getLibraryDir, libraryFilePath, listLibraryFiles, presentOnDisk, saveLibraryFileFromPath } from "../lib/library-store";
 import { HEARTBEAT_INTERVAL_MS, HEARTBEAT_PING_MS, HEARTBEAT_STALE_MS, runnableWorkloads } from "../lib/capabilities";
@@ -899,7 +900,9 @@ async function runTaskOnce(taskId: string) {
   let deniedSecrets = new Set<string>();
   try {
     approvedPush = isResume ? await pushOnlyApproval(prisma, taskId) : null;
-    if (!approvedPush) {
+    // The app's own read-only planning runs (agent cycles, suggestion scans) have budgets of
+    // their own and change nothing, so the cost/secret gates skip them.
+    if (!approvedPush && !isInternalPlanningRun(task.labels)) {
       const gate = await preRunApprovalGate(prisma, gateTask, {
         providerType: preflightProvider.type,
         log: (m, level) => log(taskId, m, level ?? "system"),
