@@ -1,0 +1,458 @@
+/**
+ * Agent memory — designed NOT to over-remember.
+ *
+ * Two kinds of note per agent (AgentMemoryNote rows):
+ *
+ * - **Pinned facts** — written by the user ("use the Stripe connector", "brand colours are …").
+ *   Permanent until the user edits or deletes them; never expire.
+ * - **Learned notes** — proposed by the agent at the end of a cycle (`memoryNotes` in
+ *   `.agent-actions.json`, or the `propose_memory_note` MCP tool). They wait as an Inbox item
+ *   (`memory_note`) until the user approves them; only then are they loaded into cycles. Their
+ *   total size has a hard cap (`Agent.memoryCapTokens`, default 2,000 tokens), and each one tracks
+ *   the cycle it was last used in: a note no cycle cites (`usedNotes`) for
+ *   `Agent.memoryExpiryCycles` planning cycles (default 10) is forgotten.
+ *
+ * Nothing else is memory: task history and logs stay searchable through the existing tools and
+ * are never copied in. At cycle start the pinned facts + approved learned notes are injected as one
+ * compact block (buildMemoryBlock).
+ *
+ * Everything here is pure (no DB, no fs, no npm imports) and unit-tested in
+ * src/lib/__tests__/agent-memory.test.ts. The DB half is src/lib/agent-memory-store.ts.
+ */
+
+export const MEMORY_KINDS = ["pinned", "learned"] as const;
+export type MemoryKind = (typeof MEMORY_KINDS)[number];
+/** pending = proposed, waiting in the Inbox · active = loaded into every cycle. */
+export type MemoryNoteStatus = "pending" | "active";
+
+export const DEFAULT_MEMORY_CAP_TOKENS = 2000;
+export const MIN_MEMORY_CAP_TOKENS = 100;
+export const MAX_MEMORY_CAP_TOKENS = 20_000;
+export const DEFAULT_MEMORY_EXPIRY_CYCLES = 10;
+export const MIN_MEMORY_EXPIRY_CYCLES = 1;
+export const MAX_MEMORY_EXPIRY_CYCLES = 200;
+
+/** One learned note: a short, durable lesson — not a log. */
+export const MAX_NOTE_CHARS = 500;
+/** One pinned fact. */
+export const MAX_PINNED_CHARS = 1000;
+export const MAX_PINNED_FACTS = 30;
+/** Learned notes one cycle may propose (extra ones are dropped with a warning). */
+export const MAX_NOTES_PER_CYCLE = 3;
+/** Proposals waiting for approval at once; a new one is refused until the user catches up. */
+export const MAX_PENDING_NOTES = 10;
+const MAX_REASON_CHARS = 300;
+
+export type MemoryResult<T> = { ok: true; value: T } | { ok: false; message: string };
+
+/** A rough token estimate (≈ 4 characters per token) — the same everywhere: meter, cap, block. */
+export function estimateTokens(text: string): number {
+  const t = text.trim();
+  return t ? Math.ceil(t.length / 4) : 0;
+}
+
+/** Collapse whitespace runs (keeping single newlines) and trim. */
+export function normalizeNoteText(text: string): string {
+  return text
+    .replace(/\r\n?/g, "\n")
+    .split("\n")
+    .map((l) => l.replace(/[ \t]+/g, " ").trim())
+    .filter((l, i, all) => l || (i > 0 && all[i - 1]))
+    .join("\n")
+    .trim();
+}
+
+const dedupeKey = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+
+/** Same note, ignoring case, punctuation and spacing. */
+export function isDuplicateNote(text: string, existing: { text: string }[]): boolean {
+  const k = dedupeKey(text);
+  return !!k && existing.some((n) => dedupeKey(n.text) === k);
+}
+
+// ---------------------------------------------------------------------------------------
+// State and usage
+// ---------------------------------------------------------------------------------------
+
+export interface MemoryNote {
+  id: string;
+  kind: MemoryKind;
+  status: MemoryNoteStatus;
+  text: string;
+  reason?: string | null;
+  /** Agent.memoryCycle when the note was last cited (or approved / edited). */
+  lastUsedCycle: number;
+}
+
+export interface MemorySettings {
+  capTokens: number;
+  expiryCycles: number;
+  /** Planning cycles the agent has finished (Agent.memoryCycle). */
+  cycle: number;
+}
+
+export interface MemoryUsage {
+  /** Approved learned notes — what the cap applies to. */
+  learnedTokens: number;
+  pinnedTokens: number;
+  capTokens: number;
+  remainingTokens: number;
+  /** 0–1+ share of the cap the learned notes use. */
+  fraction: number;
+}
+
+export const learnedActive = (notes: MemoryNote[]) => notes.filter((n) => n.kind === "learned" && n.status === "active");
+export const pinnedOf = (notes: MemoryNote[]) => notes.filter((n) => n.kind === "pinned");
+
+export function memoryUsage(notes: MemoryNote[], capTokens: number): MemoryUsage {
+  const learnedTokens = learnedActive(notes).reduce((s, n) => s + estimateTokens(n.text), 0);
+  const pinnedTokens = pinnedOf(notes).reduce((s, n) => s + estimateTokens(n.text), 0);
+  return {
+    learnedTokens,
+    pinnedTokens,
+    capTokens,
+    remainingTokens: Math.max(0, capTokens - learnedTokens),
+    fraction: capTokens > 0 ? learnedTokens / capTokens : 1,
+  };
+}
+
+/** Planning cycles left before an unused learned note is forgotten (0 = goes at the next one). */
+export function cyclesUntilExpiry(note: Pick<MemoryNote, "lastUsedCycle">, s: Pick<MemorySettings, "cycle" | "expiryCycles">): number {
+  return Math.max(0, s.expiryCycles - (s.cycle - note.lastUsedCycle) - 1);
+}
+
+/** Active learned notes nobody cited for `expiryCycles` planning cycles, as of cycle `cycle`. */
+export function expiredNotes(notes: MemoryNote[], s: Pick<MemorySettings, "cycle" | "expiryCycles">): MemoryNote[] {
+  return learnedActive(notes).filter((n) => s.cycle - n.lastUsedCycle >= s.expiryCycles);
+}
+
+// ---------------------------------------------------------------------------------------
+// The block injected at cycle start
+// ---------------------------------------------------------------------------------------
+
+/**
+ * The compact memory block of a cycle's summary: pinned facts, then approved learned notes with
+ * their ids (the planning run cites the ones it relied on in `usedNotes`). Pending proposals are
+ * not included — they aren't memory until approved.
+ */
+export function buildMemoryBlock(notes: MemoryNote[]): string {
+  const pinned = pinnedOf(notes);
+  const learned = learnedActive(notes);
+  const oneLine = (t: string) => t.replace(/\s*\n\s*/g, " / ");
+  const out: string[] = ["## Memory"];
+  if (pinned.length === 0 && learned.length === 0) {
+    out.push("(empty — no pinned facts or learned notes yet)");
+  } else {
+    if (pinned.length) out.push("Pinned facts (from your user — always follow them):", ...pinned.map((n) => `- ${oneLine(n.text)}`));
+    if (learned.length) {
+      if (pinned.length) out.push("");
+      out.push("Learned notes (yours, approved by the user — list the ids you relied on in \"usedNotes\"; unused notes are forgotten):", ...learned.map((n) => `- [${n.id}] ${oneLine(n.text)}`));
+    }
+  }
+  out.push("(Task history and logs aren't memory — look them up with the task tools when you need them.)");
+  return out.join("\n");
+}
+
+// ---------------------------------------------------------------------------------------
+// Proposals (from a cycle or propose_memory_note)
+// ---------------------------------------------------------------------------------------
+
+export interface NoteProposal {
+  text: string;
+  reason: string;
+}
+
+/** Validate one proposed learned note. */
+export function parseNoteProposal(input: unknown): MemoryResult<NoteProposal> {
+  if (!input || typeof input !== "object" || Array.isArray(input)) return { ok: false, message: "A memory note must be an object with 'text'." };
+  const o = input as Record<string, unknown>;
+  if (typeof o.text !== "string") return { ok: false, message: "'text' is required." };
+  const text = normalizeNoteText(o.text);
+  if (!text) return { ok: false, message: "'text' can't be empty." };
+  if (text.length > MAX_NOTE_CHARS) return { ok: false, message: `A memory note is at most ${MAX_NOTE_CHARS} characters — keep it to one durable lesson.` };
+  if (o.reason !== undefined && o.reason !== null && typeof o.reason !== "string") return { ok: false, message: "'reason' must be a string." };
+  const reason = typeof o.reason === "string" ? normalizeNoteText(o.reason).slice(0, MAX_REASON_CHARS) : "";
+  return { ok: true, value: { text, reason } };
+}
+
+/**
+ * Why a new proposal can't be queued (null = it can): a duplicate of a note it already has, a
+ * single note bigger than the whole cap, or too many proposals already waiting.
+ */
+export function proposalProblem(p: NoteProposal, notes: MemoryNote[], capTokens: number): string | null {
+  if (isDuplicateNote(p.text, notes)) return "The agent already has this note (or it is waiting for approval).";
+  if (estimateTokens(p.text) > capTokens) return `The note (≈${estimateTokens(p.text)} tokens) is bigger than the whole memory cap (${capTokens} tokens).`;
+  if (notes.filter((n) => n.status === "pending").length >= MAX_PENDING_NOTES) {
+    return `${MAX_PENDING_NOTES} memory notes are already waiting for approval — approve or discard some first.`;
+  }
+  return null;
+}
+
+/** `memoryNotes` / `usedNotes` from `.agent-actions.json`. */
+export function parseCycleMemory(d: Record<string, unknown>): { notes: NoteProposal[]; usedNotes: string[]; warnings: string[] } {
+  const warnings: string[] = [];
+  const notes: NoteProposal[] = [];
+  if (d.memoryNotes !== undefined && d.memoryNotes !== null) {
+    if (!Array.isArray(d.memoryNotes)) warnings.push("'memoryNotes' ignored: not a list");
+    else {
+      d.memoryNotes.forEach((raw, i) => {
+        const p = parseNoteProposal(typeof raw === "string" ? { text: raw } : raw);
+        if (!p.ok) return void warnings.push(`Memory note #${i + 1} skipped: ${p.message}`);
+        if (isDuplicateNote(p.value.text, notes)) return;
+        notes.push(p.value);
+      });
+    }
+  }
+  if (notes.length > MAX_NOTES_PER_CYCLE) {
+    warnings.push(`${notes.length - MAX_NOTES_PER_CYCLE} memory note(s) over the limit of ${MAX_NOTES_PER_CYCLE} per cycle dropped`);
+    notes.length = MAX_NOTES_PER_CYCLE;
+  }
+  if (typeof d.memory === "string" && d.memory.trim()) {
+    warnings.push("'memory' ignored: memory is now pinned facts and approved notes — propose a note in 'memoryNotes' instead");
+  }
+  const usedNotes = Array.isArray(d.usedNotes)
+    ? [...new Set(d.usedNotes.filter((x): x is string => typeof x === "string").map((x) => x.trim().replace(/^\[|\]$/g, "")).filter(Boolean))].slice(0, 100)
+    : [];
+  return { notes, usedNotes, warnings };
+}
+
+// ---------------------------------------------------------------------------------------
+// Edits (the Memory tab, PATCH …/memory, update_agent_memory)
+// ---------------------------------------------------------------------------------------
+
+export interface MemoryUpdateInput {
+  capTokens?: number;
+  expiryCycles?: number;
+  /** New pinned facts. */
+  addPinned?: string[];
+  /** Change a note's text (pinned or learned, active or pending). */
+  edit?: { id: string; text: string }[];
+  /** Delete notes (or discard pending proposals). */
+  delete?: string[];
+  /** Approve pending learned notes (optionally with edited text). */
+  approve?: { id: string; text?: string }[];
+}
+
+export interface MemoryPlan {
+  settings: { capTokens?: number; expiryCycles?: number };
+  creates: { kind: MemoryKind; status: MemoryNoteStatus; text: string; lastUsedCycle: number }[];
+  updates: { id: string; text?: string; status?: MemoryNoteStatus; lastUsedCycle?: number }[];
+  deletes: string[];
+  /** The resulting notes (new ones with id ""), for the response and the cap check. */
+  notes: MemoryNote[];
+}
+
+function intIn(v: unknown, key: string, min: number, max: number): MemoryResult<number> {
+  const n = typeof v === "string" && v.trim() ? Number(v) : v;
+  if (typeof n !== "number" || !Number.isInteger(n) || n < min || n > max) return { ok: false, message: `'${key}' must be a whole number from ${min} to ${max}.` };
+  return { ok: true, value: n };
+}
+
+function idList(v: unknown, key: string): MemoryResult<string[]> {
+  if (v === undefined || v === null) return { ok: true, value: [] };
+  if (!Array.isArray(v) || !v.every((x) => typeof x === "string" && x.trim())) return { ok: false, message: `'${key}' must be a list of note ids.` };
+  return { ok: true, value: v.map((x: string) => x.trim()) };
+}
+
+/** Validate the body of a memory update. */
+export function parseMemoryUpdate(body: unknown): MemoryResult<MemoryUpdateInput> {
+  if (!body || typeof body !== "object" || Array.isArray(body)) return { ok: false, message: "The body must be a JSON object." };
+  const b = body as Record<string, unknown>;
+  const known = ["capTokens", "expiryCycles", "addPinned", "edit", "delete", "approve"];
+  const unknown = Object.keys(b).filter((k) => !known.includes(k) && b[k] !== undefined);
+  if (unknown.length) return { ok: false, message: `Unknown field ${unknown.map((u) => `'${u}'`).join(", ")}. Known: ${known.join(", ")}.` };
+  const out: MemoryUpdateInput = {};
+  if (b.capTokens !== undefined) {
+    const n = intIn(b.capTokens, "capTokens", MIN_MEMORY_CAP_TOKENS, MAX_MEMORY_CAP_TOKENS);
+    if (!n.ok) return n;
+    out.capTokens = n.value;
+  }
+  if (b.expiryCycles !== undefined) {
+    const n = intIn(b.expiryCycles, "expiryCycles", MIN_MEMORY_EXPIRY_CYCLES, MAX_MEMORY_EXPIRY_CYCLES);
+    if (!n.ok) return n;
+    out.expiryCycles = n.value;
+  }
+  if (b.addPinned !== undefined && b.addPinned !== null) {
+    const list = typeof b.addPinned === "string" ? [b.addPinned] : b.addPinned;
+    if (!Array.isArray(list) || !list.every((x) => typeof x === "string")) return { ok: false, message: "'addPinned' must be a list of facts (strings)." };
+    out.addPinned = list as string[];
+  }
+  if (b.edit !== undefined && b.edit !== null) {
+    if (!Array.isArray(b.edit) || !b.edit.every((e) => e && typeof e === "object" && typeof e.id === "string" && typeof e.text === "string")) {
+      return { ok: false, message: "'edit' must be a list of { id, text }." };
+    }
+    out.edit = (b.edit as { id: string; text: string }[]).map((e) => ({ id: e.id.trim(), text: e.text }));
+  }
+  const del = idList(b.delete, "delete");
+  if (!del.ok) return del;
+  if (del.value.length) out.delete = del.value;
+  if (b.approve !== undefined && b.approve !== null) {
+    if (!Array.isArray(b.approve)) return { ok: false, message: "'approve' must be a list of note ids (or { id, text })." };
+    const approve: { id: string; text?: string }[] = [];
+    for (const a of b.approve) {
+      if (typeof a === "string" && a.trim()) approve.push({ id: a.trim() });
+      else if (a && typeof a === "object" && typeof a.id === "string" && (a.text === undefined || typeof a.text === "string")) approve.push({ id: a.id.trim(), ...(a.text !== undefined ? { text: a.text } : {}) });
+      else return { ok: false, message: "'approve' must be a list of note ids (or { id, text })." };
+    }
+    out.approve = approve;
+  }
+  if (Object.keys(out).length === 0) return { ok: false, message: "Nothing to update." };
+  return { ok: true, value: out };
+}
+
+function checkText(text: string, kind: MemoryKind): MemoryResult<string> {
+  const t = normalizeNoteText(text);
+  const max = kind === "pinned" ? MAX_PINNED_CHARS : MAX_NOTE_CHARS;
+  if (!t) return { ok: false, message: "A note can't be empty — delete it instead." };
+  if (t.length > max) return { ok: false, message: `A ${kind === "pinned" ? "pinned fact" : "learned note"} is at most ${max} characters.` };
+  return { ok: true, value: t };
+}
+
+/**
+ * Apply an update to the current notes, all-or-nothing: deletes first, then edits, new pinned
+ * facts and approvals. Fails when an id is unknown, a text is empty/too long, there would be too
+ * many pinned facts, or the approved learned notes would exceed the cap (a lower cap included —
+ * delete notes first). Edited or approved learned notes count as freshly used.
+ */
+export function planMemoryUpdate(current: MemoryNote[], s: MemorySettings, input: MemoryUpdateInput): MemoryResult<MemoryPlan> {
+  const plan: MemoryPlan = { settings: {}, creates: [], updates: [], deletes: [], notes: current.map((n) => ({ ...n })) };
+  const capTokens = input.capTokens ?? s.capTokens;
+  if (input.capTokens !== undefined && input.capTokens !== s.capTokens) plan.settings.capTokens = input.capTokens;
+  if (input.expiryCycles !== undefined && input.expiryCycles !== s.expiryCycles) plan.settings.expiryCycles = input.expiryCycles;
+  const find = (id: string) => plan.notes.find((n) => n.id === id && id !== "");
+  const update = (id: string, patch: Omit<MemoryPlan["updates"][number], "id">) => {
+    const existing = plan.updates.find((u) => u.id === id);
+    if (existing) Object.assign(existing, patch);
+    else plan.updates.push({ id, ...patch });
+  };
+
+  for (const id of input.delete ?? []) {
+    if (!find(id)) return { ok: false, message: `No memory note with id '${id}'.` };
+    plan.notes = plan.notes.filter((n) => n.id !== id);
+    plan.deletes.push(id);
+  }
+  for (const e of input.edit ?? []) {
+    const n = find(e.id);
+    if (!n) return { ok: false, message: `No memory note with id '${e.id}'.` };
+    const t = checkText(e.text, n.kind);
+    if (!t.ok) return t;
+    n.text = t.value;
+    const fresh = n.kind === "learned" ? { lastUsedCycle: s.cycle } : {};
+    Object.assign(n, fresh);
+    update(n.id, { text: t.value, ...fresh });
+  }
+  for (const text of input.addPinned ?? []) {
+    const t = checkText(text, "pinned");
+    if (!t.ok) return t;
+    if (isDuplicateNote(t.value, pinnedOf(plan.notes))) continue;
+    const note = { kind: "pinned" as const, status: "active" as const, text: t.value, lastUsedCycle: s.cycle };
+    plan.creates.push(note);
+    plan.notes.push({ id: "", ...note });
+  }
+  for (const a of input.approve ?? []) {
+    const n = find(a.id);
+    if (!n) return { ok: false, message: `No memory note with id '${a.id}'.` };
+    if (n.kind !== "learned" || n.status !== "pending") return { ok: false, message: `Memory note '${a.id}' isn't waiting for approval.` };
+    if (a.text !== undefined) {
+      const t = checkText(a.text, "learned");
+      if (!t.ok) return t;
+      n.text = t.value;
+    }
+    n.status = "active";
+    n.lastUsedCycle = s.cycle;
+    update(n.id, { status: "active", lastUsedCycle: s.cycle, ...(a.text !== undefined ? { text: n.text } : {}) });
+  }
+
+  if (pinnedOf(plan.notes).length > MAX_PINNED_FACTS) return { ok: false, message: `At most ${MAX_PINNED_FACTS} pinned facts per agent.` };
+  const usage = memoryUsage(plan.notes, capTokens);
+  const before = memoryUsage(current, capTokens);
+  // Only refuse when this update grows the learned notes (or lowers the cap) past the cap; an
+  // agent already over a cap (e.g. from before it existed) can still delete or shorten notes.
+  const grew = usage.learnedTokens > before.learnedTokens || plan.settings.capTokens !== undefined;
+  if (usage.learnedTokens > capTokens && grew) {
+    return {
+      ok: false,
+      message: `That would put the learned notes at ≈${usage.learnedTokens} tokens, over the ${capTokens}-token memory cap. Delete or shorten notes first${plan.settings.capTokens !== undefined ? "" : ", or raise the cap"}.`,
+    };
+  }
+  return { ok: true, value: plan };
+}
+
+// ---------------------------------------------------------------------------------------
+// Public shape
+// ---------------------------------------------------------------------------------------
+
+export interface PublicMemoryNote {
+  id: string;
+  kind: MemoryKind;
+  status: MemoryNoteStatus;
+  text: string;
+  reason: string | null;
+  tokens: number;
+  /** Learned notes: planning cycles since it was last used, and how many more it survives unused. */
+  lastUsedCyclesAgo: number | null;
+  expiresInCycles: number | null;
+  lastUsedAt: string | null;
+  cycleId: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PublicAgentMemory {
+  agentId: string;
+  capTokens: number;
+  expiryCycles: number;
+  /** Planning cycles finished so far — the clock notes expire by. */
+  cycle: number;
+  usage: MemoryUsage;
+  pinned: PublicMemoryNote[];
+  notes: PublicMemoryNote[];
+  pending: PublicMemoryNote[];
+  /** The block the next cycle starts with. */
+  block: string;
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function toMemoryNote(row: any): MemoryNote {
+  return { id: row.id, kind: row.kind === "pinned" ? "pinned" : "learned", status: row.status === "pending" ? "pending" : "active", text: row.text ?? "", reason: row.reason ?? null, lastUsedCycle: row.lastUsedCycle ?? 0 };
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function serializeMemory(agent: { id: string; memoryCapTokens?: number | null; memoryExpiryCycles?: number | null; memoryCycle?: number | null }, rows: any[]): PublicAgentMemory {
+  const s: MemorySettings = {
+    capTokens: agent.memoryCapTokens ?? DEFAULT_MEMORY_CAP_TOKENS,
+    expiryCycles: agent.memoryExpiryCycles ?? DEFAULT_MEMORY_EXPIRY_CYCLES,
+    cycle: agent.memoryCycle ?? 0,
+  };
+  const iso = (d: Date | string | null | undefined) => (d ? new Date(d).toISOString() : null);
+  const notes = rows.map(toMemoryNote);
+  const pub = (row: (typeof rows)[number], n: MemoryNote): PublicMemoryNote => {
+    const learnedActiveNote = n.kind === "learned" && n.status === "active";
+    return {
+      id: n.id,
+      kind: n.kind,
+      status: n.status,
+      text: n.text,
+      reason: n.reason ?? null,
+      tokens: estimateTokens(n.text),
+      lastUsedCyclesAgo: learnedActiveNote ? Math.max(0, s.cycle - n.lastUsedCycle) : null,
+      expiresInCycles: learnedActiveNote ? cyclesUntilExpiry(n, s) : null,
+      lastUsedAt: iso(row.lastUsedAt),
+      cycleId: row.cycleId ?? null,
+      createdAt: iso(row.createdAt) ?? new Date(0).toISOString(),
+      updatedAt: iso(row.updatedAt) ?? new Date(0).toISOString(),
+    };
+  };
+  const all = rows.map((r, i) => pub(r, notes[i]));
+  return {
+    agentId: agent.id,
+    capTokens: s.capTokens,
+    expiryCycles: s.expiryCycles,
+    cycle: s.cycle,
+    usage: memoryUsage(notes, s.capTokens),
+    pinned: all.filter((n) => n.kind === "pinned"),
+    notes: all.filter((n) => n.kind === "learned" && n.status === "active"),
+    pending: all.filter((n) => n.status === "pending"),
+    block: buildMemoryBlock(notes),
+  };
+}

@@ -9,6 +9,14 @@ user-noticeable fixes. Each entry is a `## YYYY-MM-DD · Title` heading, a one-p
 summary (shown on the homepage and in the feed), then optional detail. Link docs pages
 as root paths, e.g. `/docs/teams`.
 
+## 2026-12-21 · Agent memory: pinned facts and approved notes
+
+Agents now have a small, deliberate memory. Pin the facts an agent must always know, such as which connector to use or your brand colours, and approve or discard the lessons it proposes to remember. Everything else, like task history and logs, stays out of memory and is looked up when needed.
+
+- Each agent page has a Memory tab: see, edit and delete pinned facts and learned notes, approve waiting notes, and watch a size meter against the agent's memory cap.
+- Learned notes only count once you approve them in the Inbox. Their total size has a hard cap (2,000 tokens by default), and a note the agent doesn't use for a number of cycles (10 by default) is forgotten. You can change both limits.
+- Memory is also available from the REST API and the MCP server (`get_agent_memory`, `update_agent_memory`, `propose_memory_note`).
+
 ## 2026-12-21 · An Inbox you can act on, and live agent status
 
 The Inbox now collects everything that needs you in one place: team stages waiting for approval, tool requests, finished work to review and proposals from your agents. Approve, reject or reply right from the list, without opening each task.

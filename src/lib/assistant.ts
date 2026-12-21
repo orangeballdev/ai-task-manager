@@ -115,6 +115,10 @@ export const CHAT_CONFIRMATION: Readonly<Record<string, ConfirmationRule>> = {
   update_agent: true,
   wake_agent: false,
   delete_agent: true,
+  // Agent memory: pinned facts steer every later cycle, so edits ask; a proposed note only
+  // queues an Inbox item the user approves anyway.
+  update_agent_memory: true,
+  propose_memory_note: false,
   // Inbox: a decision may approve a team stage or install a package (as approve_team_stage /
   // decide_tool_request do), so it asks.
   decide_inbox_item: true,

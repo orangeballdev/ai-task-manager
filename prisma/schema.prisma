@@ -1408,8 +1408,13 @@ model Agent {
   // active | paused | blocked | completed
   status              String    @default("active")
   statusReason        String?
-  // Notes the agent keeps between cycles (rewritten by each planning run, capped).
-  memory              String    @default("")
+  // Memory (src/lib/agent-memory.ts): pinned facts + approved learned notes live in
+  // AgentMemoryNote. Learned notes are capped at memoryCapTokens in total and forgotten after
+  // memoryExpiryCycles planning cycles without being used; memoryCycle counts finished planning
+  // cycles (the clock they expire by).
+  memoryCapTokens     Int       @default(2000)
+  memoryExpiryCycles  Int       @default(10)
+  memoryCycle         Int       @default(0)
   // The account that created it — owner of the tasks its cycles create.
   createdByUserId     String?
   // When the agent last woke (any trigger); schedules and event triggers count from here.
@@ -1422,8 +1427,33 @@ model Agent {
   updatedAt           DateTime  @updatedAt
   cycles              AgentCycle[]
   tasks               Task[]
+  memoryNotes         AgentMemoryNote[]
 
   @@index([status])
+}
+
+// One piece of an agent's memory: a pinned fact (user-written, permanent) or a learned note
+// (proposed by the agent, approved in the Inbox, capped and expiring). See src/lib/agent-memory.ts.
+model AgentMemoryNote {
+  id            String    @id @default(cuid())
+  agentId       String
+  agent         Agent     @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  // pinned | learned
+  kind          String
+  // pending (a learned note waiting for approval in the Inbox) | active
+  status        String    @default("active")
+  text          String
+  // Why the agent proposed it (learned notes).
+  reason        String?
+  // The cycle that proposed it (learned notes).
+  cycleId       String?
+  // Agent.memoryCycle when it was last cited by a cycle (or approved / edited).
+  lastUsedCycle Int       @default(0)
+  lastUsedAt    DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@index([agentId, kind, status])
 }
 
 // One wake of an Agent: what it saw, what it decided, what it cost.

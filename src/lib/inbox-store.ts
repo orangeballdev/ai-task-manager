@@ -16,6 +16,7 @@ import {
   isInboxType,
   itemsForTask,
   parseInboxId,
+  memoryNoteItem,
   proposalItem,
   sortInbox,
   type InboxAgentRef,
@@ -27,6 +28,8 @@ import {
 } from "./inbox";
 import { decideTeamApproval, decideToolRequest, reviewTask, sendTaskMessage } from "./task-actions";
 import { acceptProposal, dismissProposal } from "./task-suggestions-store";
+import { approveMemoryNote, discardMemoryNote, loadPendingMemoryNotes } from "./agent-memory-store";
+import { estimateTokens } from "./agent-memory";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Db = any;
@@ -137,11 +140,24 @@ const proposalProvider: InboxProvider = {
   },
 };
 
+const memoryNoteProvider: InboxProvider = {
+  kinds: ["memory_note"],
+  async load(agentRef, db) {
+    const rows = await loadPendingMemoryNotes(db);
+    return rows.map((n) => memoryNoteItem(n, agentRef(n.agentId), estimateTokens(n.text)));
+  },
+  async decide(_kind, ref, decision) {
+    if (decision === "reply") return fail(400, "invalid_request", "A memory note can't be replied to — edit it on the agent's Memory tab.");
+    if (decision === "approve") return done(await approveMemoryNote(ref), "Saved to the agent's memory.");
+    return done(await discardMemoryNote(ref), "Discarded — the agent won't remember it.");
+  },
+};
+
 // Extension points with no producer yet: agent questions ("Refund outside the policy?") and
 // approval requests from rules ("merge to main", "post publicly", "send a customer reply").
 // Their kinds exist in INBOX_KINDS so ids, filters and the UI already handle them; a provider
 // added here supplies the rows and the decision.
-const PROVIDERS: InboxProvider[] = [taskProvider, proposalProvider];
+const PROVIDERS: InboxProvider[] = [taskProvider, proposalProvider, memoryNoteProvider];
 
 function providerFor(kind: InboxKind): InboxProvider | null {
   return PROVIDERS.find((p) => p.kinds.includes(kind)) ?? null;

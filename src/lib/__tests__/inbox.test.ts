@@ -17,6 +17,7 @@ import {
   inboxSources,
   inboxSummary,
   itemsForTask,
+  memoryNoteItem,
   moveInboxSelection,
   openItemsByAgent,
   parseInboxId,
@@ -96,6 +97,28 @@ describe("items from rows", () => {
   it("firstParagraph skips headings and flattens markdown", () => {
     assert.equal(firstParagraph("# Title\n\n**Bold** and `code`\nnext line"), "Bold and code next line");
     assert.equal(firstParagraph(null), "");
+  });
+});
+
+describe("memory note items", () => {
+  const row = { id: "mn1", agentId: "ag1", text: "Staging deploys need the VPN.", reason: "Two runs timed out.", createdAt: new Date("2026-12-21T12:00:00"), usedTokens: 1900, capTokens: 2000 };
+  it("a proposed note is an approval: Remember / Discard, no reply, linking to the Memory tab", () => {
+    const it = memoryNoteItem(row, AGENT, 8);
+    assert.equal(it.id, "memory_note:mn1");
+    assert.equal(it.type, "approval");
+    assert.equal(it.href, "/agents/ag1#memory");
+    assert.equal(it.actions.primary.label, "Remember");
+    assert.equal(it.actions.secondary.label, "Discard");
+    assert.equal(it.actions.reply, null);
+    assert.match(it.title, /Staging deploys need the VPN/);
+    assert.match(it.summary, /1,908 \/ 2,000 tokens/);
+    assert.equal(it.tone, "needs");
+    assert.deepEqual(parseInboxId(it.id), { kind: "memory_note", ref: "mn1" });
+  });
+  it("flags a note that wouldn't fit under the cap", () => {
+    const it = memoryNoteItem(row, AGENT, 200);
+    assert.equal(it.tone, "bad");
+    assert.match(it.summary, /Over the cap/);
   });
 });
 

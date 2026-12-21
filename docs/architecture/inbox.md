@@ -11,6 +11,7 @@ An item's id is `<kind>:<task or proposal id>`. Kinds and where they come from (
 | `team_stage` | Approvals | task `awaiting_approval` with a stage waiting (`teamProgress`) | `decideTeamApproval` approve / revise (feedback required) / `sendTaskMessage` |
 | `tool_request` | Approvals | task `awaiting_approval` with a `pending` or `failed` tool request (one already `installing` needs nothing) | `decideToolRequest` approve (Retry) / deny / `sendTaskMessage` |
 | `review` | To review | finished task In Review with no decision (`needsUser()` in `shell.ts`) | `reviewTask` approve → Done / `requestTaskChanges` (feedback required) / `sendTaskMessage` (follow-up run) |
+| `memory_note` | Approvals | pending `AgentMemoryNote` (a learned note an agent proposed — see `docs/architecture/agents.md` "Memory"); summary shows its size against the agent's cap, tone `bad` when it wouldn't fit | `approveMemoryNote` (409 `memory_full` over the cap) / `discardMemoryNote` / none |
 | `proposal` | Proposals | pending `TaskProposal` with an `agentId` (repo-scan proposals stay on the Suggested page) | `acceptProposal` / `dismissProposal` (feedback = reason) / none |
 | `question`, `rule_approval` | Questions / Approvals | **extension points, no producer yet** — agent questions and approval requests from rules ("merge to main", "post publicly", "send a customer reply") | — (501 `not_supported` until a provider exists) |
 

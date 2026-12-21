@@ -10,6 +10,13 @@ import { Button } from "@/components/ui/button";
 import { AGENT_TRIGGER_LABELS, type PublicCycle } from "@/lib/agents";
 import type { AgentDetails } from "@/lib/agents-store";
 import { AgentLiveStatusWord, AgentStatusWord, CycleStatusWord, formatUsd, formatWhen } from "../agent-ui";
+import { MemoryTab } from "./MemoryTab";
+
+const TABS = [
+  { id: "overview", label: "Overview" },
+  { id: "memory", label: "Memory" },
+] as const;
+type TabId = (typeof TABS)[number]["id"];
 
 type Detail = AgentDetails & { recentCycles: PublicCycle[]; openTasks: { id: string; title: string; status: string; reviewStatus: string | null }[] };
 
@@ -26,6 +33,20 @@ export default function AgentPage({ params }: { params: Promise<{ id: string }> 
   const [cycles, setCycles] = useState<PublicCycle[]>([]);
   const [missing, setMissing] = useState(false);
   const [busy, setBusy] = useState(false);
+  // The selected tab is mirrored in the URL hash (/agents/<id>#memory), like the task page.
+  const [tab, setTab] = useState<TabId>("overview");
+  useEffect(() => {
+    const fromHash = () => setTab(window.location.hash === "#memory" ? "memory" : "overview");
+    fromHash();
+    window.addEventListener("hashchange", fromHash);
+    return () => window.removeEventListener("hashchange", fromHash);
+  }, []);
+  const selectTab = (id: TabId) => {
+    setTab(id);
+    const url = new URL(window.location.href);
+    url.hash = id === "overview" ? "" : id;
+    window.history.replaceState(window.history.state, "", url);
+  };
 
   const load = useCallback(async () => {
     try {
@@ -96,6 +117,31 @@ export default function AgentPage({ params }: { params: Promise<{ id: string }> 
         </div>
       </div>
 
+      <div role="tablist" aria-label="Agent sections" className="flex items-center gap-1 border-b border-border">
+        {TABS.map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            role="tab"
+            id={`agent-tab-${t.id}`}
+            aria-selected={tab === t.id}
+            aria-controls={`agent-panel-${t.id}`}
+            onClick={() => selectTab(t.id)}
+            className={`-mb-px flex items-center gap-1.5 border-b-2 px-3 py-2.5 text-sm font-medium transition-colors ${tab === t.id ? "border-primary text-foreground" : "border-transparent text-muted-foreground hover:text-foreground"}`}
+          >
+            {t.label}
+            {t.id === "memory" && agent.memory?.pending > 0 && (
+              <span className="rounded-full bg-status-needs-bg px-1.5 py-px text-[11px] tabular-nums text-status-needs" title="Notes waiting for approval">{agent.memory.pending}</span>
+            )}
+          </button>
+        ))}
+      </div>
+
+      <div role="tabpanel" id="agent-panel-memory" aria-labelledby="agent-tab-memory" hidden={tab !== "memory"}>
+        {tab === "memory" && <MemoryTab agentId={agent.id} onChanged={() => void load()} />}
+      </div>
+
+      <div role="tabpanel" id="agent-panel-overview" aria-labelledby="agent-tab-overview" hidden={tab !== "overview"} className="flex flex-col gap-6">
       <div className="grid gap-4 lg:grid-cols-3">
         <Card className="lg:col-span-2">
           <CardHeader><CardTitle>Goal</CardTitle></CardHeader>
@@ -105,7 +151,16 @@ export default function AgentPage({ params }: { params: Promise<{ id: string }> 
               <p><span className="text-muted-foreground">Success metric: </span>{agent.successMetric}{agent.metricCurrent !== null || agent.metricTarget !== null ? ` (${agent.metricCurrent ?? "—"} / ${agent.metricTarget ?? "—"})` : ""}</p>
             )}
             {agent.instructions && <div><p className="text-muted-foreground">Role & instructions</p><p className="whitespace-pre-wrap">{agent.instructions}</p></div>}
-            <div><p className="text-muted-foreground">Memory</p><p className="whitespace-pre-wrap">{agent.memory || "Empty — the agent fills it in as it works."}</p></div>
+            {agent.memory && (
+              <div>
+                <p className="text-muted-foreground">Memory</p>
+                <p>
+                  {agent.memory.pinned} pinned fact{agent.memory.pinned === 1 ? "" : "s"} · {agent.memory.notes} learned note{agent.memory.notes === 1 ? "" : "s"} (≈{agent.memory.learnedTokens.toLocaleString()} / {agent.memory.capTokens.toLocaleString()} tokens)
+                  {agent.memory.pending > 0 ? ` · ${agent.memory.pending} waiting for approval` : ""}{" "}
+                  <button type="button" className="underline" onClick={() => selectTab("memory")}>Open Memory</button>
+                </p>
+              </div>
+            )}
           </CardContent>
         </Card>
         <Card>
@@ -181,6 +236,7 @@ export default function AgentPage({ params }: { params: Promise<{ id: string }> 
           ))}
         </CardContent>
       </Card>
+      </div>
     </div>
   );
 }

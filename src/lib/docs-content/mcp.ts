@@ -215,11 +215,15 @@ export const MCP_USE_CASES: { id: string; title: string; intro: string; prompts:
       "open to-dos, recent outcomes — and only when there is work does a read-only planning run on the strong model decide the " +
       "next actions: tasks it queues itself, or proposals for you in the Suggested inbox. Budgets are hard limits: once one is " +
       "reached the agent stops, its queued tasks are parked and it shows as blocked until you raise the budget and set it active. " +
-      "wake_agent runs a cycle now; get_agent with cycles: true shows what each cycle saw, did and cost.",
+      "wake_agent runs a cycle now; get_agent with cycles: true shows what each cycle saw, did and cost. Memory is kept small: " +
+      "pinned facts you write (update_agent_memory) and learned notes the agent proposes (propose_memory_note) that only count " +
+      "once you approve them in the Inbox, capped in total size and forgotten after a number of cycles unused. get_agent_memory " +
+      "shows both, the size against the cap and the exact block each cycle starts with.",
     prompts: [
       "Create an agent that keeps acme/api's docs complete: wake weekdays at 9, at most $5 a week, and wake it when one of its tasks fails.",
       "Wake the docs agent now and tell me what it decided.",
       "Why is the growth agent blocked? Raise its weekly budget to $10 and resume it.",
+      "Pin a fact on the billing agent: use the Stripe connector for anything about payments.",
     ],
   },
   {
@@ -227,7 +231,7 @@ export const MCP_USE_CASES: { id: string; title: string; intro: string; prompts:
     title: "Work through your Inbox",
     intro:
       "list_inbox returns everything waiting for you, newest first — team stages to approve, tool requests, finished tasks to " +
-      "review and proposals from agents — each with the agent or task it comes from, a summary, the full content and the " +
+      "review, proposals from agents and notes agents want to remember — each with the agent or task it comes from, a summary, the full content and the " +
       "actions it offers. Filter by type (approval, proposal, review, question) or by agent. decide_inbox_item carries out one " +
       "decision exactly like the Inbox's buttons: approve (Approve, Retry, Mark done, Accept), reject (Request changes, Decline, " +
       "Dismiss) or reply (a message to the task's agent), with optional feedback — required for change requests and replies.",

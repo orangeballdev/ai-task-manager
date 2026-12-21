@@ -178,7 +178,7 @@ describe("pickEventTrigger", () => {
 
 function summaryInput(p: Partial<SummaryInput> = {}): SummaryInput {
   return {
-    agent: { name: "Docs bot", goal: "Every public API documented", successMetric: "documented endpoints", metricTarget: 40, metricCurrent: 31, instructions: "Prefer small PRs.", memory: "", repos: [{ url: "https://github.com/acme/api.git", alias: "api" }], maxNewTasksPerCycle: 3 },
+    agent: { name: "Docs bot", goal: "Every public API documented", successMetric: "documented endpoints", metricTarget: 40, metricCurrent: 31, instructions: "Prefer small PRs.", memoryBlock: "## Memory\n(empty — no pinned facts or learned notes yet)", repos: [{ url: "https://github.com/acme/api.git", alias: "api" }], maxNewTasksPerCycle: 3 },
     trigger: "schedule",
     openTodos: [],
     recentOutcomes: [],
@@ -197,7 +197,7 @@ describe("buildCycleSummary", () => {
     const s = buildCycleSummary(summaryInput());
     assert.match(s, /## Goal\nEvery public API documented/);
     assert.match(s, /documented endpoints \(current 31, target 40\)/);
-    assert.match(s, /first cycle/);
+    assert.match(s, /## Memory\n\(empty/);
     assert.match(s, /This week: \$1\.50 of \$5\.00/);
     assert.match(s, /at most 3 new/);
   });
@@ -228,7 +228,8 @@ describe("parseAgentActions", () => {
   it("parses tasks (subtask shape), proposals, memory, metric and goal", () => {
     const raw = JSON.stringify({
       summary: "Docs are behind.",
-      memory: "Docs for /users done.",
+      memoryNotes: [{ text: "Billing docs need the finance team's sign-off.", reason: "Two PRs bounced." }],
+      usedNotes: ["n1", "[n2]"],
       metricCurrent: 33,
       goalReached: false,
       tasks: [{ title: "Doc /orders", description: "Write docs", repos: ["api", "nope"] }, { title: "Doc /items", dependsOnPrevious: true }],
@@ -236,7 +237,8 @@ describe("parseAgentActions", () => {
     });
     const r = parseAgentActions(raw, o)!;
     assert.equal(r.summary, "Docs are behind.");
-    assert.equal(r.memory, "Docs for /users done.");
+    assert.deepEqual(r.memoryNotes, [{ text: "Billing docs need the finance team's sign-off.", reason: "Two PRs bounced." }]);
+    assert.deepEqual(r.usedNotes, ["n1", "n2"]);
     assert.equal(r.metricCurrent, 33);
     assert.equal(r.tasks.length, 2);
     assert.deepEqual(r.tasks[0].repos, ["api"]);
@@ -260,8 +262,12 @@ describe("parseAgentActions", () => {
     assert.equal(r2.tasks.length + r2.proposals.length, 3);
   });
 
-  it("keeps memory unchanged when omitted and rejects non-objects", () => {
-    assert.equal(parseAgentActions("{}", o)!.memory, null);
+  it("proposes no memory when omitted, ignores the old free-text memory, and rejects non-objects", () => {
+    assert.deepEqual(parseAgentActions("{}", o)!.memoryNotes, []);
+    assert.deepEqual(parseAgentActions("{}", o)!.usedNotes, []);
+    const legacy = parseAgentActions(JSON.stringify({ memory: "Everything I did today" }), o)!;
+    assert.deepEqual(legacy.memoryNotes, []);
+    assert.ok(legacy.warnings.some((w) => /'memory' ignored/.test(w)));
     assert.equal(parseAgentActions("[]", o), null);
     assert.equal(parseAgentActions("nope", o), null);
   });

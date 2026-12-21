@@ -69,6 +69,7 @@ before(async () => {
 });
 
 beforeEach(async () => {
+  await prisma.agentMemoryNote.deleteMany({});
   await prisma.agentCycle.deleteMany({});
   await prisma.taskProposal.deleteMany({});
   await prisma.taskLog.deleteMany({});
@@ -162,7 +163,7 @@ describe("wake and the cycle runner", () => {
     await finishTask(plan.id, "completed", 0.3);
     const actions = JSON.stringify({
       summary: "Queued two endpoints, proposed a bigger change.",
-      memory: "Started with /users.",
+      memoryNotes: [{ text: "The web repo's docs build needs Node 20.", reason: "The first docs task failed on Node 18." }],
       metricCurrent: 12,
       tasks: [{ title: "Document /users", description: "Write docs for /users", repos: ["api"] }, { title: "Document /orders", dependsOnPrevious: true }],
       proposals: [{ title: "Split the docs", description: "One file per resource", rationale: "Easier reviews", repo: "web" }],
@@ -193,8 +194,13 @@ describe("wake and the cycle runner", () => {
     const [proposal] = await prisma.taskProposal.findMany({ where: { agentId: a.id } });
     assert.equal(proposal.repoAlias, "web");
     const agent = await prisma.agent.findUnique({ where: { id: a.id } });
-    assert.equal(agent.memory, "Started with /users.");
     assert.equal(agent.metricCurrent, 12);
+    // The proposed note waits for approval; it isn't memory yet.
+    assert.equal(agent.memoryCycle, 1);
+    const [note] = await prisma.agentMemoryNote.findMany({ where: { agentId: a.id } });
+    assert.equal(note.status, "pending");
+    assert.equal(note.cycleId, cycle.id);
+    assert.ok(recorded.some((x: { type: string; detail?: string }) => x.type === "memory" && /waiting in the Inbox/.test(x.detail ?? "")));
   });
 
   it("never creates more than maxNewTasksPerCycle tasks and proposals together", async () => {
@@ -310,5 +316,89 @@ describe("delete", () => {
     assert.ok((await store.deleteAgent(a.id)).ok);
     assert.equal((await prisma.task.findUnique({ where: { id: t.id } })).agentId, null);
     assert.equal(await prisma.agentCycle.count({}), 0);
+  });
+});
+
+describe("memory", () => {
+  /** Run one full cycle whose planning run writes `actions`. */
+  async function runCycle(agentId: string, actions: Record<string, unknown>) {
+    const woke = await store.wakeAgent(agentId);
+    assert.ok(woke.ok, JSON.stringify(woke));
+    await store.runAgentCycleTick(new Date(), deps());
+    const cycle = await prisma.agentCycle.findFirst({ where: { agentId, status: "planning" } });
+    await finishTask(cycle.taskId, "completed", 0.01);
+    await store.runAgentCycleTick(new Date(), deps({ readActions: () => JSON.stringify(actions) }));
+    return prisma.agentCycle.findUnique({ where: { id: cycle.id } });
+  }
+
+  it("pinned facts via update_agent_memory, proposals via propose_memory_note, approval in the Inbox, and the cap", async () => {
+    const a = await newAgent();
+    const pinned = await call("update_agent_memory", { id: a.id, addPinned: ["Use the Stripe connector for payments."] });
+    assert.equal(pinned.isError, false, pinned.text);
+    assert.equal(pinned.data.memory.pinned.length, 1);
+
+    const proposed = await call("propose_memory_note", { id: a.id, text: "Staging deploys need the VPN.", reason: "Two runs timed out." });
+    assert.equal(proposed.isError, false, proposed.text);
+    assert.equal(proposed.data.note.status, "pending");
+    assert.equal((await call("propose_memory_note", { id: a.id, text: "staging deploys need the VPN" })).isError, true, "duplicate refused");
+
+    const { listInbox, decideInboxItem } = await import("../inbox-store");
+    const inbox = await listInbox();
+    assert.ok(inbox.ok);
+    const item = inbox.ok && inbox.value.items.find((i) => i.kind === "memory_note");
+    assert.ok(item, "the proposal is an Inbox item");
+    assert.equal(item.agent?.id, a.id);
+    assert.equal(item.type, "approval");
+
+    const decided = await decideInboxItem({ id: item.id, decision: "approve" });
+    assert.ok(decided.ok, JSON.stringify(decided));
+    const mem = await call("get_agent_memory", { id: a.id });
+    assert.equal(mem.data.notes.length, 1);
+    assert.equal(mem.data.pending.length, 0);
+    assert.match(mem.data.block, /Use the Stripe connector/);
+    assert.match(mem.data.block, /Staging deploys need the VPN/);
+
+    // Hard cap: a note that doesn't fit can't be approved, and the cap can't drop below usage.
+    await call("update_agent_memory", { id: a.id, capTokens: 100 });
+    const big = await call("propose_memory_note", { id: a.id, text: "z".repeat(380) });
+    assert.equal(big.isError, false, big.text);
+    const refused = await call("update_agent_memory", { id: a.id, approve: [big.data.note.id] });
+    assert.equal(refused.isError, true);
+    assert.match(refused.text, /memory cap/);
+    assert.equal((await store.updateAgent(a.id, { memoryCapTokens: 5 })).ok, false, "below the minimum");
+    await prisma.agentMemoryNote.create({ data: { agentId: a.id, kind: "learned", status: "active", text: "y".repeat(400) } });
+    const lowered = await store.updateAgent(a.id, { memoryCapTokens: 100 });
+    assert.equal(!lowered.ok && lowered.code, "memory_full", "can't drop below what's stored");
+    await prisma.agentMemoryNote.deleteMany({ where: { agentId: a.id, text: "y".repeat(400) } });
+
+    // Discarding from the Inbox drops it.
+    const discarded = await decideInboxItem({ id: `memory_note:${big.data.note.id}`, decision: "reject" });
+    assert.ok(discarded.ok, JSON.stringify(discarded));
+    assert.equal(await prisma.agentMemoryNote.count({ where: { status: "pending" } }), 0);
+  });
+
+  it("injects the memory block at cycle start, marks cited notes used and forgets unused ones", async () => {
+    const a = await newAgent({ triageEnabled: false, memoryExpiryCycles: 2 });
+    await call("update_agent_memory", { id: a.id, addPinned: ["Brand colours are navy and gold."] });
+    const keep = await prisma.agentMemoryNote.create({ data: { agentId: a.id, kind: "learned", status: "active", text: "Keep me: CI needs a rebase first.", lastUsedCycle: 0 } });
+    const drop = await prisma.agentMemoryNote.create({ data: { agentId: a.id, kind: "learned", status: "active", text: "Drop me: an old detail.", lastUsedCycle: 0 } });
+
+    const c1 = await runCycle(a.id, { summary: "one", usedNotes: [keep.id] });
+    assert.equal(c1.status, "completed", c1.error ?? "");
+    assert.match(c1.inputSummary, /Brand colours are navy and gold/);
+    assert.match(c1.inputSummary, new RegExp(`\\[${keep.id}\\] Keep me`));
+    assert.equal((await prisma.agentMemoryNote.findUnique({ where: { id: keep.id } })).lastUsedCycle, 1);
+    assert.ok(await prisma.agentMemoryNote.findUnique({ where: { id: drop.id } }), "one unused cycle isn't enough to forget");
+
+    const c2 = await runCycle(a.id, { summary: "two", usedNotes: [keep.id] });
+    assert.equal(c2.status, "completed", c2.error ?? "");
+    assert.equal(await prisma.agentMemoryNote.findUnique({ where: { id: drop.id } }), null, "unused for 2 cycles → forgotten");
+    assert.ok(await prisma.agentMemoryNote.findUnique({ where: { id: keep.id } }));
+    assert.ok(JSON.parse(c2.actions).some((x: { detail?: string }) => /Forgot 1 note/.test(x.detail ?? "")));
+    // Pinned facts never expire.
+    assert.equal(await prisma.agentMemoryNote.count({ where: { agentId: a.id, kind: "pinned" } }), 1);
+    const agent = await store.getAgent(a.id);
+    assert.ok(agent.ok);
+    assert.deepEqual(agent.ok && agent.value.memory, { pinned: 1, notes: 1, pending: 0, learnedTokens: 9, capTokens: 2000 });
   });
 });

@@ -33,6 +33,7 @@ import { cronExpressionError, nextCronAfter } from "./task-suggestions-schedule"
 import { loadInboxItems } from "./inbox-store";
 import { openItemsByAgent, type InboxItem } from "./inbox";
 import { getConnectorType } from "./connectors/registry";
+import { applyCycleMemory, loadMemoryBlock, memorySummaryFor } from "./agent-memory-store";
 import {
   ACTIONS_FILE,
   AGENT_TASK_LABEL,
@@ -196,6 +197,8 @@ async function cycleTaskIds(agentId: string, db: Db): Promise<string[]> {
 
 export interface AgentDetails extends PublicAgent {
   team: { id: string; name: string } | null;
+  /** Counts for the agent card; the notes themselves come from getAgentMemory(). */
+  memory: { pinned: number; notes: number; pending: number; learnedTokens: number; capTokens: number };
   spend: { week: Spend; goal: Spend };
   openTaskCount: number;
   nextWakeAt: string | null;
@@ -248,12 +251,13 @@ async function liveStatusOf(a: any, ctx: AgentLiveContext, inFlight: boolean, ne
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 async function details(a: any, now: Date, db: Db, live?: AgentLiveContext): Promise<AgentDetails> {
-  const [spend, openTaskCount, last, inFlight, team] = await Promise.all([
+  const [spend, openTaskCount, last, inFlight, team, memory] = await Promise.all([
     agentSpend(a.id, now, db),
     db.task.count({ where: { agentId: a.id, status: { in: ACTIVE_TASK_STATUSES }, isRecurringTemplate: false } }),
     db.agentCycle.findFirst({ where: { agentId: a.id }, orderBy: { createdAt: "desc" } }),
     inFlightCycle(a.id, db),
     a.teamId ? db.team.findUnique({ where: { id: a.teamId }, select: { id: true, name: true } }) : null,
+    memorySummaryFor(a, db),
   ]);
   const next = nextScheduledWake({ status: a.status, schedule: a.schedule, createdAt: a.createdAt, lastWokeAt: a.lastWokeAt, inFlight: !!inFlight }, now, nextCronAfter);
   const ctx = live ?? (await loadAgentLiveContext(db));
@@ -263,6 +267,7 @@ async function details(a: any, now: Date, db: Db, live?: AgentLiveContext): Prom
     liveStatus,
     inboxCount: ctx.openItems.get(a.id) ?? 0,
     team: team ?? null,
+    memory,
     spend,
     openTaskCount,
     nextWakeAt: next ? next.toISOString() : null,
@@ -349,6 +354,13 @@ export async function updateAgent(id: unknown, body: unknown, db: Db = prisma): 
   if (Object.keys(parsed.value).length === 0) return fail(400, "invalid_request", "Nothing to update.");
   const teamErr = await checkTeam(parsed.value.teamId, db);
   if (teamErr) return teamErr as AgentServiceResult<never>;
+  // The memory cap is hard: it can't be lowered below what the approved learned notes use.
+  if (parsed.value.memoryCapTokens !== undefined) {
+    const used = (await memorySummaryFor(loaded.value, db)).learnedTokens;
+    if (parsed.value.memoryCapTokens < used) {
+      return fail(409, "memory_full", `The learned notes use ≈${used} tokens — delete or shorten notes before lowering the cap to ${parsed.value.memoryCapTokens}.`);
+    }
+  }
   const data: Record<string, unknown> = { ...parsed.value };
   // A changed schedule counts from now, so editing it never fires a burst of missed slots.
   if (data.schedule !== undefined && data.schedule !== loaded.value.schedule) data.lastWokeAt = loaded.value.lastWokeAt ?? new Date();
@@ -416,7 +428,7 @@ async function lastResultLine(taskId: string, db: Db): Promise<string | null> {
 async function buildSummaryFor(a: any, cycle: any, spend: { week: Spend; goal: Spend }, now: Date, db: Db): Promise<string> {
   const exclude = await cycleTaskIds(a.id, db);
   const taskSelect = { id: true, title: true, status: true, reviewStatus: true, prUrl: true, updatedAt: true };
-  const [open, ended, pending, decided, cycles] = await Promise.all([
+  const [open, ended, pending, decided, cycles, memoryBlock] = await Promise.all([
     db.task.findMany({ where: { agentId: a.id, id: { notIn: exclude }, isRecurringTemplate: false, status: { in: ACTIVE_TASK_STATUSES } }, select: taskSelect, orderBy: { createdAt: "asc" }, take: 30 }),
     db.task.findMany({
       where: { agentId: a.id, id: { notIn: exclude }, isRecurringTemplate: false, status: { in: [...FINISHED_TASK_STATUSES] }, updatedAt: { gte: new Date(now.getTime() - OUTCOME_LOOKBACK_MS) } },
@@ -428,13 +440,15 @@ async function buildSummaryFor(a: any, cycle: any, spend: { week: Spend; goal: S
       select: { title: true, status: true, dismissReason: true }, orderBy: { decidedAt: "desc" }, take: 12,
     }),
     db.agentCycle.findMany({ where: { agentId: a.id, id: { not: cycle.id }, status: { in: ["completed", "idle", "failed", "blocked"] } }, orderBy: { createdAt: "desc" }, take: 3, select: { createdAt: true, status: true, summary: true, triageReason: true, error: true } }),
+    // Pinned facts + approved learned notes only — task history stays out of memory.
+    loadMemoryBlock(a.id, db),
   ]);
   const outcomes: SummaryTask[] = [];
   for (const t of ended.slice(0, 12)) outcomes.push({ ...t, result: await lastResultLine(t.id, db) });
   return buildCycleSummary({
     agent: {
       name: a.name, goal: a.goal, successMetric: a.successMetric, metricTarget: a.metricTarget, metricCurrent: a.metricCurrent,
-      instructions: a.instructions, memory: a.memory, repos: parseStoredRepos(a.repos), maxNewTasksPerCycle: a.maxNewTasksPerCycle,
+      instructions: a.instructions, memoryBlock, repos: parseStoredRepos(a.repos), maxNewTasksPerCycle: a.maxNewTasksPerCycle,
     },
     trigger: cycle.trigger,
     triggerDetail: cycle.triggerDetail,
@@ -545,7 +559,8 @@ export async function processQueuedCycle(cycleId: string, deps: CycleDeps = {}, 
 
 /**
  * Finish a cycle whose planning run ended: read its actions, create the tasks (owned by the agent,
- * its team/connectors/repos, capped by the budget headroom) and proposals, update memory/metric,
+ * its team/connectors/repos, capped by the budget headroom) and proposals, update memory (cited notes
+ * marked used, unused ones forgotten, new notes queued for approval) and the metric,
  * record everything on the cycle, then re-check the budgets. Claimed atomically.
  */
 export async function finalizeCycle(cycleId: string, deps: CycleDeps = {}, now: Date = new Date(), db: Db = prisma): Promise<PublicCycle | null> {
@@ -583,9 +598,11 @@ export async function finalizeCycle(cycleId: string, deps: CycleDeps = {}, now: 
     const spend = await agentSpend(a.id, now, db);
     const block = budgetBlockReason(budgets, { ...spend, cycle: addSpend(triage, run) });
     const agentUpdate: Record<string, unknown> = {};
-    if (parsed.memory !== null && parsed.memory !== a.memory) {
-      agentUpdate.memory = parsed.memory;
-      actions.push({ type: "memory", detail: "Memory updated." });
+    // Memory: cited notes count as used, the memory clock advances (unused notes expire), and
+    // proposed notes wait in the Inbox for approval. Proposals cost nothing, so they're queued
+    // even when a budget stops the cycle's other actions.
+    for (const m of await applyCycleMemory(a.id, { id: cycleId, usedNotes: parsed.usedNotes, notes: parsed.memoryNotes }, now, db)) {
+      actions.push({ type: m.warning ? "warning" : "memory", detail: m.detail });
     }
     if (parsed.metricCurrent !== null) {
       agentUpdate.metricCurrent = parsed.metricCurrent;

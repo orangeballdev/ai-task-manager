@@ -6,8 +6,9 @@
  * budgets and a cap on new tasks per cycle. It never runs continuously: each wake is ONE short
  * cycle (src/lib/agents-store.ts):
  *
- *   wake (schedule | trigger | manual) → budget check → compact summary (goal, memory, open
- *   to-dos, recent outcomes) → optional triage call on the fast model ("is there work?") →
+ *   wake (schedule | trigger | manual) → budget check → compact summary (goal, memory — pinned
+ *   facts + approved learned notes, src/lib/agent-memory.ts —, open to-dos, recent outcomes) →
+ *   optional triage call on the fast model ("is there work?") →
  *   only if there is: one read-only planning Task on the strong tier that writes the next
  *   1–N actions to `.agent-actions.json` → the worker turns them into tasks (agentId set) or
  *   proposals and records the cycle (inputs summary, actions, cost).
@@ -17,6 +18,18 @@
  */
 import { parseConnectorsInput, type ConnectorTypeId } from "./connectors/registry";
 import { parseSubtaskRequests, type SubtaskRequest } from "./subtasks";
+import {
+  DEFAULT_MEMORY_CAP_TOKENS,
+  DEFAULT_MEMORY_EXPIRY_CYCLES,
+  MAX_MEMORY_CAP_TOKENS,
+  MAX_MEMORY_EXPIRY_CYCLES,
+  MAX_NOTE_CHARS,
+  MAX_NOTES_PER_CYCLE,
+  MIN_MEMORY_CAP_TOKENS,
+  MIN_MEMORY_EXPIRY_CYCLES,
+  parseCycleMemory,
+  type NoteProposal,
+} from "./agent-memory";
 
 // ---------------------------------------------------------------------------------------
 // Vocabulary
@@ -54,7 +67,6 @@ export const ACTIONS_FILE = ".agent-actions.json";
 
 export const DEFAULT_MAX_NEW_TASKS_PER_CYCLE = 3;
 export const MAX_NEW_TASKS_PER_CYCLE_LIMIT = 10;
-export const MAX_AGENT_MEMORY_CHARS = 4000;
 export const MAX_AGENT_REPOS = 20;
 /** Event triggers never wake an agent more often than this. */
 export const EVENT_WAKE_MIN_INTERVAL_MS = 5 * 60_000;
@@ -145,7 +157,8 @@ export interface AgentColumns {
   triageEnabled?: boolean;
   status?: AgentStatus;
   statusReason?: string | null;
-  memory?: string;
+  memoryCapTokens?: number;
+  memoryExpiryCycles?: number;
 }
 
 /** Budget keys accepted under `budgets`, mapped to their columns. */
@@ -243,8 +256,15 @@ export function parseAgentInput(body: unknown, mode: "create" | "update", opts: 
   if (!instr.ok) return instr;
   if (instr.value !== undefined) out.instructions = instr.value;
   if (has(b, "memory")) {
-    if (b.memory !== null && typeof b.memory !== "string") return { ok: false, message: "'memory' must be a string." };
-    out.memory = clipMemory(typeof b.memory === "string" ? b.memory : "");
+    return { ok: false, message: "'memory' is now pinned facts and approved learned notes — edit it with update_agent_memory (PATCH …/agents/{id}/memory)." };
+  }
+  for (const [key, min, max] of [["memoryCapTokens", MIN_MEMORY_CAP_TOKENS, MAX_MEMORY_CAP_TOKENS], ["memoryExpiryCycles", MIN_MEMORY_EXPIRY_CYCLES, MAX_MEMORY_EXPIRY_CYCLES]] as const) {
+    if (!has(b, key)) continue;
+    const n = optionalNumber(b[key], key, { integer: true });
+    if (!n.ok) return n;
+    const v = n.value ?? (key === "memoryCapTokens" ? DEFAULT_MEMORY_CAP_TOKENS : DEFAULT_MEMORY_EXPIRY_CYCLES);
+    if (v < min || v > max) return { ok: false, message: `'${key}' must be between ${min} and ${max}.` };
+    out[key] = v;
   }
 
   for (const key of ["metricTarget", "metricCurrent"] as const) {
@@ -317,11 +337,6 @@ export function parseAgentInput(body: unknown, mode: "create" | "update", opts: 
   }
   if (create && out.maxNewTasksPerCycle === undefined) out.maxNewTasksPerCycle = DEFAULT_MAX_NEW_TASKS_PER_CYCLE;
   return { ok: true, value: out };
-}
-
-export function clipMemory(memory: string): string {
-  const t = memory.trim();
-  return t.length > MAX_AGENT_MEMORY_CHARS ? `${t.slice(0, MAX_AGENT_MEMORY_CHARS - 1)}…` : t;
 }
 
 // ---------------------------------------------------------------------------------------
@@ -506,7 +521,8 @@ export interface SummaryInput {
     metricTarget: number | null;
     metricCurrent: number | null;
     instructions: string;
-    memory: string;
+    /** The memory block (buildMemoryBlock in agent-memory.ts): pinned facts + approved learned notes. */
+    memoryBlock: string;
     repos: AgentRepo[];
     maxNewTasksPerCycle: number;
   };
@@ -560,7 +576,7 @@ export function buildCycleSummary(s: SummaryInput): string {
   }
   if (a.instructions.trim()) out.push("", "## Role & instructions", a.instructions.trim());
   if (a.repos.length) out.push("", "## Repositories", ...a.repos.map((r) => `- ${r.alias}: ${r.url}`));
-  out.push("", "## Memory (your notes from earlier cycles)", a.memory.trim() || "(empty — this may be your first cycle)");
+  out.push("", a.memoryBlock.trim() || "## Memory\n(empty)");
 
   const taskLine = (t: SummaryTask) => {
     const bits = [t.status, t.reviewStatus && t.reviewStatus !== "done" ? `review: ${t.reviewStatus}` : null, t.prUrl ? `PR ${t.prUrl}` : null, daysAgo(t.updatedAt, s.now)]
@@ -659,7 +675,10 @@ Write your decisions as JSON to \`${ACTIONS_FILE}\` at the workspace root (not i
 \`\`\`json
 {
   "summary": "One or two sentences: what you saw and what you decided.",
-  "memory": "Your notes for the next cycle (replaces the current memory; keep it under ${MAX_AGENT_MEMORY_CHARS} characters). Omit to keep it unchanged.",
+  "usedNotes": ["<id of each learned note you relied on>"],
+  "memoryNotes": [
+    { "text": "One durable lesson worth remembering in future cycles", "reason": "Why it will matter again" }
+  ],
   "metricCurrent": 42,
   "goalReached": false,
   "tasks": [
@@ -673,7 +692,8 @@ Write your decisions as JSON to \`${ACTIONS_FILE}\` at the workspace root (not i
 
 - "tasks" are queued and run right away; use "proposals" for anything risky, expensive, or that a human should decide.
 - At most ${a.maxActions} tasks and proposals in total; extra ones are dropped. Empty lists are fine.
-- Set "metricCurrent" only when you measured the success metric; set "goalReached" only when the goal is clearly met.`;
+- Set "metricCurrent" only when you measured the success metric; set "goalReached" only when the goal is clearly met.
+- Memory: list in "usedNotes" the ids of the learned notes you actually relied on — notes nobody uses are forgotten. Propose a "memoryNotes" entry (at most ${MAX_NOTES_PER_CYCLE}, each under ${MAX_NOTE_CHARS} characters) only for a durable lesson that will change what you do in future cycles (e.g. "the staging deploy needs X first"). Never note task status, results or history — that stays searchable with the task tools. Your user approves each note before it is kept, and memory has a hard size cap, so most cycles propose none.`;
 }
 
 export interface ProposalAction {
@@ -686,8 +706,10 @@ export interface ProposalAction {
 
 export interface ParsedAgentActions {
   summary: string;
-  /** null = leave memory unchanged. */
-  memory: string | null;
+  /** Learned notes proposed this cycle (queued for the user's approval). */
+  memoryNotes: NoteProposal[];
+  /** Ids of the approved learned notes the run relied on. */
+  usedNotes: string[];
   metricCurrent: number | null;
   goalReached: boolean;
   tasks: SubtaskRequest[];
@@ -738,9 +760,12 @@ export function parseAgentActions(raw: string, opts: { repoAliases: string[]; ma
   if (dropped > 0) warnings.push(`${dropped} action(s) over the limit of ${cap} per cycle dropped`);
 
   const metric = typeof d.metricCurrent === "number" && Number.isFinite(d.metricCurrent) ? d.metricCurrent : null;
+  const mem = parseCycleMemory(d);
+  warnings.push(...mem.warnings);
   return {
     summary: typeof d.summary === "string" ? clip(d.summary, 1000) : "",
-    memory: typeof d.memory === "string" ? clipMemory(d.memory) : null,
+    memoryNotes: mem.notes,
+    usedNotes: mem.usedNotes,
     metricCurrent: metric,
     goalReached: d.goalReached === true,
     tasks,
@@ -790,7 +815,9 @@ export interface PublicAgent {
   triageEnabled: boolean;
   status: string;
   statusReason: string | null;
-  memory: string;
+  /** Learned-note cap (tokens) and how many planning cycles an unused note survives. */
+  memoryCapTokens: number;
+  memoryExpiryCycles: number;
   lastWokeAt: string | null;
   createdAt: string;
   updatedAt: string;
@@ -824,7 +851,8 @@ export function serializeAgent(a: any): PublicAgent {
     triageEnabled: a.triageEnabled ?? true,
     status: a.status,
     statusReason: a.statusReason ?? null,
-    memory: a.memory ?? "",
+    memoryCapTokens: a.memoryCapTokens ?? DEFAULT_MEMORY_CAP_TOKENS,
+    memoryExpiryCycles: a.memoryExpiryCycles ?? DEFAULT_MEMORY_EXPIRY_CYCLES,
     lastWokeAt: iso(a.lastWokeAt),
     createdAt: iso(a.createdAt)!,
     updatedAt: iso(a.updatedAt)!,

@@ -1,0 +1,192 @@
+// Agent memory, pure rules: token estimate, the injected block, proposals (validation, dupes,
+// cap, pending limit), the cycle's memoryNotes/usedNotes, expiry, and all-or-nothing edits
+// against the hard cap.
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import {
+  DEFAULT_MEMORY_CAP_TOKENS,
+  MAX_NOTES_PER_CYCLE,
+  MAX_NOTE_CHARS,
+  MAX_PENDING_NOTES,
+  MAX_PINNED_FACTS,
+  buildMemoryBlock,
+  cyclesUntilExpiry,
+  estimateTokens,
+  expiredNotes,
+  isDuplicateNote,
+  memoryUsage,
+  normalizeNoteText,
+  parseCycleMemory,
+  parseMemoryUpdate,
+  parseNoteProposal,
+  planMemoryUpdate,
+  proposalProblem,
+  serializeMemory,
+  type MemoryNote,
+  type MemorySettings,
+} from "../agent-memory";
+import { parseAgentInput } from "../agents";
+
+const pinned = (id: string, text: string): MemoryNote => ({ id, kind: "pinned", status: "active", text, lastUsedCycle: 0 });
+const learned = (id: string, text: string, lastUsedCycle = 0, status: "active" | "pending" = "active"): MemoryNote => ({ id, kind: "learned", status, text, lastUsedCycle });
+const S = (p: Partial<MemorySettings> = {}): MemorySettings => ({ capTokens: 100, expiryCycles: 3, cycle: 5, ...p });
+
+describe("estimateTokens / normalizeNoteText / isDuplicateNote", () => {
+  it("estimates ≈4 characters per token", () => {
+    assert.equal(estimateTokens(""), 0);
+    assert.equal(estimateTokens("abcd"), 1);
+    assert.equal(estimateTokens("abcde"), 2);
+    assert.equal(estimateTokens("x".repeat(400)), 100);
+  });
+  it("collapses whitespace and blank-line runs", () => {
+    assert.equal(normalizeNoteText("  a   b \r\n\n\n\n c  "), "a b\n\nc");
+  });
+  it("treats notes differing only in case/punctuation as duplicates", () => {
+    assert.equal(isDuplicateNote("Use the Stripe connector!", [{ text: "use the stripe connector" }]), true);
+    assert.equal(isDuplicateNote("Use the Notion connector", [{ text: "use the stripe connector" }]), false);
+  });
+});
+
+describe("memoryUsage / expiry", () => {
+  it("counts only approved learned notes against the cap, pinned separately", () => {
+    const notes = [pinned("p", "x".repeat(40)), learned("a", "x".repeat(80)), learned("b", "x".repeat(400), 0, "pending")];
+    const u = memoryUsage(notes, 100);
+    assert.equal(u.learnedTokens, 20);
+    assert.equal(u.pinnedTokens, 10);
+    assert.equal(u.remainingTokens, 80);
+    assert.equal(u.fraction, 0.2);
+  });
+  it("forgets learned notes unused for expiryCycles cycles; pinned and pending never expire", () => {
+    const notes = [pinned("p", "fact"), learned("old", "old", 2), learned("fresh", "fresh", 4), learned("pend", "pend", 0, "pending")];
+    assert.deepEqual(expiredNotes(notes, { cycle: 5, expiryCycles: 3 }).map((n) => n.id), ["old"]);
+    assert.deepEqual(expiredNotes(notes, { cycle: 4, expiryCycles: 3 }).map((n) => n.id), []);
+    assert.equal(cyclesUntilExpiry({ lastUsedCycle: 4 }, { cycle: 5, expiryCycles: 3 }), 1);
+    assert.equal(cyclesUntilExpiry({ lastUsedCycle: 3 }, { cycle: 5, expiryCycles: 3 }), 0);
+  });
+});
+
+describe("buildMemoryBlock", () => {
+  it("injects pinned facts and approved notes (with ids), never pending ones or history", () => {
+    const b = buildMemoryBlock([pinned("p1", "Use the Stripe connector."), learned("n1", "Staging needs\nthe VPN."), learned("n2", "Not approved yet", 0, "pending")]);
+    assert.match(b, /^## Memory/);
+    assert.match(b, /Pinned facts[^\n]*\n- Use the Stripe connector\./);
+    assert.match(b, /- \[n1\] Staging needs \/ the VPN\./);
+    assert.doesNotMatch(b, /Not approved yet/);
+    assert.match(b, /usedNotes/);
+    assert.match(b, /Task history and logs aren't memory/);
+  });
+  it("says so when empty", () => {
+    assert.match(buildMemoryBlock([]), /\(empty/);
+  });
+});
+
+describe("proposals", () => {
+  it("validates one note", () => {
+    assert.deepEqual(parseNoteProposal({ text: "  Staging  needs the VPN. ", reason: "Deploys failed" }), { ok: true, value: { text: "Staging needs the VPN.", reason: "Deploys failed" } });
+    assert.equal(parseNoteProposal({ text: "" }).ok, false);
+    assert.equal(parseNoteProposal({ text: "x".repeat(MAX_NOTE_CHARS + 1) }).ok, false);
+    assert.equal(parseNoteProposal("nope").ok, false);
+  });
+  it("refuses duplicates, notes bigger than the cap, and too many waiting", () => {
+    const existing = [learned("a", "Staging needs the VPN")];
+    assert.match(proposalProblem({ text: "staging needs the VPN.", reason: "" }, existing, 100)!, /already has/);
+    assert.match(proposalProblem({ text: "x".repeat(500), reason: "" }, [], 100)!, /bigger than the whole memory cap/);
+    const waiting = Array.from({ length: MAX_PENDING_NOTES }, (_, i) => learned(`p${i}`, `pending ${i}`, 0, "pending"));
+    assert.match(proposalProblem({ text: "new", reason: "" }, waiting, 100)!, /already waiting/);
+    assert.equal(proposalProblem({ text: "new", reason: "" }, existing, 100), null);
+  });
+  it("reads memoryNotes and usedNotes from the actions file, capped per cycle", () => {
+    const r = parseCycleMemory({
+      memoryNotes: ["one", { text: "two", reason: "r" }, { text: "" }, "ONE", "three", "four"],
+      usedNotes: ["a", "a", " [b] ", 3],
+    });
+    assert.deepEqual(r.notes.map((n) => n.text), ["one", "two", "three"].slice(0, MAX_NOTES_PER_CYCLE));
+    assert.deepEqual(r.usedNotes, ["a", "b"]);
+    assert.ok(r.warnings.some((w) => /#3 skipped/.test(w)));
+    assert.ok(r.warnings.some((w) => /over the limit/.test(w)));
+    assert.ok(parseCycleMemory({ memoryNotes: "x" }).warnings.some((w) => /not a list/.test(w)));
+  });
+});
+
+describe("parseMemoryUpdate", () => {
+  it("accepts every op and rejects bad shapes", () => {
+    const r = parseMemoryUpdate({ capTokens: "500", expiryCycles: 5, addPinned: "Use Stripe", edit: [{ id: "a", text: "t" }], delete: ["b"], approve: ["c", { id: "d", text: "e" }] });
+    assert.ok(r.ok);
+    assert.deepEqual(r.ok && r.value, { capTokens: 500, expiryCycles: 5, addPinned: ["Use Stripe"], edit: [{ id: "a", text: "t" }], delete: ["b"], approve: [{ id: "c" }, { id: "d", text: "e" }] });
+    assert.equal(parseMemoryUpdate({}).ok, false);
+    assert.equal(parseMemoryUpdate({ capTokens: 5 }).ok, false);
+    assert.equal(parseMemoryUpdate({ expiryCycles: 1.5 }).ok, false);
+    assert.equal(parseMemoryUpdate({ delete: "a" }).ok, false);
+    assert.equal(parseMemoryUpdate({ memory: "x" }).ok, false);
+  });
+});
+
+describe("planMemoryUpdate", () => {
+  const notes = [pinned("p1", "Use Stripe"), learned("n1", "x".repeat(200), 1), learned("n2", "y".repeat(160), 0, "pending")];
+
+  it("adds pinned facts, edits, deletes and approves — approved/edited notes count as used now", () => {
+    const r = planMemoryUpdate(notes, S(), { addPinned: ["Brand colours are blue", "use stripe"], delete: ["p1"], approve: [{ id: "n2" }], edit: [{ id: "n1", text: "short" }] });
+    assert.ok(r.ok, !r.ok ? r.message : "");
+    const p = r.value;
+    assert.deepEqual(p.deletes, ["p1"]);
+    // "use stripe" duplicates p1, but p1 is deleted first, so it's added.
+    assert.deepEqual(p.creates.map((c) => c.text), ["Brand colours are blue", "use stripe"]);
+    assert.deepEqual(p.updates.find((u) => u.id === "n1"), { id: "n1", text: "short", lastUsedCycle: 5 });
+    assert.deepEqual(p.updates.find((u) => u.id === "n2"), { id: "n2", status: "active", lastUsedCycle: 5 });
+  });
+
+  it("refuses an approval that would exceed the cap (hard cap), naming it", () => {
+    const r = planMemoryUpdate(notes, S({ capTokens: 80 }), { approve: [{ id: "n2" }] });
+    assert.equal(r.ok, false);
+    assert.match(!r.ok ? r.message : "", /over the 80-token memory cap/);
+    // Freeing room in the same update makes it fit.
+    assert.ok(planMemoryUpdate(notes, S({ capTokens: 80 }), { delete: ["n1"], approve: [{ id: "n2" }] }).ok);
+  });
+
+  it("refuses lowering the cap below what's stored, but lets an over-cap agent delete or shorten", () => {
+    assert.equal(planMemoryUpdate(notes, S(), { capTokens: 40 }).ok, false);
+    const over = S({ capTokens: 20 });
+    assert.ok(planMemoryUpdate(notes, over, { edit: [{ id: "n1", text: "x".repeat(100) }] }).ok);
+    assert.ok(planMemoryUpdate(notes, over, { delete: ["n1"] }).ok);
+  });
+
+  it("rejects unknown ids, empty text, approving a non-pending note and too many pinned facts", () => {
+    assert.match((planMemoryUpdate(notes, S(), { delete: ["zz"] }) as { message: string }).message, /No memory note/);
+    assert.equal(planMemoryUpdate(notes, S(), { edit: [{ id: "p1", text: "  " }] }).ok, false);
+    assert.match((planMemoryUpdate(notes, S(), { approve: [{ id: "n1" }] }) as { message: string }).message, /isn't waiting/);
+    const many = Array.from({ length: MAX_PINNED_FACTS }, (_, i) => `fact ${i}`);
+    assert.equal(planMemoryUpdate(notes, S(), { addPinned: many }).ok, false);
+  });
+});
+
+describe("serializeMemory", () => {
+  it("splits pinned / notes / pending with sizes, expiry and the block", () => {
+    const rows = [
+      { id: "p1", kind: "pinned", status: "active", text: "Use Stripe", lastUsedCycle: 0, createdAt: new Date(0), updatedAt: new Date(0) },
+      { id: "n1", kind: "learned", status: "active", text: "x".repeat(40), lastUsedCycle: 4, createdAt: new Date(0), updatedAt: new Date(0) },
+      { id: "n2", kind: "learned", status: "pending", text: "later", lastUsedCycle: 0, createdAt: new Date(0), updatedAt: new Date(0) },
+    ];
+    const m = serializeMemory({ id: "a", memoryCapTokens: null, memoryExpiryCycles: 3, memoryCycle: 5 }, rows);
+    assert.equal(m.capTokens, DEFAULT_MEMORY_CAP_TOKENS);
+    assert.deepEqual([m.pinned.length, m.notes.length, m.pending.length], [1, 1, 1]);
+    assert.equal(m.notes[0].tokens, 10);
+    assert.equal(m.notes[0].lastUsedCyclesAgo, 1);
+    assert.equal(m.notes[0].expiresInCycles, 1);
+    assert.equal(m.pinned[0].expiresInCycles, null);
+    assert.equal(m.usage.learnedTokens, 10);
+    assert.match(m.block, /\[n1\]/);
+  });
+});
+
+describe("parseAgentInput memory settings", () => {
+  const opts = { cronError: () => null };
+  it("accepts the cap and expiry, and points the old free-text field at the memory API", () => {
+    const r = parseAgentInput({ memoryCapTokens: 1500, memoryExpiryCycles: 4 }, "update", opts);
+    assert.ok(r.ok);
+    assert.deepEqual(r.ok && r.value, { memoryCapTokens: 1500, memoryExpiryCycles: 4 });
+    assert.equal(parseAgentInput({ memoryCapTokens: 5 }, "update", opts).ok, false);
+    const legacy = parseAgentInput({ memory: "notes" }, "update", opts);
+    assert.equal(legacy.ok, false);
+    assert.match(!legacy.ok ? legacy.message : "", /update_agent_memory/);
+  });
+});

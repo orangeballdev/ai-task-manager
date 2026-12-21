@@ -10,7 +10,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { CheckCircle2, Columns2, Hand, HelpCircle, Inbox as InboxIcon, Lightbulb, List, Send, Wrench } from "lucide-react";
+import { Brain, CheckCircle2, Columns2, Hand, HelpCircle, Inbox as InboxIcon, Lightbulb, List, Send, Wrench } from "lucide-react";
 import {
   INBOX_TYPES,
   INBOX_TYPE_LABELS,
@@ -47,6 +47,7 @@ const TONE_CLASS: Record<InboxItem["tone"], string> = {
 
 function KindIcon({ item, className }: { item: InboxItem; className?: string }) {
   if (item.kind === "tool_request") return <Wrench className={className} />;
+  if (item.kind === "memory_note") return <Brain className={className} />;
   if (item.type === "review") return <CheckCircle2 className={className} />;
   if (item.type === "proposal") return <Lightbulb className={className} />;
   if (item.type === "question") return <HelpCircle className={className} />;

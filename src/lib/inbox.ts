@@ -1,5 +1,6 @@
 // The Inbox: everything that needs the user, in one list — team stage approvals and tool
-// requests (tasks awaiting_approval), finished tasks In Review, agent proposals, and (extension
+// requests (tasks awaiting_approval), finished tasks In Review, agent proposals, memory notes
+// agents want to keep (src/lib/agent-memory.ts), and (extension
 // points, no producer yet) agent questions and approval requests from rules ("merge to main",
 // "post publicly", "send a customer reply").
 //
@@ -34,13 +35,14 @@ export const INBOX_TYPE_LABELS: Record<InboxType, string> = {
 };
 
 /** Where an item comes from. Each kind maps to one type and one way of deciding it. */
-export const INBOX_KINDS = ["team_stage", "tool_request", "rule_approval", "review", "proposal", "question"] as const;
+export const INBOX_KINDS = ["team_stage", "tool_request", "rule_approval", "memory_note", "review", "proposal", "question"] as const;
 export type InboxKind = (typeof INBOX_KINDS)[number];
 
 export const KIND_TYPE: Record<InboxKind, InboxType> = {
   team_stage: "approval",
   tool_request: "approval",
   rule_approval: "approval",
+  memory_note: "approval",
   review: "review",
   proposal: "proposal",
   question: "question",
@@ -297,6 +299,49 @@ export function proposalItem(p: InboxProposalRow, agent: InboxAgentRef | null): 
       reply: null,
     },
     replyPlaceholder: `Why not? ${agent ? `${agent.name} sees` : "The scan sees"} your reason next time…`,
+  };
+}
+
+/** A learned note an agent proposed for its memory (AgentMemoryNote, status pending). */
+export interface InboxMemoryNoteRow {
+  id: string;
+  agentId: string;
+  text: string;
+  reason: string | null;
+  createdAt: Date;
+  /** Tokens the agent's approved learned notes use now, and its cap. */
+  usedTokens: number;
+  capTokens: number;
+}
+
+/** A proposed memory note → one item: Approve keeps it (within the cap), Discard drops it. */
+export function memoryNoteItem(n: InboxMemoryNoteRow, agent: InboxAgentRef | null, noteTokens: number): InboxItem {
+  const after = n.usedTokens + noteTokens;
+  const fits = after <= n.capTokens;
+  const size = `≈${noteTokens} tokens · memory would be ${after.toLocaleString("en-US")} / ${n.capTokens.toLocaleString("en-US")} tokens`;
+  return {
+    id: `memory_note:${n.id}`,
+    kind: "memory_note",
+    type: "approval",
+    tag: "Memory note",
+    title: `Remember: “${clip(n.text.replace(/\s+/g, " "), 120)}”`,
+    summary: clip(
+      `${n.reason ? `${n.reason} ` : ""}${fits ? size : `Over the cap (${size}) — delete or shorten notes on the Memory tab first.`}`,
+      SUMMARY_LIMIT,
+    ),
+    body: [n.text, n.reason ? `Why: ${n.reason}` : null, size].filter(Boolean).join("\n\n"),
+    preview: { kind: "text", label: "Note", text: n.text },
+    createdAt: n.createdAt.toISOString(),
+    tone: fits ? "needs" : "bad",
+    agent,
+    task: null,
+    href: `/agents/${n.agentId}#memory`,
+    actions: {
+      primary: { decision: "approve", label: "Remember", feedback: "none", done: "Saved to memory" },
+      secondary: { decision: "reject", label: "Discard", feedback: "none", done: "Discarded" },
+      reply: null,
+    },
+    replyPlaceholder: "Edit the note on the agent's Memory tab…",
   };
 }
 
