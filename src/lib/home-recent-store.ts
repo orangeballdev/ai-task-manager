@@ -7,11 +7,11 @@ import { existsSync } from "fs";
 import { open } from "fs/promises";
 import { prisma } from "./db";
 import { getRepoDest } from "./workspace";
-import { markdownExcerpt, parseShortStat, pickRecentPreview, RECENT_DEFAULT_LIMIT, type DiffStat, type RecentPreview } from "./home-recent";
+import { HOME_RECENT_LIMIT, markdownExcerpt, parseShortStat, pickRecentPreview, type DiffStat, type RecentPreview } from "./home-recent";
 import { loadRecentRows } from "./recent-store";
-import { recentRowStatus, type StatusTone } from "./shell";
+import { recentRowContext, recentRowStatus, type StatusTone } from "./shell";
 
-export const HOME_RECENT_LIMIT = RECENT_DEFAULT_LIMIT;
+export { HOME_RECENT_LIMIT };
 
 export interface HomeRecentCard {
   id: string;
@@ -20,6 +20,9 @@ export interface HomeRecentCard {
   statusLabel: string;
   tone: StatusTone;
   needsYou: boolean;
+  /** The repo alias ("<alias> +N" for several), else the workload — the row's second line. */
+  context: string;
+  contextIsRepo: boolean;
   /** Pinned by this user (RecentPin) — shown first, with a filled pin. */
   pinned: boolean;
   updatedAt: string;
@@ -83,6 +86,8 @@ export async function loadHomeRecent(userId: string | null | undefined, limit = 
         statusLabel: s.label,
         tone: s.tone,
         needsYou: s.needsYou,
+        context: recentRowContext(t),
+        contextIsRepo: t.repos.length > 0,
         pinned: pins.has(t.id),
         updatedAt: t.updatedAt.toISOString(),
         preview,

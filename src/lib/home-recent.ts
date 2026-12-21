@@ -185,6 +185,8 @@ export function orderByPins<T extends { id: string }>(items: T[], pins: string[]
 
 /** Home's grid shows 9 cards; list_recent defaults to the same. */
 export const RECENT_DEFAULT_LIMIT = 9;
+/** Home shows a short Recent list under the composer (pins first); "View all" opens the board. */
+export const HOME_RECENT_LIMIT = 6;
 export const RECENT_MAX_LIMIT = 50;
 /** At most this many pins are imported from a browser in one go. */
 export const MAX_PIN_IMPORT = 100;

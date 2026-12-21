@@ -276,7 +276,7 @@ export const MCP_USE_CASES: { id: string; title: string; intro: string; prompts:
     id: "recent",
     title: "Recent tasks and pins",
     intro:
-      "list_recent returns what the sidebar's Recent list and Home's Recent grid show: your pinned tasks first, then the most " +
+      "list_recent returns what the sidebar's Recent list and Home's Recent section show: your pinned tasks first, then the most " +
       "recently updated ones, each with its status word (Running, Needs you, In review …), whether it needs you, its repo or " +
       "workload, whether it's pinned, when it was last updated and which preview its card shows. pinnedOnly lists just the " +
       "pins; limit sets how many (default 9, the grid's size). pin_item keeps a task at the top of the grid on every device " +

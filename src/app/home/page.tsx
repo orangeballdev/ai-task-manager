@@ -1,5 +1,6 @@
 // Home / New: the pastel hero prompt ("What should your agents work on?") that hands off to
-// the assistant chat, and the Recent grid with real output previews.
+// the assistant chat — the focus of the page — and a compact Recent list under it (a gallery
+// with output previews is an opt-in toggle).
 import type { Metadata } from "next";
 import { prisma } from "@/lib/db";
 import { getEnabledPlugins } from "@/lib/workload-settings";

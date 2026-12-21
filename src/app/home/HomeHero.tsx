@@ -71,7 +71,7 @@ export function HomeHero({ workloads, repos }: {
   return (
     <section
       aria-labelledby="home-hero-title"
-      className="relative overflow-hidden rounded-[24px] border border-hero-line bg-hero px-5 pb-[120px] pt-7 sm:px-12 sm:pb-[150px] sm:pt-11"
+      className="relative overflow-hidden rounded-[24px] border border-hero-line bg-hero px-5 pb-[120px] pt-7 sm:px-12 sm:pb-[130px] sm:pt-10"
     >
       <h2 id="home-hero-title" className="mb-2 text-[30px] font-semibold leading-[1.1] tracking-[-0.025em] sm:text-[40px]">
         What should your agents work on?

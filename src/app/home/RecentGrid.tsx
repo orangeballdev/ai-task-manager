@@ -1,6 +1,8 @@
 "use client";
-// Home's Recent section: a 3-column grid (or a list) of the latest tasks with a real preview
-// of their output where there is one, "Edited X ago", search, a grid/list toggle, "See all"
+// Home's Recent section, kept small so the composer stays the focus: a dense list of the
+// latest tasks (pins first, HOME_RECENT_LIMIT of them) — workload icon, title, status word and
+// context (repo alias or workload), the needs-you dot and a pin button — with search, "View all"
+// and an opt-in gallery view (large output previews; the choice is remembered in this browser)
 // and pins (stored per user on the server, so they follow you across devices; same service as the
 // MCP pin_item / unpin_item tools — src/lib/recent-store.ts). Previews are chosen server-side (src/lib/home-recent.ts).
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -11,9 +13,11 @@ import type { HomeRecentCard } from "@/lib/home-recent-store";
 import { HOME_PINS_KEY, orderByPins, parsePins, togglePin, type RecentPreview } from "@/lib/home-recent";
 import { timeAgo } from "@/lib/shell";
 import { WorkloadIcon } from "@/components/shell/icons";
-import { StatusWord } from "@/components/shell/StatusWord";
+import { NeedsYouDot, StatusWord } from "@/components/shell/StatusWord";
 
-const VIEW_KEY = "ctm-home-recent-view";
+/** "compact" (default) or "gallery" (opt-in). A new key, so everyone starts on compact. */
+const VIEW_KEY = "ctm-home-recent-view-v2";
+export type RecentView = "compact" | "gallery";
 
 function readStorage(key: string): string | null {
   try {
@@ -134,8 +138,8 @@ export function PreviewThumb({ preview, workload }: { preview: RecentPreview; wo
   }
 }
 
-export function RecentGrid({ cards, seeAllHref }: { cards: HomeRecentCard[]; seeAllHref: string }) {
-  const [view, setView] = useState<"grid" | "list">("grid");
+export function RecentGrid({ cards, seeAllHref, initialView = "compact" }: { cards: HomeRecentCard[]; seeAllHref: string; initialView?: RecentView }) {
+  const [view, setView] = useState<RecentView>(initialView);
   const router = useRouter();
   // Pinned ids, newest pin first. The server sends cards pinned-first in that order.
   const serverPins = useMemo(() => cards.filter((c) => c.pinned).map((c) => c.id), [cards]);
@@ -147,7 +151,7 @@ export function RecentGrid({ cards, seeAllHref }: { cards: HomeRecentCard[]; see
   useEffect(() => {
     // localStorage is client-only, so the saved view is applied after hydration.
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    if (readStorage(VIEW_KEY) === "list") setView("list");
+    if (readStorage(VIEW_KEY) === "gallery") setView("gallery");
     // One-time migration: pins this browser kept before they moved server-side.
     const raw = readStorage(HOME_PINS_KEY);
     if (raw !== null) {
@@ -178,7 +182,7 @@ export function RecentGrid({ cards, seeAllHref }: { cards: HomeRecentCard[]; see
     return orderByPins(filtered, pins);
   }, [cards, pins, query]);
 
-  function choose(v: "grid" | "list") {
+  function choose(v: RecentView) {
     setView(v);
     writeStorage(VIEW_KEY, v);
   }
@@ -197,11 +201,25 @@ export function RecentGrid({ cards, seeAllHref }: { cards: HomeRecentCard[]; see
 
   const now = new Date();
   const iconBtn = "grid size-[30px] place-items-center rounded-lg text-muted-foreground outline-none hover:bg-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring";
+  const viewBtn = (on: boolean) => `grid h-[26px] w-[30px] place-items-center rounded-[7px] outline-none focus-visible:ring-2 focus-visible:ring-ring ${on ? "bg-pill text-foreground" : "text-muted-foreground"}`;
+
+  const pinButton = (c: HomeRecentCard, pinned: boolean, extra = "") => (
+    <button
+      type="button"
+      onClick={() => pin(c.id)}
+      aria-pressed={pinned}
+      aria-label={pinned ? `Unpin ${c.title}` : `Pin ${c.title}`}
+      title={pinned ? "Unpin" : "Pin"}
+      className={`grid size-7 shrink-0 place-items-center rounded-lg outline-none hover:bg-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:opacity-100 ${pinned ? "text-brand" : `text-faint hover:text-foreground ${extra}`}`}
+    >
+      <Pin className={`size-4 ${pinned ? "fill-current" : ""}`} aria-hidden="true" />
+    </button>
+  );
 
   return (
-    <section className="mt-16" aria-labelledby="home-recent-title">
-      <div className="mb-4 flex flex-wrap items-center gap-1.5">
-        <h2 id="home-recent-title" className="mr-auto text-[19px] font-semibold tracking-[-0.01em]">Recent</h2>
+    <section className="mt-8" aria-labelledby="home-recent-title" data-view={view}>
+      <div className="mb-2 flex flex-wrap items-center gap-1.5">
+        <h2 id="home-recent-title" className="mr-auto text-[17px] font-semibold tracking-[-0.01em]">Recent</h2>
         {searchOpen ? (
           <span className="relative">
             <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
@@ -212,7 +230,7 @@ export function RecentGrid({ cards, seeAllHref }: { cards: HomeRecentCard[]; see
               onKeyDown={(e) => { if (e.key === "Escape") { setQuery(""); setSearchOpen(false); } }}
               placeholder="Search recent…"
               aria-label="Search recent tasks"
-              className="h-[30px] w-48 rounded-lg border border-line2 bg-background pl-8 pr-7 text-sm outline-none focus-visible:border-focus-soft"
+              className="h-[30px] w-40 rounded-lg border border-line2 bg-background pl-8 pr-7 text-sm outline-none focus-visible:border-focus-soft sm:w-48"
               autoFocus
             />
             <button type="button" onClick={() => { setQuery(""); setSearchOpen(false); }} aria-label="Close search" className="absolute right-1.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground">
@@ -225,63 +243,81 @@ export function RecentGrid({ cards, seeAllHref }: { cards: HomeRecentCard[]; see
           </button>
         )}
         <span className="inline-flex rounded-[9px] border border-line2 p-0.5" role="group" aria-label="View">
-          <button type="button" onClick={() => choose("grid")} aria-pressed={view === "grid"} aria-label="Grid view" title="Grid" className={`grid h-[26px] w-[30px] place-items-center rounded-[7px] outline-none focus-visible:ring-2 focus-visible:ring-ring ${view === "grid" ? "bg-pill text-foreground" : "text-muted-foreground"}`}>
-            <LayoutGrid className="size-3.5" aria-hidden="true" />
-          </button>
-          <button type="button" onClick={() => choose("list")} aria-pressed={view === "list"} aria-label="List view" title="List" className={`grid h-[26px] w-[30px] place-items-center rounded-[7px] outline-none focus-visible:ring-2 focus-visible:ring-ring ${view === "list" ? "bg-pill text-foreground" : "text-muted-foreground"}`}>
+          <button type="button" onClick={() => choose("compact")} aria-pressed={view === "compact"} aria-label="Compact list" title="Compact list" className={viewBtn(view === "compact")}>
             <List className="size-3.5" aria-hidden="true" />
+          </button>
+          <button type="button" onClick={() => choose("gallery")} aria-pressed={view === "gallery"} aria-label="Gallery with previews" title="Gallery" className={viewBtn(view === "gallery")}>
+            <LayoutGrid className="size-3.5" aria-hidden="true" />
           </button>
         </span>
         <Link href={seeAllHref} className="inline-flex h-[30px] items-center rounded-[10px] px-[11px] text-[13px] font-[550] text-muted-foreground outline-none hover:bg-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
-          See all
+          View all
         </Link>
       </div>
 
       {cards.length === 0 ? (
-        <p className="rounded-card border border-dashed border-line2 px-6 py-10 text-center text-sm text-muted-foreground">
+        <p className="rounded-card border border-dashed border-line2 px-6 py-6 text-center text-sm text-muted-foreground">
           Nothing here yet. Describe a task above and it shows up here.
         </p>
       ) : shown.length === 0 ? (
-        <p className="py-8 text-center text-sm text-muted-foreground">No recent tasks match “{query}”.</p>
-      ) : (
-        <ul className={view === "grid" ? "grid grid-cols-1 gap-[22px] md:grid-cols-2 xl:grid-cols-3" : "flex flex-col"} data-view={view}>
+        <p className="py-6 text-center text-sm text-muted-foreground">No recent tasks match “{query}”.</p>
+      ) : view === "compact" ? (
+        <ul className="grid grid-cols-1 gap-x-4 gap-y-0.5 md:grid-cols-2 xl:grid-cols-3" data-testid="recent-compact">
           {shown.map((c) => {
             const pinned = pins.includes(c.id);
             return (
-              <li key={c.id} className={view === "list" ? "group flex items-center gap-3.5 rounded-xl p-2 hover:bg-hover" : "group"}>
+              <li key={c.id} className="group flex min-w-0 items-center gap-1 rounded-xl pr-1 hover:bg-hover" data-testid="recent-item">
                 <Link
                   href={`/tasks/${c.id}`}
-                  className={`relative block shrink-0 overflow-hidden rounded-card border border-line bg-cream outline-none transition-shadow group-hover:border-line2 group-hover:shadow-[0_8px_24px_-12px_rgba(0,0,0,.18)] focus-visible:ring-2 focus-visible:ring-ring ${view === "list" ? "aspect-[16/10] w-24" : "aspect-[16/10]"}`}
+                  title={c.title}
+                  className="flex min-w-0 flex-1 items-center gap-2.5 rounded-xl px-2 py-1.5 outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-tag text-muted-foreground" aria-hidden="true">
+                    <WorkloadIcon workload={c.workload} className="size-4" />
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-[14.5px] font-[550] leading-snug text-foreground">{c.title}</span>
+                    <span className="flex min-w-0 items-center gap-1.5 text-[12.5px] leading-snug text-muted-foreground">
+                      <StatusWord label={c.statusLabel} tone={c.tone} />
+                      <span aria-hidden="true">·</span>
+                      <span className={`truncate ${c.contextIsRepo ? "font-mono text-[12px]" : ""}`}>{c.context}</span>
+                      <span aria-hidden="true" className="hidden sm:inline">·</span>
+                      <span className="hidden shrink-0 sm:inline">{timeAgo(c.updatedAt, now)}</span>
+                    </span>
+                  </span>
+                  {c.needsYou && <NeedsYouDot />}
+                </Link>
+                {pinButton(c, pinned, "sm:opacity-0 sm:group-hover:opacity-100")}
+              </li>
+            );
+          })}
+        </ul>
+      ) : (
+        <ul className="grid grid-cols-1 gap-[22px] sm:grid-cols-2 xl:grid-cols-3" data-testid="recent-gallery">
+          {shown.map((c) => {
+            const pinned = pins.includes(c.id);
+            return (
+              <li key={c.id} className="group" data-testid="recent-item">
+                <Link
+                  href={`/tasks/${c.id}`}
+                  className="relative block aspect-[16/10] overflow-hidden rounded-card border border-line bg-cream outline-none transition-shadow group-hover:border-line2 group-hover:shadow-[0_8px_24px_-12px_rgba(0,0,0,.18)] focus-visible:ring-2 focus-visible:ring-ring"
                   aria-label={c.title}
-                  tabIndex={view === "list" ? -1 : undefined}
                 >
                   <PreviewThumb preview={c.preview} workload={c.workload} />
                 </Link>
-                <div className={`flex min-w-0 items-start gap-2 ${view === "list" ? "flex-1" : "px-0.5 pt-3"}`}>
+                <div className="flex min-w-0 items-start gap-2 px-0.5 pt-3">
                   <div className="min-w-0 flex-1">
                     <Link href={`/tasks/${c.id}`} className="block truncate rounded text-[15px] font-[550] outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring" title={c.title}>
                       {c.title}
                     </Link>
-                    <span className="flex items-center gap-1.5 text-[13px] text-muted-foreground">
-                      <span>Edited {timeAgo(c.updatedAt, now)}</span>
-                      {(c.needsYou || c.tone === "running") && (
-                        <>
-                          <span aria-hidden="true">·</span>
-                          <StatusWord label={c.statusLabel} tone={c.tone} />
-                        </>
-                      )}
+                    <span className="flex min-w-0 items-center gap-1.5 text-[13px] text-muted-foreground">
+                      <StatusWord label={c.statusLabel} tone={c.tone} />
+                      <span aria-hidden="true">·</span>
+                      <span className={`truncate ${c.contextIsRepo ? "font-mono text-[12.5px]" : ""}`}>{c.context}</span>
+                      {c.needsYou && <NeedsYouDot />}
                     </span>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => pin(c.id)}
-                    aria-pressed={pinned}
-                    aria-label={pinned ? `Unpin ${c.title}` : `Pin ${c.title}`}
-                    title={pinned ? "Unpin" : "Pin"}
-                    className={`grid size-7 shrink-0 place-items-center rounded-lg outline-none hover:bg-hover focus-visible:ring-2 focus-visible:ring-ring ${pinned ? "text-brand" : "text-faint hover:text-foreground"}`}
-                  >
-                    <Pin className={`size-4 ${pinned ? "fill-current" : ""}`} aria-hidden="true" />
-                  </button>
+                  {pinButton(c, pinned)}
                 </div>
               </li>
             );
