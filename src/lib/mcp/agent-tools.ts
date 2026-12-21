@@ -219,7 +219,7 @@ const deleteAgentTool: Tool = {
 };
 
 
-const ID_ONLY = { type: "object", properties: { id: { type: "string", description: "Agent id (list_agents)." } }, required: ["id"], additionalProperties: false } as const;
+const ID_ONLY: Tool["inputSchema"] = { type: "object", properties: { id: { type: "string", description: "Agent id (list_agents)." } }, required: ["id"], additionalProperties: false };
 
 const pauseAgentTool: Tool = {
   name: "pause_agent",
