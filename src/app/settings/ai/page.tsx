@@ -7,7 +7,9 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tooltip } from "@/components/ui/tooltip";
 import { Badge } from "@/components/ui/badge";
-import { Cpu } from "lucide-react";
+import { Cpu, Stethoscope } from "lucide-react";
+import Link from "next/link";
+import { PROVIDER_HEALTH_HREF } from "@/lib/provider-health-view";
 import { toast } from "sonner";
 import type { AIProvider, AIProviderType } from "@/lib/types";
 import { ANTHROPIC_MODELS, OPENAI_MODELS, CODEX_MODELS, DEFAULT_ASSISTANT_MODEL } from "@/lib/models";
@@ -1143,8 +1145,12 @@ function HealthCheckSettings() {
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
         <p className="text-sm text-muted-foreground">
-          Periodically sends a minimal test prompt to each configured provider to verify authentication and liveness. Results are shown in the navigation bar.
+          Periodically sends a minimal test prompt to each configured provider to verify authentication and liveness. The header&apos;s stethoscope icon shows the overall result.
         </p>
+        <Link href={PROVIDER_HEALTH_HREF} className="inline-flex w-fit items-center gap-1.5 text-sm font-medium text-primary hover:underline">
+          <Stethoscope className="size-4" aria-hidden="true" />
+          View provider health
+        </Link>
 
         <div className="flex items-center gap-3">
           <button
@@ -1850,9 +1856,15 @@ export default function AISettingsPage() {
       <Card>
         <CardHeader className="flex flex-row items-center justify-between">
           <CardTitle id="ai-providers" className="text-base scroll-mt-24">AI Providers</CardTitle>
-          {editingId !== "new" && (
-            <Button size="sm" onClick={startNew}>Add Provider</Button>
-          )}
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <Link href={PROVIDER_HEALTH_HREF} className="inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-sm text-muted-foreground hover:bg-muted hover:text-foreground">
+              <Stethoscope className="size-4" aria-hidden="true" />
+              Health
+            </Link>
+            {editingId !== "new" && (
+              <Button size="sm" onClick={startNew}>Add Provider</Button>
+            )}
+          </div>
         </CardHeader>
         <CardContent className="flex flex-col gap-3">
           <div className="flex flex-col gap-1 pb-1">
@@ -1893,7 +1905,7 @@ export default function AISettingsPage() {
           )}
 
           {providers.map((p) => (
-            <div key={p.id}>
+            <div key={p.id} id={`provider-${p.id}`} className="scroll-mt-24">
               {editingId === p.id ? (
                 <div className="rounded-lg border border-border p-4">
                   <p className="text-sm font-medium mb-4">Edit {p.name}</p>
@@ -1927,9 +1939,9 @@ export default function AISettingsPage() {
                         )}
                         {p.type === "cli" && health.get(p.id) && health.get(p.id)!.authStatus !== "ok" && (
                           <Tooltip label={health.get(p.id)!.authError ?? "No credentials stored for this provider"}>
-                            <span className="text-xs px-1.5 py-0.5 rounded bg-destructive/15 text-destructive font-medium">
+                            <Link href={PROVIDER_HEALTH_HREF} className="text-xs px-1.5 py-0.5 rounded bg-destructive/15 text-destructive font-medium hover:underline">
                               {health.get(p.id)!.authStatus === "missing" ? "not signed in" : "sign-in failing"}
-                            </span>
+                            </Link>
                           </Tooltip>
                         )}
                         {(p.type === "cli" || p.type === "codex-cli") && (p.maxUsagePercent ?? 100) < 100 && (

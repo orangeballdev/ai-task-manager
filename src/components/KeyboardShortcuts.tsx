@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
+import { BodyPortal } from "@/components/ui/body-portal";
 
 /** Returns true when the user is focused on an editable element — shortcuts should be suppressed. */
 function isTyping(): boolean {
@@ -56,14 +57,15 @@ export function KeyboardShortcuts() {
   if (!open) return null;
 
   return (
-    /* Backdrop */
+    <BodyPortal>
+    {/* Backdrop */}
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm"
       onClick={() => setOpen(false)}
     >
       {/* Modal */}
       <div
-        className="bg-popover border border-border rounded-xl shadow-2xl w-full max-w-sm mx-4 overflow-hidden"
+        className="bg-popover border border-border rounded-xl shadow-2xl w-full max-w-sm mx-4 max-h-[calc(100dvh-2rem)] overflow-y-auto"
         onClick={(e) => e.stopPropagation()}
         role="dialog"
         aria-modal="true"
@@ -94,5 +96,6 @@ export function KeyboardShortcuts() {
         </p>
       </div>
     </div>
+    </BodyPortal>
   );
 }

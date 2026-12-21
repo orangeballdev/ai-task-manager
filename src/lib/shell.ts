@@ -549,6 +549,7 @@ export function buildPaletteItems(opts: {
     { id: "repos", group: "Jump to", label: "Repositories", href: "/repositories", icon: "repos" },
     { id: "connectors", group: "Jump to", label: "Connectors & Vault", href: "/settings/connectors", icon: "connectors" },
     { id: "settings", group: "Jump to", label: "Settings", href: "/settings", icon: "settings" },
+    { id: "provider-health", group: "Jump to", label: "Provider health", href: "/settings/ai/health", icon: "settings", keywords: "ai providers status rate limit usage quota unhealthy" },
     { id: "approvals", group: "Jump to", label: "Rules & Permissions", href: "/settings/approvals", icon: "settings", keywords: "approval rules permissions audit protected branch" },
     { id: "analytics", group: "Jump to", label: "Analytics", href: "/analytics", icon: "analytics", keywords: "cost spend" },
     { id: "agents", group: "Jump to", label: "Agents", href: "/agents", icon: "agents", keywords: "goal" },

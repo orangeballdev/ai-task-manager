@@ -220,6 +220,13 @@ export const SETTINGS_INDEX: SettingsIndexEntry[] = [
     keywords: ["background", "grace", "timeout", "hang", "stuck", "kill", "process", "chromium"],
   },
   {
+    title: "Provider health",
+    href: "/settings/ai/health",
+    section: "Provider Health",
+    description: "Status of every provider connection: health, rate limits, usage, recent errors and models.",
+    keywords: ["health", "status", "rate limit", "throttled", "usage", "quota", "errors", "unhealthy", "provider"],
+  },
+  {
     title: "Health Checks",
     href: "/settings/ai",
     section: "AI Providers",

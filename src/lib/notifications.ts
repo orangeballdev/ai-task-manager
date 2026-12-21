@@ -738,7 +738,7 @@ export async function sendLowUsageWarningNotification(
   if (!notif.onLowUsageWarning) return { sent: false, reason: "Low usage warning notifications are disabled in settings" };
 
   const baseUrl = `http://${appHost || DEFAULT_APP_HOST}`.replace(/\/$/, "");
-  const healthUrl = `${baseUrl}/settings/ai`;
+  const healthUrl = `${baseUrl}/settings/ai/health`;
 
   const subject = `Usage warning: ${providerName} quota running low`;
   const availablePercent = 100 - utilizationPercent;

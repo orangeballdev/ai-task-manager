@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { PlayCircle, X } from "lucide-react";
+import { BodyPortal } from "@/components/ui/body-portal";
 
 interface BulkRunNowModalProps {
   selectedCount: number;
@@ -20,12 +21,13 @@ export function BulkRunNowModal({ selectedCount, running, onClose, onConfirm }: 
   const totalInstances = parsedCount * selectedCount;
 
   return (
+    <BodyPortal>
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
       {/* Backdrop */}
       <div className="absolute inset-0 bg-black/50" onClick={onClose} />
 
       {/* Modal */}
-      <div className="relative bg-background border border-border rounded-xl shadow-xl w-full max-w-sm flex flex-col overflow-hidden">
+      <div className="relative bg-background border border-border rounded-xl shadow-xl w-full max-w-sm max-h-full flex flex-col overflow-y-auto">
         {/* Header */}
         <div className="flex items-center justify-between px-5 py-4 border-b border-border">
           <div>
@@ -85,5 +87,6 @@ export function BulkRunNowModal({ selectedCount, running, onClose, onConfirm }: 
         </div>
       </div>
     </div>
+    </BodyPortal>
   );
 }

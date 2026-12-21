@@ -1,5 +1,5 @@
 /**
- * How the provider health modal describes the age of a connection's usage figures. Pure, so
+ * How the provider health page describes the age of a connection's usage figures. Pure, so
  * the wording rules are unit-tested (__tests__/usage-freshness.test.ts).
  *
  * Usage figures are cached (see provider-usage-cache.ts), so being a few minutes old is normal

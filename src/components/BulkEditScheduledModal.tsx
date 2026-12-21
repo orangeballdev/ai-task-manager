@@ -9,6 +9,7 @@ import { X } from "lucide-react";
 import { toast } from "sonner";
 import type { AIProvider } from "@/lib/types";
 import { nextCronDates } from "@/components/TaskFormContent";
+import { BodyPortal } from "@/components/ui/body-portal";
 
 interface BulkEditScheduledModalProps {
   selectedIds: string[];
@@ -122,6 +123,7 @@ export function BulkEditScheduledModal({ selectedIds, onClose, onSuccess }: Bulk
   }
 
   return (
+    <BodyPortal>
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
       {/* Backdrop */}
       <div
@@ -338,5 +340,6 @@ export function BulkEditScheduledModal({ selectedIds, onClose, onSuccess }: Bulk
         </div>
       </div>
     </div>
+    </BodyPortal>
   );
 }

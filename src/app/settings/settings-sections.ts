@@ -51,6 +51,11 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
         description: "Provider connections, smart picking and auto-switch, effort, health checks and agent instructions.",
       },
       {
+        href: "/settings/ai/health",
+        label: "Provider Health",
+        description: "Live status of every AI provider connection: health, rate limits, usage windows, recent errors, models and tier mapping.",
+      },
+      {
         href: "/settings/git",
         label: "Git",
         description: "Git provider, access token, SSH key, repository defaults and committer identity.",
@@ -133,7 +138,11 @@ export const SETTINGS_PAGES: SettingsPage[] = SETTINGS_GROUPS.flatMap((g) => g.p
 
 /** The page a pathname belongs to (exact match or a nested route under it). */
 export function findSettingsPage(pathname: string): SettingsPage | undefined {
-  return SETTINGS_PAGES.find(
-    (p) => pathname === p.href || pathname.startsWith(`${p.href}/`),
-  );
+  // The longest match wins, so a page nested under another (/settings/ai/health under
+  // /settings/ai) is found as itself.
+  let best: SettingsPage | undefined;
+  for (const p of SETTINGS_PAGES) {
+    if ((pathname === p.href || pathname.startsWith(`${p.href}/`)) && (!best || p.href.length > best.href.length)) best = p;
+  }
+  return best;
 }

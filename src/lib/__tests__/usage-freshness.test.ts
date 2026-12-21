@@ -1,5 +1,5 @@
 /**
- * How the provider health modal words the age of usage figures, and the app's own per-provider
+ * How the provider health page words the age of usage figures, and the app's own per-provider
  * usage totals shown beside them.
  *
  * Run with:

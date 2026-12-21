@@ -5,6 +5,7 @@ import { useState } from "react";
 import { Eye, X, Copy, Check } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { BodyPortal } from "@/components/ui/body-portal";
 
 interface PreviewPromptProps {
   title: string;
@@ -109,6 +110,7 @@ export function PreviewPromptModal({
       </button>
 
       {open && (
+        <BodyPortal>
         <div
           className="fixed inset-0 z-50 flex items-center justify-center p-4"
           onClick={(e) => { if (e.target === e.currentTarget) setOpen(false); }}
@@ -196,6 +198,7 @@ export function PreviewPromptModal({
             </div>
           </div>
         </div>
+        </BodyPortal>
       )}
     </>
   );

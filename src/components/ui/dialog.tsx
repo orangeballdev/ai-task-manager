@@ -50,7 +50,9 @@ function DialogContent({
           // select-text overrides any user-select:none that draggable card ancestors may
           // apply via React's synthetic-event bubbling through portals. Without this,
           // clicking and dragging to highlight text inside the modal can be blocked.
-          "fixed top-1/2 left-1/2 z-50 w-full max-w-lg -translate-x-1/2 -translate-y-1/2 rounded-xl bg-card text-card-foreground p-6 shadow-lg ring-1 ring-foreground/10 duration-150 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 select-text",
+          // The width/height caps keep a tall or wide dialog on screen (it scrolls inside)
+          // with a 1rem margin on phones.
+          "fixed top-1/2 left-1/2 z-50 w-[calc(100%-2rem)] max-w-lg max-h-[calc(100dvh-2rem)] overflow-y-auto -translate-x-1/2 -translate-y-1/2 rounded-xl bg-card text-card-foreground p-6 shadow-lg ring-1 ring-foreground/10 duration-150 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 select-text",
           className
         )}
         {...props}

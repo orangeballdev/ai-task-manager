@@ -4,6 +4,7 @@ import { BookOpen, Bot, Bug, CircleQuestionMark, ExternalLink, Globe, X } from "
 import { Button } from "@/components/ui/button";
 import type { BuildInfo } from "@/lib/build-info";
 import { GITHUB_URL, PUBLIC_DOCS_URL, PUBLIC_SITE_URL } from "@/lib/public-site";
+import { BodyPortal } from "@/components/ui/body-portal";
 
 const LINKS = [
   { href: PUBLIC_DOCS_URL, label: "Documentation", icon: BookOpen },
@@ -34,6 +35,7 @@ export function AboutButton({ buildInfo }: { buildInfo: BuildInfo }) {
       </button>
 
       {open && (
+        <BodyPortal>
         <div
           className="fixed inset-0 z-50 flex items-start sm:items-center justify-center bg-black/60 backdrop-blur-sm overflow-y-auto p-4 sm:p-6"
           onClick={() => setOpen(false)}
@@ -112,6 +114,7 @@ export function AboutButton({ buildInfo }: { buildInfo: BuildInfo }) {
             </Button>
           </div>
         </div>
+        </BodyPortal>
       )}
     </>
   );

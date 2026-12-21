@@ -8,6 +8,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/u
 import { getModelsForProviderType, DEFAULT_ASSISTANT_MODEL } from "@/lib/models";
 import { useSpeechDictation } from "@/hooks/useSpeechDictation";
 import { RepoUrlInput, type RepoHistory } from "@/components/TaskFormContent";
+import { BodyPortal } from "@/components/ui/body-portal";
 
 interface ChatMessage {
   role: "user" | "assistant";
@@ -195,6 +196,7 @@ export function PromptBuilderModal({ initialDescription, repoHistory = [], onUse
   }
 
   return (
+    <BodyPortal>
     <div
       className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-sm"
     >
@@ -391,5 +393,6 @@ export function PromptBuilderModal({ initialDescription, repoHistory = [], onUse
         </div>
       </div>
     </div>
+    </BodyPortal>
   );
 }

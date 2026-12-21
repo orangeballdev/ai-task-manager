@@ -6,7 +6,7 @@ import { BookOpen } from "lucide-react";
 import { prisma } from "@/lib/db";
 import { AboutButton } from "@/components/AboutModal";
 import { getBuildInfo } from "@/lib/build-info";
-import { HealthIndicator } from "@/components/HealthIndicator";
+import { ProviderHealthLink } from "@/components/provider-health/ProviderHealthLink";
 import { Toaster } from "@/components/ui/sonner";
 import { ConfirmDialogHost } from "@/components/ui/confirm-dialog";
 import { RunningTasksTitle } from "@/components/RunningTasksTitle";
@@ -122,7 +122,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
             docsUrl={PUBLIC_DOCS_URL}
             headerRight={
               <>
-                <HealthIndicator />
+                <ProviderHealthLink />
                 <a href={PUBLIC_DOCS_URL} target="_blank" rel="noopener noreferrer" className="hidden items-center rounded-md hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:flex" aria-label="Docs" title="Docs"><BookOpen size={19} aria-hidden="true" /></a>
                 <AboutButton buildInfo={buildInfo} />
                 {!session && <Link href="/login" className="whitespace-nowrap text-sm hover:text-foreground">Sign in</Link>}

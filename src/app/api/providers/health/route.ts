@@ -3,6 +3,7 @@ import { prisma } from "@/lib/db";
 import { checkProvider, extractOAuthAccessToken, withLastKnownUsage } from "@/lib/health-check";
 import { cachedProviderUsage, refreshProviderUsageInBackground, type ProviderUsageSnapshot } from "@/lib/provider-usage-cache";
 import { localProviderUsage, type LocalProviderUsage } from "@/lib/local-provider-usage";
+import { recentProviderFailures } from "@/lib/provider-health-store";
 import { readFileSync } from "fs";
 import { join } from "path";
 import { homedir } from "os";
@@ -240,10 +241,12 @@ async function runHealthChecks(model: string, force = false): Promise<HealthChec
 
 export async function GET() {
   const settings = await getSettings();
-  const [cached, usage, localUsage] = await Promise.all([
+  const [cached, usage, localUsage, recentFailures] = await Promise.all([
     getCachedResults(),
     cachedProviderUsage(),
     localProviderUsage(prisma).catch(() => ({}) as Record<string, LocalProviderUsage>),
+    // The provider health page's "Recent errors": failed / timed-out tasks per connection.
+    recentProviderFailures(prisma).catch(() => ({})),
   ]);
 
   // Serve what's cached right away and refresh stale usage figures in the background (one
@@ -273,6 +276,7 @@ export async function GET() {
     model: settings.model,
     cache: withLiveUsage(cached, usage),
     localUsage,
+    recentFailures,
   });
 }
 
