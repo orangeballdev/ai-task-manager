@@ -35,6 +35,18 @@
   --color-status-review: var(--duet-review);
   --color-status-unread: var(--duet-unread);
   --color-status-idle: var(--duet-idle);
+  --color-rail-sep: var(--duet-rail-sep);
+  --color-chip: var(--duet-chip);
+  --color-tag: var(--duet-tag);
+  --color-cream: var(--duet-cream);
+  --color-focus-soft: var(--duet-focus-soft);
+  --color-me: var(--duet-me-bg);
+  --color-me-fg: var(--duet-me-fg);
+  --color-status-ok-bg: var(--duet-ok-bg);
+  --color-status-needs-bg: var(--duet-needs-bg);
+  --color-status-bad-bg: var(--duet-bad-bg);
+  --color-status-review-bg: var(--duet-review-bg);
+  --color-status-unread-bg: var(--duet-unread-bg);
   --radius-pill: var(--duet-pill-r);
   --radius-card: var(--duet-card-r);
   --color-sidebar-ring: var(--sidebar-ring);
@@ -107,6 +119,17 @@
   --duet-review: #7c5cd6;        /* finished, review it */
   --duet-unread: #2f6fed;        /* blue "needs you" dot */
   --duet-idle: #6e6e74;          /* Idle / Scheduled */
+  --duet-ok-bg: #e6f6ec;
+  --duet-needs-bg: #fdf0e3;
+  --duet-bad-bg: #fdeceb;
+  --duet-review-bg: #f1edfc;
+  --duet-unread-bg: #e9f1fe;
+  --duet-chip: #f1f0ee;          /* prompt chips */
+  --duet-tag: #f2f2f0;
+  --duet-cream: #fff6ec;
+  --duet-focus-soft: #b9b0f5;    /* focus ring on the dark rail, focused prompt border */
+  --duet-me-bg: #ffe2cc;         /* user avatar */
+  --duet-me-fg: #a24d06;
   --duet-pill-r: 10px;
   --duet-card-r: 14px;
   --duet-rail-w: 52px;

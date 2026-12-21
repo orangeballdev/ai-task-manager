@@ -4,7 +4,6 @@
 // Agents section (empty until the Agent feature fills it), Recent tasks, and the footer
 // (avatar, name, this month's spend, Settings and feedback).
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { Bot, LogOut, MessageSquareText, MoreHorizontal, Plus, Settings, Shield, UserRound } from "lucide-react";
 import {
   DropdownMenu,
@@ -73,7 +72,6 @@ const MENU_LINKS: { href: string; label: string; icon: ShellIcon }[] = [
 ];
 
 export function Sidebar({ data, active, activeTaskId, user, taskBoardEnabled, pendingProposals, pendingSuggestions, docsUrl, feedbackUrl, onNavigate }: SidebarProps) {
-  const router = useRouter();
   const tasksHref = taskBoardEnabled ? "/tasks/kanban" : "/tasks";
   const displayName = user?.name || user?.email || "You";
 
@@ -83,10 +81,7 @@ export function Sidebar({ data, active, activeTaskId, user, taskBoardEnabled, pe
     window.location.assign("/login");
   }
 
-  const go = (href: string) => {
-    onNavigate?.();
-    router.push(href);
-  };
+  const item = (href: string) => <Link href={href} onClick={onNavigate} />;
 
   return (
     <aside
@@ -107,20 +102,20 @@ export function Sidebar({ data, active, activeTaskId, user, taskBoardEnabled, pe
           <DropdownMenuContent align="end" className="min-w-52">
             <DropdownMenuGroup>
               {MENU_LINKS.map((l) => (
-                <DropdownMenuItem key={l.href} onClick={() => go(l.href)}>
+                <DropdownMenuItem key={l.href} render={item(l.href)}>
                   <ShellIconView name={l.icon} className="size-4" />
                   {l.label}
                 </DropdownMenuItem>
               ))}
               {pendingProposals > 0 && (
-                <DropdownMenuItem onClick={() => go("/suggested-tasks")}>
+                <DropdownMenuItem render={item("/suggested-tasks")}>
                   <ShellIconView name="suggestions" className="size-4" />
                   Suggested tasks
                   <span className="ml-auto text-xs text-muted-foreground">{pendingProposals}</span>
                 </DropdownMenuItem>
               )}
               {pendingSuggestions > 0 && (
-                <DropdownMenuItem onClick={() => go("/suggestions")}>
+                <DropdownMenuItem render={item("/suggestions")}>
                   <ShellIconView name="suggestions" className="size-4" />
                   Suggested rules
                   <span className="ml-auto text-xs text-muted-foreground">{pendingSuggestions}</span>
@@ -128,7 +123,7 @@ export function Sidebar({ data, active, activeTaskId, user, taskBoardEnabled, pe
               )}
             </DropdownMenuGroup>
             <DropdownMenuSeparator />
-            <DropdownMenuItem onClick={() => window.open(docsUrl, "_blank", "noopener,noreferrer")}>
+            <DropdownMenuItem render={<a href={docsUrl} target="_blank" rel="noopener noreferrer" />}>
               <ShellIconView name="docs" className="size-4" />
               Docs
             </DropdownMenuItem>
@@ -174,7 +169,7 @@ export function Sidebar({ data, active, activeTaskId, user, taskBoardEnabled, pe
         <div className="flex min-w-0 flex-1 items-center gap-2.5">
           {user ? (
             <DropdownMenu>
-              <DropdownMenuTrigger className={`grid size-8 shrink-0 place-items-center rounded-full bg-[#ffe2cc] text-xs font-bold text-[#a24d06] ${FOCUS}`} aria-label="Account" title={user.email}>
+              <DropdownMenuTrigger className={`grid size-8 shrink-0 place-items-center rounded-full bg-me text-xs font-bold text-me-fg ${FOCUS}`} aria-label="Account" title={user.email}>
                 {initialsOf(user.name, user.email)}
               </DropdownMenuTrigger>
               <DropdownMenuContent align="start" side="top" className="min-w-56">
@@ -185,11 +180,11 @@ export function Sidebar({ data, active, activeTaskId, user, taskBoardEnabled, pe
                   </DropdownMenuLabel>
                 </DropdownMenuGroup>
                 <DropdownMenuSeparator />
-                <DropdownMenuItem onClick={() => go("/settings/account")}>
+                <DropdownMenuItem render={item("/settings/account")}>
                   <UserRound className="size-4" />
                   Account &amp; passkeys
                 </DropdownMenuItem>
-                <DropdownMenuItem onClick={() => go("/settings/security")}>
+                <DropdownMenuItem render={item("/settings/security")}>
                   <Shield className="size-4" />
                   Security &amp; sign-in log
                 </DropdownMenuItem>
@@ -201,7 +196,7 @@ export function Sidebar({ data, active, activeTaskId, user, taskBoardEnabled, pe
               </DropdownMenuContent>
             </DropdownMenu>
           ) : (
-            <span className="grid size-8 shrink-0 place-items-center rounded-full bg-[#ffe2cc] text-xs font-bold text-[#a24d06]" aria-hidden="true">
+            <span className="grid size-8 shrink-0 place-items-center rounded-full bg-me text-xs font-bold text-me-fg" aria-hidden="true">
               {initialsOf(displayName)}
             </span>
           )}

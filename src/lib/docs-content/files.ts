@@ -8,7 +8,7 @@ export const FILES_DOC = {
   title: "Files",
   intro:
     "**Files** is where everything tasks produce ends up, next to anything you upload yourself. Open it from the " +
-    "top navigation, or from **View files** on a task or a board card to jump straight to that task's latest output.",
+    "icon rail on the left, or from **View files** on a task or a board card to jump straight to that task's latest output.",
 
   layoutIntro: "The top level of Files always shows two folders, followed by your own files and folders:",
   layoutHead: ["Folder", "What's in it"],

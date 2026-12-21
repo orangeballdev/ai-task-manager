@@ -5,8 +5,8 @@ import { normalizePriority, PRIORITY_LABELS, DEFAULT_PRIORITY } from "@/lib/prio
 // badge for the common case — mirrors the worker's priority-first pick-up order (see
 // comparePriorityThenPosition in src/lib/priority.ts).
 const PRIORITY_BADGE_STYLES: Record<string, string> = {
-  urgent: "bg-[#fdeceb] text-status-bad border-transparent",
-  high: "bg-[#fdf0e3] text-status-needs border-transparent",
+  urgent: "bg-status-bad-bg text-status-bad border-transparent",
+  high: "bg-status-needs-bg text-status-needs border-transparent",
   low: "bg-soft text-[var(--duet-text2)] border-transparent",
 };
 

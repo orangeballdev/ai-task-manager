@@ -17,7 +17,7 @@ export function PageHeader({ title, icon, drawerOpen, onMenu, menuButtonRef, rig
     <header
       id="site-header"
       data-testid="page-header"
-      className="sticky top-0 z-20 flex h-16 shrink-0 items-center gap-3 border-b border-[#f2f2f0] bg-background/90 px-4 backdrop-blur-[10px] sm:px-8"
+      className="sticky top-0 z-20 flex h-16 shrink-0 items-center gap-3 border-b border-tag bg-background/90 px-4 backdrop-blur-[10px] sm:px-8"
       style={{ boxSizing: "content-box" }}
     >
       <button

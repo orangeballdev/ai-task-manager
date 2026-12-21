@@ -8,16 +8,16 @@ import type { TaskStatus } from "@/lib/types";
 const styles: Record<TaskStatus, string> = {
   pending: "bg-soft text-muted-foreground",
   backlog: "bg-soft text-faint border border-line",
-  running: "bg-[#e6f6ec] text-status-ok",
+  running: "bg-status-ok-bg text-status-ok",
   paused: "bg-[#fdf6e3] text-[#9a6700]",
-  throttled: "bg-[#fdf0e3] text-status-needs",
-  completed: "bg-[#f1edfc] text-status-review",
+  throttled: "bg-status-needs-bg text-status-needs",
+  completed: "bg-status-review-bg text-status-review",
   no_changes: "bg-soft text-muted-foreground",
-  failed: "bg-[#fdeceb] text-status-bad",
+  failed: "bg-status-bad-bg text-status-bad",
   killed: "bg-soft text-muted-foreground",
-  timedout: "bg-[#fdeceb] text-status-bad",
-  awaiting_approval: "bg-[#fdf0e3] text-status-needs",
-  installing_tools: "bg-[#e9f1fe] text-status-unread animate-pulse",
+  timedout: "bg-status-bad-bg text-status-bad",
+  awaiting_approval: "bg-status-needs-bg text-status-needs",
+  installing_tools: "bg-status-unread-bg text-status-unread animate-pulse",
 };
 
 // Most statuses read fine as-is (e.g. "completed", "timedout"), but "no_changes"

@@ -9,6 +9,17 @@ user-noticeable fixes. Each entry is a `## YYYY-MM-DD · Title` heading, a one-p
 summary (shown on the homepage and in the feed), then optional detail. Link docs pages
 as root paths, e.g. `/docs/teams`.
 
+## 2026-12-21 · A new look: left-hand navigation and a Home page
+
+The app has a calmer, lighter design with navigation on the left: an icon rail for jumping between workloads, Files, Skills, Repositories and Settings, and a sidebar with your Inbox, Tasks and the tasks you worked on most recently. A new Home page asks "What should your agents work on?": describe a goal, pick the workload and repository, and the assistant turns it into tasks.
+
+- **Inbox** lists every task that needs you, either waiting for a decision or finished and ready to review, with a count in the sidebar.
+- **Recent** on the Home page shows real previews of what tasks produced: designs, videos, reports and pull requests with their +/- line counts. Pin the ones you keep coming back to.
+- Press ⌘K (Ctrl-K) anywhere to jump to a page, a recent task or an action.
+- The board has workload filter chips, and each workload icon in the rail opens the board filtered to it.
+- Collapse the sidebar to the icon rail when you need room. On phones everything moves into a menu drawer.
+- Home is the new default start page. Choose another in Settings → General.
+
 ## 2026-12-21 · Webhooks that hand events to the assistant
 
 A webhook can now pass its event to the Chat assistant instead of creating a fixed task. GitHub, Sentry, CI or your own scripts post an event, and the assistant decides what to do with it: it finds the right repository, writes the task, creates one per repository, or starts it, without anyone needing to approve.

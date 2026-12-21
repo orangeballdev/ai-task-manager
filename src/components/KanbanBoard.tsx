@@ -22,7 +22,7 @@ import { SortableContext, verticalListSortingStrategy, arrayMove, useSortable } 
 import { CSS } from "@dnd-kit/utilities";
 import { AlertTriangle, ArrowRight, Bot, Check, CheckSquare, ChevronDown, ChevronRight, CircleDashed, Copy, ExternalLink, Eye, EyeOff, Filter, FolderOpen, GitBranch, GitFork, GitMerge, Loader2, MessageSquarePlus, MinusCircle, Pause, PlayCircle, RefreshCw, RotateCcw, Search, Settings2, Square, Tag, Trash2, X } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
-import { Button, buttonVariants } from "@/components/ui/button";
+import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -41,8 +41,8 @@ import { copyToClipboard } from "@/lib/clipboard";
 import { getDisplayStatus } from "@/lib/types";
 import { isFileBasedOutput, getTaskFilesHref } from "@/lib/output-type";
 import { workloadBadge } from "@/lib/workloads";
+import { WorkloadIcon } from "@/components/shell/icons";
 import { DEFAULT_WORKLOAD, getWorkloadPlugin, WORKLOAD_PLUGINS } from "@/plugins/registry";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { waitingBadge } from "@/lib/capabilities";
 import { useIsMobile } from "@/hooks/useIsMobile";
 import { toggleKanbanColumnCollapsed, useCollapsedKanbanColumns } from "@/lib/use-layout-preferences";
@@ -954,7 +954,7 @@ function KanbanCard({ task, column: col, onRequestChange, onUpdateStatus, onReba
       {...(dragTarget ? { ...dndAttributes, ...dndListeners } : {})}
     >
     <Card
-      className={`relative py-0 hover:border-border/60 transition-colors cursor-pointer ${isColDragging || coDragging ? "opacity-40 pointer-events-none" : ""} ${deleting ? "opacity-40 pointer-events-none animate-pulse" : ""} ${selected ? "ring-2 ring-primary border-primary/50 bg-primary/5" : ""} ${hidden && !selected ? "opacity-60 border-dashed" : ""}`}
+      className={`relative py-0 rounded-xl ring-0 border border-line hover:border-line2 hover:shadow-[0_4px_14px_-8px_rgba(0,0,0,.2)] transition-[border-color,box-shadow] cursor-pointer ${isColDragging || coDragging ? "opacity-40 pointer-events-none" : ""} ${deleting ? "opacity-40 pointer-events-none animate-pulse" : ""} ${selected ? "ring-2 ring-primary border-primary/50 bg-primary/5" : ""} ${hidden && !selected ? "opacity-60 border-dashed" : ""}`}
       title={hasSelection ? "Click to clear selection" : "Shift+click to select multiple cards, then drag one to move them all together"}
       onClick={(e) => {
         if (e.shiftKey) {
@@ -994,7 +994,7 @@ function KanbanCard({ task, column: col, onRequestChange, onUpdateStatus, onReba
                 </span>
               )}
               {!task.isEnabled && (
-                <span className="text-xs bg-zinc-800 text-zinc-400 border border-zinc-600 px-1.5 py-0.5 rounded-full">
+                <span className="text-xs bg-soft text-faint border border-line px-1.5 py-0.5 rounded-full">
                   Disabled
                 </span>
               )}
@@ -1180,7 +1180,7 @@ function KanbanCard({ task, column: col, onRequestChange, onUpdateStatus, onReba
               <DrawerHeader>
                 <div className="flex items-center gap-1.5 mb-0.5">
                   {!task.isEnabled && (
-                    <span className="text-xs bg-zinc-800 text-zinc-400 border border-zinc-600 px-1.5 py-0.5 rounded-full">
+                    <span className="text-xs bg-soft text-faint border border-line px-1.5 py-0.5 rounded-full">
                       Disabled
                     </span>
                   )}
@@ -1208,7 +1208,7 @@ function KanbanCard({ task, column: col, onRequestChange, onUpdateStatus, onReba
               <DialogHeader className="mb-0 gap-2 px-6 pt-5 pb-4 pr-12 border-b border-border/60">
                 <div className="flex flex-wrap items-center gap-1.5">
                   {!task.isEnabled && (
-                    <span className="text-xs bg-zinc-800 text-zinc-400 border border-zinc-600 px-1.5 py-0.5 rounded-full">
+                    <span className="text-xs bg-soft text-faint border border-line px-1.5 py-0.5 rounded-full">
                       Disabled
                     </span>
                   )}
@@ -1282,7 +1282,7 @@ function KanbanCardPreview({ task, extraCount = 0 }: { task: Task; extraCount?: 
           <p className="text-sm font-medium text-card-foreground line-clamp-2">{task.title}</p>
           <div className="flex items-center gap-1 shrink-0">
             {!task.isEnabled && (
-              <span className="text-xs bg-zinc-800 text-zinc-400 border border-zinc-600 px-1.5 py-0.5 rounded-full">
+              <span className="text-xs bg-soft text-faint border border-line px-1.5 py-0.5 rounded-full">
                 Disabled
               </span>
             )}
@@ -1394,8 +1394,8 @@ function KanbanColumn({ col, tasks, collapsed, onToggleCollapsed, ...cardProps }
   const allSelected = columnTaskIds.length > 0 && columnTaskIds.every((id) => cardProps.selectedIds?.has(id));
 
   return (
-    <div className={isCollapsed ? "md:min-w-[40px]" : "md:flex-1 md:basis-0 md:min-w-[280px] flex flex-col"}>
-      <div className="flex items-center justify-between mb-2 px-1">
+    <div className={`rounded-2xl bg-side p-2.5 ${isCollapsed ? "md:min-w-[40px]" : "md:flex-1 md:basis-0 md:min-w-[260px] flex flex-col"}`}>
+      <div className="flex items-center justify-between mb-2 px-2 pt-1.5">
         <button
           type="button"
           onClick={isMobile ? onToggleCollapsed : undefined}
@@ -1404,8 +1404,8 @@ function KanbanColumn({ col, tasks, collapsed, onToggleCollapsed, ...cardProps }
           aria-label={isMobile ? `${isCollapsed ? "Expand" : "Collapse"} ${col.title} column` : undefined}
         >
           {isMobile && (isCollapsed ? <ChevronRight className="size-3.5 text-muted-foreground" /> : <ChevronDown className="size-3.5 text-muted-foreground" />)}
-          <h2 className="text-sm font-semibold text-foreground">{col.title}</h2>
-          <span className="text-xs text-muted-foreground bg-muted px-1.5 py-0.5 rounded-full tabular-nums">{tasks.length}</span>
+          <h2 className="text-[14.5px] font-semibold text-foreground">{col.title}</h2>
+          <span className="text-xs text-muted-foreground bg-background border border-line px-2 py-px rounded-full tabular-nums">{tasks.length}</span>
         </button>
         {!isCollapsed && (tasks.length > 0 || (cardProps.hiddenCount ?? 0) > 0) && (
           <div className="flex items-center gap-1">
@@ -1503,7 +1503,13 @@ function KanbanColumn({ col, tasks, collapsed, onToggleCollapsed, ...cardProps }
   );
 }
 
-export function KanbanBoard({ tasks: initialTasks }: { tasks: Task[] }) {
+export function KanbanBoard({ tasks: initialTasks, initialWorkload, workloads: enabledWorkloadList = [] }: {
+  tasks: Task[];
+  /** `?workload=` from the URL (the shell's workload icons): overrides the saved filter. */
+  initialWorkload?: string | null;
+  /** Enabled workload plugins, offered as filter chips even before the board holds one. */
+  workloads?: { id: string; label: string; icon: string }[];
+}) {
   const [tasks, setTasks] = useState(initialTasks);
   const [clearingDone, setClearingDone] = useState(false);
   const [deletingIds, setDeletingIds] = useState<Set<string>>(new Set());
@@ -1621,8 +1627,28 @@ export function KanbanBoard({ tasks: initialTasks }: { tasks: Task[] }) {
     setSettings(loadSettings());
     const savedFilters = loadKanbanFilters();
     setRepoFilter(savedFilters.repoFilter);
-    setWorkloadFilter(savedFilters.workloadFilter);
+    // A workload in the URL (from the rail) wins over the remembered one; "All" drops it.
+    setWorkloadFilter(initialWorkload !== undefined ? initialWorkload ?? null : savedFilters.workloadFilter);
     setSearchQuery(savedFilters.searchQuery);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Following another workload icon in the rail re-renders this page with a new ?workload.
+  const firstWorkload = useRef(initialWorkload);
+  useEffect(() => {
+    if (initialWorkload === firstWorkload.current) return;
+    firstWorkload.current = initialWorkload;
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setWorkloadFilter(initialWorkload ?? null);
+  }, [initialWorkload]);
+
+  /** A chip click: filter, and mirror it in the URL so the rail highlights the workload. */
+  const chooseWorkload = useCallback((id: string | null) => {
+    setWorkloadFilter(id);
+    const url = new URL(window.location.href);
+    if (id) url.searchParams.set("workload", id);
+    else url.searchParams.delete("workload");
+    window.history.replaceState(window.history.state, "", url.pathname + url.search + url.hash);
   }, []);
 
   // Persist filters to localStorage whenever they change
@@ -2025,7 +2051,7 @@ export function KanbanBoard({ tasks: initialTasks }: { tasks: Task[] }) {
   // Workloads present on the board, in registry order (unknown ids last). The filter is
   // only offered once there's more than one, or while one is selected.
   const taskWorkload = (t: Task) => t.workload || DEFAULT_WORKLOAD;
-  const boardWorkloads = Array.from(new Set(tasks.map(taskWorkload))).sort((a, b) => {
+  const boardWorkloads = Array.from(new Set([...enabledWorkloadList.map((w) => w.id), ...tasks.map(taskWorkload)])).sort((a, b) => {
     const ia = WORKLOAD_PLUGINS.findIndex((p) => p.id === a);
     const ib = WORKLOAD_PLUGINS.findIndex((p) => p.id === b);
     return (ia === -1 ? Infinity : ia) - (ib === -1 ? Infinity : ib) || a.localeCompare(b);
@@ -2255,6 +2281,28 @@ export function KanbanBoard({ tasks: initialTasks }: { tasks: Task[] }) {
     <div>
       {/* Header stacks onto two lines below `sm` — title on the first, the action
           buttons on the second — so the controls don't get squashed on phones. */}
+      {/* Workload filter chips (Calm Duet tasks board); the rail's workload icons set ?workload. */}
+      {(boardWorkloads.length > 1 || workloadFilter) && (
+        <div className="mb-3 flex flex-wrap items-center gap-1.5" role="group" aria-label="Filter by workload" data-testid="workload-chips">
+          {[null, ...boardWorkloads].map((id) => {
+            const on = workloadFilter === id;
+            const count = id ? tasks.filter((t) => taskWorkload(t) === id).length : tasks.length;
+            return (
+              <button
+                key={id ?? "all"}
+                type="button"
+                onClick={() => chooseWorkload(id)}
+                aria-pressed={on}
+                className={`inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-full border px-[13px] text-[13.5px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring ${on ? "border-primary bg-primary text-primary-foreground" : "border-line2 bg-background text-[var(--duet-text2)] hover:bg-hover"}`}
+              >
+                {id && <WorkloadIcon workload={id} className="size-3.5" />}
+                {id ? workloadLabel(id) : "All"}
+                <span className={`text-[12.5px] ${on ? "text-white/65" : "text-faint"}`}>{count}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between mb-4">
         <div className="flex items-center gap-2 min-w-0">
           <h1 className="text-xl font-semibold tracking-tight">Task Board</h1>
@@ -2339,42 +2387,6 @@ export function KanbanBoard({ tasks: initialTasks }: { tasks: Task[] }) {
               </Button>
             )}
           </div>
-          {/* Workload filter — only once the board holds more than one workload (or one is selected) */}
-          {(boardWorkloads.length > 1 || workloadFilter) && (
-            <DropdownMenu>
-              <DropdownMenuTrigger
-                className={`${buttonVariants({ variant: "outline", size: "sm" })} gap-1 shrink-0`}
-                title="Filter by workload"
-              >
-                <Filter className="size-3.5 shrink-0" />
-                <span className="truncate">{workloadFilter ? workloadLabel(workloadFilter) : "Workload"}</span>
-                {workloadFilter ? (
-                  <span
-                    role="button"
-                    className="ml-0.5 shrink-0 hover:text-foreground text-muted-foreground"
-                    onPointerDown={(e) => { e.stopPropagation(); e.preventDefault(); }}
-                    onClick={(e) => { e.stopPropagation(); e.preventDefault(); setWorkloadFilter(null); }}
-                    aria-label="Clear workload filter"
-                  >
-                    <X className="size-3" />
-                  </span>
-                ) : <ChevronDown className="size-3 shrink-0" />}
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="min-w-[180px]">
-                <DropdownMenuItem onClick={() => setWorkloadFilter(null)} className="justify-between">
-                  All workloads
-                  {workloadFilter === null && <Check className="size-3.5 text-primary" />}
-                </DropdownMenuItem>
-                <DropdownMenuSeparator />
-                {boardWorkloads.map((id) => (
-                  <DropdownMenuItem key={id} onClick={() => setWorkloadFilter(id)} className="justify-between">
-                    {workloadLabel(id)}
-                    {workloadFilter === id && <Check className="size-3.5 text-primary" />}
-                  </DropdownMenuItem>
-                ))}
-              </DropdownMenuContent>
-            </DropdownMenu>
-          )}
           {/* Repo filter dropdown — only shown when tasks have repos attached (git/code tasks) */}
           {allRepos.length > 0 && (
             <div className="relative" ref={repoMenuRef}>

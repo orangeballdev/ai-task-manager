@@ -9,6 +9,8 @@
 // (src/lib/assistant-chat-clear.ts): resetView() + the stored queue + the server.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
+import { assistantMessageFor, homePromptFromParams } from "@/lib/shell";
+import { getWorkloadPlugin } from "@/plugins/registry";
 import Link from "next/link";
 import { Eraser, Menu, SquarePen } from "lucide-react";
 import { toast } from "sonner";
@@ -252,10 +254,24 @@ export function ChatApp() {
     }
   }, [resetView]);
 
+  // The Home hero's hand-off (/chat?q=…&workload=…&repo=…, see assistantHrefFor()): sent once
+  // as the first message of a new chat, so the assistant turns it into tasks straight away.
+  const handoffRef = useRef(false);
   useEffect(() => {
     void loadList();
     const initial = searchParams.get("c");
     if (initial) void openConversation(initial);
+    const prompt = homePromptFromParams(searchParams);
+    if (!initial && prompt && !handoffRef.current) {
+      handoffRef.current = true;
+      setUrl(null); // drop ?q so a reload doesn't send it again
+      void send(
+        assistantMessageFor(prompt, {
+          workload: getWorkloadPlugin(prompt.workload)?.label ?? null,
+          repo: prompt.repo ? prompt.repo.replace(/\.git$/, "").split(/[/:]/).filter(Boolean).pop() ?? null : null,
+        }),
+      );
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -743,7 +759,7 @@ export function ChatApp() {
   );
 
   return (
-    <div className="w-full flex h-[calc(100dvh-7.5rem)] min-h-[420px] overflow-hidden rounded-xl border border-border bg-background">
+    <div className="w-full flex h-[calc(100dvh-8.5rem)] min-h-[420px] overflow-hidden rounded-xl border border-border bg-background">
       <ChatSidebar
         conversations={conversations}
         activeId={conversationId}

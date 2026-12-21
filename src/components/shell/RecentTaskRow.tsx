@@ -17,7 +17,7 @@ export function RecentTaskRow({ task, active = false, onNavigate }: { task: Shel
       data-testid="recent-row"
       className={`flex items-center gap-[11px] rounded-pill px-2.5 py-[7px] outline-none transition-colors hover:bg-hover focus-visible:ring-2 focus-visible:ring-ring ${active ? "bg-pill" : ""}`}
     >
-      <span className="grid size-7 shrink-0 place-items-center rounded-lg bg-[#ececea] text-muted-foreground">
+      <span className="grid size-7 shrink-0 place-items-center rounded-lg bg-line text-muted-foreground">
         <WorkloadIcon workload={task.workload} className="size-[15px]" />
       </span>
       <span className="min-w-0 flex-1">

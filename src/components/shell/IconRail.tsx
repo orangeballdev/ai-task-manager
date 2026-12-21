@@ -9,7 +9,7 @@ import type { ShellIcon, ShellWorkload } from "@/lib/shell";
 import { ShellIconView, WorkloadIcon } from "./icons";
 
 const ITEM =
-  "rail-tip grid size-9 place-items-center rounded-[10px] outline-none transition-colors hover:bg-rail-hover hover:text-white focus-visible:ring-2 focus-visible:ring-[#b9b0f5]";
+  "rail-tip grid size-9 place-items-center rounded-[10px] outline-none transition-colors hover:bg-rail-hover hover:text-white focus-visible:ring-2 focus-visible:ring-focus-soft";
 
 function railClass(on: boolean, extra = "") {
   return `${ITEM} ${on ? "bg-rail-on text-white" : "text-rail-fg"} ${extra}`;
@@ -24,7 +24,7 @@ function RailLink({ href, label, icon, on, onNavigate, kbd }: { href: string; la
 }
 
 function Sep() {
-  return <div className="my-[7px] h-px w-[22px] bg-[#38383b]" aria-hidden="true" />;
+  return <div className="my-[7px] h-px w-[22px] bg-rail-sep" aria-hidden="true" />;
 }
 
 export interface IconRailProps {
@@ -78,7 +78,7 @@ export function IconRail({ active, workloads, collapsed, drawerOpen, onToggleSid
       <RailLink href="/settings/connectors" label="Connectors & Vault" icon="connectors" on={active === "connectors"} onNavigate={onNavigate} />
       <RailLink href="/settings" label="Settings" icon="settings" on={active === "settings"} onNavigate={onNavigate} />
       <div className="flex-1" />
-      <Link href="/tasks/new" aria-label="New task" data-tip="New task  N" className={railClass(false, "border border-dashed border-[#38383b]")} onClick={onNavigate}>
+      <Link href="/tasks/new" aria-label="New task" data-tip="New task  N" className={railClass(false, "border border-dashed border-rail-sep")} onClick={onNavigate}>
         <Plus className="size-[19px]" aria-hidden="true" />
       </Link>
     </nav>

@@ -2,10 +2,14 @@ import { KanbanBoard } from "@/components/KanbanBoard";
 import { prisma } from "@/lib/db";
 import { RememberTasksView } from "@/components/RememberTasksView";
 import type { Task } from "@/lib/types";
+import { getEnabledPlugins } from "@/lib/workload-settings";
+import { enabledWorkloads } from "@/plugins/registry";
 
 export const dynamic = "force-dynamic";
 
-export default async function KanbanPage() {
+export default async function KanbanPage({ searchParams }: { searchParams: Promise<{ workload?: string }> }) {
+  const { workload } = await searchParams;
+  const workloads = enabledWorkloads(await getEnabledPlugins(prisma)).map((p) => ({ id: p.id, label: p.label, icon: p.icon }));
   const tasks: Task[] = await prisma.task.findMany({
     where: {
       isRecurringTemplate: false,
@@ -23,7 +27,8 @@ export default async function KanbanPage() {
   return (
     <div className="w-full">
       <RememberTasksView view="kanban" />
-      <KanbanBoard tasks={tasks} />
+      {/* ?workload= comes from the shell's workload icons; absent = the remembered filter. */}
+      <KanbanBoard tasks={tasks} workloads={workloads} initialWorkload={workload === undefined ? undefined : workload || null} />
     </div>
   );
 }
