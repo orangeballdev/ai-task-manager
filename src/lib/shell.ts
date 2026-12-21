@@ -134,10 +134,16 @@ export interface ShellWorkload {
 export interface ShellData {
   recent: ShellTask[];
   /**
-   * Everything that needs the user — the Inbox badge: open Inbox items (src/lib/inbox-store.ts)
-   * plus the caller's pending chat approvals (needsYouTotal() in src/lib/assistant-approvals.ts).
+   * Everything that needs the user: open Inbox items for the caller (src/lib/inbox-store.ts),
+   * their pending chat actions included (chat_action items). The ⌘K palette's hint.
    */
   needsYouCount: number;
+  /**
+   * The caller's unread Inbox items — the Inbox nav badge (like an email client's unread
+   * count; opened-but-undecided items stay in the Inbox without nagging). Always unfiltered.
+   * Older servers leave it out (the badge then falls back to needsYouCount).
+   */
+  inboxUnread?: number;
   /**
    * The caller's assistant-chat actions waiting for Approve / Reject (loadChatApprovals() in
    * src/lib/assistant-store.ts) — the Assistant nav badge. Older servers leave it out.

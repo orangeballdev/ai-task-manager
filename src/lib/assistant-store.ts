@@ -262,6 +262,26 @@ export async function claimAction(conversationId: string, generation: number, ac
   return prisma.assistantAction.findUnique({ where: { id: actionId } });
 }
 
+/**
+ * claimAction() for several actions of one conversation, in the order given: each is claimed
+ * atomically on its own, and only the ones this call won come back (an action another tab, the
+ * Inbox or Slack claimed first is left out). Empty when none could be claimed.
+ */
+export async function claimActions(conversationId: string, generation: number, actionIds: readonly string[]): Promise<AssistantAction[]> {
+  const out: AssistantAction[] = [];
+  for (const id of [...new Set(actionIds)]) {
+    const a = await claimAction(conversationId, generation, id);
+    if (a) out.push(a);
+  }
+  return out;
+}
+
+/** Hands claimed actions back (running → pending) when their decision turn couldn't start. */
+export async function releaseActions(actionIds: readonly string[]): Promise<void> {
+  if (!actionIds.length) return;
+  await prisma.assistantAction.updateMany({ where: { id: { in: [...actionIds] }, status: "running", decidedAt: null }, data: { status: "pending" } });
+}
+
 export async function finishAction(actionId: string, status: Exclude<ActionStatus, "pending" | "running">, result?: unknown) {
   return prisma.assistantAction.update({
     where: { id: actionId },
@@ -289,6 +309,40 @@ export async function loadChatApprovals(userId: string | null, now: Date = new D
   return chatApprovalsSummary(
     rows.filter((r: (typeof rows)[number]) => r.generation === r.conversation.generation),
   );
+}
+
+/** A pending chat action as the Inbox lists it (a chat_action item, src/lib/inbox.ts). */
+export interface PendingChatActionRow {
+  id: string;
+  toolName: string;
+  input: unknown;
+  summary: ActionSummary | null;
+  createdAt: Date;
+  conversation: { id: string; title: string; source: string };
+}
+
+/**
+ * The caller's chat actions waiting for Approve / Reject — current generation, not expired —
+ * newest first, with their conversation: the Inbox's chat_action items. Same rows as
+ * loadChatApprovals(), so the Inbox, the nav badge and the chat agree.
+ */
+export async function loadPendingChatActions(userId: string | null, now: Date = new Date()): Promise<PendingChatActionRow[]> {
+  const rows: (AssistantAction & { conversation: { id: string; title: string; source: string; generation: number } })[] = await prisma.assistantAction.findMany({
+    where: { status: "pending", createdAt: { gte: expiryCutoff(now) }, conversation: conversationOwnerFilter(userId) },
+    include: { conversation: { select: { id: true, title: true, source: true, generation: true } } },
+    orderBy: { createdAt: "desc" },
+    take: 500,
+  });
+  return rows
+    .filter((r) => r.generation === r.conversation.generation)
+    .map((r) => ({
+      id: r.id,
+      toolName: r.toolName,
+      input: parseJson<unknown>(r.input, null),
+      summary: parseJson<ActionSummary | null>(r.summary, null),
+      createdAt: r.createdAt,
+      conversation: { id: r.conversation.id, title: r.conversation.title, source: r.conversation.source },
+    }));
 }
 
 /**

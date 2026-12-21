@@ -18,7 +18,7 @@ import { normalizeScope } from "./git-urls";
 import { parseAttachmentMarker } from "./assistant-attachments";
 
 /** Same rule as deriveAlias() in src/lib/repos.ts (which loads the DB, so isn't imported here). */
-function deriveAlias(url: string): string {
+export function deriveAlias(url: string): string {
   return url.split(/[/:]/).pop()?.replace(/\.git$/, "") || "repo";
 }
 

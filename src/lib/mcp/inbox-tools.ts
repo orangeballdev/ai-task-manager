@@ -1,14 +1,20 @@
 // MCP tools for the Inbox — everything waiting for a human (src/lib/inbox.ts). Same service
 // layer (src/lib/inbox-store.ts) as the Inbox page and /api/v1/inbox.
 import { McpToolError, type McpToolDefinition } from "./protocol";
-import { INBOX_DECISIONS, INBOX_TYPES } from "@/lib/inbox";
+import { INBOX_DECISIONS, INBOX_TYPES, parseInboxId } from "@/lib/inbox";
 import { decideInboxItem, getInboxItem, inboxItemSubject, listInbox, type InboxResult } from "@/lib/inbox-store";
+import { WORKLOAD_PLUGINS } from "@/plugins/registry";
 import { agentRunRulesRefusal } from "@/lib/agents";
 import { agentRunCaller } from "@/lib/agents-store";
 import { assertNotSelfApproval } from "./self-approval";
 
 type Ctx = { createdByUserId?: string | null; tokenName?: string; via?: string; callerTaskId?: string | null };
 type Tool = McpToolDefinition<unknown>;
+
+/** The Inbox's viewer for this caller: the token's account (their chat actions and read flags). */
+function viewerOf(ctx: unknown): { userId: string | null } {
+  return { userId: ((ctx ?? {}) as Ctx).createdByUserId ?? null };
+}
 
 function unwrap<T>(result: InboxResult<T>): T {
   if (!result.ok) throw new McpToolError(`${result.message}${result.code === "not_found" ? " Use list_inbox to see the open items." : ""}`);
@@ -22,25 +28,30 @@ const listInboxTool: Tool = {
   annotations: { readOnlyHint: true },
   description:
     "Everything waiting for a human, newest first: team stage approvals and tool requests (tasks awaiting_approval), " +
-    "finished tasks In Review with no decision yet, and pending proposals from agents. Each item has an id " +
-    "(\"<kind>:<task or proposal id>\"), kind, type, the source agent and task, a summary, the full body (a stage's output, " +
-    "a result summary, a proposal's instructions), createdAt and its actions: primary (decision \"approve\"), secondary " +
-    "(\"reject\") and reply, each with its label and whether feedback is required. counts and sources cover every open item. " +
-    "needsYou is the total number of open items (the Inbox badge); counts has it by type. Read one in full with get_inbox_item; " +
-    "decide one with decide_inbox_item.",
+    "finished tasks In Review with no decision yet, pending proposals from agents, and your assistant-chat actions waiting " +
+    "for Approve / Reject (kind chat_action: summary title and lines, destructive, the conversation it came from). Each item " +
+    "has an id (\"<kind>:<task, proposal or action id>\"), kind, type, the source agent and task, workload and repos, a " +
+    "summary, the full body, createdAt, read (whether you've opened it since it last changed) and its actions: primary " +
+    "(decision \"approve\"), secondary (\"reject\") and reply, each with its label and whether feedback is required. " +
+    "Filter by type, agent, task, workload, repo (alias) and unread. needsYou, unread, counts and sources cover every open " +
+    "item whatever the filters; workloads and repos list the filter options with counts. Read one in full with " +
+    "get_inbox_item; decide one with decide_inbox_item.",
   inputSchema: {
     type: "object",
     properties: {
       type: { type: "string", enum: [...INBOX_TYPES], description: "Only this kind of item." },
       agent: { type: "string", description: "Only this agent's items (agent id), or \"tasks\" for items no agent owns." },
       task: { type: "string", description: "Only items about this task (task id)." },
+      workload: { type: "string", enum: WORKLOAD_PLUGINS.map((w) => w.id), description: "Only items of this workload (from their task, or what a chat action touches)." },
+      repo: { type: "string", description: "Only items about this repository (alias, e.g. \"api\"); items with no repo are left out." },
+      unread: { type: "boolean", description: "true: only items you haven't opened since they last changed." },
       status: { type: "string", enum: ["open"], description: "Only \"open\" is supported — decided items leave the Inbox." },
       limit: { type: "number", minimum: 1, maximum: 500, description: "At most this many (default 200)." },
     },
     additionalProperties: false,
   },
-  async handler(args) {
-    return unwrap(await listInbox(args as Record<string, unknown>));
+  async handler(args, ctx) {
+    return unwrap(await listInbox(args as Record<string, unknown>, undefined, viewerOf(ctx)));
   },
 };
 
@@ -52,17 +63,17 @@ const getInboxItemTool: Tool = {
   description:
     "One open item from list_inbox in full: the complete body (a stage's output, a long draft reply, a proposal's instructions), " +
     "its preview (stage progress, requested packages, PR links), the source agent and task (with its repo/workload context and " +
-    "status), createdAt, and its actions with their labels. feedback says, per decision (approve / reject / reply), whether " +
+    "status), createdAt, read, and its actions with their labels. feedback says, per decision (approve / reject / reply), whether " +
     "feedback is \"required\", \"optional\" or \"none\" (null = not available for this item); feedbackRequired is true when any " +
-    "decision requires it. Read-only — decide it with decide_inbox_item.",
+    "decision requires it. Read-only — it doesn't mark the item read; decide it with decide_inbox_item.",
   inputSchema: {
     type: "object",
     properties: { id: { type: "string", description: "Inbox item id from list_inbox, e.g. \"review:<taskId>\"." } },
     required: ["id"],
     additionalProperties: false,
   },
-  async handler(args) {
-    return unwrap(await getInboxItem((args as { id?: unknown }).id));
+  async handler(args, ctx) {
+    return unwrap(await getInboxItem((args as { id?: unknown }).id, undefined, viewerOf(ctx)));
   },
 };
 
@@ -74,7 +85,9 @@ const decideInboxItemTool: Tool = {
   description:
     "Carries out one decision on an item from list_inbox, exactly like its buttons in the app. \"approve\" is its primary " +
     "action (approve a team stage, approve/retry a tool request, mark a review done, accept a proposal); \"reject\" the " +
-    "secondary one (revise a stage, decline a tool request, request changes, dismiss a proposal); \"reply\" sends feedback " +
+    "secondary one (revise a stage, decline a tool request, request changes, dismiss a proposal, reject a chat action); a chat " +
+    "action is approved or rejected exactly like its card in the chat — it runs and its result is posted back into that " +
+    "conversation (you can't decide one from a task run or from inside the assistant chat itself); \"reply\" sends feedback " +
     "to the task's agent as a message. feedback is notes, a reason or the reply text — required for revisions, change " +
     "requests and replies (get_inbox_item says which). Check the item with get_inbox_item first and confirm with the user " +
     "before deciding. Refused from a task run's own MCP session (per-run token) when that run is the task the item is about, " +
@@ -97,6 +110,12 @@ const decideInboxItemTool: Tool = {
     const refusal = callerTaskId ? agentRunRulesRefusal(await agentRunCaller(callerTaskId), "decide_inbox_item") : null;
     if (refusal) throw new McpToolError(refusal);
     const c = (ctx ?? {}) as Ctx;
+    // A chat action is the user's own confirmation of what the assistant prepared: never from a
+    // task run, and never from inside the assistant chat (it would approve its own proposal).
+    if (parseInboxId((args as { id?: unknown }).id)?.kind === "chat_action") {
+      if (callerTaskId) throw new McpToolError("Chat actions are approved by the user only — a task run can't approve or reject one.");
+      if (c.via === "the assistant") throw new McpToolError("The assistant can't approve its own prepared actions — the user approves or rejects them on the card in the chat (or in the Inbox).");
+    }
     return { ok: true, ...unwrap(await decideInboxItem(args as Record<string, unknown>, { userId: c.createdByUserId ?? null, via: c.via ?? (c.tokenName ? `MCP · ${c.tokenName}` : "MCP") })) };
   },
 };

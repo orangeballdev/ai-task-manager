@@ -1690,6 +1690,23 @@ model RecentPin {
   @@index([taskId])
 }
 
+// Inbox read state (docs/architecture/inbox.md "Read / unread"): one row per user and Inbox item
+// they've opened. `version` is the item's version when it was read (its createdAt — when it last
+// changed); an item whose version moved on (a task back in review after another run) is unread
+// again. Rows of items that have left the Inbox are pruned now and then.
+model InboxRead {
+  id        String   @id @default(cuid())
+  // The user's id, or "local" while sign-in is off (userPreferenceKey()).
+  userKey   String
+  // The Inbox item id, "<kind>:<ref>" (src/lib/inbox.ts).
+  itemId    String
+  version   String
+  readAt    DateTime @default(now())
+
+  @@unique([userKey, itemId])
+  @@index([userKey, readAt])
+}
+
 // Secrets vault (docs/design/secrets-vault.md). A stored secret: envelope-encrypted value
 // (per-secret data key wrapped by the KEK from SECRETS_MASTER_KEY / vault.key), never returned
 // by any API. Pure rules: src/lib/vault/vault.ts; crypto: vault/crypto.ts; DB: vault/store.ts.

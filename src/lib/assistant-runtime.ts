@@ -19,16 +19,17 @@ import { assistantToolDefinitions, executeAction, isSuccess, prepareToolCall, ty
 import {
   ConversationClearedError,
   DEFAULT_CONVERSATION_TITLE,
-  claimAction,
+  claimActions,
   conversationHistory,
   createAction,
   finishAction,
   publicAction,
+  releaseActions,
   saveConversation,
 } from "./assistant-store";
 import { attachmentIdsInHistory, attachmentMarker, expandAttachments, type AttachmentInfo, type LoadedAttachment } from "./assistant-attachments";
 import { loadAttachments, markAttachmentsSent } from "./assistant-attachments-store";
-import type { AssistantConversation } from "@/generated/prisma/client";
+import type { AssistantAction, AssistantConversation } from "@/generated/prisma/client";
 import { NOOP_CHAT_TELEMETRY, chatToolOutcome, type ChatTurnTelemetry } from "./chat-telemetry";
 import {
   TurnStoppedError,
@@ -400,63 +401,105 @@ export class ActionNotPendingError extends Error {
   }
 }
 
+/** A claimed action row (claimActions() in assistant-store.ts). */
+type ClaimedAction = AssistantAction;
+/** A decided action as the chat sees it (publicAction()). */
+export type DecidedAction = ReturnType<typeof publicAction>;
+
 /**
- * The user's decision on a pending action. Approve executes it through the same tool
- * handlers (with the services' validation); reject changes nothing. Either way a note
- * goes into the history and — when a model is available — the assistant reports back.
+ * The user's decision on one or more pending actions of a conversation (one card, a grouped
+ * card's "Approve all", the chat's pending bar, an Inbox item). Approve executes each through
+ * the same tool handlers (with the services' validation); reject changes nothing. Either way a
+ * note per action goes into the history in one user message and — when a model is available —
+ * the assistant reports back once, in the same turn.
+ *
+ * Every entry point shares this: the chat card and bar (POST …/actions[/:actionId]), the Inbox
+ * (chat_action items through src/lib/chat-action-decisions.ts), Slack and webhooks. Actions are
+ * claimed atomically (pending → running) before anything runs, so a double click, two tabs or
+ * the chat and the Inbox at once can never run one twice. `preclaimed` passes rows a caller
+ * claimed itself (to answer "already decided" before starting a turn); they're handed back to
+ * pending when the turn can't start. `onActionsDecided` fires once every action is finished,
+ * before the follow-up reply (the Inbox reports the outcome without waiting for the model).
  */
 export async function decideAssistantAction(
-  opts: Omit<LoopOptions, "model"> & { model: AssistantModel | null; actionId: string; decision: "approve" | "reject" },
+  opts: Omit<LoopOptions, "model"> & {
+    model: AssistantModel | null;
+    decision: "approve" | "reject";
+    /** One action … */
+    actionId?: string;
+    /** … or several (decided in order, with one follow-up reply). */
+    actionIds?: string[];
+    /** Rows already claimed by the caller (claimActions()); their ids are used instead. */
+    preclaimed?: ClaimedAction[];
+    onActionsDecided?: (actions: DecidedAction[]) => void;
+  },
 ): Promise<void> {
-  const { conversation, actionId, decision, ctx } = opts;
+  const { conversation, decision, ctx } = opts;
   const telemetry = opts.telemetry ?? NOOP_CHAT_TELEMETRY;
-  return runRecordedTurn(recordedTurn(opts, "decision"), async (turn) => {
-    const cancel = turn.signal;
-    const action = await claimAction(conversation.id, conversation.generation, actionId);
-    if (!action) throw new ActionNotPendingError();
-    const summary = JSON.parse(action.summary) as ActionSummary;
-    // The transcript's "Approved: …" line, for a client that reattaches before it's saved.
-    turn.record({ type: "note", text: `${decision === "approve" ? "Approved" : "Rejected"}: ${summary.title}` });
+  const ids = opts.preclaimed ? opts.preclaimed.map((a) => a.id) : opts.actionIds ?? (opts.actionId ? [opts.actionId] : []);
+  let ran = false;
+  try {
+    await runRecordedTurn(recordedTurn(opts, "decision"), async (turn) => {
+      ran = true;
+      const cancel = turn.signal;
+      const claimed: ClaimedAction[] = opts.preclaimed ?? (await claimActions(conversation.id, conversation.generation, ids));
+      if (!claimed.length) throw new ActionNotPendingError();
+      const notes: Anthropic.TextBlockParam[] = [];
+      const finished: AssistantAction[] = [];
+      for (const action of claimed) {
+        const summary = JSON.parse(action.summary) as ActionSummary;
+        // The transcript's "Approved: …" line, for a client that reattaches before it's saved.
+        turn.record({ type: "note", text: `${decision === "approve" ? "Approved" : "Rejected"}: ${summary.title}` });
 
-    let result: unknown;
-    let status: "executed" | "failed" | "rejected" = "rejected";
-    if (decision === "approve") {
-      const startedAt = Date.now();
-      const input = JSON.parse(action.input) as Record<string, unknown>;
-      try {
-        result = await telemetry.toolCall(
-          { id: action.toolUseId, name: action.toolName, input },
-          () => executeAction(action.toolName, input, ctx),
-          (r) => (isSuccess(r) ? { outcome: "ok", confirmation: "approved" } : { outcome: "error", errorType: "tool_error", confirmation: "approved" }),
-        );
-        status = isSuccess(result) ? "executed" : "failed";
-      } catch (err) {
-        result = { error: err instanceof Error ? err.message : String(err) };
-        status = "failed";
+        let result: unknown;
+        let status: "executed" | "failed" | "rejected" = "rejected";
+        if (decision === "approve") {
+          const startedAt = Date.now();
+          const input = JSON.parse(action.input) as Record<string, unknown>;
+          try {
+            result = await telemetry.toolCall(
+              { id: action.toolUseId, name: action.toolName, input },
+              () => executeAction(action.toolName, input, ctx),
+              (r) => (isSuccess(r) ? { outcome: "ok", confirmation: "approved" } : { outcome: "error", errorType: "tool_error", confirmation: "approved" }),
+            );
+            status = isSuccess(result) ? "executed" : "failed";
+          } catch (err) {
+            result = { error: err instanceof Error ? err.message : String(err) };
+            status = "failed";
+          }
+          telemetry.confirmation(action.toolName, "approved", { durationMs: Date.now() - startedAt, ...(status === "failed" ? { errorType: "tool_error" } : {}) });
+        } else {
+          telemetry.confirmation(action.toolName, "rejected");
+        }
+        // Cleared while it executed: the action ran (it can't be undone), but its row went with
+        // the history and the cleared conversation hears nothing more about it.
+        if (wasCleared(cancel)) throw new ConversationClearedError();
+        finished.push(await finishAction(action.id, status, status === "rejected" ? undefined : result));
+        notes.push({ type: "text", text: decisionNote(action.id, summary, decision, result) });
       }
-      telemetry.confirmation(action.toolName, "approved", { durationMs: Date.now() - startedAt, ...(status === "failed" ? { errorType: "tool_error" } : {}) });
-    } else {
-      telemetry.confirmation(action.toolName, "rejected");
-    }
-    // Cleared while it executed: the action ran (it can't be undone), but its row went with
-    // the history and the cleared conversation hears nothing more about it.
-    if (wasCleared(cancel)) throw new ConversationClearedError();
-    const finished = await finishAction(action.id, status, status === "rejected" ? undefined : result);
+      try {
+        opts.onActionsDecided?.(finished.map(publicAction));
+      } catch {
+        /* a caller's listener never breaks the turn */
+      }
 
-    const history = appendUserContent(repairHistory(conversationHistory(conversation)), [
-      { type: "text", text: decisionNote(action.id, summary, decision, result) },
-    ]);
-    // The note is saved before its outcome is streamed, so a client reattaching in between
-    // sees each once.
-    telemetry.setMessageCount(history.length);
-    await saveConversation(conversation.id, conversation.generation, history, { turn: await turn.checkpoint() });
-    turn.emit({ type: "action_result", action: publicAction(finished) });
-    // Stopped while the action ran: it's recorded, but there's no follow-up reply.
-    if (wasStopped(cancel)) throw new TurnStoppedError();
-    if (!opts.model) {
-      turn.emit({ type: "done", conversationId: conversation.id, stopReason: null });
-      return;
-    }
-    await runLoop(history, { ...opts, model: opts.model, turn });
-  });
+      const history = appendUserContent(repairHistory(conversationHistory(conversation)), notes);
+      // The notes are saved before their outcomes are streamed, so a client reattaching in
+      // between sees each once.
+      telemetry.setMessageCount(history.length);
+      await saveConversation(conversation.id, conversation.generation, history, { turn: await turn.checkpoint() });
+      for (const a of finished) turn.emit({ type: "action_result", action: publicAction(a) });
+      // Stopped while the actions ran: they're recorded, but there's no follow-up reply.
+      if (wasStopped(cancel)) throw new TurnStoppedError();
+      if (!opts.model) {
+        turn.emit({ type: "done", conversationId: conversation.id, stopReason: null });
+        return;
+      }
+      await runLoop(history, { ...opts, model: opts.model, turn });
+    });
+  } catch (err) {
+    // The turn never started (another one is running): give the caller's claims back.
+    if (!ran && opts.preclaimed?.length) await releaseActions(opts.preclaimed.map((a) => a.id)).catch(() => {});
+    throw err;
+  }
 }

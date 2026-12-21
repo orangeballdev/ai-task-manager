@@ -135,7 +135,15 @@ export function Sidebar({ data, active, activeTaskId, user, taskBoardEnabled, pe
 
       <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-3">
         <nav aria-label="Primary" className="mb-[18px] mt-1 flex flex-col gap-px">
-          <NavItem href="/inbox" icon="inbox" label="Inbox" on={active === "inbox"} badge={data.needsYouCount} onNavigate={onNavigate} />
+          <NavItem
+            href="/inbox"
+            icon="inbox"
+            label="Inbox"
+            on={active === "inbox"}
+            badge={data.inboxUnread ?? data.needsYouCount}
+            badgeLabel={data.inboxUnread !== undefined ? `${data.inboxUnread} unread` : undefined}
+            onNavigate={onNavigate}
+          />
           <NavItem href={tasksHref} icon="board" label="Tasks" on={active === "tasks"} count={data.taskCount} onNavigate={onNavigate} />
           <NavItem href="/home" icon="new" label="New" on={active === "new"} onNavigate={onNavigate} />
           <NavItem

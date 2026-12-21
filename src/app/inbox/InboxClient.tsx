@@ -3,36 +3,50 @@
 // top to bottom with every item expanded (design Variant 1). At 1280px and up it is a split view
 // by default: the list on the left, the selected item in full on the right with its context, a
 // reply / feedback box and its actions (Variant 2's layout only). j/k or ↑/↓ move the selection,
-// Enter opens it. Approve / Reject collapse the item with Undo for a few seconds before the
-// decision is sent (POST /api/inbox/decide). The list refreshes from GET /api/inbox every 10 s.
+// Enter opens it, u marks it unread / read. Approve / Reject collapse the item with Undo for a few
+// seconds before the decision is sent (POST /api/inbox/decide). The list refreshes from
+// GET /api/inbox every 10 s.
+//
+// Like an email inbox: new items are unread (bold title, blue dot); opening one — clicking it in
+// the list, Enter, or keeping it selected in the split view for READ_DWELL_MS — marks it read
+// (POST /api/inbox/read, stored per user) but leaves it here until it's decided. Filters (type,
+// from, workload, repository, unread) combine, live in the URL and show as removable chips.
 // Pure rules in src/lib/inbox.ts.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { Brain, CheckCircle2, Columns2, Hand, HelpCircle, Inbox as InboxIcon, Lightbulb, List, PenLine, Send, Wrench } from "lucide-react";
+import { AlertTriangle, Brain, CheckCircle2, Columns2, Hand, HelpCircle, Inbox as InboxIcon, Lightbulb, List, Mail, MailOpen, MessageSquare, PenLine, Send, Wrench, X } from "lucide-react";
 import {
   INBOX_TYPES,
   INBOX_TYPE_LABELS,
+  NO_INBOX_FILTERS,
+  READ_DWELL_MS,
   UNDO_WINDOW_MS,
+  activeFilterChips,
   effectiveInboxView,
   feedbackProblem,
   filterInbox,
   groupByDay,
+  hasActiveFilter,
+  idsToMarkRead,
+  inboxFilterQuery,
   inboxKeyAction,
+  inboxRepos,
   inboxSummary,
   moveInboxSelection,
   readInboxView,
   reconcileSelection,
+  showRepoFilter,
+  unreadCount,
   writeInboxView,
   type InboxActionSpec,
   type InboxItem,
-  type InboxType,
+  type InboxUrlFilters,
   type InboxViewPref,
 } from "@/lib/inbox";
 import type { InboxListing } from "@/lib/inbox-store";
 import { SHELL_REFRESH_EVENT, timeAgo } from "@/lib/shell";
-import { NO_CHAT_APPROVALS, pendingHeading, type ChatApprovalsSummary } from "@/lib/assistant-approvals";
 import { WorkloadIcon } from "@/components/shell/icons";
 import { MarkdownContent } from "@/components/MarkdownContent";
 
@@ -47,6 +61,7 @@ const TONE_CLASS: Record<InboxItem["tone"], string> = {
 };
 
 function KindIcon({ item, className }: { item: InboxItem; className?: string }) {
+  if (item.kind === "chat_action") return <MessageSquare className={className} />;
   if (item.kind === "tool_request") return <Wrench className={className} />;
   if (item.kind === "memory_note") return <Brain className={className} />;
   if (item.kind === "voice_rule") return <PenLine className={className} />;
@@ -72,14 +87,61 @@ function Avatar({ item, size = 22 }: { item: InboxItem; size?: number }) {
       </span>
     );
   }
+  if (item.kind === "chat_action") {
+    return (
+      <span className="grid shrink-0 place-items-center rounded-md bg-soft text-[var(--duet-text2)]" style={{ width: size, height: size }} aria-hidden="true">
+        <MessageSquare className="size-3.5" />
+      </span>
+    );
+  }
   return (
     <span className="grid shrink-0 place-items-center rounded-md bg-soft text-[var(--duet-text2)]" style={{ width: size, height: size }} aria-hidden="true">
-      <WorkloadIcon workload={item.task?.workload ?? "coding"} className="size-3.5" />
+      <WorkloadIcon workload={item.task?.workload ?? item.workload ?? "coding"} className="size-3.5" />
     </span>
   );
 }
 
-const sourceName = (item: InboxItem) => item.agent?.name ?? item.task?.title ?? "Task";
+const sourceName = (item: InboxItem) => (item.conversation ? `Assistant · ${item.conversation.title}` : item.agent?.name ?? item.task?.title ?? "Task");
+
+/** The unread dot (blue, like unread mail), with the state for screen readers. */
+function UnreadDot({ item, className = "" }: { item: InboxItem; className?: string }) {
+  if (item.read) return <span className="sr-only">Read.</span>;
+  return (
+    <>
+      <span className={`size-2 shrink-0 rounded-full bg-status-unread ${className}`} aria-hidden="true" data-testid="inbox-unread-dot" />
+      <span className="sr-only">Unread.</span>
+    </>
+  );
+}
+
+/** "Can't be undone" — on chat actions that delete or cancel something. */
+function DestructiveTag({ item }: { item: InboxItem }) {
+  if (!item.destructive) return null;
+  return (
+    <span className="inline-flex items-center gap-1 rounded-md bg-status-bad-bg px-2 py-0.5 text-xs font-[550] text-status-bad" data-testid="inbox-destructive">
+      <AlertTriangle className="size-3" aria-hidden="true" />
+      Can&apos;t be undone
+    </span>
+  );
+}
+
+/** Per-item "Mark unread" / "Mark read". */
+function ReadToggle({ item, onToggle, compact = false }: { item: InboxItem; onToggle: (item: InboxItem) => void; compact?: boolean }) {
+  const label = item.read ? "Mark unread" : "Mark read";
+  return (
+    <button
+      type="button"
+      onClick={(e) => { e.stopPropagation(); onToggle(item); }}
+      title={`${label} (u)`}
+      aria-label={`${label}: ${item.title}`}
+      data-testid="inbox-read-toggle"
+      className={`inline-flex items-center gap-1.5 rounded-[10px] text-[13px] text-muted-foreground outline-none hover:bg-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring ${compact ? "h-7 px-2" : "h-[30px] px-[11px]"}`}
+    >
+      {item.read ? <Mail className="size-3.5" aria-hidden="true" /> : <MailOpen className="size-3.5" aria-hidden="true" />}
+      {compact ? null : label}
+    </button>
+  );
+}
 
 function Preview({ item, large = false }: { item: InboxItem; large?: boolean }) {
   const p = item.preview;
@@ -145,6 +207,7 @@ const btn = "inline-flex items-center gap-1.5 rounded-[10px] font-[550] outline-
 const btnPri = `${btn} bg-primary text-primary-foreground hover:brightness-125`;
 const btnSec = `${btn} border border-line2 bg-background hover:bg-hover`;
 const btnGhost = `${btn} text-[var(--duet-text2)] hover:bg-hover`;
+const btnDanger = `${btn} bg-status-bad text-white hover:brightness-110`;
 
 /** The collapsed state after Approve / Reject: "Approved · Undo", then "Sending…". */
 function Resolved({ pending, onUndo, large }: { pending: Pending; onUndo: () => void; large?: boolean }) {
@@ -166,10 +229,11 @@ interface ActProps {
   pending: Pending | undefined;
   onAct: (item: InboxItem, spec: InboxActionSpec, feedback: string) => boolean | Promise<boolean>;
   onUndo: (item: InboxItem) => void;
+  onToggleRead: (item: InboxItem) => void;
 }
 
 /** List mode: every item expanded, actions inline; Reply / a change request opens a box under it. */
-function InboxCard({ item, pending, onAct, onUndo, selected, now, cardRef, onSelect }: ActProps & { selected: boolean; now: Date; cardRef: (el: HTMLElement | null) => void; onSelect: () => void }) {
+function InboxCard({ item, pending, onAct, onUndo, onToggleRead, selected, now, cardRef, onSelect }: ActProps & { selected: boolean; now: Date; cardRef: (el: HTMLElement | null) => void; onSelect: () => void }) {
   const [composer, setComposer] = useState<InboxActionSpec | null>(null);
   const [text, setText] = useState("");
   const { primary, secondary, reply } = item.actions;
@@ -187,8 +251,9 @@ function InboxCard({ item, pending, onAct, onUndo, selected, now, cardRef, onSel
       ref={cardRef}
       onClick={onSelect}
       data-kind={item.kind}
+      data-read={item.read ? "true" : "false"}
       data-selected={selected || undefined}
-      className={`mb-2.5 flex gap-4 rounded-card border bg-background px-[18px] pb-4 pt-[18px] transition-[border-color,opacity] ${pending ? "opacity-55" : ""} ${selected ? "border-line2 ring-2 ring-focus-soft" : "border-line hover:border-line2"}`}
+      className={`mb-2.5 flex gap-3 sm:gap-4 rounded-card border bg-background px-3.5 sm:px-[18px] pb-4 pt-[18px] transition-[border-color,opacity] ${pending ? "opacity-55" : ""} ${selected ? "border-line2 ring-2 ring-focus-soft" : "border-line hover:border-line2"}`}
     >
       <TypeIcon item={item} />
       <div className="min-w-0 flex-1">
@@ -198,13 +263,18 @@ function InboxCard({ item, pending, onAct, onUndo, selected, now, cardRef, onSel
             <span className="truncate">{sourceName(item)}</span>
           </span>
           <span className="rounded-md bg-tag px-2 py-0.5 text-xs font-[550] text-[var(--duet-text2)]">{item.tag}</span>
-          <span className="ml-auto text-faint">{timeAgo(item.createdAt, now)}</span>
+          <DestructiveTag item={item} />
+          <span className="ml-auto inline-flex items-center gap-2 text-faint">
+            {timeAgo(item.createdAt, now)}
+            <UnreadDot item={item} />
+          </span>
         </div>
-        <h2 className="mb-1 mt-[7px] text-base font-semibold tracking-[-0.005em]">
+        <h2 className={`mb-1 mt-[7px] text-base tracking-[-0.005em] ${item.read ? "font-normal" : "font-semibold"}`} data-testid="inbox-item-title">
           <Link href={item.href} className="rounded outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring">{item.title}</Link>
         </h2>
         <p className="text-[14.5px] text-[var(--duet-text2)]">{item.summary}</p>
         {item.agent && item.task ? <p className="mt-1 text-[13px] text-muted-foreground">Task: <Link href={item.task.href} className="hover:underline">{item.task.title}</Link></p> : null}
+        {item.conversation ? <p className="mt-1 text-[13px] text-muted-foreground">From the chat <Link href={item.conversation.href} className="font-[550] text-[var(--duet-text2)] hover:underline">“{item.conversation.title}” →</Link></p> : null}
         <Preview item={item} />
         {pending ? (
           <Resolved pending={pending} onUndo={() => onUndo(item)} />
@@ -233,7 +303,7 @@ function InboxCard({ item, pending, onAct, onUndo, selected, now, cardRef, onSel
                 </>
               ) : (
                 <>
-                  <button type="button" className={`${btnPri} h-[30px] px-[11px] text-[13px]`} onClick={() => press(primary)}>{primary.label}</button>
+                  <button type="button" className={`${item.destructive ? btnDanger : btnPri} h-[30px] px-[11px] text-[13px]`} onClick={() => press(primary)}>{primary.label}</button>
                   <button type="button" className={`${btnSec} h-[30px] px-[11px] text-[13px]`} onClick={() => press(secondary)}>{secondary.label}</button>
                   {reply ? <button type="button" className={`${btnGhost} h-[30px] px-[11px] text-[13px]`} onClick={() => setComposer(reply)}>Reply</button> : null}
                   {item.kind === "voice_rule" && primary.feedback === "optional" ? (
@@ -242,6 +312,7 @@ function InboxCard({ item, pending, onAct, onUndo, selected, now, cardRef, onSel
                   {secondary.feedback === "optional" && !reply ? (
                     <button type="button" className={`${btnGhost} h-[30px] px-[11px] text-[13px]`} onClick={() => setComposer(secondary)}>{secondary.label} with a reason…</button>
                   ) : null}
+                  <span className="ml-auto"><ReadToggle item={item} onToggle={onToggleRead} /></span>
                 </>
               )}
             </div>
@@ -261,6 +332,7 @@ function InboxRow({ item, pending, selected, now, rowRef, onSelect }: { item: In
       onClick={onSelect}
       aria-current={selected || undefined}
       data-kind={item.kind}
+      data-read={item.read ? "true" : "false"}
       className={`relative flex w-full gap-3 rounded-[14px] p-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring ${selected ? "bg-pill" : "hover:bg-hover"} ${pending ? "opacity-50" : ""}`}
     >
       <TypeIcon item={item} size={32} />
@@ -270,16 +342,16 @@ function InboxRow({ item, pending, selected, now, rowRef, onSelect }: { item: In
           <span className="truncate">{sourceName(item)}</span>
           <span className="ml-auto shrink-0 text-faint">{timeAgo(item.createdAt, now)}</span>
         </span>
-        <span className="mb-0.5 mt-[3px] block text-[14.5px] font-semibold leading-snug">{item.title}</span>
+        <span className={`mb-0.5 mt-[3px] block pr-4 text-[14.5px] leading-snug ${item.read ? "font-normal" : "font-semibold"}`} data-testid="inbox-item-title">{item.title}</span>
         <span className="line-clamp-1 block text-[13px] text-muted-foreground">{pending ? pending.spec.done : `${item.tag} · ${item.summary}`}</span>
       </span>
-      {!pending && <span className="absolute bottom-4 right-3 size-2 rounded-full bg-status-unread" aria-hidden="true" />}
+      {!pending && <UnreadDot item={item} className="absolute bottom-4 right-3" />}
     </button>
   );
 }
 
 /** Split mode, right column: the item in full, its context, a reply / feedback box and its actions. */
-function InboxDetail({ item, pending, onAct, onUndo, now, replyRef }: ActProps & { now: Date; replyRef: React.RefObject<HTMLTextAreaElement | null> }) {
+function InboxDetail({ item, pending, onAct, onUndo, onToggleRead, now, replyRef }: ActProps & { now: Date; replyRef: React.RefObject<HTMLTextAreaElement | null> }) {
   const [text, setText] = useState("");
   useEffect(() => setText(""), [item.id]);
   const { primary, secondary, reply } = item.actions;
@@ -297,7 +369,9 @@ function InboxDetail({ item, pending, onAct, onUndo, now, replyRef }: ActProps &
         <span className="inline-flex items-center gap-[7px] font-[550] text-[var(--duet-text2)]"><Avatar item={item} />{sourceName(item)}</span>
         <span>·</span>
         <span className="rounded-md bg-tag px-2 py-0.5 text-xs font-[550] text-[var(--duet-text2)]">{item.tag}</span>
+        <DestructiveTag item={item} />
         <span>· {timeAgo(item.createdAt, now)}</span>
+        <span className="ml-auto"><ReadToggle item={item} onToggle={onToggleRead} /></span>
       </div>
       <h2 id="inbox-detail-title" className="mb-2.5 mt-3.5 text-[24px] font-semibold leading-tight tracking-[-0.015em]">{item.title}</h2>
       <p className="text-[16px] text-[var(--duet-text2)]">{item.summary}</p>
@@ -313,9 +387,16 @@ function InboxDetail({ item, pending, onAct, onUndo, now, replyRef }: ActProps &
       ) : (
         <>
           <div className="mt-6 flex flex-wrap gap-2.5 border-t border-line pt-5">
-            <button type="button" className={`${btnPri} h-10 px-[18px] text-[14.5px]`} onClick={() => run(primary)}>{primary.label}</button>
+            <button type="button" className={`${item.destructive ? btnDanger : btnPri} h-10 px-[18px] text-[14.5px]`} onClick={() => run(primary)}>{primary.label}</button>
             <button type="button" className={`${btnSec} h-10 px-[18px] text-[14.5px]`} onClick={() => run(secondary)}>{secondary.label}</button>
           </div>
+          {item.kind === "chat_action" ? (
+            <p className="mt-3.5 text-[13px] text-muted-foreground">
+              Same as the card in the chat: approving runs it and the assistant reports the result in{" "}
+              <Link href={item.href} className="font-[550] text-[var(--duet-text2)] hover:underline">the conversation</Link>.
+              To change what it prepared, reply there.
+            </p>
+          ) : (<>
           <div className="mt-3.5 flex items-end gap-2 rounded-[14px] border border-line2 py-2 pl-3.5 pr-2 focus-within:ring-2 focus-within:ring-ring">
             <textarea
               ref={replyRef}
@@ -339,6 +420,7 @@ function InboxDetail({ item, pending, onAct, onUndo, now, replyRef }: ActProps &
           <p className="mt-1.5 text-[12.5px] text-faint">
             {reply ? `Text here goes with ${primary.label} as notes, is required for ${secondary.label}, or is sent on its own as a reply.` : `Text here is sent with ${secondary.label} as the reason.`}
           </p>
+          </>)}
         </>
       )}
 
@@ -351,6 +433,12 @@ function InboxDetail({ item, pending, onAct, onUndo, now, replyRef }: ActProps &
             <div className="flex justify-between gap-4 border-b border-line py-1.5 last:border-0"><dt className="text-muted-foreground">Task</dt><dd className="min-w-0 truncate text-right"><Link href={item.task.href} className="hover:underline">{item.task.title}</Link></dd></div>
             <div className="flex justify-between gap-4 border-b border-line py-1.5 last:border-0"><dt className="text-muted-foreground">{item.task.contextIsRepo ? "Repository" : "Workload"}</dt><dd className={item.task.contextIsRepo ? "font-mono text-[13px]" : ""}>{item.task.context}</dd></div>
           </>
+        ) : null}
+        {item.conversation ? (
+          <div className="flex justify-between gap-4 border-b border-line py-1.5 last:border-0"><dt className="text-muted-foreground">Conversation</dt><dd className="min-w-0 truncate text-right"><Link href={item.conversation.href} className="hover:underline">{item.conversation.title}</Link></dd></div>
+        ) : null}
+        {!item.task && item.repos.length ? (
+          <div className="flex justify-between gap-4 border-b border-line py-1.5 last:border-0"><dt className="text-muted-foreground">Repository</dt><dd className="font-mono text-[13px]">{item.repos.join(", ")}</dd></div>
         ) : null}
         <div className="flex justify-between gap-4 py-1.5"><dt className="text-muted-foreground">Open in full</dt><dd><Link href={item.href} className="hover:underline">{item.href}</Link></dd></div>
       </dl>
@@ -377,31 +465,34 @@ function isEditable(t: EventTarget | null): boolean {
   return el.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName);
 }
 
-/**
- * Pending assistant-chat approvals count toward "needs you" but are decided in their chat
- * (the decision runs a reply turn there), so the Inbox links to them instead of listing them.
- */
-export function ChatApprovalsCallout({ summary }: { summary: ChatApprovalsSummary }) {
-  if (summary.count <= 0) return null;
-  return (
-    <Link
-      href={summary.href}
-      data-testid="inbox-chat-approvals"
-      className="flex max-w-[920px] items-center gap-2.5 rounded-card border border-status-needs/40 bg-status-needs-bg px-4 py-2.5 text-sm outline-none hover:border-status-needs focus-visible:ring-2 focus-visible:ring-ring"
-    >
-      <span className="size-2 shrink-0 rounded-full bg-status-needs" aria-hidden="true" />
-      <span className="font-[550] text-status-needs">{pendingHeading(summary.count)} in the assistant chat</span>
-      <span className="ml-auto text-muted-foreground">Open chat →</span>
-    </Link>
-  );
+
+/** Sends read marks (POST /api/inbox/read); the sidebar's unread badge follows. */
+async function postRead(ids: string[], read: boolean): Promise<boolean> {
+  if (!ids.length) return true;
+  try {
+    const res = await fetch("/api/inbox/read", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids, read }) });
+    if (res.ok) window.dispatchEvent(new Event(SHELL_REFRESH_EVENT));
+    return res.ok;
+  } catch {
+    return false;
+  }
 }
 
-export function InboxClient({ initial, initialType, initialAgent, initialChatApprovals = NO_CHAT_APPROVALS }: { initial: InboxListing; initialType: InboxType | null; initialAgent: string | null; initialChatApprovals?: ChatApprovalsSummary }) {
+const selectClass = "h-8 max-w-full rounded-full border border-line2 bg-background px-3 text-[13.5px] text-[var(--duet-text2)] outline-none hover:bg-hover focus-visible:ring-2 focus-visible:ring-ring";
+
+export function InboxClient({ initial, initialFilters = NO_INBOX_FILTERS }: { initial: InboxListing; initialFilters?: InboxUrlFilters }) {
   const router = useRouter();
   const [listing, setListing] = useState<InboxListing>(initial);
-  const [chatApprovals, setChatApprovals] = useState<ChatApprovalsSummary>(initialChatApprovals);
-  const [type, setType] = useState<InboxType | null>(initialType);
-  const [source, setSource] = useState<string | null>(initialAgent);
+  const [filters, setFilters] = useState<InboxUrlFilters>(initialFilters);
+  const { type, agent: source, workload, repo, unread: unreadOnly } = filters;
+  const setFilter = useCallback(<K extends keyof InboxUrlFilters>(key: K, value: InboxUrlFilters[K]) => {
+    setFilters((f) => {
+      const next = { ...f, [key]: value };
+      // The Repository filter belongs to coding items: picking another workload clears it.
+      if (key === "workload" && !showRepoFilter(value as string | null)) next.repo = null;
+      return next;
+    });
+  }, []);
   const [pending, setPending] = useState<Record<string, Pending>>({});
   const pendingRef = useRef(pending);
   useEffect(() => { pendingRef.current = pending; }, [pending]);
@@ -424,24 +515,17 @@ export function InboxClient({ initial, initialType, initialAgent, initialChatApp
   const canSplit = width >= 1280;
   const chooseView = (v: InboxViewPref) => { setPref(v); writeInboxView(window.localStorage, v); };
 
-  // Keep the URL's ?type / ?agent in step with the chips (shareable, survives reload).
+  // Keep the URL in step with the filters (shareable, survives reload).
   useEffect(() => {
-    const params = new URLSearchParams();
-    if (type) params.set("type", type);
-    if (source) params.set("agent", source);
-    const qs = params.toString();
+    const qs = inboxFilterQuery(filters);
     window.history.replaceState(null, "", qs ? `/inbox?${qs}` : "/inbox");
-  }, [type, source]);
+  }, [filters]);
 
   const refresh = useCallback(async () => {
     if (document.visibilityState === "hidden") return;
     try {
       const res = await fetch("/api/inbox", { cache: "no-store" });
-      if (res.ok) {
-        const body = (await res.json()) as InboxListing & { chatApprovals?: ChatApprovalsSummary };
-        setListing(body);
-        if (body.chatApprovals) setChatApprovals(body.chatApprovals);
-      }
+      if (res.ok) setListing((await res.json()) as InboxListing);
       setNow(new Date());
     } catch { /* keep the last copy */ }
   }, []);
@@ -450,6 +534,23 @@ export function InboxClient({ initial, initialType, initialAgent, initialChatApp
     document.addEventListener("visibilitychange", refresh);
     return () => { clearInterval(t); document.removeEventListener("visibilitychange", refresh); };
   }, [refresh]);
+
+  const listingRef = useRef(listing);
+  useEffect(() => { listingRef.current = listing; }, [listing]);
+
+  /** Marks items read / unread: at once on screen, then on the server (per user, so every tab agrees on its next poll). */
+  const markRead = useCallback((ids: string[], read: boolean) => {
+    const want = new Set(ids);
+    const changed = listingRef.current.items.filter((it) => want.has(it.id) && !!it.read !== read).map((it) => it.id);
+    if (!changed.length) return;
+    const flip = new Set(changed);
+    setListing((l) => {
+      const items = l.items.map((it) => (flip.has(it.id) ? { ...it, read } : it));
+      return { ...l, items, unread: unreadCount(items) };
+    });
+    void postRead(changed, read).then((ok) => { if (!ok) { toast.error("Couldn't save the read state"); void refresh(); } });
+  }, [refresh]);
+  const toggleRead = useCallback((item: InboxItem) => markRead([item.id], !item.read), [markRead]);
 
   const send = useCallback(async (item: InboxItem, spec: InboxActionSpec, feedback: string | null, keepalive = false): Promise<boolean> => {
     try {
@@ -462,6 +563,8 @@ export function InboxClient({ initial, initialType, initialAgent, initialChatApp
       const out = await res.json().catch(() => ({}));
       if (!res.ok) {
         toast.error(out.error ?? "That didn't work");
+        // Decided elsewhere meanwhile (the chat, another tab) or gone: show the list as it is now.
+        if (res.status === 404 || res.status === 409 || res.status === 422) void refresh();
         return false;
       }
       toast.success(out.message ?? spec.done);
@@ -472,7 +575,7 @@ export function InboxClient({ initial, initialType, initialAgent, initialChatApp
       toast.error("Couldn't reach the server");
       return false;
     }
-  }, [router]);
+  }, [router, refresh]);
 
   const commit = useCallback(async (item: InboxItem) => {
     const p = pendingRef.current[item.id];
@@ -515,7 +618,9 @@ export function InboxClient({ initial, initialType, initialAgent, initialChatApp
     return () => { window.removeEventListener("pagehide", flush); flush(); };
   }, []);
 
-  const shown = useMemo(() => filterInbox(listing.items, { type, source }), [listing.items, type, source]);
+  const filterSpec = useMemo(() => ({ type, source, workload, repo, unread: unreadOnly }), [type, source, workload, repo, unreadOnly]);
+  const shown = useMemo(() => filterInbox(listing.items, filterSpec), [listing.items, filterSpec]);
+  const filtered = hasActiveFilter(filterSpec);
   const ids = useMemo(() => shown.map((i) => i.id), [shown]);
   const prevIds = useRef<string[]>(ids);
   useEffect(() => {
@@ -524,19 +629,47 @@ export function InboxClient({ initial, initialType, initialAgent, initialChatApp
   }, [ids, view]);
   const selectedItem = shown.find((i) => i.id === selected) ?? null;
 
-  // j/k/↑/↓ move the selection, Enter opens it (split: into the reply box; list: the item's page).
+  // Split view: an item kept selected for READ_DWELL_MS counts as opened (j/k skimming doesn't).
+  // Only the selection starts the timer — "Mark unread" on the open item isn't undone by it.
+  const selectedRef = useRef(selectedItem);
+  useEffect(() => { selectedRef.current = selectedItem; }, [selectedItem]);
+  useEffect(() => {
+    if (view !== "split" || !selected) return;
+    const t = setTimeout(() => {
+      const it = selectedRef.current;
+      if (it && it.id === selected && !it.read) markRead([it.id], true);
+    }, READ_DWELL_MS);
+    return () => clearTimeout(t);
+  }, [selected, view, markRead]);
+
+  /** Opening an item from the list (a click on it, or on its title) marks it read at once. */
+  const openItem = useCallback((item: InboxItem) => {
+    setSelected(item.id);
+    if (!item.read) markRead([item.id], true);
+  }, [markRead]);
+
+  // j/k/↑/↓ move the selection, Enter opens it (split: into the reply box; list: the item's
+  // page), u toggles read / unread on it.
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
       if (e.defaultPrevented) return;
       const a = inboxKeyAction({ key: e.key, metaKey: e.metaKey, ctrlKey: e.ctrlKey, altKey: e.altKey, targetIsEditable: isEditable(e.target) });
       if (!a) return;
       const target = e.target as HTMLElement | null;
-      if (a.type === "open") {
-        // Enter on a focused button / link keeps its own meaning.
-        if (target && (target.tagName === "BUTTON" || target.tagName === "A")) return;
+      if (a.type === "toggle_read") {
         const item = shown.find((i) => i.id === selected);
         if (!item) return;
         e.preventDefault();
+        markRead([item.id], !item.read);
+        return;
+      }
+      if (a.type === "open") {
+        // Enter on a focused button / link keeps its own meaning.
+        if (target && (target.tagName === "BUTTON" || target.tagName === "A" || target.tagName === "SELECT")) return;
+        const item = shown.find((i) => i.id === selected);
+        if (!item) return;
+        e.preventDefault();
+        if (!item.read) markRead([item.id], true);
         if (view === "split") replyRef.current?.focus();
         else router.push(item.href);
         return;
@@ -552,42 +685,111 @@ export function InboxClient({ initial, initialType, initialAgent, initialChatApp
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [ids, selected, shown, view, router]);
+  }, [ids, selected, shown, view, router, markRead]);
 
   const counts = listing.counts;
+  const unreadTotal = unreadCount(listing.items);
+  const unreadShown = unreadCount(shown);
   const refFor = (id: string) => (el: HTMLElement | null) => { if (el) nodes.current.set(id, el); else nodes.current.delete(id); };
+  const workloadOptions = listing.workloads ?? [];
+  const repoOptions = useMemo(() => inboxRepos(filterInbox(listing.items, { workload })), [listing.items, workload]);
+  const workloadLabel = (id: string) => workloadOptions.find((w) => w.id === id)?.label ?? id;
+  const agentLabel = (key: string) => listing.sources.find((s) => s.key === key)?.name ?? key;
+  const chips = activeFilterChips(filters, { workload: workloadLabel, agent: agentLabel });
+  const clearFilters = () => setFilters(NO_INBOX_FILTERS);
+  const labelCls = `w-11 shrink-0 text-[12.5px] text-faint ${view === "split" ? "hidden" : ""}`;
 
-  const filters = (
-    <div className="flex flex-col gap-2.5">
+  const filtersUi = (
+    <div className="flex flex-col gap-2.5" data-testid="inbox-filters">
+      <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Show">
+        <span className={labelCls}>Show</span>
+        <Chip on={!unreadOnly} onClick={() => setFilter("unread", false)}>All</Chip>
+        <Chip on={unreadOnly} onClick={() => setFilter("unread", !unreadOnly)}>
+          Unread <span className={unreadOnly ? "text-primary-foreground/65" : "text-faint"}>{unreadTotal}</span>
+        </Chip>
+      </div>
       <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Filter by type">
-        <span className={`w-11 text-[12.5px] text-faint ${view === "split" ? "hidden" : ""}`}>Type</span>
-        <Chip on={!type} onClick={() => setType(null)}>All <span className={!type ? "text-primary-foreground/65" : "text-faint"}>{counts.all}</span></Chip>
+        <span className={labelCls}>Type</span>
+        <Chip on={!type} onClick={() => setFilter("type", null)}>All <span className={!type ? "text-primary-foreground/65" : "text-faint"}>{counts.all}</span></Chip>
         {INBOX_TYPES.filter((t) => counts[t] > 0 || t === type).map((t) => (
-          <Chip key={t} on={type === t} onClick={() => setType(type === t ? null : t)}>
+          <Chip key={t} on={type === t} onClick={() => setFilter("type", type === t ? null : t)}>
             {INBOX_TYPE_LABELS[t]} <span className={type === t ? "text-primary-foreground/65" : "text-faint"}>{counts[t]}</span>
           </Chip>
         ))}
       </div>
+      {workloadOptions.length > 1 || workload ? (
+        <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Filter by workload">
+          <span className={labelCls}>Work</span>
+          <Chip on={!workload} onClick={() => setFilter("workload", null)}>All</Chip>
+          {workloadOptions.map((w) => (
+            <Chip key={w.id} on={workload === w.id} onClick={() => setFilter("workload", workload === w.id ? null : w.id)}>
+              <WorkloadIcon workload={w.id} className="size-3.5" />
+              {w.label} <span className={workload === w.id ? "text-primary-foreground/65" : "text-faint"}>{w.count}</span>
+            </Chip>
+          ))}
+        </div>
+      ) : null}
+      {showRepoFilter(workload) && (repoOptions.length > 0 || repo) ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <label htmlFor="inbox-repo-filter" className={labelCls}>Repo</label>
+          <select
+            id="inbox-repo-filter"
+            value={repo ?? ""}
+            onChange={(e) => setFilter("repo", e.target.value || null)}
+            aria-label="Filter by repository"
+            data-testid="inbox-repo-filter"
+            className={selectClass}
+          >
+            <option value="">All repositories</option>
+            {repo && !repoOptions.some((r) => r.alias === repo) ? <option value={repo}>{repo} (0)</option> : null}
+            {repoOptions.map((r) => <option key={r.alias} value={r.alias}>{r.alias} ({r.count})</option>)}
+          </select>
+        </div>
+      ) : null}
       {listing.sources.length > 1 || source ? (
         <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Filter by source">
-          <span className={`w-11 text-[12.5px] text-faint ${view === "split" ? "hidden" : ""}`}>From</span>
-          <Chip on={!source} onClick={() => setSource(null)}>Everyone</Chip>
+          <span className={labelCls}>From</span>
+          <Chip on={!source} onClick={() => setFilter("agent", null)}>Everyone</Chip>
           {listing.sources.map((s) => (
-            <Chip key={s.key} on={source === s.key} onClick={() => setSource(source === s.key ? null : s.key)}>
+            <Chip key={s.key} on={source === s.key} onClick={() => setFilter("agent", source === s.key ? null : s.key)}>
               {s.agent ? <span className="grid size-[18px] place-items-center rounded-[5px] text-[8px] font-bold" style={{ background: s.agent.avatarBg, color: s.agent.avatarFg }} aria-hidden="true">{s.agent.initials}</span> : null}
               {s.name} <span className={source === s.key ? "text-primary-foreground/65" : "text-faint"}>{s.count}</span>
             </Chip>
           ))}
         </div>
       ) : null}
+      {chips.length ? (
+        <div className="flex flex-wrap items-center gap-1.5" aria-label="Active filters" data-testid="inbox-active-filters">
+          {chips.map((c) => (
+            <span key={c.key} className="inline-flex h-7 items-center gap-1 rounded-full bg-pill pl-2.5 pr-1 text-[12.5px] font-[550] text-[var(--duet-text2)]">
+              {c.label}
+              <button
+                type="button"
+                onClick={() => setFilter(c.key, (c.key === "unread" ? false : null) as never)}
+                aria-label={`Remove filter ${c.label}`}
+                className="grid size-5 place-items-center rounded-full outline-none hover:bg-hover focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <X className="size-3" aria-hidden="true" />
+              </button>
+            </span>
+          ))}
+          <button type="button" onClick={clearFilters} className="ml-1 rounded px-1 text-[12.5px] text-muted-foreground underline-offset-2 outline-none hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring">
+            Clear filters
+          </button>
+        </div>
+      ) : null}
     </div>
   );
 
   const empty = (
-    <div className="flex flex-col items-center gap-2 rounded-card border border-dashed border-line2 px-6 py-14 text-center">
+    <div className="flex flex-col items-center gap-2 rounded-card border border-dashed border-line2 px-6 py-14 text-center" data-testid="inbox-empty">
       <InboxIcon className="size-7 text-faint" aria-hidden="true" />
-      <p className="font-[550]">{counts.all === 0 ? "You're all caught up" : "Nothing here with these filters"}</p>
-      <p className="text-sm text-muted-foreground">Approvals, finished work to review and agent proposals show up here.</p>
+      <p className="font-[550]">{counts.all === 0 ? "You're all caught up" : "Nothing matches these filters"}</p>
+      {counts.all === 0 ? (
+        <p className="text-sm text-muted-foreground">Approvals, chat actions, finished work to review and agent proposals show up here.</p>
+      ) : (
+        <button type="button" onClick={clearFilters} className={`${btnSec} mt-1 h-8 px-3 text-[13px]`}>Clear filters</button>
+      )}
     </div>
   );
 
@@ -609,10 +811,26 @@ export function InboxClient({ initial, initialType, initialAgent, initialChatApp
     </div>
   ) : null;
 
+  const markAll = unreadShown > 0 ? (
+    <button
+      type="button"
+      onClick={() => markRead(idsToMarkRead(shown), true)}
+      data-testid="inbox-mark-all-read"
+      title={filtered ? "Mark every item these filters show as read" : "Mark every item as read"}
+      className={`${btnGhost} h-8 px-2.5 text-[13px]`}
+    >
+      <MailOpen className="size-3.5" aria-hidden="true" />
+      Mark all as read{filtered ? ` (${unreadShown})` : ""}
+    </button>
+  ) : null;
+
   const header = (
-    <div className="flex flex-wrap items-center gap-3">
-      <p className="mr-auto text-sm text-muted-foreground" data-testid="inbox-summary">{inboxSummary(counts)}</p>
-      <span className="hidden text-[12.5px] text-faint lg:inline">j/k to move · Enter to open</span>
+    <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+      <p className="mr-auto text-sm text-muted-foreground" data-testid="inbox-summary" aria-live="polite">
+        {inboxSummary(counts, { unread: unreadTotal, shown: shown.length, filtered })}
+      </p>
+      <span className="hidden text-[12.5px] text-faint lg:inline">j/k to move · Enter to open · u unread</span>
+      {markAll}
       {toggle}
     </div>
   );
@@ -621,10 +839,9 @@ export function InboxClient({ initial, initialType, initialAgent, initialChatApp
     return (
       <div className="w-full flex flex-col gap-3" data-view="split">
         {header}
-        <ChatApprovalsCallout summary={chatApprovals} />
         <div className="grid min-h-[calc(100vh-160px)] grid-cols-[420px_1fr] overflow-hidden rounded-card border border-line bg-background">
           <div className="max-h-[calc(100vh-160px)] overflow-auto border-r border-line px-3 pb-10 pt-4">
-            <div className="mb-3 px-1.5">{filters}</div>
+            <div className="mb-3 px-1.5">{filtersUi}</div>
             {shown.length === 0 ? <div className="px-1.5">{empty}</div> : groupByDay(shown, now).map((g) => (
               <div key={g.label}>
                 <div className="mb-1 mt-4 px-3 text-[13px] font-semibold text-muted-foreground">{g.label}</div>
@@ -636,7 +853,7 @@ export function InboxClient({ initial, initialType, initialAgent, initialChatApp
           </div>
           <div className="max-h-[calc(100vh-160px)] overflow-auto px-12 pb-16 pt-9">
             {selectedItem ? (
-              <InboxDetail item={selectedItem} pending={pending[selectedItem.id]} onAct={act} onUndo={undo} now={now} replyRef={replyRef} />
+              <InboxDetail item={selectedItem} pending={pending[selectedItem.id]} onAct={act} onUndo={undo} onToggleRead={toggleRead} now={now} replyRef={replyRef} />
             ) : (
               <p className="text-sm text-muted-foreground">Select an item to see it in full.</p>
             )}
@@ -649,15 +866,14 @@ export function InboxClient({ initial, initialType, initialAgent, initialChatApp
   return (
     <div className="w-full flex flex-col gap-4" data-view="list">
       {header}
-      <ChatApprovalsCallout summary={chatApprovals} />
-      {filters}
+      {filtersUi}
       {shown.length === 0 ? empty : (
         <div className="max-w-[920px]">
           {groupByDay(shown, now).map((g) => (
             <div key={g.label}>
               <div className="mb-2 mt-5 text-[13px] font-semibold text-muted-foreground first:mt-1">{g.label}</div>
               {g.items.map((it) => (
-                <InboxCard key={it.id} item={it} pending={pending[it.id]} onAct={act} onUndo={undo} selected={it.id === selected} now={now} cardRef={refFor(it.id)} onSelect={() => setSelected(it.id)} />
+                <InboxCard key={it.id} item={it} pending={pending[it.id]} onAct={act} onUndo={undo} onToggleRead={toggleRead} selected={it.id === selected} now={now} cardRef={refFor(it.id)} onSelect={() => openItem(it)} />
               ))}
             </div>
           ))}

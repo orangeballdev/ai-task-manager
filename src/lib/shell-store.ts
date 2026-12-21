@@ -9,7 +9,8 @@ import { getSavedRepos } from "./repos";
 import { loadShellAgents } from "./agents-store";
 import { loadInboxItems } from "./inbox-store";
 import { loadChatApprovals, loadRunningChats } from "./assistant-store";
-import { NO_CHAT_APPROVALS, needsYouTotal } from "./assistant-approvals";
+import { NO_CHAT_APPROVALS } from "./assistant-approvals";
+import { unreadCount } from "./inbox";
 import { recentRowContext, recentRowStatus, type ShellData, type ShellTask } from "./shell";
 
 export type { ShellAgent, ShellData, ShellTask, ShellWorkload } from "./shell";
@@ -81,7 +82,8 @@ async function monthSpend(): Promise<number> {
  * per conversation owner, so they count only for the caller.
  */
 export async function loadShellData(userId: string | null = null): Promise<ShellData> {
-  const inbox = await loadInboxItems().catch(() => []);
+  // The caller's Inbox: shared items plus their chat actions, with their read flags.
+  const inbox = await loadInboxItems(prisma, { userId }).catch(() => []);
   const [recentRows, taskCount, spend, enabled, agents, chatApprovals, chatRunning] = await Promise.all([
     prisma.task.findMany({
       where: { isRecurringTemplate: false },
@@ -99,7 +101,8 @@ export async function loadShellData(userId: string | null = null): Promise<Shell
   const now = new Date();
   return {
     recent: recentRows.map((r) => toShellTask(r, now)),
-    needsYouCount: needsYouTotal(inbox.length, chatApprovals.count),
+    needsYouCount: inbox.length,
+    inboxUnread: unreadCount(inbox),
     chatApprovals,
     chatRunning,
     taskCount,

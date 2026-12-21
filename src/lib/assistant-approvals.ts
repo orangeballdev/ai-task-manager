@@ -6,14 +6,20 @@
 //   - approvalState(): the state badge an Approve / Reject card shows (Waiting for your
 //     approval / Running / Approved / Auto-approved / Rejected / Failed / Expired);
 //   - pendingApprovals() / pendingBanner(): which actions still wait, and the sticky
-//     "2 actions waiting for your approval" bar above the chat input;
+//     "2 actions waiting for approval" bar above the chat input (Review, Approve all /
+//     Reject all with bulkDecisionConfirm());
+//   - actionsForTurn(): the actions one assistant turn prepared, shown together as one
+//     grouped card after that turn's text;
+//   - approvalOutcome(): the result a decided card shows in place ("Approved · 3 tasks
+//     created", "Rejected · nothing was changed", "Failed · …");
 //   - pendingSendHint(): the hint above the input after the user sends a message past them;
-//   - chatApprovalsBadge() / needsYouTotal(): the indicator outside the chat (the Assistant
-//     nav entry and the Inbox "needs you" count).
+//   - chatApprovalsBadge(): the indicator on the Assistant nav entry. (In the Inbox, each
+//     pending action is an item of its own — chat_action in src/lib/inbox.ts.)
 //
 // A pending action expires ACTION_EXPIRY_MS after it was proposed: the card then says
 // "Expired" instead of waiting forever, and the server refuses to run it (claimAction()).
 import { timeAgo } from "./shell";
+import { tasksInResult } from "./assistant";
 
 /** How long a prepared action can wait for Approve / Reject before it expires. */
 export const ACTION_EXPIRY_MS = 7 * 24 * 60 * 60 * 1000;
@@ -106,9 +112,9 @@ export function pendingApprovals<A extends ApprovalActionLike>(actions: readonly
     .sort((x, y) => (ms(x.createdAt) ?? 0) - (ms(y.createdAt) ?? 0));
 }
 
-/** "1 action waiting for your approval" / "3 actions waiting for your approval". */
+/** "1 action waiting for approval" / "3 actions waiting for approval". */
 export function pendingHeading(count: number): string {
-  return `${count} action${count === 1 ? "" : "s"} waiting for your approval`;
+  return `${count} action${count === 1 ? "" : "s"} waiting for approval`;
 }
 
 export interface PendingBannerItem {
@@ -123,6 +129,10 @@ export interface PendingBannerView {
   count: number;
   heading: string;
   items: PendingBannerItem[];
+  /** The first (oldest) pending action — where Review scrolls to. */
+  firstId: string;
+  /** Approve all / Reject all are offered (more than one action waits). */
+  bulk: boolean;
   /** Approve / Reject are shown but disabled (a reply is streaming, a decision is on its way). */
   disabled: boolean;
 }
@@ -142,6 +152,8 @@ export function pendingBanner(
   return {
     count: pending.length,
     heading: pendingHeading(pending.length),
+    firstId: pending[0].id,
+    bulk: pending.length > 1,
     items: pending.map((a) => ({
       id: a.id,
       title: a.summary?.title || a.toolName,
@@ -200,7 +212,76 @@ export function chatApprovalsBadge(summary: ChatApprovalsSummary | null | undefi
   return { count, label: pendingHeading(count) };
 }
 
-/** The global "needs you" count: open Inbox items plus pending chat approvals. */
-export function needsYouTotal(inboxCount: number, chatApprovals: number): number {
-  return Math.max(0, inboxCount) + Math.max(0, chatApprovals);
+// ---------------------------------------------------------------------------------------
+// Bulk decisions, grouping and outcomes
+// ---------------------------------------------------------------------------------------
+
+/** What "Approve all" / "Reject all" asks before going ahead: a heading and one line per action. */
+export function bulkDecisionConfirm(items: readonly Pick<PendingBannerItem, "title" | "destructive">[], decision: "approve" | "reject"): { heading: string; lines: string[]; confirmLabel: string; destructive: boolean } {
+  const n = items.length;
+  const destructive = decision === "approve" && items.some((i) => i.destructive);
+  return {
+    heading: decision === "approve"
+      ? `Approve all ${n} action${n === 1 ? "" : "s"}? ${destructive ? "Some can't be undone." : "They run one after another."}`
+      : `Reject all ${n} action${n === 1 ? "" : "s"}? Nothing will be changed.`,
+    lines: items.map((i) => `${decision === "approve" ? (i.destructive ? "Will run (can't be undone): " : "Will run: ") : "Won't run: "}${i.title}`),
+    confirmLabel: decision === "approve" ? `Approve ${n}` : `Reject ${n}`,
+    destructive,
+  };
+}
+
+/**
+ * The actions one assistant turn prepared, in the order its tool calls made them — the ids its
+ * tool rows point at (awaitingActionId), matched to the stored actions. Two or more render as
+ * one grouped card after the turn's text instead of a card under each tool row.
+ */
+export function actionsForTurn<A extends { id: string }>(awaitingIds: readonly (string | undefined | null)[], actions: readonly A[]): A[] {
+  const byId = new Map(actions.map((a) => [a.id, a]));
+  const out: A[] = [];
+  const seen = new Set<string>();
+  for (const id of awaitingIds) {
+    if (!id || seen.has(id)) continue;
+    const a = byId.get(id);
+    if (a) {
+      out.push(a);
+      seen.add(id);
+    }
+  }
+  return out;
+}
+
+function resultError(result: unknown): string | null {
+  if (result && typeof result === "object" && typeof (result as { error?: unknown }).error === "string") return (result as { error: string }).error;
+  return null;
+}
+
+const DONE_VERB: [RegExp, string][] = [
+  [/^delete_/, "deleted"],
+  [/^remove_/, "removed"],
+  [/^cancel_/, "cancelled"],
+  [/^(create|add)_/, "created"],
+  [/^(update|move|rename)_/, "updated"],
+  [/^start_/, "started"],
+];
+
+/**
+ * What a decided card (and the Inbox, after deciding a chat action) says happened:
+ * "Approved · 3 tasks created", "Approved · deleted", "Rejected · nothing was changed",
+ * "Failed" + the error. Pending / running actions get their state label.
+ */
+export function approvalOutcome(a: ApprovalActionLike & { result?: unknown }, now: Date = new Date()): { label: string; detail: string | null } {
+  const state = approvalState(a, now);
+  const head = APPROVAL_STATE_META[state].label;
+  if (state === "rejected") return { label: `${head} · nothing was changed`, detail: null };
+  if (state === "failed") return { label: head, detail: resultError(a.result) ?? "It didn't go through." };
+  if (state === "approved" || state === "auto_approved") {
+    const tasks = tasksInResult(a.result);
+    const created = a.result && typeof a.result === "object" && typeof (a.result as { created?: unknown }).created === "number" ? (a.result as { created: number }).created : null;
+    const verb = DONE_VERB.find(([re]) => re.test(a.toolName))?.[1] ?? "done";
+    const n = created ?? (tasks.length > 1 ? tasks.length : null);
+    if (n !== null && n !== 1 && /task/.test(a.toolName)) return { label: `${head} · ${n} tasks ${verb}`, detail: null };
+    if (n === 1 && /task/.test(a.toolName)) return { label: `${head} · 1 task ${verb}`, detail: null };
+    return { label: `${head} · ${verb}`, detail: null };
+  }
+  return { label: head, detail: null };
 }

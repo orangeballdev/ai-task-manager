@@ -1,8 +1,12 @@
 // The Inbox: everything that needs the user, in one list — team stage approvals and tool
 // requests (tasks awaiting_approval), approval requests raised by approval rules ("push to
 // main", "post publicly", "send a customer reply" — src/lib/approval-rules.ts), finished tasks
-// In Review, agent proposals, memory notes agents want to keep (src/lib/agent-memory.ts), and
-// (an extension point, no producer yet) agent questions.
+// In Review, agent proposals, memory notes agents want to keep (src/lib/agent-memory.ts), the
+// caller's assistant-chat actions waiting for Approve / Reject (chat_action), and (an extension
+// point, no producer yet) agent questions.
+//
+// Every item carries its workload and repo aliases (the Workload / Repository filters), and a
+// read flag per user (like email: opening marks it read, deciding removes it).
 //
 // Pure: item shapes, the builders that turn DB rows into items, filtering / counts / day
 // groups, which decision each button makes, the list ⇄ split view preference and the keyboard
@@ -18,6 +22,7 @@
 import { awaitingApprovalIndex, parseTeamProgress } from "./team-progress";
 import { parseToolRequestState, type ToolRequestItem } from "./agent-packages";
 import { recentRowContext } from "./shell";
+import { deriveAlias, type ActionSummary } from "./assistant";
 
 // ---------------------------------------------------------------------------------------
 // Vocabulary
@@ -35,7 +40,7 @@ export const INBOX_TYPE_LABELS: Record<InboxType, string> = {
 };
 
 /** Where an item comes from. Each kind maps to one type and one way of deciding it. */
-export const INBOX_KINDS = ["team_stage", "tool_request", "rule_approval", "memory_note", "voice_rule", "review", "proposal", "question"] as const;
+export const INBOX_KINDS = ["team_stage", "tool_request", "rule_approval", "memory_note", "voice_rule", "chat_action", "review", "proposal", "question"] as const;
 export type InboxKind = (typeof INBOX_KINDS)[number];
 
 export const KIND_TYPE: Record<InboxKind, InboxType> = {
@@ -44,6 +49,7 @@ export const KIND_TYPE: Record<InboxKind, InboxType> = {
   rule_approval: "approval",
   memory_note: "approval",
   voice_rule: "approval",
+  chat_action: "approval",
   review: "review",
   proposal: "proposal",
   question: "question",
@@ -73,6 +79,17 @@ export interface InboxTaskRef {
   context: string;
   contextIsRepo: boolean;
   status: string;
+  /** Every repo alias of the task. */
+  repos: string[];
+}
+
+/** The assistant conversation a chat_action item came from. */
+export interface InboxConversationRef {
+  id: string;
+  title: string;
+  href: string;
+  /** "app" (the Chat page), "slack" or "webhook". */
+  source: string;
 }
 
 /** A compact visual under the summary (the list) and above the body (the detail pane). */
@@ -112,6 +129,16 @@ export interface InboxItem {
   agent: InboxAgentRef | null;
   /** The task it is about (null for a proposal that hasn't become a task yet). */
   task: InboxTaskRef | null;
+  /** The workload it belongs to (its task's, or the repo/workload of what a chat action touches); null = unknown. */
+  workload: string | null;
+  /** Repo aliases it concerns (the Repository filter); empty when none. */
+  repos: string[];
+  /** chat_action only: the conversation it came from (Open goes there). */
+  conversation?: InboxConversationRef | null;
+  /** It deletes / cancels something that can't be undone (shown with a warning). */
+  destructive?: boolean;
+  /** Whether the caller has opened it since it last changed (set by the store per user; absent = unread). */
+  read?: boolean;
   /** Where "Open" goes: the task page, the agent page or the Suggested page. */
   href: string;
   actions: { primary: InboxActionSpec; secondary: InboxActionSpec; reply: InboxActionSpec | null };
@@ -177,7 +204,14 @@ function taskRef(row: InboxTaskRow): InboxTaskRef {
     context: recentRowContext(row),
     contextIsRepo: row.repos.length > 0,
     status: row.status,
+    repos: row.repos.map((r) => r.alias),
   };
+}
+
+/** An item's workload / repos from its task row. */
+function taskFacets(row: InboxTaskRow | null): { workload: string | null; repos: string[] } {
+  if (!row) return { workload: null, repos: [] };
+  return { workload: row.workload || "coding", repos: [...new Set(row.repos.map((r) => r.alias))] };
 }
 
 const replyTo = (agent: InboxAgentRef | null, fallback: string) => `Reply to ${agent?.name ?? fallback}…`;
@@ -207,6 +241,7 @@ export function teamStageItem(row: InboxTaskRow, agent: InboxAgentRef | null): I
     tone: "needs",
     agent,
     task: taskRef(row),
+    ...taskFacets(row),
     href: `/tasks/${row.id}#team`,
     actions: {
       primary: { decision: "approve", label: "Approve", feedback: "optional", done: "Approved" },
@@ -241,6 +276,7 @@ export function toolRequestItem(row: InboxTaskRow, agent: InboxAgentRef | null):
     tone: failed ? "bad" : "needs",
     agent,
     task: taskRef(row),
+    ...taskFacets(row),
     href: `/tasks/${row.id}#tool-request`,
     actions: {
       primary: { decision: "approve", label: failed ? "Retry" : "Approve", feedback: "optional", done: "Approved" },
@@ -268,6 +304,7 @@ export function reviewItem(row: InboxTaskRow, agent: InboxAgentRef | null): Inbo
     tone: "review",
     agent,
     task: taskRef(row),
+    ...taskFacets(row),
     href: `/tasks/${row.id}`,
     actions: {
       primary: { decision: "approve", label: "Mark done", feedback: "optional", done: "Marked done" },
@@ -293,6 +330,8 @@ export function proposalItem(p: InboxProposalRow, agent: InboxAgentRef | null): 
     tone: "review",
     agent,
     task: null,
+    workload: p.repoAlias ? "coding" : null,
+    repos: p.repoAlias ? [p.repoAlias] : [],
     href: agent ? agent.href : "/suggested-tasks",
     actions: {
       primary: { decision: "approve", label: "Accept", feedback: "none", done: "Accepted" },
@@ -336,6 +375,9 @@ export function memoryNoteItem(n: InboxMemoryNoteRow, agent: InboxAgentRef | nul
     tone: fits ? "needs" : "bad",
     agent,
     task: null,
+    // The store fills these from the cycle's task when it has one.
+    workload: null,
+    repos: [],
     href: `/agents/${n.agentId}#memory`,
     actions: {
       primary: { decision: "approve", label: "Remember", feedback: "none", done: "Saved to memory" },
@@ -386,6 +428,9 @@ export function voiceRuleItem(r: InboxVoiceRuleRow): InboxItem {
     tone: over ? "bad" : "needs",
     agent: null,
     task: null,
+    // The store fills these from the task the rule came from.
+    workload: null,
+    repos: [],
     href: r.taskId ? `/tasks/${r.taskId}` : "/skills/voice",
     actions: {
       primary: { decision: "approve", label: "Save rule", feedback: "optional", done: "Saved to your voice" },
@@ -431,6 +476,7 @@ export function ruleApprovalItem(r: InboxRuleApprovalRow, task: InboxTaskRow | n
     tone: "needs",
     agent,
     task: task ? taskRef(task) : null,
+    ...taskFacets(task),
     href: task ? `/tasks/${task.id}#approvals` : "/settings/approvals",
     actions: {
       primary: { decision: "approve", label: "Approve", feedback: "optional", done: "Approved" },
@@ -438,6 +484,112 @@ export function ruleApprovalItem(r: InboxRuleApprovalRow, task: InboxTaskRow | n
       reply: task ? { decision: "reply", label: "Reply", feedback: "required", done: "Reply sent" } : null,
     },
     replyPlaceholder: "A note for the agent (required to reject)…",
+  };
+}
+
+/** A pending assistant-chat action (AssistantAction, pending, current generation, not expired). */
+export interface InboxChatActionRow {
+  id: string;
+  toolName: string;
+  input: unknown;
+  summary: ActionSummary | null;
+  createdAt: Date | string;
+  conversation: { id: string; title: string; source: string };
+}
+
+const CHAT_SOURCE_LABEL: Record<string, string> = { app: "Assistant chat", slack: "Slack thread", webhook: "Webhook run" };
+
+function isObj(v: unknown): v is Record<string, unknown> {
+  return !!v && typeof v === "object" && !Array.isArray(v);
+}
+
+function aliasOfRepo(r: unknown): string | null {
+  if (typeof r === "string" && r.trim()) return deriveAlias(r.trim());
+  if (isObj(r)) {
+    if (typeof r.alias === "string" && r.alias.trim()) return r.alias.trim();
+    if (typeof r.url === "string" && r.url.trim()) return deriveAlias(r.url.trim());
+  }
+  return null;
+}
+
+/**
+ * What a chat action touches, from its (normalised) tool input: the workloads and repo aliases
+ * of the tasks it creates, the repository it changes, and the ids of existing tasks it acts on
+ * (the store looks those up for their workload / repos).
+ */
+export function chatActionTargets(toolName: string, input: unknown): { workloads: string[]; repos: string[]; taskIds: string[] } {
+  const workloads = new Set<string>();
+  const repos = new Set<string>();
+  const taskIds = new Set<string>();
+  if (isObj(input)) {
+    if (Array.isArray(input.tasks)) {
+      for (const t of input.tasks) {
+        if (!isObj(t)) continue;
+        const rs = (Array.isArray(t.repos) ? t.repos : []).map(aliasOfRepo).filter((a): a is string => !!a);
+        rs.forEach((a) => repos.add(a));
+        const w = typeof t.workload === "string" && t.workload.trim() ? t.workload.trim() : rs.length ? "coding" : null;
+        if (w) workloads.add(w);
+      }
+    }
+    if (/_repositor(y|ies)$/.test(toolName)) {
+      const alias = typeof input.alias === "string" && input.alias.trim() ? input.alias.trim() : typeof input.url === "string" ? aliasOfRepo(input.url) : null;
+      if (alias) repos.add(alias);
+      workloads.add("coding");
+    }
+    if (/task/.test(toolName)) {
+      for (const k of ["id", "taskId"]) if (typeof input[k] === "string" && input[k]) taskIds.add(input[k] as string);
+      for (const k of ["ids", "taskIds"]) if (Array.isArray(input[k])) for (const id of input[k] as unknown[]) if (typeof id === "string" && id) taskIds.add(id);
+    }
+  }
+  return { workloads: [...workloads], repos: [...repos], taskIds: [...taskIds] };
+}
+
+/** The one workload of a set (null when none, or several — "All" still shows it). */
+export function singleWorkload(workloads: readonly (string | null | undefined)[]): string | null {
+  const set = new Set(workloads.filter((w): w is string => !!w));
+  return set.size === 1 ? [...set][0] : null;
+}
+
+/**
+ * A pending chat action → one item. Approve / Reject do exactly what the card's buttons in the
+ * chat do (src/lib/chat-action-decisions.ts); the result is posted back into the conversation.
+ * `facets` are the workload / repos the store resolved (chatActionTargets() + task lookups).
+ */
+export function chatActionItem(a: InboxChatActionRow, facets: { workload: string | null; repos: string[] } = { workload: null, repos: [] }): InboxItem {
+  const summary = a.summary ?? { title: a.toolName, lines: [], destructive: false, count: 1 };
+  const destructive = summary.destructive === true;
+  const lines = summary.lines ?? [];
+  const convTitle = a.conversation.title || "New conversation";
+  const href = `/chat?c=${encodeURIComponent(a.conversation.id)}`;
+  const shown = lines.slice(0, 3).join(" · ");
+  const n = summary.count > 1 ? summary.count : null;
+  return {
+    id: `chat_action:${a.id}`,
+    kind: "chat_action",
+    type: "approval",
+    tag: destructive ? "Chat action · can't be undone" : "Chat action",
+    title: summary.title,
+    summary: clip(`${shown ? `${shown}${lines.length > 3 ? ` · +${lines.length - 3} more` : ""}. ` : ""}From “${convTitle}”.`, SUMMARY_LIMIT),
+    body: [
+      lines.length ? `${destructive ? "What will be deleted or changed (can't be undone)" : "What will happen"}:\n${lines.map((l) => `- ${l}`).join("\n")}` : null,
+      `Prepared by the assistant in “${convTitle}” (${CHAT_SOURCE_LABEL[a.conversation.source] ?? "chat"}). Approving runs it and posts the result back into that conversation; rejecting changes nothing.`,
+    ].filter(Boolean).join("\n\n"),
+    preview: lines.length ? { kind: "text", label: destructive ? "Will delete / change" : "Will do", text: clip(lines.slice(0, 8).join("\n") + (lines.length > 8 ? `\n… and ${lines.length - 8} more` : ""), 900) } : null,
+    createdAt: new Date(a.createdAt).toISOString(),
+    tone: destructive ? "bad" : "needs",
+    agent: null,
+    task: null,
+    workload: facets.workload,
+    repos: facets.repos,
+    conversation: { id: a.conversation.id, title: convTitle, href, source: a.conversation.source },
+    destructive,
+    href,
+    actions: {
+      primary: { decision: "approve", label: n && !destructive ? `Approve ${n}` : "Approve", feedback: "none", done: "Approved" },
+      secondary: { decision: "reject", label: "Reject", feedback: "none", done: "Rejected" },
+      reply: null,
+    },
+    replyPlaceholder: "Reply in the chat to change what the assistant prepared…",
   };
 }
 
@@ -488,10 +640,110 @@ export const sourceKeyOf = (item: InboxItem): string => item.agent?.id ?? TASKS_
 export interface InboxFilter {
   type?: InboxType | "all" | null;
   source?: string | null;
+  /** A workload id ("coding", "general", …): items of that workload only. */
+  workload?: string | null;
+  /** A repo alias: items about that repo only (items with no repo are left out). */
+  repo?: string | null;
+  /** Unread items only. */
+  unread?: boolean | null;
 }
 
+const isAll = (v: string | null | undefined) => !v || v === "all";
+
 export function filterInbox(items: InboxItem[], f: InboxFilter): InboxItem[] {
-  return items.filter((it) => (!f.type || f.type === "all" || it.type === f.type) && (!f.source || f.source === "all" || sourceKeyOf(it) === f.source));
+  return items.filter((it) =>
+    (isAll(f.type) || it.type === f.type)
+    && (isAll(f.source) || sourceKeyOf(it) === f.source)
+    && (isAll(f.workload) || it.workload === f.workload)
+    && (isAll(f.repo) || (it.repos ?? []).includes(f.repo!))
+    && (!f.unread || !it.read));
+}
+
+/** Whether any filter narrows the list (the header then says "3 of 12"). */
+export function hasActiveFilter(f: InboxFilter): boolean {
+  return !isAll(f.type) || !isAll(f.source) || !isAll(f.workload) || !isAll(f.repo) || !!f.unread;
+}
+
+/** The Workload filter's options: the enabled workloads (in their order), each with its count. */
+export function inboxWorkloads(items: InboxItem[], enabled: readonly { id: string; label: string }[]): { id: string; label: string; count: number }[] {
+  return enabled.map((w) => ({ id: w.id, label: w.label, count: items.filter((it) => it.workload === w.id).length }));
+}
+
+/** The Repository filter's options: every repo alias in the items, by count then name. */
+export function inboxRepos(items: InboxItem[]): { alias: string; count: number }[] {
+  const m = new Map<string, number>();
+  for (const it of items) for (const r of new Set(it.repos ?? [])) m.set(r, (m.get(r) ?? 0) + 1);
+  return [...m.entries()].map(([alias, count]) => ({ alias, count })).sort((a, b) => b.count - a.count || a.alias.localeCompare(b.alias));
+}
+
+/** The Repository filter applies to coding items: shown with Workload = Coding or All. */
+export function showRepoFilter(workload: string | null | undefined): boolean {
+  return isAll(workload) || workload === "coding";
+}
+
+/** Unread items. */
+export function unreadCount(items: InboxItem[]): number {
+  return items.reduce((n, it) => n + (it.read ? 0 : 1), 0);
+}
+
+// ---------------------------------------------------------------------------------------
+// Filters in the URL (?type=&agent=&workload=&repo=&unread=1)
+// ---------------------------------------------------------------------------------------
+
+export interface InboxUrlFilters {
+  type: InboxType | null;
+  agent: string | null;
+  workload: string | null;
+  repo: string | null;
+  unread: boolean;
+}
+
+export const NO_INBOX_FILTERS: InboxUrlFilters = { type: null, agent: null, workload: null, repo: null, unread: false };
+
+type ParamsLike = { get(name: string): string | null } | Record<string, string | string[] | undefined>;
+
+function param(p: ParamsLike, k: string): string | null {
+  const v = typeof (p as { get?: unknown }).get === "function" ? (p as { get(n: string): string | null }).get(k) : (p as Record<string, string | string[] | undefined>)[k];
+  const s = Array.isArray(v) ? v[0] : v;
+  return typeof s === "string" && s.trim() && s.trim() !== "all" ? s.trim().slice(0, 200) : null;
+}
+
+/** Reads the filters from a query string (unknown types are ignored). */
+export function parseInboxFilters(p: ParamsLike): InboxUrlFilters {
+  const type = param(p, "type");
+  const unread = param(p, "unread");
+  return {
+    type: isInboxType(type) ? type : null,
+    agent: param(p, "agent"),
+    workload: param(p, "workload"),
+    repo: param(p, "repo"),
+    unread: unread === "1" || unread === "true",
+  };
+}
+
+/** The query string for the filters ("" when none), in a stable order. */
+export function inboxFilterQuery(f: Partial<InboxUrlFilters>): string {
+  const q = new URLSearchParams();
+  if (f.type) q.set("type", f.type);
+  if (f.agent) q.set("agent", f.agent);
+  if (f.workload) q.set("workload", f.workload);
+  if (f.repo) q.set("repo", f.repo);
+  if (f.unread) q.set("unread", "1");
+  return q.toString();
+}
+
+/** The removable chips for the active filters (label, and which filter to clear). */
+export function activeFilterChips(
+  f: InboxUrlFilters,
+  names: { workload?: (id: string) => string; agent?: (id: string) => string } = {},
+): { key: keyof InboxUrlFilters; label: string }[] {
+  const out: { key: keyof InboxUrlFilters; label: string }[] = [];
+  if (f.unread) out.push({ key: "unread", label: "Unread" });
+  if (f.type) out.push({ key: "type", label: INBOX_TYPE_LABELS[f.type] });
+  if (f.workload) out.push({ key: "workload", label: `Workload: ${names.workload?.(f.workload) ?? f.workload}` });
+  if (f.repo) out.push({ key: "repo", label: `Repo: ${f.repo}` });
+  if (f.agent) out.push({ key: "agent", label: `From: ${names.agent?.(f.agent) ?? (f.agent === TASKS_SOURCE ? "Tasks" : f.agent)}` });
+  return out;
 }
 
 export type InboxCounts = Record<InboxType | "all", number>;
@@ -548,10 +800,16 @@ export function groupByDay(items: InboxItem[], now: Date = new Date()): { label:
   return out;
 }
 
-/** The page header's summary: "7 need you · 3 to review". */
-export function inboxSummary(c: InboxCounts): string {
+/**
+ * The page header's summary: "4 unread · 7 need you · 3 to review". With filters on, the
+ * first part says how many of them are shown: "3 of 7 need you". Counts by type stay
+ * over everything (they label the Type chips).
+ */
+export function inboxSummary(c: InboxCounts, opts: { unread?: number; shown?: number; filtered?: boolean } = {}): string {
   if (c.all === 0) return "Nothing needs you right now.";
-  const parts = [`${c.all} need${c.all === 1 ? "s" : ""} you`];
+  const parts: string[] = [];
+  if (opts.unread !== undefined) parts.push(`${opts.unread} unread`);
+  parts.push(opts.filtered && opts.shown !== undefined ? `${opts.shown} of ${c.all} need you` : `${c.all} need${c.all === 1 ? "s" : ""} you`);
   if (c.approval) parts.push(`${c.approval} to approve`);
   if (c.review) parts.push(`${c.review} to review`);
   if (c.proposal) parts.push(`${c.proposal} proposal${c.proposal === 1 ? "" : "s"}`);
@@ -609,14 +867,15 @@ export function effectiveInboxView(pref: InboxViewPref | null, width: number): I
   return pref ?? "split";
 }
 
-export type InboxKeyAction = { type: "move"; delta: 1 | -1 } | { type: "open" } | null;
+export type InboxKeyAction = { type: "move"; delta: 1 | -1 } | { type: "open" } | { type: "toggle_read" } | null;
 
-/** j/k/↑/↓ move the selection, Enter opens it. Ignored while typing or with a modifier held. */
+/** j/k/↑/↓ move the selection, Enter opens it, u marks it unread (or read). Ignored while typing or with a modifier held. */
 export function inboxKeyAction(e: { key: string; metaKey?: boolean; ctrlKey?: boolean; altKey?: boolean; targetIsEditable?: boolean }): InboxKeyAction {
   if (e.metaKey || e.ctrlKey || e.altKey || e.targetIsEditable) return null;
   if (e.key === "ArrowDown" || e.key === "j") return { type: "move", delta: 1 };
   if (e.key === "ArrowUp" || e.key === "k") return { type: "move", delta: -1 };
   if (e.key === "Enter") return { type: "open" };
+  if (e.key === "u" || e.key === "U") return { type: "toggle_read" };
   return null;
 }
 
@@ -639,3 +898,34 @@ export function reconcileSelection(prevIds: string[], nextIds: string[], current
 
 /** How long an Approve / Reject waits (collapsed, with Undo) before it is carried out. */
 export const UNDO_WINDOW_MS = 5000;
+
+// ---------------------------------------------------------------------------------------
+// Read / unread (stored per user in InboxRead by src/lib/inbox-store.ts)
+// ---------------------------------------------------------------------------------------
+
+/**
+ * How long an item must stay selected in the split view before it counts as read. Long enough
+ * that skimming with j/k (a few hundred ms per item) leaves items unread, short enough that
+ * actually looking at one marks it — like a mail client's "mark as read after 1–2 s".
+ * Clicking it in the list, or pressing Enter, marks it read at once.
+ */
+export const READ_DWELL_MS = 1500;
+
+/**
+ * An item's version for read state: when it last changed. A read mark stores the version it
+ * was made at; once the item changes (a task re-enters review after another run, a stage
+ * finishes again) its version moves on and it's unread again.
+ */
+export function inboxItemVersion(item: Pick<InboxItem, "createdAt">): string {
+  return item.createdAt;
+}
+
+/** Sets `read` on each item from the caller's read marks (item id → version read). */
+export function applyReadState(items: InboxItem[], marks: ReadonlyMap<string, string>): InboxItem[] {
+  return items.map((it) => ({ ...it, read: marks.get(it.id) === inboxItemVersion(it) }));
+}
+
+/** The ids "Mark all as read" marks: the unread items the active filters show. */
+export function idsToMarkRead(shown: InboxItem[]): string[] {
+  return shown.filter((it) => !it.read).map((it) => it.id);
+}
