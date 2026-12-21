@@ -8,6 +8,7 @@ import assert from "node:assert/strict";
 import { createTempDatabase } from "./helpers/temp-db";
 import { handleMcpMessage, type McpServerConfig } from "../mcp/protocol";
 import type { CycleDeps } from "../agents-store";
+import type { McpServerConfig as AgentMcpServer } from "../mcp-servers";
 
 const tmp = createTempDatabase("ctm-agents-");
 
@@ -581,7 +582,7 @@ describe("self-modification guard", () => {
     await prisma.mcpToken.create({ data: { name: "mine", keyHash: user.keyHash, keyPrefix: user.keyPrefix, access: "write" } });
     const task = await runOf(null);
 
-    const servers = [
+    const servers: AgentMcpServer[] = [
       { name: "self", transport: "http" as const, args: [], env: {}, url: "https://tasks.example.com/api/mcp", headers: { Authorization: `Bearer ${user.token}` } },
       { name: "wrapped", transport: "stdio" as const, command: "npx", args: ["mcp-remote", "https://tasks.example.com/api/mcp", "--header", `Authorization: Bearer ${user.token}`], env: {}, headers: {} },
       { name: "other", transport: "http" as const, args: [], env: {}, url: "https://example.org/mcp", headers: { Authorization: "Bearer someone-elses" } },
