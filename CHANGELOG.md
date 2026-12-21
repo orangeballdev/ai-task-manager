@@ -9,6 +9,10 @@ user-noticeable fixes. Each entry is a `## YYYY-MM-DD · Title` heading, a one-p
 summary (shown on the homepage and in the feed), then optional detail. Link docs pages
 as root paths, e.g. `/docs/teams`.
 
+## 2026-12-21 · Dark mode
+
+The app now has a dark theme. Choose Light, Dark or System (follows your device) in Settings → General → Appearance; Home, the assistant chat and every other page follow it.
+
 ## 2026-12-21 · Secrets vault: API keys for agents without pasting them into tasks
 
 Store API keys and other secrets in an encrypted vault and grant them to the tasks and agents that need them. Agents get them as environment variables at run time; the value never appears in the prompt, the task or the logs.

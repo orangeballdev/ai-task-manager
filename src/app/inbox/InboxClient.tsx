@@ -561,10 +561,10 @@ export function InboxClient({ initial, initialType, initialAgent, initialChatApp
     <div className="flex flex-col gap-2.5">
       <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Filter by type">
         <span className={`w-11 text-[12.5px] text-faint ${view === "split" ? "hidden" : ""}`}>Type</span>
-        <Chip on={!type} onClick={() => setType(null)}>All <span className={!type ? "text-white/65" : "text-faint"}>{counts.all}</span></Chip>
+        <Chip on={!type} onClick={() => setType(null)}>All <span className={!type ? "text-primary-foreground/65" : "text-faint"}>{counts.all}</span></Chip>
         {INBOX_TYPES.filter((t) => counts[t] > 0 || t === type).map((t) => (
           <Chip key={t} on={type === t} onClick={() => setType(type === t ? null : t)}>
-            {INBOX_TYPE_LABELS[t]} <span className={type === t ? "text-white/65" : "text-faint"}>{counts[t]}</span>
+            {INBOX_TYPE_LABELS[t]} <span className={type === t ? "text-primary-foreground/65" : "text-faint"}>{counts[t]}</span>
           </Chip>
         ))}
       </div>
@@ -575,7 +575,7 @@ export function InboxClient({ initial, initialType, initialAgent, initialChatApp
           {listing.sources.map((s) => (
             <Chip key={s.key} on={source === s.key} onClick={() => setSource(source === s.key ? null : s.key)}>
               {s.agent ? <span className="grid size-[18px] place-items-center rounded-[5px] text-[8px] font-bold" style={{ background: s.agent.avatarBg, color: s.agent.avatarFg }} aria-hidden="true">{s.agent.initials}</span> : null}
-              {s.name} <span className={source === s.key ? "text-white/65" : "text-faint"}>{s.count}</span>
+              {s.name} <span className={source === s.key ? "text-primary-foreground/65" : "text-faint"}>{s.count}</span>
             </Chip>
           ))}
         </div>

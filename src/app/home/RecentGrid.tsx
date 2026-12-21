@@ -39,7 +39,7 @@ function removeStorage(key: string) {
 
 function Badge({ children, corner = "tl" }: { children: React.ReactNode; corner?: "tl" | "br" }) {
   return (
-    <span className={`absolute flex items-center gap-[5px] rounded-[7px] bg-white/90 px-[7px] py-[3px] text-[11.5px] font-semibold text-[#333] backdrop-blur-sm ${corner === "tl" ? "left-2.5 top-2.5" : "bottom-2.5 right-2.5"}`}>
+    <span className={`absolute flex items-center gap-[5px] rounded-[7px] bg-background/90 px-[7px] py-[3px] text-[11.5px] font-semibold text-foreground backdrop-blur-sm ${corner === "tl" ? "left-2.5 top-2.5" : "bottom-2.5 right-2.5"}`}>
       {children}
     </span>
   );
@@ -91,42 +91,42 @@ export function PreviewThumb({ preview, workload }: { preview: RecentPreview; wo
       );
     case "markdown":
       return (
-        <div className="absolute inset-0 overflow-hidden bg-white px-[9%] py-[7%] text-[11px] leading-normal text-[#444]">
-          {preview.heading && <div className="mb-1.5 text-[13px] font-bold leading-tight text-[#111]">{preview.heading}</div>}
+        <div className="absolute inset-0 overflow-hidden bg-card px-[9%] py-[7%] text-[11px] leading-normal text-[var(--duet-text2)]">
+          {preview.heading && <div className="mb-1.5 text-[13px] font-bold leading-tight text-foreground">{preview.heading}</div>}
           <div className="line-clamp-6">{preview.text}</div>
           <Badge corner="br"><WorkloadIcon workload={workload} className="size-3" />{preview.label}</Badge>
         </div>
       );
     case "pr":
       return (
-        <div className="absolute inset-0 overflow-hidden bg-white px-[8%] py-[7%] text-[11px] text-[#444]">
+        <div className="absolute inset-0 overflow-hidden bg-card px-[8%] py-[7%] text-[11px] text-[var(--duet-text2)]">
           <div className="mb-2 flex items-center gap-1.5">
-            <span className="rounded-full bg-[#e9e2ff] px-2 py-0.5 text-[10px] font-[650] text-[#6a43d6]">{preview.label}</span>
+            <span className="rounded-full bg-status-review-bg px-2 py-0.5 text-[10px] font-[650] text-status-review">{preview.label}</span>
             {preview.repo && (
-              <span className="truncate font-mono text-[10px] text-[#888]">{preview.repo}{preview.target ? ` → ${preview.target}` : ""}</span>
+              <span className="truncate font-mono text-[10px] text-muted-foreground">{preview.repo}{preview.target ? ` → ${preview.target}` : ""}</span>
             )}
           </div>
-          <div className="mb-2 line-clamp-2 text-[13px] font-[650] leading-tight text-[#111]">{preview.title}</div>
+          <div className="mb-2 line-clamp-2 text-[13px] font-[650] leading-tight text-foreground">{preview.title}</div>
           {preview.diff ? (
             <>
               <div className="mb-2 flex gap-2.5 font-[650]">
                 <span className="text-status-ok">+{preview.diff.added}</span>
                 <span className="text-status-bad">−{preview.diff.removed}</span>
-                <span className="font-medium text-[#888]">{preview.diff.files} file{preview.diff.files === 1 ? "" : "s"}</span>
+                <span className="font-medium text-muted-foreground">{preview.diff.files} file{preview.diff.files === 1 ? "" : "s"}</span>
               </div>
-              <div className="font-mono text-[9.5px] leading-[1.7] text-[#777]">
+              <div className="font-mono text-[9.5px] leading-[1.7] text-muted-foreground">
                 {preview.diff.paths.map((p) => <div key={p} className="truncate">{p}</div>)}
               </div>
             </>
           ) : (
-            <div className="text-[#888]">Open the task for the diff.</div>
+            <div className="text-muted-foreground">Open the task for the diff.</div>
           )}
         </div>
       );
     case "placeholder":
       return (
         <div className="absolute inset-0 grid place-items-center bg-peach text-peach-ink">
-          <span className="grid size-16 place-items-center rounded-[18px] bg-white/55">
+          <span className="grid size-16 place-items-center rounded-[18px] bg-background/55">
             <WorkloadIcon workload={preview.workload} className="size-7" />
           </span>
         </div>

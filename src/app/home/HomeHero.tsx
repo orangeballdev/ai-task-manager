@@ -38,7 +38,7 @@ function Chip({ children, onRemove, label }: { children: React.ReactNode; onRemo
         onClick={onRemove}
         aria-label={`Remove ${label}`}
         title="Remove"
-        className="grid size-5 place-items-center rounded-md text-muted-foreground outline-none hover:bg-black/[.07] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+        className="grid size-5 place-items-center rounded-md text-muted-foreground outline-none hover:bg-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
       >
         <X className="size-3.5" aria-hidden="true" />
       </button>
@@ -81,7 +81,7 @@ export function HomeHero({ workloads, repos }: {
       </p>
       <form
         onSubmit={submit}
-        className="relative z-[2] max-w-[860px] rounded-[20px] border border-line2 bg-background pb-3 pl-[18px] pr-3.5 pt-3.5 shadow-[0_1px_0_rgba(0,0,0,.02),0_8px_30px_-12px_rgba(60,40,120,.18)] focus-within:border-focus-soft"
+        className="relative z-[2] max-w-[860px] rounded-[20px] border border-line2 bg-background pb-3 pl-[18px] pr-3.5 pt-3.5 shadow-[0_1px_0_rgba(0,0,0,.02),0_8px_30px_-12px_rgba(60,40,120,.18)] dark:shadow-none focus-within:border-focus-soft"
         onClick={(e) => { if (e.target === e.currentTarget) inputRef.current?.focus(); }}
       >
         <div className="mb-1.5 flex flex-wrap gap-[7px]">
@@ -194,27 +194,27 @@ function OutputIllustrations() {
     <div className="pointer-events-none absolute -bottom-[34px] left-5 right-5 flex justify-start gap-[22px] sm:left-12 sm:right-12" aria-hidden="true">
       <div className={`${card} -rotate-3 translate-y-1.5`}>
         <div className={label}>Code diff</div>
-        <div className={`${line} bg-[#f3f3f1] text-[#aaa]`}>42 export function share</div>
-        <div className={`${line} bg-[#fde4e2] text-[#b3261e]`}>− const img = null</div>
-        <div className={`${line} bg-[#e3f6e8] text-[#1f7a3f]`}>+ const img = await render(</div>
-        <div className={`${line} bg-[#e3f6e8] text-[#1f7a3f]`}>+   grid, {"{"} scale: 2 {"}"})</div>
-        <div className={`${line} bg-[#f3f3f1] text-[#aaa]`}>46 return img</div>
+        <div className={`${line} bg-tag text-faint`}>42 export function share</div>
+        <div className={`${line} bg-status-bad-bg text-status-bad`}>− const img = null</div>
+        <div className={`${line} bg-status-ok-bg text-status-ok`}>+ const img = await render(</div>
+        <div className={`${line} bg-status-ok-bg text-status-ok`}>+   grid, {"{"} scale: 2 {"}"})</div>
+        <div className={`${line} bg-tag text-faint`}>46 return img</div>
       </div>
       <div className={`${card} rotate-2`}>
         <div className={label}>Mockup</div>
         <div className="flex h-20 gap-1.5">
-          <div className="w-4 rounded bg-[#26252a]" />
+          <div className="w-4 rounded bg-rail" />
           <div className="w-[38px] rounded bg-tag p-1">
-            <div className="mb-1 h-[5px] rounded-sm bg-[#ddd]" />
-            <div className="mb-1 h-[5px] rounded-sm bg-[#e6e6e3]" />
-            <div className="h-[5px] rounded-sm bg-[#e6e6e3]" />
+            <div className="mb-1 h-[5px] rounded-sm bg-line2" />
+            <div className="mb-1 h-[5px] rounded-sm bg-line" />
+            <div className="h-[5px] rounded-sm bg-line" />
           </div>
           <div className="flex flex-1 flex-col gap-[5px]">
-            <div className="h-[30px] rounded-[5px] bg-[#ece8fd]" />
+            <div className="h-[30px] rounded-[5px] bg-hero" />
             <div className="flex flex-1 gap-1">
-              <div className="flex-1 rounded bg-[#fde6d4]" />
-              <div className="flex-1 rounded bg-[#fde6d4]" />
-              <div className="flex-1 rounded bg-[#e5f1fb]" />
+              <div className="flex-1 rounded bg-peach" />
+              <div className="flex-1 rounded bg-peach" />
+              <div className="flex-1 rounded bg-status-unread-bg" />
             </div>
           </div>
         </div>
@@ -223,7 +223,7 @@ function OutputIllustrations() {
         <div className={label}>Weekly report</div>
         <div className="flex h-[70px] items-end gap-1">
           {[40, 46, 44, 52, 48, 70, 82, 78].map((h, i) => (
-            <i key={i} className={`flex-1 rounded-[2px] ${i < 5 ? "bg-[#c9c1fa]" : "bg-brand"}`} style={{ height: `${h}%` }} />
+            <i key={i} className={`flex-1 rounded-[2px] ${i < 5 ? "bg-chart-1" : "bg-brand"}`} style={{ height: `${h}%` }} />
           ))}
         </div>
       </div>

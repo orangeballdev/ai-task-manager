@@ -422,7 +422,7 @@ export default function GeneralSettingsPage() {
         </Card>
       </SettingsSection>
 
-      <SettingsSection id="appearance" title="Appearance" description="How tasks and files are displayed. Saved in this browser only.">
+      <SettingsSection id="appearance" title="Appearance" description="The theme and how tasks and files are displayed. Saved in this browser only.">
         <LayoutPreferences />
       </SettingsSection>
 

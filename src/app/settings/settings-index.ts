@@ -114,6 +114,14 @@ export const SETTINGS_INDEX: SettingsIndexEntry[] = [
 
   // ---- General → Appearance (formerly Layout) ----
   {
+    title: "Theme",
+    href: "/settings/general",
+    section: "General",
+    anchor: "theme",
+    description: "Use a light or dark theme, or follow your system setting.",
+    keywords: ["appearance", "theme", "dark", "dark mode", "light", "night", "colour", "color", "system"],
+  },
+  {
     title: "Card arrangement",
     href: "/settings/general",
     section: "General",

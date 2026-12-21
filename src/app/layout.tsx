@@ -15,6 +15,7 @@ import { NavigationGuard } from "@/components/NavigationGuard";
 import { WebAnalytics } from "@/components/WebAnalytics";
 import { AppFooter } from "@/components/AppFooter";
 import { AppShell } from "@/components/shell/AppShell";
+import { ThemeProvider } from "@/components/ThemeProvider";
 import { getCurrentSession } from "@/lib/auth/session";
 import { authRequired } from "@/lib/auth/http";
 import { PUBLIC_DOCS_URL } from "@/lib/public-site";
@@ -43,7 +44,8 @@ export const viewport: Viewport = {
   // indicator so we can control safe-area padding ourselves (see globals.css).
   viewportFit: "cover",
   themeColor: "#1c1c1e",
-  colorScheme: "light",
+  // Follows the chosen theme (ThemeProvider puts .dark on <html>; globals.css sets color-scheme).
+  colorScheme: "light dark",
 };
 
 export const metadata: Metadata = {
@@ -75,11 +77,13 @@ export default async function RootLayout({ children }: { children: React.ReactNo
     // proxy redirects everything else. Skip the nav and its polling widgets, whose
     // API calls would just 401.
     return (
-      <html lang="en" className={`${inter.variable} ${jetbrainsMono.variable} antialiased`}>
+      <html lang="en" className={`${inter.variable} ${jetbrainsMono.variable} antialiased`} suppressHydrationWarning>
         <body className="min-h-screen flex flex-col bg-background text-foreground">
-          <main className="flex-1 p-3 sm:p-6">{children}</main>
-          <AppFooter />
-          <Toaster />
+          <ThemeProvider>
+            <main className="flex-1 p-3 sm:p-6">{children}</main>
+            <AppFooter />
+            <Toaster />
+          </ThemeProvider>
         </body>
       </html>
     );
@@ -105,43 +109,45 @@ export default async function RootLayout({ children }: { children: React.ReactNo
         <script dangerouslySetInnerHTML={{ __html: SIDEBAR_BOOT_SCRIPT }} />
       </head>
       <body className="bg-background text-foreground">
-        <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-[200] focus:rounded-md focus:bg-background focus:px-3 focus:py-2 focus:ring-2 focus:ring-ring">
-          Skip to content
-        </a>
-        <AppShell
-          initialData={shellData}
-          user={session ? { name: session.user.name, email: session.user.email } : null}
-          taskBoardEnabled={taskBoardEnabled}
-          pendingProposals={pendingProposals}
-          pendingSuggestions={pendingSuggestions}
-          docsUrl={PUBLIC_DOCS_URL}
-          headerRight={
-            <>
-              <HealthIndicator />
-              <a href={PUBLIC_DOCS_URL} target="_blank" rel="noopener noreferrer" className="hidden items-center rounded-md hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:flex" aria-label="Docs" title="Docs"><BookOpen size={19} aria-hidden="true" /></a>
-              <AboutButton buildInfo={buildInfo} />
-              {!session && <Link href="/login" className="whitespace-nowrap text-sm hover:text-foreground">Sign in</Link>}
-            </>
-          }
-          banner={
-            session?.user.mustChangePassword ? (
-              <div className="border-b border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-[#8a4b00] sm:px-8">
-                You&apos;re still using the initial password for {session.user.email}.{" "}
-                <Link href="/settings/account" className="underline underline-offset-4">Change it now</Link>
-                {" "}— and consider adding a passkey.
-              </div>
-            ) : null
-          }
-          footer={<AppFooter />}
-        >
-          {children}
-        </AppShell>
-        <RunningTasksTitle />
-        <KeyboardShortcuts />
-        <NavigationGuard />
-        {userMonitoring && <WebAnalytics apiKey={userMonitoring.apiKey} host={userMonitoring.host} />}
-        <Toaster />
-        <ConfirmDialogHost />
+        <ThemeProvider>
+          <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-[200] focus:rounded-md focus:bg-background focus:px-3 focus:py-2 focus:ring-2 focus:ring-ring">
+            Skip to content
+          </a>
+          <AppShell
+            initialData={shellData}
+            user={session ? { name: session.user.name, email: session.user.email } : null}
+            taskBoardEnabled={taskBoardEnabled}
+            pendingProposals={pendingProposals}
+            pendingSuggestions={pendingSuggestions}
+            docsUrl={PUBLIC_DOCS_URL}
+            headerRight={
+              <>
+                <HealthIndicator />
+                <a href={PUBLIC_DOCS_URL} target="_blank" rel="noopener noreferrer" className="hidden items-center rounded-md hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:flex" aria-label="Docs" title="Docs"><BookOpen size={19} aria-hidden="true" /></a>
+                <AboutButton buildInfo={buildInfo} />
+                {!session && <Link href="/login" className="whitespace-nowrap text-sm hover:text-foreground">Sign in</Link>}
+              </>
+            }
+            banner={
+              session?.user.mustChangePassword ? (
+                <div className="border-b border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-[#8a4b00] dark:text-[#f5b56b] sm:px-8">
+                  You&apos;re still using the initial password for {session.user.email}.{" "}
+                  <Link href="/settings/account" className="underline underline-offset-4">Change it now</Link>
+                  {" "}— and consider adding a passkey.
+                </div>
+              ) : null
+            }
+            footer={<AppFooter />}
+          >
+            {children}
+          </AppShell>
+          <RunningTasksTitle />
+          <KeyboardShortcuts />
+          <NavigationGuard />
+          {userMonitoring && <WebAnalytics apiKey={userMonitoring.apiKey} host={userMonitoring.host} />}
+          <Toaster />
+          <ConfirmDialogHost />
+        </ThemeProvider>
       </body>
     </html>
   );

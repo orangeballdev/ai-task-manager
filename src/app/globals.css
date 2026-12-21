@@ -2,7 +2,7 @@
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
 
-/* Light theme (Calm Duet): the native date picker icon is already dark, so no invert. */
+/* Calm Duet, light and dark (.dark on <html>, set by src/components/ThemeProvider.tsx). */
 
 @custom-variant dark (&:is(.dark *));
 
@@ -87,7 +87,9 @@
   --radius-4xl: calc(var(--radius) * 2.6);
 }
 
+/* Light theme (default). */
 :root {
+  color-scheme: light;
   /* ---- Calm Duet (Variant 1) design tokens — the one source for the shell's palette. ---- */
   --duet-rail: #1c1c1e;          /* dark icon rail */
   --duet-rail-fg: #8e8e93;
@@ -103,7 +105,7 @@
   --duet-text: #1c1c1e;
   --duet-text2: #3d3d42;
   --duet-muted: #6e6e74;
-  --duet-faint: #76767c;         /* darker than the mockup's #a1a1a7 so hints pass AA (4.5:1) on white */
+  --duet-faint: #6b6b71;         /* darker than the mockup's #a1a1a7 so hints pass AA (4.5:1) on white, the sidebar and the hero */
   --duet-hover: #efefed;
   --duet-pill: #e8e8e5;          /* selected nav pill */
   --duet-hero: #eeebfd;          /* hero lavender */
@@ -170,38 +172,55 @@
   --sidebar-ring: var(--duet-focus);
 }
 
+/* Dark theme: ThemeProvider (next-themes) puts .dark on <html> when the user picks Dark, or
+   picks System and the OS is dark. Only the palette changes: the shadcn tokens above are
+   mapped onto the --duet-* ones, so every page that uses tokens follows. Contrast: text and
+   muted text pass AA (4.5:1) on --duet-main and --duet-side, like the light palette. */
 .dark {
-  --background: oklch(0.145 0 0);
-  --foreground: oklch(0.985 0 0);
-  --card: oklch(0.205 0 0);
-  --card-foreground: oklch(0.985 0 0);
-  --popover: oklch(0.205 0 0);
-  --popover-foreground: oklch(0.985 0 0);
-  --primary: oklch(0.922 0 0);
-  --primary-foreground: oklch(0.205 0 0);
-  --secondary: oklch(0.269 0 0);
-  --secondary-foreground: oklch(0.985 0 0);
-  --muted: oklch(0.269 0 0);
-  --muted-foreground: oklch(0.75 0 0);
-  --accent: oklch(0.269 0 0);
-  --accent-foreground: oklch(0.985 0 0);
-  --destructive: oklch(0.704 0.191 22.216);
-  --border: oklch(1 0 0 / 12%);
-  --input: oklch(1 0 0 / 18%);
-  --ring: oklch(0.556 0 0);
-  --chart-1: oklch(0.87 0 0);
-  --chart-2: oklch(0.556 0 0);
-  --chart-3: oklch(0.439 0 0);
-  --chart-4: oklch(0.371 0 0);
-  --chart-5: oklch(0.269 0 0);
-  --sidebar: oklch(0.205 0 0);
-  --sidebar-foreground: oklch(0.985 0 0);
-  --sidebar-primary: oklch(0.488 0.243 264.376);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.269 0 0);
-  --sidebar-accent-foreground: oklch(0.985 0 0);
-  --sidebar-border: oklch(1 0 0 / 10%);
-  --sidebar-ring: oklch(0.556 0 0);
+  color-scheme: dark;
+  --duet-rail: #0f0f11;
+  --duet-rail-fg: #8e8e93;
+  --duet-rail-hover: #232326;
+  --duet-rail-on: #2e2e32;
+  --duet-rail-sep: #2a2a2e;
+  --duet-tip: #000000;
+  --duet-side: #19191c;
+  --duet-main: #141416;
+  --duet-soft: #1d1d20;
+  --duet-line: #2a2a2e;
+  --duet-line2: #3a3a40;
+  --duet-text: #ededf0;
+  --duet-text2: #cacacf;
+  --duet-muted: #a3a3ab;          /* 7.4:1 on --duet-main */
+  --duet-faint: #8d8d96;          /* 5.6:1 on --duet-main */
+  --duet-hover: #232327;
+  --duet-pill: #2c2c31;
+  --duet-hero: #1e1b2e;           /* hero lavender, dimmed */
+  --duet-hero-line: #2c2846;
+  --duet-peach: #33261c;
+  --duet-peach-ink: #f2a66f;
+  --duet-brand: #9a8cf5;
+  --duet-focus: #9a8cf5;
+  --duet-ok: #46c97c;
+  --duet-needs: #f5a04a;
+  --duet-bad: #f2766b;
+  --duet-review: #ab95f2;
+  --duet-unread: #74a1ff;
+  --duet-idle: #a3a3ab;
+  --duet-ok-bg: #16301f;
+  --duet-needs-bg: #35240f;
+  --duet-bad-bg: #3a1a17;
+  --duet-review-bg: #272040;
+  --duet-unread-bg: #172947;
+  --duet-chip: #26262a;
+  --duet-tag: #222226;
+  --duet-cream: #241e17;
+  --duet-focus-soft: #6c60c9;
+  --duet-me-bg: #47301d;
+  --duet-me-fg: #ffc595;
+  --primary-foreground: var(--duet-main);
+  --secondary: var(--duet-tag);
+  --chart-1: #4b4380;
 }
 
 @layer base {
@@ -333,113 +352,114 @@ html[data-sidebar="collapsed"] .shell-side { display: none; }
    Light-theme contrast fixes. The app was dark-only before the Calm Duet shell, so many
    pages use -300/-400 accent text (and zinc greys) tuned for a dark background. On white
    those fail contrast, so they are darkened here (unlayered, so they beat the utilities).
-   A dark island (terminal, log console, code block) opts out with `.surface-dark`.
+   A dark island (terminal, log console, code block) opts out with `.surface-dark`; in the
+   dark theme they don't apply at all (html:not(.dark)), the original dark-tuned colours fit.
    New code should use the semantic tokens (text-status-ok, text-muted-foreground, …).
    --------------------------------------------------------------------------------------- */
-.text-red-100:not(.surface-dark, .surface-dark *),
-.text-red-200:not(.surface-dark, .surface-dark *),
-.text-red-300:not(.surface-dark, .surface-dark *),
-.text-red-400:not(.surface-dark, .surface-dark *) { color: #b91c1c; }
-.text-green-100:not(.surface-dark, .surface-dark *),
-.text-green-200:not(.surface-dark, .surface-dark *),
-.text-green-300:not(.surface-dark, .surface-dark *),
-.text-green-400:not(.surface-dark, .surface-dark *) { color: #15803d; }
-.text-emerald-100:not(.surface-dark, .surface-dark *),
-.text-emerald-200:not(.surface-dark, .surface-dark *),
-.text-emerald-300:not(.surface-dark, .surface-dark *),
-.text-emerald-400:not(.surface-dark, .surface-dark *) { color: #047857; }
-.text-amber-100:not(.surface-dark, .surface-dark *),
-.text-amber-200:not(.surface-dark, .surface-dark *),
-.text-amber-300:not(.surface-dark, .surface-dark *),
-.text-amber-400:not(.surface-dark, .surface-dark *),
-.text-amber-500:not(.surface-dark, .surface-dark *) { color: #b45309; }
-.text-yellow-100:not(.surface-dark, .surface-dark *),
-.text-yellow-200:not(.surface-dark, .surface-dark *),
-.text-yellow-300:not(.surface-dark, .surface-dark *),
-.text-yellow-400:not(.surface-dark, .surface-dark *),
-.text-yellow-500:not(.surface-dark, .surface-dark *) { color: #a16207; }
-.text-orange-100:not(.surface-dark, .surface-dark *),
-.text-orange-200:not(.surface-dark, .surface-dark *),
-.text-orange-300:not(.surface-dark, .surface-dark *),
-.text-orange-400:not(.surface-dark, .surface-dark *) { color: #c2410c; }
-.text-sky-100:not(.surface-dark, .surface-dark *),
-.text-sky-200:not(.surface-dark, .surface-dark *),
-.text-sky-300:not(.surface-dark, .surface-dark *),
-.text-sky-400:not(.surface-dark, .surface-dark *) { color: #0369a1; }
-.text-blue-100:not(.surface-dark, .surface-dark *),
-.text-blue-200:not(.surface-dark, .surface-dark *),
-.text-blue-300:not(.surface-dark, .surface-dark *),
-.text-blue-400:not(.surface-dark, .surface-dark *) { color: #1d4ed8; }
-.text-violet-100:not(.surface-dark, .surface-dark *),
-.text-violet-200:not(.surface-dark, .surface-dark *),
-.text-violet-300:not(.surface-dark, .surface-dark *),
-.text-violet-400:not(.surface-dark, .surface-dark *) { color: #6d28d9; }
-.text-purple-100:not(.surface-dark, .surface-dark *),
-.text-purple-200:not(.surface-dark, .surface-dark *),
-.text-purple-300:not(.surface-dark, .surface-dark *),
-.text-purple-400:not(.surface-dark, .surface-dark *) { color: #7e22ce; }
-.text-cyan-100:not(.surface-dark, .surface-dark *),
-.text-cyan-200:not(.surface-dark, .surface-dark *),
-.text-cyan-300:not(.surface-dark, .surface-dark *),
-.text-cyan-400:not(.surface-dark, .surface-dark *) { color: #0e7490; }
-.text-teal-100:not(.surface-dark, .surface-dark *),
-.text-teal-200:not(.surface-dark, .surface-dark *),
-.text-teal-300:not(.surface-dark, .surface-dark *),
-.text-teal-400:not(.surface-dark, .surface-dark *) { color: #0f766e; }
-.text-lime-100:not(.surface-dark, .surface-dark *),
-.text-lime-200:not(.surface-dark, .surface-dark *),
-.text-lime-300:not(.surface-dark, .surface-dark *),
-.text-lime-400:not(.surface-dark, .surface-dark *),
-.text-lime-500:not(.surface-dark, .surface-dark *) { color: #4d7c0f; }
-.text-pink-100:not(.surface-dark, .surface-dark *),
-.text-pink-200:not(.surface-dark, .surface-dark *),
-.text-pink-300:not(.surface-dark, .surface-dark *),
-.text-pink-400:not(.surface-dark, .surface-dark *) { color: #be185d; }
-.text-rose-100:not(.surface-dark, .surface-dark *),
-.text-rose-200:not(.surface-dark, .surface-dark *),
-.text-rose-300:not(.surface-dark, .surface-dark *),
-.text-rose-400:not(.surface-dark, .surface-dark *) { color: #be123c; }
-.text-indigo-100:not(.surface-dark, .surface-dark *),
-.text-indigo-200:not(.surface-dark, .surface-dark *),
-.text-indigo-300:not(.surface-dark, .surface-dark *),
-.text-indigo-400:not(.surface-dark, .surface-dark *) { color: #4338ca; }
-.text-fuchsia-100:not(.surface-dark, .surface-dark *),
-.text-fuchsia-200:not(.surface-dark, .surface-dark *),
-.text-fuchsia-300:not(.surface-dark, .surface-dark *),
-.text-fuchsia-400:not(.surface-dark, .surface-dark *) { color: #a21caf; }
-.text-zinc-100:not(.surface-dark, .surface-dark *),
-.text-zinc-200:not(.surface-dark, .surface-dark *),
-.text-zinc-300:not(.surface-dark, .surface-dark *),
-.text-slate-100:not(.surface-dark, .surface-dark *),
-.text-slate-200:not(.surface-dark, .surface-dark *),
-.text-slate-300:not(.surface-dark, .surface-dark *),
-.text-gray-100:not(.surface-dark, .surface-dark *),
-.text-gray-200:not(.surface-dark, .surface-dark *),
-.text-gray-300:not(.surface-dark, .surface-dark *),
-.text-neutral-100:not(.surface-dark, .surface-dark *),
-.text-neutral-200:not(.surface-dark, .surface-dark *),
-.text-neutral-300:not(.surface-dark, .surface-dark *) { color: var(--duet-text2); }
-.text-zinc-400:not(.surface-dark, .surface-dark *),
-.text-zinc-500:not(.surface-dark, .surface-dark *),
-.text-slate-400:not(.surface-dark, .surface-dark *),
-.text-slate-500:not(.surface-dark, .surface-dark *),
-.text-gray-400:not(.surface-dark, .surface-dark *),
-.text-gray-500:not(.surface-dark, .surface-dark *),
-.text-neutral-400:not(.surface-dark, .surface-dark *),
-.text-neutral-500:not(.surface-dark, .surface-dark *) { color: var(--duet-muted); }
-.bg-zinc-700:not(.surface-dark, .surface-dark *),
-.bg-zinc-800:not(.surface-dark, .surface-dark *),
-.bg-zinc-900:not(.surface-dark, .surface-dark *),
-.bg-zinc-950:not(.surface-dark, .surface-dark *),
-.bg-slate-700:not(.surface-dark, .surface-dark *),
-.bg-slate-800:not(.surface-dark, .surface-dark *),
-.bg-slate-900:not(.surface-dark, .surface-dark *),
-.bg-slate-950:not(.surface-dark, .surface-dark *) { background-color: var(--duet-soft); }
-.border-zinc-500:not(.surface-dark, .surface-dark *),
-.border-zinc-600:not(.surface-dark, .surface-dark *),
-.border-zinc-700:not(.surface-dark, .surface-dark *),
-.border-zinc-800:not(.surface-dark, .surface-dark *),
-.border-slate-500:not(.surface-dark, .surface-dark *),
-.border-slate-600:not(.surface-dark, .surface-dark *),
-.border-slate-700:not(.surface-dark, .surface-dark *),
-.border-slate-800:not(.surface-dark, .surface-dark *) { border-color: var(--duet-line2); }
+html:not(.dark) .text-red-100:not(.surface-dark, .surface-dark *),
+html:not(.dark) .text-red-200:not(.surface-dark, .surface-dark *),
+html:not(.dark) .text-red-300:not(.surface-dark, .surface-dark *),
+html:not(.dark) .text-red-400:not(.surface-dark, .surface-dark *) { color: #b91c1c; }
+html:not(.dark) .text-green-100:not(.surface-dark, .surface-dark *),
+html:not(.dark) .text-green-200:not(.surface-dark, .surface-dark *),
+html:not(.dark) .text-green-300:not(.surface-dark, .surface-dark *),
+html:not(.dark) .text-green-400:not(.surface-dark, .surface-dark *) { color: #15803d; }
+html:not(.dark) .text-emerald-100:not(.surface-dark, .surface-dark *),
+html:not(.dark) .text-emerald-200:not(.surface-dark, .surface-dark *),
+html:not(.dark) .text-emerald-300:not(.surface-dark, .surface-dark *),
+html:not(.dark) .text-emerald-400:not(.surface-dark, .surface-dark *) { color: #047857; }
+html:not(.dark) .text-amber-100:not(.surface-dark, .surface-dark *),
+html:not(.dark) .text-amber-200:not(.surface-dark, .surface-dark *),
+html:not(.dark) .text-amber-300:not(.surface-dark, .surface-dark *),
+html:not(.dark) .text-amber-400:not(.surface-dark, .surface-dark *),
+html:not(.dark) .text-amber-500:not(.surface-dark, .surface-dark *) { color: #b45309; }
+html:not(.dark) .text-yellow-100:not(.surface-dark, .surface-dark *),
+html:not(.dark) .text-yellow-200:not(.surface-dark, .surface-dark *),
+html:not(.dark) .text-yellow-300:not(.surface-dark, .surface-dark *),
+html:not(.dark) .text-yellow-400:not(.surface-dark, .surface-dark *),
+html:not(.dark) .text-yellow-500:not(.surface-dark, .surface-dark *) { color: #a16207; }
+html:not(.dark) .text-orange-100:not(.surface-dark, .surface-dark *),
+html:not(.dark) .text-orange-200:not(.surface-dark, .surface-dark *),
+html:not(.dark) .text-orange-300:not(.surface-dark, .surface-dark *),
+html:not(.dark) .text-orange-400:not(.surface-dark, .surface-dark *) { color: #c2410c; }
+html:not(.dark) .text-sky-100:not(.surface-dark, .surface-dark *),
+html:not(.dark) .text-sky-200:not(.surface-dark, .surface-dark *),
+html:not(.dark) .text-sky-300:not(.surface-dark, .surface-dark *),
+html:not(.dark) .text-sky-400:not(.surface-dark, .surface-dark *) { color: #0369a1; }
+html:not(.dark) .text-blue-100:not(.surface-dark, .surface-dark *),
+html:not(.dark) .text-blue-200:not(.surface-dark, .surface-dark *),
+html:not(.dark) .text-blue-300:not(.surface-dark, .surface-dark *),
+html:not(.dark) .text-blue-400:not(.surface-dark, .surface-dark *) { color: #1d4ed8; }
+html:not(.dark) .text-violet-100:not(.surface-dark, .surface-dark *),
+html:not(.dark) .text-violet-200:not(.surface-dark, .surface-dark *),
+html:not(.dark) .text-violet-300:not(.surface-dark, .surface-dark *),
+html:not(.dark) .text-violet-400:not(.surface-dark, .surface-dark *) { color: #6d28d9; }
+html:not(.dark) .text-purple-100:not(.surface-dark, .surface-dark *),
+html:not(.dark) .text-purple-200:not(.surface-dark, .surface-dark *),
+html:not(.dark) .text-purple-300:not(.surface-dark, .surface-dark *),
+html:not(.dark) .text-purple-400:not(.surface-dark, .surface-dark *) { color: #7e22ce; }
+html:not(.dark) .text-cyan-100:not(.surface-dark, .surface-dark *),
+html:not(.dark) .text-cyan-200:not(.surface-dark, .surface-dark *),
+html:not(.dark) .text-cyan-300:not(.surface-dark, .surface-dark *),
+html:not(.dark) .text-cyan-400:not(.surface-dark, .surface-dark *) { color: #0e7490; }
+html:not(.dark) .text-teal-100:not(.surface-dark, .surface-dark *),
+html:not(.dark) .text-teal-200:not(.surface-dark, .surface-dark *),
+html:not(.dark) .text-teal-300:not(.surface-dark, .surface-dark *),
+html:not(.dark) .text-teal-400:not(.surface-dark, .surface-dark *) { color: #0f766e; }
+html:not(.dark) .text-lime-100:not(.surface-dark, .surface-dark *),
+html:not(.dark) .text-lime-200:not(.surface-dark, .surface-dark *),
+html:not(.dark) .text-lime-300:not(.surface-dark, .surface-dark *),
+html:not(.dark) .text-lime-400:not(.surface-dark, .surface-dark *),
+html:not(.dark) .text-lime-500:not(.surface-dark, .surface-dark *) { color: #4d7c0f; }
+html:not(.dark) .text-pink-100:not(.surface-dark, .surface-dark *),
+html:not(.dark) .text-pink-200:not(.surface-dark, .surface-dark *),
+html:not(.dark) .text-pink-300:not(.surface-dark, .surface-dark *),
+html:not(.dark) .text-pink-400:not(.surface-dark, .surface-dark *) { color: #be185d; }
+html:not(.dark) .text-rose-100:not(.surface-dark, .surface-dark *),
+html:not(.dark) .text-rose-200:not(.surface-dark, .surface-dark *),
+html:not(.dark) .text-rose-300:not(.surface-dark, .surface-dark *),
+html:not(.dark) .text-rose-400:not(.surface-dark, .surface-dark *) { color: #be123c; }
+html:not(.dark) .text-indigo-100:not(.surface-dark, .surface-dark *),
+html:not(.dark) .text-indigo-200:not(.surface-dark, .surface-dark *),
+html:not(.dark) .text-indigo-300:not(.surface-dark, .surface-dark *),
+html:not(.dark) .text-indigo-400:not(.surface-dark, .surface-dark *) { color: #4338ca; }
+html:not(.dark) .text-fuchsia-100:not(.surface-dark, .surface-dark *),
+html:not(.dark) .text-fuchsia-200:not(.surface-dark, .surface-dark *),
+html:not(.dark) .text-fuchsia-300:not(.surface-dark, .surface-dark *),
+html:not(.dark) .text-fuchsia-400:not(.surface-dark, .surface-dark *) { color: #a21caf; }
+html:not(.dark) .text-zinc-100:not(.surface-dark, .surface-dark *),
+html:not(.dark) .text-zinc-200:not(.surface-dark, .surface-dark *),
+html:not(.dark) .text-zinc-300:not(.surface-dark, .surface-dark *),
+html:not(.dark) .text-slate-100:not(.surface-dark, .surface-dark *),
+html:not(.dark) .text-slate-200:not(.surface-dark, .surface-dark *),
+html:not(.dark) .text-slate-300:not(.surface-dark, .surface-dark *),
+html:not(.dark) .text-gray-100:not(.surface-dark, .surface-dark *),
+html:not(.dark) .text-gray-200:not(.surface-dark, .surface-dark *),
+html:not(.dark) .text-gray-300:not(.surface-dark, .surface-dark *),
+html:not(.dark) .text-neutral-100:not(.surface-dark, .surface-dark *),
+html:not(.dark) .text-neutral-200:not(.surface-dark, .surface-dark *),
+html:not(.dark) .text-neutral-300:not(.surface-dark, .surface-dark *) { color: var(--duet-text2); }
+html:not(.dark) .text-zinc-400:not(.surface-dark, .surface-dark *),
+html:not(.dark) .text-zinc-500:not(.surface-dark, .surface-dark *),
+html:not(.dark) .text-slate-400:not(.surface-dark, .surface-dark *),
+html:not(.dark) .text-slate-500:not(.surface-dark, .surface-dark *),
+html:not(.dark) .text-gray-400:not(.surface-dark, .surface-dark *),
+html:not(.dark) .text-gray-500:not(.surface-dark, .surface-dark *),
+html:not(.dark) .text-neutral-400:not(.surface-dark, .surface-dark *),
+html:not(.dark) .text-neutral-500:not(.surface-dark, .surface-dark *) { color: var(--duet-muted); }
+html:not(.dark) .bg-zinc-700:not(.surface-dark, .surface-dark *),
+html:not(.dark) .bg-zinc-800:not(.surface-dark, .surface-dark *),
+html:not(.dark) .bg-zinc-900:not(.surface-dark, .surface-dark *),
+html:not(.dark) .bg-zinc-950:not(.surface-dark, .surface-dark *),
+html:not(.dark) .bg-slate-700:not(.surface-dark, .surface-dark *),
+html:not(.dark) .bg-slate-800:not(.surface-dark, .surface-dark *),
+html:not(.dark) .bg-slate-900:not(.surface-dark, .surface-dark *),
+html:not(.dark) .bg-slate-950:not(.surface-dark, .surface-dark *) { background-color: var(--duet-soft); }
+html:not(.dark) .border-zinc-500:not(.surface-dark, .surface-dark *),
+html:not(.dark) .border-zinc-600:not(.surface-dark, .surface-dark *),
+html:not(.dark) .border-zinc-700:not(.surface-dark, .surface-dark *),
+html:not(.dark) .border-zinc-800:not(.surface-dark, .surface-dark *),
+html:not(.dark) .border-slate-500:not(.surface-dark, .surface-dark *),
+html:not(.dark) .border-slate-600:not(.surface-dark, .surface-dark *),
+html:not(.dark) .border-slate-700:not(.surface-dark, .surface-dark *),
+html:not(.dark) .border-slate-800:not(.surface-dark, .surface-dark *) { border-color: var(--duet-line2); }

@@ -1,6 +1,8 @@
 "use client";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { FolderOpen, LayoutGrid, LayoutList, Rows2, Rows4, Table2 } from "lucide-react";
+import { useEffect, useState } from "react";
+import { useTheme } from "next-themes";
+import { FolderOpen, LayoutGrid, LayoutList, Monitor, Moon, Rows2, Rows4, Sun, Table2 } from "lucide-react";
 import {
   useViewMode,
   useCompactView,
@@ -43,6 +45,31 @@ function OptionButton({
   );
 }
 
+/** Light / Dark / System (next-themes, saved in this browser; see src/components/ThemeProvider.tsx). */
+function ThemeCard() {
+  const { theme, setTheme } = useTheme();
+  // The saved theme is only known on the client: render nothing selected until mounted.
+  const [mounted, setMounted] = useState(false);
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- client-only value
+  useEffect(() => setMounted(true), []);
+  const current = mounted ? (theme ?? "system") : null;
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle id="theme" className="text-base scroll-mt-24">Theme</CardTitle>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-3">
+        <p className="text-sm text-muted-foreground">Light or dark, or follow your system setting.</p>
+        <div className="flex flex-col sm:flex-row gap-3">
+          <OptionButton active={current === "system"} onClick={() => setTheme("system")} icon={<Monitor className="size-4" />} label="System" description="Match your device's light or dark mode." />
+          <OptionButton active={current === "light"} onClick={() => setTheme("light")} icon={<Sun className="size-4" />} label="Light" description="Always light." />
+          <OptionButton active={current === "dark"} onClick={() => setTheme("dark")} icon={<Moon className="size-4" />} label="Dark" description="Always dark." />
+        </div>
+      </CardContent>
+    </Card>
+  );
+}
+
 export default function LayoutPreferences() {
   const viewMode = useViewMode();
   const compactView = useCompactView();
@@ -50,6 +77,7 @@ export default function LayoutPreferences() {
 
   return (
     <div className="flex flex-col gap-4">
+      <ThemeCard />
       <Card>
         <CardHeader>
           <CardTitle id="card-arrangement" className="text-base scroll-mt-24">Card arrangement</CardTitle>
