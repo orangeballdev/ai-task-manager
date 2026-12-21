@@ -75,6 +75,8 @@ import { modelFitsProvider } from "../lib/slack-provider";
 import { prepareAgentTools, type PreparedAgentTools } from "../lib/agent-tools-runtime";
 import { prepareMcpServers, type PreparedMcpServers } from "../lib/mcp-servers-runtime";
 import { prepareConnectors, type PreparedConnectors } from "../lib/connectors/mcp-host-runtime";
+import { prepareVaultSecrets, redactTaskLog, redactTaskValues, releaseVaultRun } from "../lib/vault/runtime";
+import { VAULT_KEY_ENV_VARS } from "../lib/vault/store";
 import { initTelemetry } from "../lib/otel";
 import { registerDbSizeGauges, withDbTelemetry } from "../lib/db-telemetry";
 import { agentRunErrorType } from "../lib/gen-ai-telemetry";
@@ -233,7 +235,10 @@ async function writeTaskStateFile(
 
 // `member` names the Team member (pipeline stage) that produced the line, so the
 // activity log can prefix it — null for single-agent runs and worker bookkeeping.
-async function log(taskId: string, content: string, level: "info" | "error" | "system" = "info", member: string | null = null) {
+async function log(taskId: string, rawContent: string, level: "info" | "error" | "system" = "info", member: string | null = null) {
+  // Every stored/exported line is scrubbed of the run's vault secrets (and their encodings)
+  // and of well-known token shapes — see src/lib/vault/redact.ts.
+  const content = redactTaskLog(taskId, rawContent);
   await prisma.taskLog.create({ data: { taskId, content, level, member } });
   emitTaskLog(taskId, content, level, member);
 }
@@ -393,6 +398,9 @@ async function runTeamPipeline(
     // starts fresh after an approval decision isn't a resume either.
     const stageIsResume = i === startIndex && isResume && !(resume?.freshStage);
     const prompt = await buildPrompt(stageTask, stageIsResume, stageIsResume ? priorLogs : undefined, globalInstructions, enableAgentDelegation, promptTask.stagedInputs ?? [], promptTask.referencedFiles ?? [], { inlineClaudeMd: !(provider instanceof CliProvider), repoLessonsSection: promptTask.repoLessonsSection ?? "", userPreferencesSection: promptTask.userPreferencesSection ?? "" });
+    // Stored secret values never reach a stage's model either (see the single-agent path).
+    prompt.user = redactTaskValues(taskId, prompt.user);
+    prompt.system = redactTaskValues(taskId, prompt.system);
     prompt.system = `${prompt.system}\n\nA team of agents is handling this task in sequence. You are currently playing the "${member.name}" role (stage ${i + 1} of ${members.length}). Do the work described in your instructions, then stop — do not attempt later stages.`;
     if (toolAccessPrompt) prompt.system = `${prompt.system}\n\n${toolAccessPrompt}`;
 
@@ -894,6 +902,7 @@ async function runTaskOnce(taskId: string) {
     costBudget: task.costBudget,
     connectors: task.connectors,
     toolAccess: task.toolAccess,
+    recurringTemplateId: task.recurringTemplateId,
     repos: task.repos.map((r: { url: string; alias: string }) => ({ url: r.url, alias: r.alias })),
   };
   let approvedPush: Awaited<ReturnType<typeof pushOnlyApproval>> = null;
@@ -1535,6 +1544,24 @@ async function runTaskOnce(taskId: string) {
   if (agentTools.summary.length > 0) await log(taskId, `Tool access — ${agentTools.summary.join(" | ")}`, "system");
   if (agentTools.promptSection) prompt.system = `${prompt.system}\n\n${agentTools.promptSection}`;
 
+  // Secrets vault (docs/design/secrets-vault.md): the secrets granted to this task / its
+  // recurring template / its agent, decrypted now and handed to the agent's process as env
+  // vars — never put in the prompt. Their values are registered with the log redactor first.
+  // Key material is always stripped from the agent's env. A push-only run starts no agent.
+  agentTools.env.unset.push(...VAULT_KEY_ENV_VARS);
+  let vaultPrompt = "";
+  if (!approvedPush) {
+    try {
+      const vault = await prepareVaultSecrets({ id: task.id, title: task.title, agentId: task.agentId, recurringTemplateId: task.recurringTemplateId }, deniedSecrets);
+      Object.assign(agentTools.env.set, vault.env);
+      if (vault.summary) await log(taskId, vault.summary, "system");
+      vaultPrompt = vault.promptSection;
+      if (vault.promptSection) prompt.system = `${prompt.system}\n\n${vault.promptSection}`;
+    } catch (err) {
+      await log(taskId, `Couldn't prepare vault secrets, continuing without them: ${err instanceof Error ? err.message : String(err)}`, "error");
+    }
+  }
+
   // External MCP servers (Settings → MCP Servers): every enabled server is handed to
   // the agent CLI. A broken config is logged and skipped rather than failing the task —
   // unlike tool access, leaving MCP servers out never widens what the agent can do.
@@ -1666,6 +1693,16 @@ async function runTaskOnce(taskId: string) {
     autoCompactWindow,
     backgroundGraceMs,
   });
+  // A secret value pasted into the task text (or carried in from earlier logs) never reaches the model.
+  {
+    const system = redactTaskValues(taskId, prompt.system);
+    const user = redactTaskValues(taskId, prompt.user);
+    if (system !== prompt.system || user !== prompt.user) {
+      prompt.system = system;
+      prompt.user = user;
+      await log(taskId, "Vault — the task text contained a stored secret's value; it was replaced with [secret:<name>] before reaching the model. Use the environment variable instead.", "system");
+    }
+  }
   const provider = makeProvider(runModel, runEffort);
   // A run interrupted by a usage limit or a login hand-off re-opens its own Claude session
   // rather than starting over (src/lib/providers/cli-session.ts).
@@ -1889,7 +1926,7 @@ async function runTaskOnce(taskId: string) {
         getNextMessage,
         isCancelled,
         onTokenUpdate,
-        [agentTools.promptSection, mcpServers.promptSection, connectors.promptSection, toolsPrompt, libraryPrompt, skillsPrompt, voicePrompt, fileRequestsPrompt, librarySavePrompt, subtasksPrompt].filter(Boolean).join("\n\n"),
+        [agentTools.promptSection, vaultPrompt, mcpServers.promptSection, connectors.promptSection, toolsPrompt, libraryPrompt, skillsPrompt, voicePrompt, fileRequestsPrompt, librarySavePrompt, subtasksPrompt].filter(Boolean).join("\n\n"),
         agentSpan,
         parseTeamProgress(task.teamProgress),
         teamStageProvider,
@@ -1904,6 +1941,7 @@ async function runTaskOnce(taskId: string) {
         }, getNextMessage, getWorkspacePath(taskId), isCancelled, onTokenUpdate))
   ).finally(() => {
     stopFileRequestWatcher();
+    releaseVaultRun(taskId);
     return Promise.all([agentTools.cleanup(), mcpServers.cleanup(), connectors.cleanup()]);
   });
 

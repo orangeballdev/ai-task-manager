@@ -29,6 +29,7 @@ import {
   evaluateRules,
   findGrant,
   parseAgentApprovalRequests,
+  parsePayload,
   pushFingerprint,
   pushOnlyGrant,
   ruleAppliesToTask,
@@ -46,6 +47,7 @@ import { resolveToolAccess } from "./agent-tools";
 import { loadAgentToolDefaults } from "./agent-tools-runtime";
 import { providerSupportsMcp } from "./mcp-servers";
 import { AWAITING_APPROVAL_STATUS } from "./team-progress";
+import { listTaskVaultSecrets } from "./vault/runtime";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type PrismaLike = any;
@@ -59,6 +61,8 @@ export interface GateTask {
   costBudget?: number | null;
   connectors?: string | null;
   toolAccess?: string | null;
+  /** A recurring instance inherits its template's vault grants. */
+  recurringTemplateId?: string | null;
   repos: { url: string; alias: string }[];
 }
 
@@ -119,6 +123,8 @@ async function park(prisma: PrismaLike, taskId: string, from: string[]): Promise
 export interface TaskSecret {
   id: string;
   label: string;
+  /** A vault secret marked "ask before every use": one approval covers one run. */
+  askEveryUse?: boolean;
 }
 
 function jsonKeys(raw: string | null | undefined): number {
@@ -133,7 +139,8 @@ function jsonKeys(raw: string | null | undefined): number {
 /**
  * The stored credentials a run of this task would be handed: its selected connected accounts,
  * enabled MCP servers that carry credentials (headers, env or an OAuth sign-in) and granted agent
- * tools that use a token. Ids are `connector:<type>`, `mcp:<name>`, `tool:<id>`.
+ * tools that use a token, and vault secrets granted to the task or its agent. Ids are
+ * `connector:<type>`, `mcp:<name>`, `tool:<id>`, `vault:<name>`.
  */
 export async function listTaskSecrets(prisma: PrismaLike, task: GateTask, providerType: string): Promise<TaskSecret[]> {
   const out: TaskSecret[] = [];
@@ -155,6 +162,8 @@ export async function listTaskSecrets(prisma: PrismaLike, task: GateTask, provid
   for (const { tool, granted } of resolveToolAccess(task.toolAccess, defaults)) {
     if (granted && tool.credentialEnv.length > 0) out.push({ id: `tool:${tool.id}`, label: `${tool.name} token (agent tool)` });
   }
+  // Vault secrets are env vars, so every provider gets them.
+  for (const v of await listTaskVaultSecrets({ id: task.id, title: task.title, agentId: task.agentId, recurringTemplateId: task.recurringTemplateId }, prisma)) out.push(v);
   return out;
 }
 
@@ -194,7 +203,10 @@ export async function preRunApprovalGate(prisma: PrismaLike, task: GateTask, opt
   const state = await loadTaskApprovalState(prisma, task);
   const decisions = secretDecisions(state.requests);
   const result: PreRunGateResult = { parked: false, deniedSecrets: decisions.rejected };
-  if (state.rules.length === 0) return result;
+  // Vault secrets marked "ask before every use" need a fresh approval for each run, rules or not.
+  const allSecrets = await listTaskSecrets(prisma, task, opts.providerType);
+  const everyUse = allSecrets.filter((s) => s.askEveryUse && !decisions.rejected.has(s.id));
+  if (state.rules.length === 0 && everyUse.length === 0) return result;
   const toAsk: NewRequest[] = [];
 
   // Cost: once approved for this task, it isn't asked again.
@@ -220,12 +232,17 @@ export async function preRunApprovalGate(prisma: PrismaLike, task: GateTask, opt
   // Secrets: each one is decided once per task.
   const hasSecretRules = state.rules.some((r) => r.action === "use_secret" && ruleAppliesToTask(r, state.scope));
   const secretPending = state.requests.some((r) => r.action === "use_secret" && r.status === "pending");
-  if (hasSecretRules && !secretPending) {
-    const secrets = (await listTaskSecrets(prisma, task, opts.providerType)).filter((s) => !decisions.approved.has(s.id) && !decisions.rejected.has(s.id));
+  if ((hasSecretRules || everyUse.length > 0) && !secretPending) {
+    const unusedApproval = (id: string) =>
+      state.requests.some(
+        (r) => r.action === "use_secret" && r.status === "approved" && !r.consumedAt && (parsePayload<{ secrets?: { id: string }[] }>(r.payload).secrets ?? []).some((x) => x.id === id),
+      );
+    const secrets = allSecrets.filter((s) => !decisions.rejected.has(s.id) && (s.askEveryUse ? !unusedApproval(s.id) : !decisions.approved.has(s.id)));
     const needed: { secret: TaskSecret; evaluation: RuleEvaluation }[] = [];
     for (const secret of secrets) {
-      const evaluation = evaluateRules(state.rules, state.scope, { action: "use_secret", secret: secret.id });
-      if (evaluation.required) needed.push({ secret, evaluation });
+      const evaluation = hasSecretRules ? evaluateRules(state.rules, state.scope, { action: "use_secret", secret: secret.id }) : null;
+      if (evaluation?.required) needed.push({ secret, evaluation });
+      else if (secret.askEveryUse) needed.push({ secret, evaluation: { required: true, deciding: [], reason: "This vault secret asks for approval before every use" } });
     }
     if (needed.length > 0) {
       const reasons = [...new Set(needed.map((n) => n.evaluation.reason))];

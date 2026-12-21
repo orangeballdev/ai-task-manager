@@ -329,6 +329,7 @@ model Task {
   subtasks              Task[]      @relation("Subtasks")
   recurringTemplate     Task?       @relation("RecurringInstances", fields: [recurringTemplateId], references: [id], onDelete: SetNull)
   recurringInstances    Task[]      @relation("RecurringInstances")
+  vaultGrants           VaultGrant[]
   aiProvider            AIProvider? @relation(fields: [aiProviderId], references: [id], onDelete: SetNull)
   dependsOn             Task?       @relation("TaskDependency", fields: [dependsOnTaskId], references: [id], onDelete: SetNull)
   dependents            Task[]      @relation("TaskDependency")
@@ -1486,6 +1487,7 @@ model Agent {
   tasks               Task[]
   memoryNotes         AgentMemoryNote[]
   approvalRules       ApprovalRule[]
+  vaultGrants         VaultGrant[]
 
   @@index([status])
 }
@@ -1640,4 +1642,85 @@ model RecentPin {
   @@unique([userKey, taskId])
   @@index([userKey, createdAt])
   @@index([taskId])
+}
+
+// Secrets vault (docs/design/secrets-vault.md). A stored secret: envelope-encrypted value
+// (per-secret data key wrapped by the KEK from SECRETS_MASTER_KEY / vault.key), never returned
+// by any API. Pure rules: src/lib/vault/vault.ts; crypto: vault/crypto.ts; DB: vault/store.ts.
+model VaultSecret {
+  id              String    @id @default(cuid())
+  // Slug used by grants, approval rules (vault:<name>) and the prompt.
+  name            String    @unique
+  // api_key | generic | login
+  kind            String    @default("api_key")
+  description     String?
+  // Default env var it's injected as (api_key/generic).
+  envVar          String?
+  // login: the site's origin and the (non-secret) username.
+  origin          String?
+  username        String?
+  // builtin | onepassword | bitwarden (external backends: follow-up)
+  backend         String    @default("builtin")
+  // External backends: the item reference (op://vault/item/field).
+  externalRef     String?
+  // builtin: "v1:" + AES-256-GCM(value, DEK, aad=vault:<id>)
+  ciphertext      String?
+  // builtin: "<keyId>:" + AES-256-GCM(DEK, KEK, aad=dek:<id>)
+  wrappedKey      String?
+  keyId           String?
+  // Masked last characters for the UI ("••••1a2b").
+  hint            String?
+  // Ask for approval before every use (one approval = one run).
+  requireApproval Boolean   @default(false)
+  ownerUserId     String?
+  createdByUserId String?
+  lastUsedAt      DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+  grants          VaultGrant[]
+}
+
+// "This secret may be used by task X / agent Y". The only way a value reaches a run.
+model VaultGrant {
+  id              String      @id @default(cuid())
+  secretId        String
+  secret          VaultSecret @relation(fields: [secretId], references: [id], onDelete: Cascade)
+  // task | agent
+  scope           String
+  taskId          String?
+  task            Task?       @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  agentId         String?
+  agent           Agent?      @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  // Overrides the secret's env var for this grant.
+  envVar          String?
+  createdByUserId String?
+  createdAt       DateTime    @default(now())
+
+  @@index([secretId])
+  @@index([taskId])
+  @@index([agentId])
+}
+
+// Append-only audit log of every vault access and change. No FKs: it outlives the task and
+// the secret (names/titles are copied).
+model VaultAccess {
+  id                String   @id @default(cuid())
+  secretId          String?
+  secretName        String
+  taskId            String?
+  taskTitle         String?
+  agentId           String?
+  // inject | browser_fill | create | update | delete | grant | revoke
+  action            String
+  // injected | denied | awaiting_approval | missing | decrypt_failed | not_injectable | env_conflict | ok
+  outcome           String
+  detail            String?
+  approvalRequestId String?
+  // "worker", a user id, "API · key"…
+  actor             String?
+  createdAt         DateTime @default(now())
+
+  @@index([secretId])
+  @@index([taskId])
+  @@index([createdAt])
 }

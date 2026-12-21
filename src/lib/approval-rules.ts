@@ -65,7 +65,7 @@ export const APPROVAL_ACTION_META: Record<ApprovalAction, ApprovalActionMeta> = 
   },
   use_secret: {
     label: "Use a stored secret",
-    description: "Before a task runs with access to a connected account, an MCP server's credentials or an agent tool token, it asks.",
+    description: "Before a task runs with access to a connected account, an MCP server's credentials, an agent tool token or a vault secret, it asks.",
     phase: "before_run",
     onReject: "The task runs without those credentials, and the agent is told why.",
   },
@@ -140,7 +140,7 @@ export interface RuleConfig {
   usd?: number;
   /** cost_over + require: also ask when there's no estimate yet. */
   requireWhenUnknown?: boolean;
-  /** use_secret: secret ids or globs ("connector:gmail", "mcp:*", "tool:github-cli"); empty = any. */
+  /** use_secret: secret ids or globs ("connector:gmail", "mcp:*", "tool:github-cli", "vault:stripe-*"); empty = any. */
   secrets?: string[];
 }
 
@@ -197,8 +197,8 @@ export function normalizeRuleConfig(action: ApprovalAction, effect: RuleEffect, 
     const s = stringList(obj.secrets, "config.secrets", 50, 200);
     if (!s.ok) return s;
     for (const id of s.value) {
-      if (!/^(connector|mcp|tool):[A-Za-z0-9_*.-]+$|^\*$/.test(id)) {
-        return { ok: false, error: `'${id}' isn't a secret id — use connector:<type>, mcp:<server name> or tool:<tool id> (* matches anything).` };
+      if (!/^(connector|mcp|tool|vault):[A-Za-z0-9_*.-]+$|^\*$/.test(id)) {
+        return { ok: false, error: `'${id}' isn't a secret id — use connector:<type>, mcp:<server name>, tool:<tool id> or vault:<secret name> (* matches anything).` };
       }
     }
     return { ok: true, value: { secrets: s.value } };
