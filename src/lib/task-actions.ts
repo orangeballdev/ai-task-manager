@@ -25,6 +25,7 @@ import { existingTeamId } from "@/lib/teams";
 import { AWAITING_APPROVAL_STATUS, addressFollowUpToMember, approveStage, liveMessageBlocker, parseTeamProgress, requestStageRestartByName, requestStageRevision, serializeTeamProgress } from "@/lib/team-progress";
 import { applyFileReviews, fileChangesContext, parseFileReviews, resumeStageForChanges, type FileReviewInput } from "@/lib/file-review";
 import { readStoredManifest } from "@/lib/output-manifest";
+import { planReviewDecision } from "@/lib/review-only";
 import {
   REVIEW_ONLY_CHANGES_REFUSAL,
   REVIEW_ONLY_RUN_REFUSAL,
@@ -670,6 +671,46 @@ export async function requestTaskChanges(id: string, description: string): Promi
   // Rule suggestions: repeated feedback becomes a suggested permanent rule (keyword grouping;
   // a model runs only when a group crosses the threshold).
   triggerFeedbackSignal(id, text);
+  return { ok: true, value: updated };
+}
+
+export type ReviewDecision = "approve" | "request_changes" | "reopen";
+
+/**
+ * A whole-task review decision (MCP review_task, the Inbox): `approve` marks it reviewed and
+ * moves it to Done (it doesn't merge a PR), `reopen` moves a Done task back to In Review — both
+ * append `feedback` to the notes, labelled with `via` — and `request_changes` re-runs it with
+ * `feedback` as the new instructions (requestTaskChanges()).
+ */
+export async function reviewTask(
+  id: string,
+  decision: ReviewDecision,
+  feedback?: string | null,
+  via = "API",
+): Promise<ActionResult<Task & { repos: TaskRepo[] }>> {
+  const task = await prisma.task.findUnique({ where: { id }, include: { repos: true } });
+  if (!task) return fail(404, "not_found", `No task found with id '${id}'.`);
+  const plan = planReviewDecision(task, decision);
+  if (plan.kind === "error") return fail(409, "invalid_state", plan.message);
+  const text = feedback?.trim() || null;
+  if (plan.kind === "request_changes") {
+    if (!text) return fail(400, "invalid_request", "Feedback is required to request changes — it becomes the agent's instructions.");
+    return requestTaskChanges(id, text);
+  }
+  const note = text ? `[${decision === "approve" ? "Approved" : "Reopened"} via ${via}] ${text}` : null;
+  const updated = await prisma.task.update({
+    where: { id },
+    data: {
+      reviewStatus: plan.reviewStatus,
+      ...(note && { notes: [task.notes, note].filter(Boolean).join("\n\n") }),
+    },
+    include: { repos: true },
+  });
+  if (decision === "approve" && task.reviewStatus !== "done") {
+    recordTaskReview(id, "approved");
+    triggerMemoryExtraction(id, { kind: "approved", feedback: text ?? undefined });
+    if (text) triggerPreferenceLearning({ kind: "review_feedback", text }, { taskId: id });
+  }
   return { ok: true, value: updated };
 }
 

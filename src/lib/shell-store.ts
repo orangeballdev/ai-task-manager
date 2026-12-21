@@ -1,5 +1,5 @@
 // The DB half of the Calm Duet app shell: what the icon rail, the sidebar (Inbox badge,
-// Recent tasks, this month's spend) and the /inbox page show. Rendered once by the root
+// Recent tasks, this month's spend). The Inbox's items come from src/lib/inbox-store.ts. Rendered once by the root
 // layout and then refreshed by the sidebar through GET /api/shell. Pure rules in
 // src/lib/shell.ts.
 import { prisma } from "./db";
@@ -7,7 +7,8 @@ import { getEnabledPlugins } from "./workload-settings";
 import { enabledWorkloads } from "../plugins/registry";
 import { getSavedRepos } from "./repos";
 import { loadShellAgents } from "./agents-store";
-import { needsUser, recentRowContext, recentRowStatus, type ShellData, type ShellTask } from "./shell";
+import { loadInboxItems } from "./inbox-store";
+import { recentRowContext, recentRowStatus, type ShellData, type ShellTask } from "./shell";
 
 export type { ShellAgent, ShellData, ShellTask, ShellWorkload } from "./shell";
 
@@ -64,25 +65,6 @@ function startOfMonth(now = new Date()): Date {
   return new Date(now.getFullYear(), now.getMonth(), 1);
 }
 
-/** Every task that needs the user, newest first (the Inbox list). */
-export async function loadNeedsYouTasks(): Promise<ShellTask[]> {
-  const rows = (await prisma.task.findMany({
-    where: {
-      isRecurringTemplate: false,
-      OR: [
-        { status: "awaiting_approval" },
-        // `not: "done"` alone would drop NULL rows (SQL NULL semantics), so NULL is listed explicitly.
-        { status: { in: ["completed", "no_changes"] }, OR: [{ reviewStatus: null }, { reviewStatus: { not: "done" } }] },
-      ],
-    },
-    select: SHELL_TASK_SELECT,
-    orderBy: { updatedAt: "desc" },
-    take: 500,
-  })) as ShellTaskRow[];
-  const now = new Date();
-  return rows.filter((r) => needsUser(r)).map((r) => toShellTask(r, now));
-}
-
 async function monthSpend(): Promise<number> {
   const since = startOfMonth();
   const [tasks, usage] = await Promise.all([
@@ -93,23 +75,23 @@ async function monthSpend(): Promise<number> {
 }
 
 export async function loadShellData(): Promise<ShellData> {
-  const [recentRows, needsYou, taskCount, spend, enabled, agents] = await Promise.all([
+  const inbox = await loadInboxItems().catch(() => []);
+  const [recentRows, taskCount, spend, enabled, agents] = await Promise.all([
     prisma.task.findMany({
       where: { isRecurringTemplate: false },
       select: SHELL_TASK_SELECT,
       orderBy: { updatedAt: "desc" },
       take: RECENT_LIMIT,
     }) as Promise<ShellTaskRow[]>,
-    loadNeedsYouTasks(),
     prisma.task.count({ where: { isRecurringTemplate: false } }),
     monthSpend().catch(() => 0),
     getEnabledPlugins(prisma),
-    loadShellAgents(),
+    loadShellAgents(new Date(), undefined, inbox),
   ]);
   const now = new Date();
   return {
     recent: recentRows.map((r) => toShellTask(r, now)),
-    needsYouCount: needsYou.length,
+    needsYouCount: inbox.length,
     taskCount,
     monthSpend: spend,
     workloads: enabledWorkloads(enabled).map((p) => ({ id: p.id, label: p.label, icon: p.icon })),

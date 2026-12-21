@@ -174,6 +174,28 @@ const CYCLE_EXAMPLE = {
   finishedAt: "2026-12-21T09:04:12.000Z",
 };
 
+const INBOX_ITEM_EXAMPLE = {
+  id: "review:clt9task0001",
+  kind: "review",
+  type: "review",
+  tag: "Finished · Review",
+  title: "Document the /billing endpoints",
+  summary: "Added docs/api.md sections for the 4 billing endpoints, with request and response examples.",
+  body: "Added docs/api.md sections for the 4 billing endpoints, with request and response examples.\n\n- GET /billing/invoices\n- …",
+  preview: { kind: "links", items: [{ label: "Pull request", href: "https://github.com/acme/api/pull/412" }] },
+  createdAt: "2026-12-21T09:30:00.000Z",
+  tone: "review",
+  agent: { id: "cmagent0001", name: "Docs keeper", href: "/agents/cmagent0001", initials: "DK", avatarBg: "#e7efff", avatarFg: "#2f4fb3" },
+  task: { id: "clt9task0001", title: "Document the /billing endpoints", href: "/tasks/clt9task0001", workload: "coding", context: "api", contextIsRepo: true, status: "completed" },
+  href: "/tasks/clt9task0001",
+  actions: {
+    primary: { decision: "approve", label: "Mark done", feedback: "optional", done: "Marked done" },
+    secondary: { decision: "reject", label: "Request changes", feedback: "required", done: "Changes requested" },
+    reply: { decision: "reply", label: "Reply", feedback: "required", done: "Follow-up sent" },
+  },
+  replyPlaceholder: "Reply to Docs keeper…",
+};
+
 const AGENT_ID_PARAM: ApiParam = { name: "id", type: "string", required: true, description: "Agent id (from GET /api/v1/agents).", example: "cmagent0001" };
 const AGENT_FIELD_PARAMS: ApiParam[] = [
   { name: "name", type: "string", description: "Short name. Required on create." },
@@ -1138,6 +1160,47 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     bodyExample: JSON.stringify({ repoUrl: "https://github.com/acme/api.git" }, null, 2),
     successStatus: 201,
     responseExample: JSON.stringify({ data: { scan: { ...SCAN_EXAMPLE, trigger: "manual", status: "running", proposalCount: 0, duplicateCount: 0, inputTokens: null, outputTokens: null, estimatedCost: null, finishedAt: null }, task: { id: "clt9scan0000", title: "Suggest tasks: api" } } }, null, 2),
+  },
+  {
+    id: "list-inbox",
+    method: "GET",
+    path: "/api/v1/inbox",
+    summary: "List the Inbox",
+    description:
+      "Everything waiting for a human, newest first: team stage approvals and tool requests (tasks `awaiting_approval`), " +
+      "finished tasks In Review with no decision yet, and pending proposals from agents. Each item has an `id` " +
+      "(`<kind>:<task or proposal id>`), its `kind` and filter `type`, the source `agent` and `task`, a `summary`, the full " +
+      "`body`, `createdAt` and its `actions` — the primary (`approve`), secondary (`reject`) and `reply` decisions with " +
+      "their labels and whether feedback is required. `counts` and `sources` cover every open item, whatever the filter. " +
+      "Decide an item with `POST /api/v1/inbox/decide`.",
+    queryParams: [
+      { name: "type", type: "string", description: "approval, proposal, review or question." },
+      { name: "agent", type: "string", description: "Only this agent's items (an agent id), or `tasks` for items no agent owns." },
+      { name: "limit", type: "number", description: "At most this many items (1–500, default 200)." },
+    ],
+    successStatus: 200,
+    responseExample: JSON.stringify({ data: [INBOX_ITEM_EXAMPLE], counts: { all: 1, approval: 0, proposal: 0, review: 1, question: 0 }, sources: [{ key: "cmagent0001", name: "Docs keeper", count: 1, agent: INBOX_ITEM_EXAMPLE.agent }], total: 1 }, null, 2),
+  },
+  {
+    id: "decide-inbox-item",
+    method: "POST",
+    path: "/api/v1/inbox/decide",
+    summary: "Decide an Inbox item",
+    description:
+      "Carries out one decision on an item from `GET /api/v1/inbox`, exactly like its buttons in the app. `approve` is the " +
+      "item's primary action (approve a team stage, approve or retry a tool request, mark a review done, accept a proposal); " +
+      "`reject` the secondary one (ask for a stage revision, decline a tool request, request changes, dismiss a proposal); " +
+      "`reply` sends `feedback` to the task's agent as a message. `feedback` is notes / a reason / the reply text, and is " +
+      "required for revisions, change requests and replies. Errors: 400 `invalid_request`, 404 `not_found`, 409 " +
+      "`invalid_state` when the item was already decided.",
+    bodyParams: [
+      { name: "id", type: "string", required: true, description: "Inbox item id, e.g. `review:clt9task0001`." },
+      { name: "decision", type: "string", required: true, description: "approve, reject or reply." },
+      { name: "feedback", type: "string", description: "Notes, a reason, or the reply text." },
+    ],
+    bodyExample: JSON.stringify({ id: "review:clt9task0001", decision: "reject", feedback: "Add an example error response for each endpoint." }, null, 2),
+    successStatus: 200,
+    responseExample: JSON.stringify({ data: { id: "review:clt9task0001", decision: "reject", message: "Changes requested — the task runs again." } }, null, 2),
   },
   {
     id: "list-agents",

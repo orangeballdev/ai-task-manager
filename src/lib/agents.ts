@@ -901,16 +901,62 @@ function hashOf(s: string): number {
   return h;
 }
 
-export interface AgentShellInput {
-  id: string;
-  name: string;
+/** The four live states an agent can be in (shown as a coloured dot on agent rows, cards and headers). */
+export type AgentLiveState = "working" | "idle" | "needs_you" | "blocked";
+
+export interface AgentLiveInput {
   status: string;
   statusReason?: string | null;
   /** A cycle is in flight or one of its tasks is running. */
   working: boolean;
-  /** Its tasks waiting in review / approval. */
-  needsReview: number;
+  /** Open Inbox items from this agent (src/lib/inbox.ts): approvals, reviews, proposals, questions. */
+  openInboxItems: number;
   nextWakeAt: Date | null;
+  /** The status of its most recent cycle ("failed" blocks it until a later cycle succeeds). */
+  lastCycleStatus?: string | null;
+  lastCycleError?: string | null;
+  /** Connector types it uses that aren't signed in (connected) for its owner. */
+  missingConnectors?: string[];
+}
+
+export interface AgentLiveStatus {
+  state: AgentLiveState;
+  label: string;
+  tone: "running" | "needs" | "blocked" | "review" | "scheduled" | "idle" | "muted";
+  /** After the status word: "Weekly budget reached", "2 in your inbox", "next run in 3h". */
+  detail?: string;
+}
+
+const firstClause = (s: string) => s.split(/[:\n]/)[0].trim().slice(0, 80);
+
+/**
+ * The derived status of an agent: Blocked (over budget, its last cycle failed, or a connector
+ * it uses isn't connected) → Working (a cycle or one of its tasks is running) → Needs you (an
+ * open Inbox item from it) → Idle (sleeping, with the next wake). Paused / goal-reached agents
+ * are Idle with that as the detail unless something above applies.
+ */
+export function deriveAgentStatus(a: AgentLiveInput, now: Date = new Date()): AgentLiveStatus {
+  const inbox = a.openInboxItems > 0 ? `${a.openInboxItems} in your inbox` : undefined;
+  if (a.status === "blocked") {
+    return { state: "blocked", label: "Blocked", tone: "blocked", detail: a.statusReason ? firstClause(a.statusReason) : "over budget" };
+  }
+  const missing = (a.missingConnectors ?? []).filter(Boolean);
+  if (missing.length > 0) {
+    return { state: "blocked", label: "Blocked", tone: "blocked", detail: `${missing.join(", ")} not connected` };
+  }
+  if (a.lastCycleStatus === "failed" && !a.working) {
+    return { state: "blocked", label: "Blocked", tone: "blocked", detail: a.lastCycleError ? `last cycle failed: ${firstClause(a.lastCycleError)}` : "last cycle failed" };
+  }
+  if (a.working) return { state: "working", label: "Working", tone: "running", detail: inbox };
+  if (a.openInboxItems > 0) return { state: "needs_you", label: "Needs you", tone: "needs", detail: inbox };
+  if (a.status === "completed") return { state: "idle", label: "Idle", tone: "idle", detail: "goal reached" };
+  if (a.status === "paused") return { state: "idle", label: "Idle", tone: "idle", detail: "paused" };
+  return { state: "idle", label: "Idle", tone: a.nextWakeAt ? "scheduled" : "idle", detail: a.nextWakeAt ? untilText(a.nextWakeAt, now) : undefined };
+}
+
+export interface AgentShellInput extends AgentLiveInput {
+  id: string;
+  name: string;
 }
 
 function untilText(d: Date, now: Date): string {
@@ -920,18 +966,27 @@ function untilText(d: Date, now: Date): string {
   return h < 48 ? `next run in ${h}h` : `next run in ${Math.round(h / 24)}d`;
 }
 
-/** The sidebar's row for an agent: status word + tone, a short detail, the needs-you dot. */
-export function agentShellRow(a: AgentShellInput, now: Date = new Date()): {
+/** An agent's avatar: two letters on a pastel colour picked from its id. */
+export function agentAvatar(id: string, name: string): { initials: string; avatarBg: string; avatarFg: string } {
+  const [avatarBg, avatarFg] = AVATAR_COLOURS[hashOf(id) % AVATAR_COLOURS.length];
+  return { initials: agentInitials(name), avatarBg, avatarFg };
+}
+
+export interface AgentShellRow {
   id: string; name: string; href: string; initials: string; avatarBg: string; avatarFg: string;
-  statusLabel: string; tone: "running" | "needs" | "blocked" | "review" | "scheduled" | "idle" | "muted"; detail?: string; needsYou: boolean;
-} {
-  const [avatarBg, avatarFg] = AVATAR_COLOURS[hashOf(a.id) % AVATAR_COLOURS.length];
-  const base = { id: a.id, name: a.name, href: `/agents/${a.id}`, initials: agentInitials(a.name), avatarBg, avatarFg };
-  const reviewDetail = a.needsReview > 0 ? `${a.needsReview} to review` : undefined;
-  if (a.status === "blocked") return { ...base, statusLabel: "Blocked", tone: "blocked", detail: a.statusReason ? a.statusReason.split(":")[0] : undefined, needsYou: true };
-  if (a.status === "completed") return { ...base, statusLabel: "Goal reached", tone: "muted", detail: reviewDetail, needsYou: a.needsReview > 0 };
-  if (a.status === "paused") return { ...base, statusLabel: "Paused", tone: "muted", detail: reviewDetail, needsYou: a.needsReview > 0 };
-  if (a.working) return { ...base, statusLabel: "Working", tone: "running", detail: reviewDetail, needsYou: a.needsReview > 0 };
-  if (a.needsReview > 0) return { ...base, statusLabel: "Needs review", tone: "review", detail: reviewDetail, needsYou: true };
-  return { ...base, statusLabel: "Idle", tone: a.nextWakeAt ? "scheduled" : "idle", detail: a.nextWakeAt ? untilText(a.nextWakeAt, now) : undefined, needsYou: false };
+  statusLabel: string; tone: AgentLiveStatus["tone"]; detail?: string; needsYou: boolean; state: AgentLiveState;
+}
+
+/** A sidebar row from an already derived status; the needs-you dot shows for inbox items or a block. */
+export function agentShellRowFrom(a: { id: string; name: string }, s: AgentLiveStatus, openInboxItems: number): AgentShellRow {
+  return {
+    id: a.id, name: a.name, href: `/agents/${a.id}`, ...agentAvatar(a.id, a.name),
+    statusLabel: s.label, tone: s.tone, detail: s.detail, state: s.state,
+    needsYou: openInboxItems > 0 || s.state === "blocked",
+  };
+}
+
+/** The sidebar's row for an agent: its derived status (deriveAgentStatus) + the needs-you dot. */
+export function agentShellRow(a: AgentShellInput, now: Date = new Date()): AgentShellRow {
+  return agentShellRowFrom(a, deriveAgentStatus(a, now), a.openInboxItems);
 }

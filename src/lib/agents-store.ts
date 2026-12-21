@@ -30,6 +30,9 @@ import { normalizeScope } from "./git-urls";
 import { getWorkspacePath } from "./workspace";
 import { createTaskFromInput } from "./task-actions";
 import { cronExpressionError, nextCronAfter } from "./task-suggestions-schedule";
+import { loadInboxItems } from "./inbox-store";
+import { openItemsByAgent, type InboxItem } from "./inbox";
+import { getConnectorType } from "./connectors/registry";
 import {
   ACTIONS_FILE,
   AGENT_TASK_LABEL,
@@ -39,7 +42,10 @@ import {
   WEEK_MS,
   ZERO_SPEND,
   addSpend,
-  agentShellRow,
+  agentShellRowFrom,
+  deriveAgentStatus,
+  type AgentLiveStatus,
+  type AgentShellRow,
   budgetBlockReason,
   budgetsOf,
   buildAgentTaskContext,
@@ -194,10 +200,54 @@ export interface AgentDetails extends PublicAgent {
   openTaskCount: number;
   nextWakeAt: string | null;
   lastCycle: PublicCycle | null;
+  /** Working / Idle / Needs you / Blocked (deriveAgentStatus) — the coloured dot on cards and headers. */
+  liveStatus: AgentLiveStatus;
+  /** Open Inbox items from this agent. */
+  inboxCount: number;
+}
+
+/** What the derived status needs beyond the agent row: open Inbox items per agent and connected connectors. */
+export interface AgentLiveContext {
+  openItems: Map<string, number>;
+  connected: { type: string; ownerUserId: string | null }[];
+}
+
+export async function loadAgentLiveContext(db: Db = prisma, items?: InboxItem[]): Promise<AgentLiveContext> {
+  const [inbox, connected] = await Promise.all([
+    items ? Promise.resolve(items) : loadInboxItems(db).catch(() => [] as InboxItem[]),
+    db.connector.findMany({ where: { status: "connected" }, select: { type: true, ownerUserId: true } }).catch(() => []),
+  ]);
+  return { openItems: openItemsByAgent(inbox), connected };
+}
+
+/** Names of the connectors an agent uses that its owner hasn't got connected. */
+export function missingConnectorsFor(a: { connectors?: string | null; createdByUserId?: string | null }, ctx: AgentLiveContext): string[] {
+  const owner = a.createdByUserId ?? null;
+  return parseStoredStringList(a.connectors ?? null)
+    .filter((type) => !ctx.connected.some((c) => c.type === type && (c.ownerUserId ?? null) === owner))
+    .map((type) => getConnectorType(type)?.name ?? type);
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-async function details(a: any, now: Date, db: Db): Promise<AgentDetails> {
+async function liveStatusOf(a: any, ctx: AgentLiveContext, inFlight: boolean, next: Date | null, now: Date, db: Db): Promise<AgentLiveStatus> {
+  const [running, lastEnded] = await Promise.all([
+    db.task.count({ where: { agentId: a.id, status: { in: ["running", "installing_tools"] } } }),
+    db.agentCycle.findFirst({ where: { agentId: a.id, status: { in: ["completed", "idle", "failed", "blocked"] } }, orderBy: { createdAt: "desc" }, select: { status: true, error: true } }),
+  ]);
+  return deriveAgentStatus({
+    status: a.status,
+    statusReason: a.statusReason,
+    working: inFlight || running > 0,
+    openInboxItems: ctx.openItems.get(a.id) ?? 0,
+    nextWakeAt: next,
+    lastCycleStatus: lastEnded?.status ?? null,
+    lastCycleError: lastEnded?.error ?? null,
+    missingConnectors: missingConnectorsFor(a, ctx),
+  }, now);
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function details(a: any, now: Date, db: Db, live?: AgentLiveContext): Promise<AgentDetails> {
   const [spend, openTaskCount, last, inFlight, team] = await Promise.all([
     agentSpend(a.id, now, db),
     db.task.count({ where: { agentId: a.id, status: { in: ACTIVE_TASK_STATUSES }, isRecurringTemplate: false } }),
@@ -206,8 +256,12 @@ async function details(a: any, now: Date, db: Db): Promise<AgentDetails> {
     a.teamId ? db.team.findUnique({ where: { id: a.teamId }, select: { id: true, name: true } }) : null,
   ]);
   const next = nextScheduledWake({ status: a.status, schedule: a.schedule, createdAt: a.createdAt, lastWokeAt: a.lastWokeAt, inFlight: !!inFlight }, now, nextCronAfter);
+  const ctx = live ?? (await loadAgentLiveContext(db));
+  const liveStatus = await liveStatusOf(a, ctx, !!inFlight, next, now, db);
   return {
     ...serializeAgent(a),
+    liveStatus,
+    inboxCount: ctx.openItems.get(a.id) ?? 0,
     team: team ?? null,
     spend,
     openTaskCount,
@@ -224,8 +278,9 @@ export async function listAgents(input: { status?: unknown } = {}, db: Db = pris
   }
   const rows = await db.agent.findMany({ where, orderBy: { createdAt: "asc" } });
   const now = new Date();
+  const live = rows.length ? await loadAgentLiveContext(db) : undefined;
   const out: AgentDetails[] = [];
-  for (const r of rows) out.push(await details(r, now, db));
+  for (const r of rows) out.push(await details(r, now, db, live));
   return { ok: true, value: out };
 }
 
@@ -703,18 +758,17 @@ export async function runAgentCycleTick(now: Date = new Date(), deps: CycleDeps 
 // ---------------------------------------------------------------------------------------
 
 /** ShellData.agents: one row per agent, never throwing (the table may predate the migration). */
-export async function loadShellAgents(now: Date = new Date(), db: Db = prisma): Promise<ReturnType<typeof agentShellRow>[]> {
+export async function loadShellAgents(now: Date = new Date(), db: Db = prisma, inboxItems?: InboxItem[]): Promise<AgentShellRow[]> {
   try {
     const agents = await db.agent.findMany({ orderBy: { createdAt: "asc" }, take: 20 });
-    const out: ReturnType<typeof agentShellRow>[] = [];
+    if (agents.length === 0) return [];
+    const live = await loadAgentLiveContext(db, inboxItems);
+    const out: AgentShellRow[] = [];
     for (const a of agents) {
-      const [inFlight, running, needsReview] = await Promise.all([
-        inFlightCycle(a.id, db),
-        db.task.count({ where: { agentId: a.id, status: "running" } }),
-        db.task.count({ where: { agentId: a.id, OR: [{ reviewStatus: "in_review" }, { status: "awaiting_approval" }] } }),
-      ]);
+      const inFlight = await inFlightCycle(a.id, db);
       const next = nextScheduledWake({ status: a.status, schedule: a.schedule, createdAt: a.createdAt, lastWokeAt: a.lastWokeAt, inFlight: !!inFlight }, now, nextCronAfter);
-      out.push(agentShellRow({ id: a.id, name: a.name, status: a.status, statusReason: a.statusReason, working: !!inFlight || running > 0, needsReview, nextWakeAt: next }, now));
+      const s = await liveStatusOf(a, live, !!inFlight, next, now, db);
+      out.push(agentShellRowFrom(a, s, live.openItems.get(a.id) ?? 0));
     }
     return out;
   } catch {

@@ -132,7 +132,7 @@ export interface ShellWorkload {
 
 export interface ShellData {
   recent: ShellTask[];
-  /** Tasks that need the user (the Inbox badge). */
+  /** Open Inbox items (src/lib/inbox-store.ts) — the Inbox badge. */
   needsYouCount: number;
   /** Tasks on the board (excluding recurring templates). */
   taskCount: number;
@@ -157,6 +157,8 @@ export interface ShellAgent {
   /** After the status word: "reviewing PR #412", "next run in 3h". */
   detail?: string;
   needsYou: boolean;
+  /** The derived status (deriveAgentStatus in src/lib/agents.ts). */
+  state?: "working" | "idle" | "needs_you" | "blocked";
 }
 
 // ---------------------------------------------------------------------------------------

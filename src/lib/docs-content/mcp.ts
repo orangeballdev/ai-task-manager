@@ -223,6 +223,21 @@ export const MCP_USE_CASES: { id: string; title: string; intro: string; prompts:
     ],
   },
   {
+    id: "inbox",
+    title: "Work through your Inbox",
+    intro:
+      "list_inbox returns everything waiting for you, newest first — team stages to approve, tool requests, finished tasks to " +
+      "review and proposals from agents — each with the agent or task it comes from, a summary, the full content and the " +
+      "actions it offers. Filter by type (approval, proposal, review, question) or by agent. decide_inbox_item carries out one " +
+      "decision exactly like the Inbox's buttons: approve (Approve, Retry, Mark done, Accept), reject (Request changes, Decline, " +
+      "Dismiss) or reply (a message to the task's agent), with optional feedback — required for change requests and replies.",
+    prompts: [
+      "What's in my inbox?",
+      "Approve the docs agent's pending stage, and mark the two finished review tasks done.",
+      "Decline the whisperx tool request and tell the agent to use the existing transcription instead.",
+    ],
+  },
+  {
     id: "teams",
     title: "Manage agent teams",
     intro:

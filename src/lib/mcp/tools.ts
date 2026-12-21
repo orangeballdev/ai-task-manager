@@ -9,9 +9,6 @@
 // Deliberately not exposed: deleting tasks, and editing settings/providers/teams.
 // Those are irreversible or global, and are one click away in the UI.
 import { parseToolRequestState } from "@/lib/agent-packages";
-import { recordTaskReview } from "@/lib/task-evaluation";
-import { triggerMemoryExtraction } from "@/lib/repo-memory-runtime";
-import { triggerPreferenceLearning } from "@/lib/user-preferences-runtime";
 import { buildTeamProgressView, parseTeamProgress } from "@/lib/team-progress";
 import { prisma } from "@/lib/db";
 import { CONNECTOR_TYPES, CONNECTOR_TYPE_IDS, normalizeConnectorSelection } from "@/lib/connectors/registry";
@@ -45,7 +42,7 @@ import { getModelsForProviderType } from "@/lib/models";
 import { modelFitsProvider } from "@/lib/slack-provider";
 import { columnFor } from "@/lib/kanban-column";
 import type { Task as AppTask } from "@/lib/types";
-import { hasReviewMetadata, planReviewDecision, readReviewMetadata, reviewSearchClauses } from "@/lib/review-only";
+import { hasReviewMetadata, readReviewMetadata, reviewSearchClauses } from "@/lib/review-only";
 import { listWorkspaceFiles, readWorkspaceFile, MAX_API_FILE_SIZE } from "@/lib/api-v1-files";
 import { downloadOffer, shellQuote } from "@/lib/download-links";
 import {
@@ -64,9 +61,9 @@ import {
   deleteTask,
   decideTeamApproval,
   decideToolRequest,
-  requestTaskChanges,
   sendTaskMessage,
   startTask,
+  reviewTask,
   reviewTaskFiles,
   resolveTaskWorkload,
   workloadColumns,
@@ -1619,14 +1616,9 @@ const reviewTask: Tool = {
     const decision = argEnum(args, "decision", ["approve", "request_changes", "reopen"] as const);
     if (!decision) throw new McpToolError("'decision' (or 'files') is required.");
     const feedback = argString(args, "feedback");
-    const task = await requireTask(id);
-
-    const plan = planReviewDecision(task, decision);
-    if (plan.kind === "error") throw new McpToolError(plan.message);
-
-    if (plan.kind === "request_changes") {
-      if (!feedback) throw new McpToolError("'feedback' is required for request_changes — it becomes the agent's instructions.");
-      const updated = unwrap(await requestTaskChanges(id, feedback));
+    await requireTask(id);
+    const updated = unwrap(await reviewTask(id, decision, feedback, `MCP · ${ctx.tokenName}`));
+    if (decision === "request_changes") {
       return {
         ok: true,
         decision,
@@ -1636,27 +1628,14 @@ const reviewTask: Tool = {
         task: summarizeTask(updated),
       };
     }
-
-    const note = feedback ? `[${decision === "approve" ? "Approved" : "Reopened"} via MCP · ${ctx.tokenName}] ${feedback}` : null;
-    const updated = await prisma.task.update({
-      where: { id },
-      data: {
-        reviewStatus: plan.reviewStatus,
-        ...(note && { notes: [task.notes, note].filter(Boolean).join("\n\n") }),
-      },
-      include: { repos: true },
-    });
-    if (decision === "approve" && task.reviewStatus !== "done") {
-      recordTaskReview(id, "approved");
-      triggerMemoryExtraction(id, { kind: "approved", feedback });
-      if (typeof feedback === "string" && feedback.trim()) triggerPreferenceLearning({ kind: "review_feedback", text: feedback }, { taskId: id });
-    }
     return {
       ok: true,
       decision,
       message: decision === "approve" ? "Marked as reviewed (moved to Done)." : "Moved back to In Review.",
       task: summarizeTask(updated),
     };
+  },
+};
   },
 };
 
