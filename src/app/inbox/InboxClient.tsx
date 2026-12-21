@@ -353,7 +353,6 @@ function InboxRow({ item, pending, selected, now, rowRef, onSelect }: { item: In
 /** Split mode, right column: the item in full, its context, a reply / feedback box and its actions. */
 function InboxDetail({ item, pending, onAct, onUndo, onToggleRead, now, replyRef }: ActProps & { now: Date; replyRef: React.RefObject<HTMLTextAreaElement | null> }) {
   const [text, setText] = useState("");
-  useEffect(() => setText(""), [item.id]);
   const { primary, secondary, reply } = item.actions;
   const run = (spec: InboxActionSpec) => {
     if (spec.feedback === "required" && !text.trim()) {
@@ -505,6 +504,7 @@ export function InboxClient({ initial, initialFilters = NO_INBOX_FILTERS }: { in
 
   // View preference + viewport width (client only, so the first render is the list).
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- localStorage and the viewport are client-only
     setPref(readInboxView(window.localStorage));
     const onResize = () => setWidth(window.innerWidth);
     onResize();
@@ -853,7 +853,7 @@ export function InboxClient({ initial, initialFilters = NO_INBOX_FILTERS }: { in
           </div>
           <div className="max-h-[calc(100vh-160px)] overflow-auto px-12 pb-16 pt-9">
             {selectedItem ? (
-              <InboxDetail item={selectedItem} pending={pending[selectedItem.id]} onAct={act} onUndo={undo} onToggleRead={toggleRead} now={now} replyRef={replyRef} />
+              <InboxDetail key={selectedItem.id} item={selectedItem} pending={pending[selectedItem.id]} onAct={act} onUndo={undo} onToggleRead={toggleRead} now={now} replyRef={replyRef} />
             ) : (
               <p className="text-sm text-muted-foreground">Select an item to see it in full.</p>
             )}

@@ -37,7 +37,7 @@ export async function POST(req: NextRequest) {
       for (const uploadId of ids) {
         const status = await getUploadStatus(uploadId);
         if (!status) return NextResponse.json({ error: "Upload not found." }, { status: 404 });
-        const filePath = path.join(ATTACHMENTS_DIR, storedName(status.name));
+        const filePath = path.join(/*turbopackIgnore: true*/ ATTACHMENTS_DIR, storedName(status.name));
         const r = await claimUpload(uploadId, filePath);
         if (!r.ok) return NextResponse.json({ error: r.error }, { status: r.status });
         results.push({ id: path.basename(filePath).split(".")[0], name: r.value.name, path: filePath, mimeType: contentTypeFor(r.value.name), size: r.value.size });
@@ -60,7 +60,7 @@ export async function POST(req: NextRequest) {
 
     for (const file of files) {
       const filename = storedName(file.name);
-      const filePath = path.join(ATTACHMENTS_DIR, filename);
+      const filePath = path.join(/*turbopackIgnore: true*/ ATTACHMENTS_DIR, filename);
 
       const buffer = Buffer.from(await file.arrayBuffer());
       fs.writeFileSync(filePath, buffer);

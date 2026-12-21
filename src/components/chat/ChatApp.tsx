@@ -357,6 +357,7 @@ export function ChatApp() {
   // as the first message of a new chat, so the assistant turns it into tasks straight away.
   const handoffRef = useRef(false);
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- loadList() is async; it sets state after the fetch
     void loadList();
     const initial = searchParams.get("c");
     if (initial) void openConversation(initial);
@@ -851,7 +852,6 @@ export function ChatApp() {
   useEffect(() => {
     if (status.kind !== "ready" || sendingRef.current || !conversationId) return;
     const next = status.next;
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- sending is the effect: the head leaves the queue as it goes out
     updateQueue((items) => removeQueuedMessage(items, next.id));
     void sendMessage(next.text, next.attachments, { queued: next });
     // eslint-disable-next-line react-hooks/exhaustive-deps

@@ -28,7 +28,7 @@ import type { Db, SkillRepoRecord } from "@/lib/skills-store";
 
 export function getSkillReposDir(): string {
   const configured = process.env.SKILL_REPOS_PATH?.trim();
-  return path.resolve(configured || path.join(process.cwd(), "data/skill-repos"));
+  return path.resolve(/*turbopackIgnore: true*/ configured || path.join(process.cwd(), "data/skill-repos"));
 }
 
 /** Limits on what a sync reads, so a huge repo can't exhaust memory. */
@@ -157,7 +157,7 @@ export async function checkoutSkillRepo(
   repo: Pick<SkillRepoRecord, "id" | "url" | "branch">,
   creds: GitCredentials,
 ): Promise<{ dir: string; commitSha: string }> {
-  const dir = path.join(getSkillReposDir(), repo.id);
+  const dir = path.join(/*turbopackIgnore: true*/ getSkillReposDir(), repo.id);
   const remote = authedUrl(repo.url, creds);
 
   if (await exists(path.join(dir, ".git"))) {

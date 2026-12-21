@@ -17,7 +17,6 @@ import {
   confirmationCard,
   decidedCard,
   decodeButtonValue,
-  encodeButtonValue,
   markdownToMrkdwn,
   parseIncoming,
   parseSlackConfig,

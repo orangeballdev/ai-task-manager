@@ -1638,7 +1638,6 @@ export function KanbanBoard({ tasks: initialTasks, initialWorkload, workloads: e
   useEffect(() => {
     if (initialWorkload === firstWorkload.current) return;
     firstWorkload.current = initialWorkload;
-    // eslint-disable-next-line react-hooks/set-state-in-effect
     setWorkloadFilter(initialWorkload ?? null);
   }, [initialWorkload]);
 

@@ -17,7 +17,7 @@ import path from "path";
 
 export function getAttachmentsDir(): string {
   const configured = process.env.ATTACHMENTS_PATH?.trim();
-  return path.resolve(configured || path.join(process.cwd(), "data/attachments"));
+  return path.resolve(/*turbopackIgnore: true*/ configured || path.join(process.cwd(), "data/attachments"));
 }
 
 export interface StoredAttachment {
@@ -35,8 +35,8 @@ export function resolveAttachmentPath(att: Pick<StoredAttachment, "path">, dir: 
   if (att.path && fs.existsSync(att.path)) return att.path;
   const base = path.basename(att.path ?? "");
   if (!base) return null;
-  const candidate = path.join(dir, base);
-  return fs.existsSync(candidate) ? candidate : null;
+  const candidate = path.join(/*turbopackIgnore: true*/ dir, base);
+  return fs.existsSync(/*turbopackIgnore: true*/ candidate) ? candidate : null;
 }
 
 export interface CopyAttachmentsResult {
@@ -108,7 +108,7 @@ export interface MessageAttachment {
  */
 export function validateMessageAttachments(raw: unknown, dir: string = getAttachmentsDir()): MessageAttachment[] {
   if (!Array.isArray(raw)) return [];
-  const root = path.resolve(dir);
+  const root = path.resolve(/*turbopackIgnore: true*/ dir);
   const out: MessageAttachment[] = [];
   for (const item of raw) {
     if (!item || typeof item !== "object") continue;

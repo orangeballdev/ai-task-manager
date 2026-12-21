@@ -125,6 +125,7 @@ export function ApprovalRulesPanel({ scope, agentId }: { scope: RuleScope; agent
     if (global) setGlobalRules(global as PublicApprovalRule[]);
   }, [query, scope]);
 
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- load() is async; it sets state after the fetch
   useEffect(() => { void load(); }, [load]);
 
   async function call(url: string, method: string, body?: unknown): Promise<boolean> {

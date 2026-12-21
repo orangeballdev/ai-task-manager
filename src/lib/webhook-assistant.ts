@@ -169,7 +169,6 @@ const SENSITIVE_KEY = /^(.*[-_])?(secret|token|password|passwd|api[-_]?key|apike
 
 /** Strips control characters (newlines and tabs stay) and makes the prompt's wrapper tags inert. */
 function cleanText(s: string): string {
-  // eslint-disable-next-line no-control-regex
   return s.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "").replace(/<\/?\s*webhook_(payload|headers)/gi, (m) => m.replace("<", "‹"));
 }
 

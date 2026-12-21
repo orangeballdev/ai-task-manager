@@ -103,7 +103,6 @@ export function CommandPalette({ open, onClose, items }: { open: boolean; onClos
 
   if (!open) return null;
 
-  let lastGroup = "";
   return (
     <div
       className="fixed inset-0 z-[100] flex items-start justify-center bg-[rgba(20,20,24,.28)] px-4 pt-[12vh]"
@@ -130,8 +129,7 @@ export function CommandPalette({ open, onClose, items }: { open: boolean; onClos
         <div ref={listRef} id="shell-palette-list" role="listbox" aria-label="Results" className="max-h-[min(60vh,480px)] overflow-y-auto p-2">
           {results.length === 0 && <p className="px-2.5 py-6 text-center text-sm text-muted-foreground">Nothing matches “{q}”.</p>}
           {results.map((it, i) => {
-            const header = it.group !== lastGroup ? it.group : null;
-            lastGroup = it.group;
+            const header = i === 0 || results[i - 1].group !== it.group ? it.group : null;
             return (
               <div key={it.id}>
                 {header && <div className="px-2.5 pb-1 pt-2 text-xs font-semibold uppercase tracking-[.05em] text-faint" role="presentation">{header}</div>}

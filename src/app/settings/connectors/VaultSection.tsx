@@ -68,6 +68,7 @@ export function VaultSection() {
   }, []);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- load() is async; it sets state after the fetch
     void load();
   }, [load]);
 

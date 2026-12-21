@@ -48,7 +48,7 @@ export async function resolveRealWorkspacePath(taskId: string, relPath: string):
   if (!target) return null;
   try {
     const realRoot = await fs.realpath(getWorkspacePath(taskId));
-    const realTarget = await fs.realpath(target);
+    const realTarget = await fs.realpath(/*turbopackIgnore: true*/ target);
     return isWithin(realRoot, realTarget) ? realTarget : null;
   } catch {
     return null;
@@ -73,7 +73,7 @@ export async function readWorkspaceFile(taskId: string, relPath: string): Promis
 
   let stat;
   try {
-    stat = await fs.stat(target);
+    stat = await fs.stat(/*turbopackIgnore: true*/ target);
   } catch {
     return { ok: false, reason: "not_found" };
   }
@@ -81,7 +81,7 @@ export async function readWorkspaceFile(taskId: string, relPath: string): Promis
   if (stat.isDirectory()) return { ok: false, reason: "is_directory" };
   if (stat.size > MAX_API_FILE_SIZE) return { ok: false, reason: "too_large", size: stat.size };
 
-  const buffer = await fs.readFile(target);
+  const buffer = await fs.readFile(/*turbopackIgnore: true*/ target);
   if (!isLikelyText(buffer)) return { ok: false, reason: "binary", size: stat.size };
 
   return {
@@ -109,7 +109,7 @@ export async function listWorkspaceFiles(
   const realRoot = await fs.realpath(root);
 
   try {
-    const stat = await fs.stat(target);
+    const stat = await fs.stat(/*turbopackIgnore: true*/ target);
     if (!stat.isDirectory()) return null;
   } catch {
     return null;

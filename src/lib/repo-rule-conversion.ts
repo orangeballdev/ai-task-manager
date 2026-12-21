@@ -154,7 +154,7 @@ export function planRepoRuleConversion(
   for (const rule of legacy) {
     const key = rule.scopeKey || normalizeScope(rule.repoUrl);
     const repo = repoNames[key] ?? rule.repoUrl ?? key;
-    const what = describeRule({ ...rule, scope: "repository" }).replace(/^Rule:\s*/, "");
+    const what = describeRule({ ...rule, scope: "repository", agentId: null }).replace(/^Rule:\s*/, "");
     const label = `Repository rule ${rule.id} (${repo}: ${what})`;
     if (!isApprovalAction(rule.action)) {
       log.push(`${label} — dropped: unknown action '${rule.action}'.`);

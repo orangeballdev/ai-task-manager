@@ -92,7 +92,7 @@ export async function ghVersion(): Promise<string | null> {
   const bin = await findGhBinary();
   if (!bin) return null;
   return new Promise((resolve) => {
-    execFile(bin, ["--version"], { timeout: 5000 }, (err, stdout) => {
+    execFile(/*turbopackIgnore: true*/ bin, ["--version"], { timeout: 5000 }, (err, stdout) => {
       resolve(err ? null : stdout.split("\n")[0]?.trim() || null);
     });
   });

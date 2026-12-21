@@ -77,6 +77,7 @@ function NoteRow({
 }) {
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState(note.text);
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- keep the draft in step with the saved text while not editing
   useEffect(() => { if (!editing) setText(note.text); }, [note.text, editing]);
   return (
     <li className="flex flex-col gap-2 rounded-lg border border-line2 p-3 text-sm">
@@ -131,6 +132,7 @@ export function MemoryTab({ agentId, onChanged }: { agentId: string; onChanged?:
   }, [agentId]);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- load() is async; it sets state after the fetch
     void load();
     const t = setInterval(() => void load(), 15_000); // cycles propose notes and expire them
     return () => clearInterval(t);
@@ -138,6 +140,7 @@ export function MemoryTab({ agentId, onChanged }: { agentId: string; onChanged?:
 
   useEffect(() => {
     if (!memory) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- refill the inputs when the saved settings change
     setCap(String(memory.capTokens));
     setExpiry(String(memory.expiryCycles));
   }, [memory?.capTokens, memory?.expiryCycles]); // eslint-disable-line react-hooks/exhaustive-deps

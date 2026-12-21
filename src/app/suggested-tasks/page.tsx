@@ -70,6 +70,7 @@ export default function SuggestedTasksPage() {
   }, [view, repoFilter]);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- a new filter clears the selection, then reloads
     setSelected(new Set());
     void load();
   }, [load]);
@@ -196,6 +197,7 @@ export default function SuggestedTasksPage() {
 }
 
 function ProposalCard({ p, selected, onSelect, onDone }: { p: PublicProposal; selected: boolean; onSelect: (on: boolean) => void; onDone: () => void }) {
+  const router = useRouter();
   const pending = p.status === "pending";
   const [expanded, setExpanded] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -216,7 +218,7 @@ function ProposalCard({ p, selected, onSelect, onDone }: { p: PublicProposal; se
       if (action === "accept") {
         const taskId = data.task?.id as string | undefined;
         toast.success(body.start ? "Task created and started" : "Task added to the backlog", {
-          action: taskId ? { label: "Open", onClick: () => { window.location.href = `/tasks/${taskId}`; } } : undefined,
+          action: taskId ? { label: "Open", onClick: () => router.push(`/tasks/${taskId}`) } : undefined,
         });
       } else {
         toast.success("Dismissed");

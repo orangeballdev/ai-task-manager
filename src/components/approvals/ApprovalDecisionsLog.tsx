@@ -32,6 +32,7 @@ export function ApprovalDecisionsLog({ agentId, taskId, limit = 50, title = "Dec
     if (res.ok) setRows((await res.json()) as PublicApprovalRequest[]);
   }, [agentId, taskId, limit, status]);
 
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- load() is async; it sets state after the fetch
   useEffect(() => { void load(); }, [load]);
 
   return (

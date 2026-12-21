@@ -4,11 +4,11 @@ import fs from "fs/promises";
 const WORKSPACES_ROOT = process.env.WORKSPACES_PATH ?? "/workspaces";
 
 export function getWorkspacePath(taskId: string): string {
-  return path.join(WORKSPACES_ROOT, taskId);
+  return path.join(/*turbopackIgnore: true*/ WORKSPACES_ROOT, taskId);
 }
 
 export function getRepoDest(taskId: string, alias: string): string {
-  return path.join(WORKSPACES_ROOT, taskId, alias);
+  return path.join(/*turbopackIgnore: true*/ WORKSPACES_ROOT, taskId, alias);
 }
 
 export async function ensureWorkspace(taskId: string): Promise<string> {

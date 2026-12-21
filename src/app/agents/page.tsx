@@ -59,6 +59,7 @@ export default function AgentsPage() {
   }, []);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- load() is async; it sets state after the fetch
     void load();
     // Live status dots (Working / Idle / Needs you / Blocked) move with the worker and the Inbox.
     const t = setInterval(() => { if (document.visibilityState !== "hidden") void load(); }, 15_000);
@@ -67,6 +68,7 @@ export default function AgentsPage() {
   // The sidebar's "New agent" links here with ?new=1.
   useEffect(() => {
     try {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- the query string is read on the client only
       if (new URLSearchParams(window.location.search).get("new") === "1") setCreating(true);
     } catch { /* ignore */ }
   }, []);

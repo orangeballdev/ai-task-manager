@@ -101,7 +101,6 @@ export function TaskOutputViewer({
   const skipNextFetch = useRef(initial !== null);
   useEffect(() => {
     if (skipNextFetch.current) skipNextFetch.current = false;
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- refresh() is async; it only sets state around the fetch
     else void refresh();
     if (status !== "running") return;
     const timer = setInterval(() => {
@@ -126,7 +125,6 @@ export function TaskOutputViewer({
       setOpenFolders(all);
     }
     // A single file is previewed straight away.
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- one-off, as above
     if (files.length === 1) setSelectedPath(files[0]!.path);
   }, [files]);
 

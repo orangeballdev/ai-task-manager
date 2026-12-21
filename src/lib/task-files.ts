@@ -11,7 +11,7 @@ import path from "path";
 
 export function getTaskFilesDir(): string {
   const configured = process.env.TASK_FILES_PATH?.trim();
-  return path.resolve(configured || path.join(process.cwd(), "data/task-files"));
+  return path.resolve(/*turbopackIgnore: true*/ configured || path.join(process.cwd(), "data/task-files"));
 }
 
 /**
@@ -20,7 +20,7 @@ export function getTaskFilesDir(): string {
  * path of its own). Throws rather than silently serving the wrong file.
  */
 export function resolveTaskFilePath(diskPath: string, dir: string = getTaskFilesDir()): string {
-  const base = path.resolve(dir);
+  const base = path.resolve(/*turbopackIgnore: true*/ dir);
   const resolved = path.resolve(base, diskPath);
   if (resolved !== base && !resolved.startsWith(base + path.sep)) {
     throw new Error(`Refusing to resolve task file path outside ${base}: ${diskPath}`);

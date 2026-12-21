@@ -648,6 +648,7 @@ export function buildChatAnalytics(
       }))
       .sort((a, b) => b.calls - a.calls || b.prepared - a.prepared || a.toolName.localeCompare(b.toolName)),
     byUser: Array.from(users.values())
+      // eslint-disable-next-line @typescript-eslint/no-unused-vars -- drops the internal set
       .map(({ convs: _convs, ...u }) => u)
       .filter((u) => u.conversations > 0 || u.modelCalls > 0)
       .sort((a, b) => b.tokens - a.tokens || b.messages - a.messages),

@@ -52,6 +52,7 @@ export default function ProviderHealthPage() {
   }, []);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- load() is async; it sets state after the fetch
     void load();
     const id = setInterval(() => {
       if (document.visibilityState === "visible") void load(true);

@@ -97,7 +97,7 @@ export async function POST(req: NextRequest) {
     // Drop any WAL/SHM sidecar files so stale write-ahead data isn't replayed onto the restored db.
     for (const suffix of ["-wal", "-shm"]) {
       const sidecar = `${dbPath}${suffix}`;
-      if (fs.existsSync(sidecar)) await fs.promises.unlink(sidecar).catch(() => {});
+      if (fs.existsSync(/*turbopackIgnore: true*/ sidecar)) await fs.promises.unlink(sidecar).catch(() => {});
     }
 
     await fs.promises.copyFile(tmpPath, dbPath);

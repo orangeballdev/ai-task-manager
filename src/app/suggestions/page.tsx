@@ -51,6 +51,7 @@ export default function SuggestionsPage() {
     }
   }, []);
 
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- load() is async; it sets state after the fetch
   useEffect(() => { void load(view); }, [view, load]);
 
   async function saveSettings(patch: Partial<SuggestionSettings>) {

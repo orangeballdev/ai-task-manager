@@ -73,7 +73,6 @@ function headerValue(v: string): string {
 
 /** RFC 2047 encoding for a non-ASCII header value. */
 function encodeHeader(v: string): string {
-  // eslint-disable-next-line no-control-regex
   return /^[\x00-\x7F]*$/.test(v) ? v : `=?UTF-8?B?${Buffer.from(v, "utf8").toString("base64")}?=`;
 }
 

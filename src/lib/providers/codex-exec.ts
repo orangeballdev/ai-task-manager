@@ -83,7 +83,7 @@ export function codexEnv(configDir?: string | null): NodeJS.ProcessEnv {
  */
 export function writeCodexAuth(configDir: string | null | undefined, credentialsJson: string): void {
   const dir = resolveCodexHome(configDir);
-  if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
+  if (!existsSync(/*turbopackIgnore: true*/ dir)) mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, "auth.json"), credentialsJson, { encoding: "utf8", mode: 0o600 });
 }
 

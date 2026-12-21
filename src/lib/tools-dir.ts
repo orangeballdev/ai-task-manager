@@ -5,7 +5,7 @@ import path from "path";
 
 export function getToolsDir(): string {
   const configured = process.env.TOOLS_PATH?.trim();
-  return path.resolve(configured || path.join(process.cwd(), "data/tools"));
+  return path.resolve(/*turbopackIgnore: true*/ configured || path.join(process.cwd(), "data/tools"));
 }
 
 /** Where an approved agent tool request's `file` lands (the worker's CTM_AGENT_FILES_DIR). */

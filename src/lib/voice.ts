@@ -458,9 +458,6 @@ export function parseLearnReply(raw: string): { rule: string | null; reason: str
 
 const PLEASANTRY_RE = /^(i hope (this|you)|hope (this|you)|i trust|thank you for reaching out|thanks for reaching out|i wanted to reach out|just wanted to|i am writing to|i'm writing to|happy (monday|friday)|dear )/i;
 
-function firstLine(text: string): string {
-  return text.trim().split("\n").map((l) => l.trim()).filter(Boolean)[0] ?? "";
-}
 function lastLines(text: string, n: number): string {
   return text.trim().split("\n").map((l) => l.trim()).filter(Boolean).slice(-n).join(" ");
 }

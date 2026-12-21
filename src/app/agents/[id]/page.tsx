@@ -65,6 +65,7 @@ export default function AgentPage({ params }: { params: Promise<{ id: string }> 
   }, [id]);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- load() is async; it sets state after the fetch
     void load();
     const t = setInterval(() => void load(), 10_000); // cycles move on in the worker
     return () => clearInterval(t);

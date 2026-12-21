@@ -90,7 +90,6 @@ export function AppShell({ initialData, user, authEnabled, buildInfo, taskBoardE
 
   // Restore the remembered collapsed state (the boot script already applied it to <html>).
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- localStorage is client-only
     if (readSidebarCollapsed(safeLocalStorage())) dispatch({ type: "set-collapsed", collapsed: true });
   }, []);
 
@@ -109,7 +108,6 @@ export function AppShell({ initialData, user, authEnabled, buildInfo, taskBoardE
 
   // Following a link closes the drawer.
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- a no-op unless the drawer is open
     dispatch({ type: "navigate" });
   }, [pathname]);
 

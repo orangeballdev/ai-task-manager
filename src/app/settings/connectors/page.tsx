@@ -76,6 +76,7 @@ export default function ConnectorsSettingsPage() {
   }, []);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- load() is async; it sets state after the fetch
     void load();
     const params = new URLSearchParams(window.location.search);
     const oauth = params.get("oauth");
@@ -94,7 +95,7 @@ export default function ConnectorsSettingsPage() {
       });
       const body = await res.json().catch(() => ({}));
       if (!res.ok || !body.url) throw new Error(body.error || "Couldn't start the sign-in");
-      window.location.href = body.url;
+      window.location.assign(body.url);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Couldn't start the sign-in");
       setBusy(null);
@@ -154,7 +155,7 @@ export default function ConnectorsSettingsPage() {
       if (!res.ok) throw new Error(body.error || "Failed");
       if (body.reauthorizeUrl) {
         toast.info(`${type.name} needs to grant the extra permission — redirecting to the sign-in`);
-        window.location.href = body.reauthorizeUrl;
+        window.location.assign(body.reauthorizeUrl);
         return;
       }
       await load();

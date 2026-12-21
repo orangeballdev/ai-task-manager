@@ -39,10 +39,10 @@ interface ProviderDirInfo {
  */
 export function credentialDirKey(provider: Pick<ProviderDirInfo, "type" | "configDir">): string | null {
   const dir = provider.configDir?.trim();
-  if (provider.type === "cli") return `cli:${resolve(dir || join(homedir(), ".claude"))}`;
+  if (provider.type === "cli") return `cli:${resolve(/*turbopackIgnore: true*/ dir || join(homedir(), ".claude"))}`;
   if (provider.type === "codex-cli") {
     // Mirrors resolveCodexHome(): an explicit configDir, else ~/.codex.
-    return `codex-cli:${resolve(dir || join(homedir(), ".codex"))}`;
+    return `codex-cli:${resolve(/*turbopackIgnore: true*/ dir || join(homedir(), ".codex"))}`;
   }
   return null;
 }

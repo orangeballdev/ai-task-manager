@@ -89,7 +89,7 @@ export async function saveAttachment(
   return row;
 }
 
-export async function listAttachments(conversationId: string) {
+export async function listAttachments(conversationId: string): Promise<AssistantAttachment[]> {
   return prisma.assistantAttachment.findMany({ where: { conversationId }, orderBy: { createdAt: "asc" } });
 }
 

@@ -48,6 +48,7 @@ export function RepoMemorySection({ repoUrl, onToggled }: { repoUrl: string; onT
     if (res.ok) setData(await res.json());
   }, [repoUrl]);
 
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- load() is async; it sets state after the fetch
   useEffect(() => { void load(); }, [load]);
 
   async function call(url: string, method: string, body?: unknown): Promise<boolean> {
