@@ -3,7 +3,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { CYCLE_TASK_LABEL } from "../agents";
-import { SCAN_TASK_LABEL } from "../task-suggestions";
 import {
   APPROVAL_REQUESTS_FILE,
   INTERNAL_RUN_LABELS,
@@ -31,10 +30,10 @@ import {
 
 let n = 0;
 function rule(partial: Partial<ApprovalRuleLike> & Pick<ApprovalRuleLike, "action">): ApprovalRuleLike {
-  return { id: `r${++n}`, scope: "global", scopeKey: "", agentId: null, effect: "require", config: {}, enabled: true, ...partial };
+  return { id: `r${++n}`, scope: "global", agentId: null, effect: "require", config: {}, enabled: true, ...partial };
 }
 
-const TASK: TaskRuleScope = { repoScopes: ["github.com/acme/api"], agentId: "agent1" };
+const TASK: TaskRuleScope = { agentId: "agent1" };
 
 describe("normalizeRuleConfig", () => {
   it("defaults protected branches to main and master", () => {
@@ -59,8 +58,14 @@ describe("normalizeRuleConfig", () => {
 });
 
 describe("validateRuleInput", () => {
-  it("needs a target for repository and agent scopes", () => {
-    assert.equal(validateRuleInput({ scope: "repository", action: "public_post" }).ok, false);
+  it("refuses the removed repository scope and a repoUrl", () => {
+    const scoped = validateRuleInput({ scope: "repository", repoUrl: "https://github.com/acme/api.git", action: "public_post" });
+    assert.ok(!scoped.ok && /Repository-scoped rules were removed/.test(scoped.error));
+    const withUrl = validateRuleInput({ repoUrl: "https://github.com/acme/api.git", action: "public_post" });
+    assert.ok(!withUrl.ok && /Repository-scoped rules were removed/.test(withUrl.error));
+    assert.equal(validateRuleInput({ scope: "everywhere", action: "public_post" }).ok, false);
+  });
+  it("needs a target for the agent scope", () => {
     assert.equal(validateRuleInput({ scope: "agent", action: "public_post" }).ok, false);
     const ok = validateRuleInput({ scope: "agent", agentId: "a1", action: "public_post" });
     assert.ok(ok.ok && ok.value.agentId === "a1" && ok.value.effect === "require" && ok.value.enabled);
@@ -99,12 +104,24 @@ describe("evaluateRules", () => {
       rule({ action: "public_post", scope: "agent", agentId: "agent1", effect: "allow" }),
     ];
     assert.equal(evaluateRules(rules, TASK, { action: "public_post" }).required, false);
-    assert.equal(evaluateRules(rules, { repoScopes: [], agentId: "other" }, { action: "public_post" }).required, true);
+    assert.equal(evaluateRules(rules, { agentId: "other" }, { action: "public_post" }).required, true);
+    assert.equal(evaluateRules(rules, { agentId: null }, { action: "public_post" }).required, true);
+  });
+  it("resolves agent > global: the agent's rules decide its tasks, global rules everyone else's", () => {
+    const rules = [
+      rule({ action: "external_message", effect: "allow" }),
+      rule({ action: "external_message", scope: "agent", agentId: "agent1" }),
+    ];
+    const r = evaluateRules(rules, TASK, { action: "external_message" });
+    assert.equal(r.required, true);
+    assert.equal(r.deciding.length, 1);
+    assert.equal(r.deciding[0]!.scope, "agent");
+    assert.equal(evaluateRules(rules, { agentId: null }, { action: "external_message" }).required, false);
   });
   it("adds requires up across scopes", () => {
     const rules = [
       rule({ action: "push_protected_branch", config: { branches: ["main"] } }),
-      rule({ action: "push_protected_branch", scope: "repository", scopeKey: "github.com/acme/api", config: { branches: ["release/*"] } }),
+      rule({ action: "push_protected_branch", scope: "agent", agentId: "agent1", config: { branches: ["release/*"] } }),
     ];
     assert.equal(evaluateRules(rules, TASK, { action: "push_protected_branch", branch: "main" }).required, true);
     assert.equal(evaluateRules(rules, TASK, { action: "push_protected_branch", branch: "release/2" }).required, true);
@@ -113,10 +130,12 @@ describe("evaluateRules", () => {
     const rules = [rule({ action: "external_message" }), rule({ action: "external_message", effect: "allow" })];
     assert.equal(evaluateRules(rules, TASK, { action: "external_message" }).required, true);
   });
-  it("skips disabled rules and rules for other repos", () => {
+  it("skips disabled rules, other agents' rules and old repository rows", () => {
     const rules = [
       rule({ action: "public_post", enabled: false }),
-      rule({ action: "public_post", scope: "repository", scopeKey: "github.com/acme/web" }),
+      rule({ action: "public_post", scope: "agent", agentId: "agent2" }),
+      // An unconverted row of the removed scope never applies on its own (it is converted first).
+      rule({ action: "public_post", scope: "repository" }),
     ];
     assert.equal(evaluateRules(rules, TASK, { action: "public_post" }).required, false);
   });
@@ -141,7 +160,7 @@ describe("evaluateRules", () => {
 describe("describeRule", () => {
   it("names the scope and what it does", () => {
     assert.equal(describeRule(rule({ action: "cost_over", config: { usd: 5 } })), "Global rule: tasks estimated over $5.00 need approval");
-    assert.match(describeRule(rule({ action: "public_post", scope: "repository", scopeKey: "github.com/a/b", note: "brand" }), "api"), /^Repository rule \(api\): posting publicly needs approval — brand$/);
+    assert.match(describeRule(rule({ action: "public_post", scope: "agent", agentId: "a1", note: "brand" }), "Social bot"), /^Agent rule \(Social bot\): posting publicly needs approval — brand$/);
   });
 });
 
@@ -237,11 +256,11 @@ describe("outcomeAfterDecision", () => {
 
 describe("isInternalPlanningRun", () => {
   it("uses the real planning-run labels", () => {
-    assert.deepEqual([...INTERNAL_RUN_LABELS].sort(), [CYCLE_TASK_LABEL, SCAN_TASK_LABEL].sort());
+    assert.deepEqual([...INTERNAL_RUN_LABELS], [CYCLE_TASK_LABEL]);
   });
-  it("spots agent cycles and suggestion scans", () => {
+  it("spots agent cycles; the old suggestion-scan label no longer skips the gates", () => {
     assert.equal(isInternalPlanningRun(JSON.stringify(["agent-cycle"])), true);
-    assert.equal(isInternalPlanningRun(JSON.stringify(["x", "suggestion-scan"])), true);
+    assert.equal(isInternalPlanningRun(JSON.stringify(["x", "suggestion-scan"])), false);
     assert.equal(isInternalPlanningRun(JSON.stringify(["deploy"])), false);
     assert.equal(isInternalPlanningRun(null), false);
     assert.equal(isInternalPlanningRun("not json"), false);

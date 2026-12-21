@@ -1,6 +1,6 @@
 /**
  * Resolves the connectors a new task gets: an explicit `connectors` value (validated
- * strictly), else the saved repo's `defaultConnectors`, else the workload default from
+ * strictly; an agent's tasks pass the agent's connectors here), else the workload default from
  * Settings → Connectors (`connector_workload_defaults`). The result is stored on the
  * task, so the worker never enables a connector the task didn't ask for.
  */
@@ -21,7 +21,6 @@ export async function getWorkloadConnectorDefaults(): Promise<Record<string, Con
 
 export async function resolveConnectorsForNewTask(
   explicit: unknown,
-  repoDefault: unknown,
   workload: string,
 ): Promise<{ ok: true; value: string | null } | { ok: false; message: string }> {
   if (explicit !== undefined) {
@@ -30,5 +29,5 @@ export async function resolveConnectorsForNewTask(
     return { ok: true, value: serializeConnectors(parsed.value) };
   }
   const workloadDefaults = await getWorkloadConnectorDefaults();
-  return { ok: true, value: serializeConnectors(resolveTaskConnectors(undefined, repoDefault, workloadDefaults[workload])) };
+  return { ok: true, value: serializeConnectors(resolveTaskConnectors(undefined, workloadDefaults[workload])) };
 }

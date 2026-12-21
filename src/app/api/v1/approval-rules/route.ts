@@ -3,7 +3,7 @@ import { authenticateApiRequest, apiError } from "@/lib/api-auth";
 import { createApprovalRule, listApprovalRules } from "@/lib/approval-rules-store";
 import { readJsonObject } from "../task-proposals/_body";
 
-// Public API — approval rules (src/lib/approval-rules.ts): GET lists (filter by scope, repoUrl,
+// Public API — approval rules (src/lib/approval-rules.ts): GET lists (filter by scope (global|agent),
 // agentId, action), POST creates. Documented in src/lib/api-endpoints.ts.
 export async function GET(req: NextRequest) {
   const auth = await authenticateApiRequest(req);

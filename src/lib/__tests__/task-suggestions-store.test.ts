@@ -1,9 +1,13 @@
-// Suggested tasks against a throwaway database: per-repo opt-in through the repository service,
-// the worker's scan cycle (only opted-in, due repos; never two at once), the read-only scan task
-// with the repo's budget defaults, server-side de-duplication when a scan finishes, accept
-// (backlog / start, with edits, repo defaults applied), dismiss with a reason, bulk, and the MCP tools.
+// Suggested tasks against a throwaway database: agent proposals accepted end to end (the agent's
+// task, with the agent's connectors), proposals left by the removed per-repo scans still decidable,
+// accept (backlog / start, with edits, repo defaults applied), dismiss with a reason, bulk, the MCP
+// tools — and the removed per-repo settings: refused by the repository tools, never returned, no
+// scan tool, no connectors inherited from a repo, and leftover scans closed.
 import { after, before, beforeEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
+import Database from "better-sqlite3";
+import fs from "fs";
+import path from "path";
 import { createTempDatabase } from "./helpers/temp-db";
 import { handleMcpMessage, type McpServerConfig } from "../mcp/protocol";
 
@@ -18,9 +22,6 @@ let nextId = 1;
 
 const API = "https://github.com/acme/api.git";
 const WEB = "https://github.com/acme/web.git";
-const DAY = 86_400_000;
-/** Far enough ahead that a weekly schedule is due whatever weekday the test runs on. */
-const inTwoWeeks = () => new Date(Date.now() + 14 * DAY);
 
 async function saveRepo(url: string, extra: Record<string, unknown> = {}) {
   const { addRepository } = await import("../repo-service");
@@ -46,16 +47,6 @@ async function call(name: string, args: Record<string, unknown>) {
   return { isError: Boolean(result.isError) || "code" in result, data: data as any, text };
 }
 
-/** Finish a scan's task as the worker would, with some usage. */
-async function completeScanTask(taskId: string, status = "completed") {
-  await prisma.task.update({
-    where: { id: taskId },
-    data: { status, inputTokens: 1000, cacheReadTokens: 500, outputTokens: 200, estimatedCost: 0.12 },
-  });
-}
-
-const file = (entries: Record<string, unknown>[]) => () => JSON.stringify(entries);
-
 before(async () => {
   store = await import("../task-suggestions-store");
   prisma = (await import("../db")).prisma;
@@ -65,6 +56,7 @@ before(async () => {
 
 beforeEach(async () => {
   await prisma.taskProposal.deleteMany({});
+  await prisma.agent.deleteMany({});
   await prisma.suggestionScan.deleteMany({});
   await prisma.taskLog.deleteMany({});
   await prisma.taskRepo.deleteMany({});
@@ -77,141 +69,6 @@ after(async () => {
   tmp.cleanup();
 });
 
-describe("per-repo opt-in", () => {
-  it("is off by default and set through update_repository, with validation", async () => {
-    const saved = await saveRepo(API);
-    assert.equal(saved.suggestionsEnabled, false);
-    assert.equal(saved.suggestionsSchedule, null);
-    assert.equal(saved.suggestionsMaxProposals, null);
-
-    const bad = await call("update_repository", { url: API, suggestionsSchedule: "every monday" });
-    assert.ok(bad.isError);
-    assert.match(bad.text, /cron/);
-    const badCap = await call("update_repository", { url: API, suggestionsMaxProposals: 50 });
-    assert.ok(badCap.isError);
-
-    const ok = await call("update_repository", { url: API, suggestionsEnabled: true, suggestionsSchedule: "0 7 * * 2", suggestionsMaxProposals: 3 });
-    assert.ok(!ok.isError, ok.text);
-    const list = await call("list_repositories", {});
-    const repo = (list.data.repositories ?? list.data).find((r: { url: string }) => r.url === API);
-    assert.equal(repo.suggestionsEnabled, true);
-    assert.equal(repo.suggestionsSchedule, "0 7 * * 2");
-    assert.equal(repo.suggestionsMaxProposals, 3);
-    // The internal stamp isn't part of the public shape.
-    assert.equal("suggestionsEnabledAt" in repo, false);
-  });
-});
-
-describe("scan cycle", () => {
-  it("starts a scheduled scan only for opted-in repos that are due, and never two at once", async () => {
-    await saveRepo(API, { suggestionsEnabled: true, defaultCostBudget: 1.5, defaultTokenBudget: 200000 });
-    await saveRepo(WEB);
-
-    // Opting in doesn't fire at once.
-    assert.deepEqual((await store.runSuggestionScanCycle(new Date())).started, []);
-
-    const r = await store.runSuggestionScanCycle(inTwoWeeks());
-    assert.deepEqual(r.started, ["api"]);
-    const scans = await prisma.suggestionScan.findMany({});
-    assert.equal(scans.length, 1);
-    assert.equal(scans[0].trigger, "schedule");
-
-    const task = await prisma.task.findUnique({ where: { id: scans[0].taskId }, include: { repos: true } });
-    assert.equal(task.outputType, "result"); // read-only: never commits or pushes
-    assert.equal(task.workload, "coding");
-    assert.equal(task.costBudget, 1.5); // the repo's budget defaults apply
-    assert.equal(task.tokenBudget, 200000);
-    assert.equal(task.teamId, null);
-    assert.equal(task.allowSubtasks, false);
-    assert.match(task.labels, /suggestion-scan/);
-    assert.equal(task.repos[0].url, API);
-
-    // Still in flight: no second scan.
-    assert.deepEqual((await store.runSuggestionScanCycle(inTwoWeeks())).started, []);
-    const manual = await store.startSuggestionScan(API);
-    assert.ok(!manual.ok && manual.status === 409);
-  });
-
-  it("passes open tasks and earlier proposals to the agent", async () => {
-    await saveRepo(API, { suggestionsEnabled: true });
-    await prisma.task.create({ data: { title: "Upgrade lodash to 4.17.21", description: "d", repos: { create: [{ url: "git@github.com:acme/api.git", alias: "api" }] } } });
-    await prisma.task.create({ data: { title: "Unrelated web work", description: "d", repos: { create: [{ url: WEB, alias: "web" }] } } });
-    await prisma.taskProposal.create({ data: { repoUrl: API, repoKey: "github.com/acme/api", repoAlias: "api", title: "Rewrite README", description: "x", rationale: "y", status: "dismissed", dismissReason: "We're replacing it", decidedAt: new Date() } });
-    const started = await store.startSuggestionScan(API);
-    assert.ok(started.ok, JSON.stringify(started));
-    const task = await prisma.task.findUnique({ where: { id: started.value.task.id } });
-    assert.match(task.context, /Upgrade lodash to 4\.17\.21 \(already a task\)/);
-    assert.match(task.context, /Rewrite README .*the user said: "We're replacing it"/);
-    assert.doesNotMatch(task.context, /Unrelated web work/);
-  });
-});
-
-describe("finishing a scan", () => {
-  it("de-duplicates the agent's proposals, caps them and records the cost", async () => {
-    await saveRepo(API, { suggestionsEnabled: true, suggestionsMaxProposals: 2 });
-    await prisma.task.create({ data: { title: "Upgrade lodash to 4.17.21", description: "d", repos: { create: [{ url: API, alias: "api" }] } } });
-    await prisma.taskProposal.create({ data: { repoUrl: API, repoKey: "github.com/acme/api", repoAlias: "api", title: "Rewrite the README setup section", description: "x", rationale: "y", status: "dismissed", decidedAt: new Date() } });
-    const started = await store.startSuggestionScan(API);
-    assert.ok(started.ok);
-    // Not finished yet: nothing happens.
-    assert.equal(await store.finalizeSuggestionScan(started.value.scan.id, { readFile: file([]) }), null);
-    await completeScanTask(started.value.task.id);
-
-    const scan = await store.finalizeSuggestionScan(started.value.scan.id, {
-      readFile: file([
-        { title: "Upgrade lodash to 4.17.21", description: "Bump lodash.", rationale: "CVE", size: "s", category: "dependencies" },
-        { title: "Rewrite README setup section", description: "Docs.", rationale: "old", size: "s", category: "docs" },
-        { title: "Fix XSS in comment renderer", description: "Escape HTML in src/comments.tsx.", rationale: "Security", size: "m", category: "security" },
-        { title: "Fix XSS in the comment renderer", description: "Same.", rationale: "dup", size: "m", category: "security" },
-        { title: "Remove unused helpers in utils", description: "Delete dead code.", rationale: "Cleanup", size: "xs", category: "dead_code" },
-        { title: "Add tests for billing parser", description: "Tests.", rationale: "Coverage", size: "s", category: "tests" },
-      ]),
-    });
-    assert.ok(scan);
-    assert.equal(scan.status, "completed");
-    assert.equal(scan.proposalCount, 2);
-    assert.equal(scan.duplicateCount, 3);
-    assert.equal(scan.inputTokens, 1500);
-    assert.equal(scan.outputTokens, 200);
-    assert.equal(scan.estimatedCost, 0.12);
-
-    const pending = await store.listProposals();
-    assert.ok(pending.ok);
-    assert.deepEqual(pending.value.proposals.map((p) => p.title).sort(), ["Fix XSS in comment renderer", "Remove unused helpers in utils"]);
-    assert.equal(pending.value.pendingCount, 2);
-    assert.equal(await store.countPendingProposals(), 2);
-    // The scan task itself goes to Done, not In Review.
-    assert.equal((await prisma.task.findUnique({ where: { id: started.value.task.id } })).reviewStatus, "done");
-    // Finishing twice does nothing.
-    assert.equal(await store.finalizeSuggestionScan(started.value.scan.id, { readFile: file([]) }), null);
-  });
-
-  it("marks the scan failed when the task failed or no file was written", async () => {
-    await saveRepo(API);
-    const a = await store.startSuggestionScan(API);
-    assert.ok(a.ok);
-    await completeScanTask(a.value.task.id, "failed");
-    assert.equal((await store.finalizeSuggestionScan(a.value.scan.id))?.status, "failed");
-
-    const b = await store.startSuggestionScan(API);
-    assert.ok(b.ok);
-    await completeScanTask(b.value.task.id);
-    const scan = await store.finalizeSuggestionScan(b.value.scan.id, { readFile: () => null });
-    assert.equal(scan?.status, "failed");
-    assert.match(scan?.error ?? "", /didn't write/);
-  });
-
-  it("the worker cycle finishes ended scans", async () => {
-    await saveRepo(API);
-    const a = await store.startSuggestionScan(API);
-    assert.ok(a.ok);
-    await completeScanTask(a.value.task.id, "killed");
-    const r = await store.runSuggestionScanCycle(new Date());
-    assert.equal(r.finalized, 1);
-    assert.equal((await prisma.suggestionScan.findUnique({ where: { id: a.value.scan.id } })).status, "failed");
-  });
-});
-
 async function seedProposal(title = "Fix XSS in comment renderer") {
   return prisma.taskProposal.create({
     data: { repoUrl: API, repoKey: "github.com/acme/api", repoAlias: "api", title, description: `Do it: ${title}.`, rationale: "Security", size: "m", category: "security" },
@@ -219,7 +76,7 @@ async function seedProposal(title = "Fix XSS in comment renderer") {
 }
 
 describe("accept and dismiss", () => {
-  it("accept creates a disabled backlog task with the repo's defaults; twice is a conflict", async () => {
+  it("accept creates a disabled backlog task with the repo's defaults; twice is a conflict (a proposal from the old per-repo scans)", async () => {
     await saveRepo(API, { defaultPriority: "high", defaultLabels: ["backend"] });
     const p = await seedProposal();
     const r = await store.acceptProposal(p.id);
@@ -251,22 +108,13 @@ describe("accept and dismiss", () => {
     assert.equal(r.value.proposal.title, "Escape comment HTML");
   });
 
-  it("dismiss keeps the reason and blocks look-alikes in the next scan", async () => {
+  it("dismiss keeps the reason", async () => {
     await saveRepo(API);
     const p = await seedProposal("Upgrade React to v19");
     const r = await store.dismissProposal(p.id, { reason: "  Blocked on   design system " });
     assert.ok(r.ok);
     assert.equal(r.value.status, "dismissed");
     assert.equal(r.value.dismissReason, "Blocked on design system");
-
-    const started = await store.startSuggestionScan(API);
-    assert.ok(started.ok);
-    await completeScanTask(started.value.task.id);
-    const scan = await store.finalizeSuggestionScan(started.value.scan.id, {
-      readFile: file([{ title: "Upgrade React to v19", description: "Bump React.", rationale: "New", size: "l", category: "dependencies" }]),
-    });
-    assert.equal(scan?.proposalCount, 0);
-    assert.equal(scan?.duplicateCount, 1);
   });
 
   it("bulk dismiss and accept report per-id results", async () => {
@@ -283,8 +131,105 @@ describe("accept and dismiss", () => {
   });
 });
 
+
+describe("agent proposals end to end", () => {
+  it("an agent's proposal is listed, accepted as the agent's task with its connectors, or dismissed", async () => {
+    await saveRepo(API);
+    const agent = await prisma.agent.create({
+      data: { name: "Deps bot", goal: "Keep dependencies current", repos: JSON.stringify([{ url: API, alias: "api" }]), connectors: JSON.stringify(["notion"]) },
+    });
+    const mk = (title: string) => prisma.taskProposal.create({
+      data: { agentId: agent.id, repoUrl: API, repoKey: "github.com/acme/api", repoAlias: "api", title, description: `Do: ${title}.`, rationale: "Old version" },
+    });
+    const a = await mk("Upgrade lodash");
+    const b = await mk("Upgrade react");
+
+    const listed = await store.listProposals({ agentId: agent.id });
+    assert.ok(listed.ok);
+    assert.equal(listed.value.proposals.length, 2);
+    assert.equal(listed.value.proposals[0]!.agentId, agent.id);
+    assert.equal("repos" in listed.value, false); // no per-repo scan status any more
+
+    const acc = await store.acceptProposal(a.id, { start: true });
+    assert.ok(acc.ok, JSON.stringify(acc));
+    const task = await prisma.task.findUnique({ where: { id: acc.value.task.id } });
+    assert.equal(task.agentId, agent.id);
+    assert.equal(task.connectors, JSON.stringify(["notion"]));
+    assert.match(task.context, /Suggested by an agent/);
+
+    const dis = await store.dismissProposal(b.id, { reason: "later" });
+    assert.ok(dis.ok);
+    assert.equal(dis.value.status, "dismissed");
+  });
+});
+
+describe("removed per-repo settings", () => {
+  it("add_repository and update_repository refuse them; list_repositories doesn't return them", async () => {
+    for (const [key, value] of [["defaultConnectors", ["gmail"]], ["suggestionsEnabled", true], ["suggestionsSchedule", "0 6 * * 1"], ["suggestionsMaxProposals", 3]] as const) {
+      const add = await call("add_repository", { url: WEB, [key]: value });
+      assert.ok(add.isError, `add_repository accepted ${key}`);
+      assert.match(add.text, new RegExp(`'${key}' isn't a repository setting`));
+    }
+    await saveRepo(API);
+    const upd = await call("update_repository", { url: API, suggestionsEnabled: false });
+    assert.ok(upd.isError);
+    const list = await call("list_repositories", {});
+    const repo = (list.data.repositories ?? list.data).find((r: { url: string }) => r.url === API);
+    for (const key of ["defaultConnectors", "suggestionsEnabled", "suggestionsSchedule", "suggestionsMaxProposals", "suggestionsEnabledAt"]) {
+      assert.equal(key in repo, false, `${key} still returned`);
+    }
+  });
+
+  it("a stored preset that still has them loads, saves, and gives new tasks no repo connectors", async () => {
+    await prisma.setting.create({
+      data: { key: "saved_repo_presets", value: JSON.stringify([{ url: API, alias: "api", defaultPriority: "high", defaultConnectors: ["gmail"], suggestionsEnabled: true, suggestionsSchedule: "0 7 * * 2" }]) },
+    });
+    const { getSavedRepos } = await import("../repos");
+    const [repo] = await getSavedRepos();
+    assert.equal(repo!.defaultPriority, "high");
+    assert.equal("defaultConnectors" in repo!, false);
+    assert.equal("suggestionsEnabled" in repo!, false);
+    const upd = await call("update_repository", { url: API, defaultPriority: "low" });
+    assert.ok(!upd.isError, upd.text);
+    const stored = (await prisma.setting.findUnique({ where: { key: "saved_repo_presets" } })).value;
+    assert.doesNotMatch(stored, /defaultConnectors|suggestions/);
+    assert.match(stored, /"defaultPriority":"low"/);
+
+    const { createTaskFromInput } = await import("../task-actions");
+    const created = await createTaskFromInput({ title: "t", description: "d", repos: [{ url: API, alias: "api" }] });
+    assert.ok(created.ok, JSON.stringify(created));
+    const task = await prisma.task.findUnique({ where: { id: created.value.id } });
+    assert.equal(task.connectors, null);
+  });
+
+  it("there is no scan tool, and the migration closes leftover scans and cancels their queued tasks", async () => {
+    const scan = await call("scan_repository_for_tasks", { repoUrl: API });
+    assert.ok(scan.isError);
+    const t = await prisma.task.create({ data: { title: "Suggest tasks: api", description: "scan", labels: JSON.stringify(["suggestion-scan"]) } });
+    const done = await prisma.task.create({ data: { title: "Suggest tasks: web", description: "scan", status: "completed" } });
+    const s = await prisma.suggestionScan.create({ data: { repoUrl: API, repoKey: "github.com/acme/api", repoAlias: "api", taskId: t.id } });
+    const finished = await prisma.suggestionScan.create({ data: { repoUrl: WEB, repoKey: "github.com/acme/web", repoAlias: "web", taskId: done.id, status: "completed" } });
+    const old = await prisma.taskProposal.create({ data: { scanId: s.id, repoUrl: API, repoKey: "github.com/acme/api", repoAlias: "api", title: "Old scan idea", description: "x", rationale: "y" } });
+    // Re-run the migration against this data (the temp DB applied it while empty).
+    const sql = fs.readFileSync(path.resolve(__dirname, "../../../prisma/migrations/20261222150000_remove_repo_settings/migration.sql"), "utf8");
+    const raw = new Database(tmp.dbPath);
+    raw.exec(sql);
+    raw.close();
+    assert.equal((await prisma.suggestionScan.findUnique({ where: { id: finished.id } })).status, "completed");
+    assert.equal((await prisma.task.findUnique({ where: { id: done.id } })).status, "completed");
+    assert.match((await prisma.taskLog.findFirst({ where: { taskId: t.id } })).content, /suggestion scans were removed/);
+    assert.equal((await prisma.suggestionScan.findUnique({ where: { id: s.id } })).status, "failed");
+    assert.equal((await prisma.task.findUnique({ where: { id: t.id } })).status, "killed");
+    // Its proposal stays decidable.
+    const listed = await store.listProposals();
+    assert.ok(listed.ok);
+    assert.ok(listed.value.proposals.some((p) => p.id === old.id && p.scanId === s.id));
+    assert.ok((await store.dismissProposal(old.id)).ok);
+  });
+});
+
 describe("MCP tools", () => {
-  it("list, accept, dismiss and scan", async () => {
+  it("list, accept and dismiss", async () => {
     await saveRepo(API);
     const a = await seedProposal("Alpha fix");
     const b = await seedProposal("Beta docs");
@@ -292,7 +237,7 @@ describe("MCP tools", () => {
     const list = await call("list_task_proposals", {});
     assert.ok(!list.isError, list.text);
     assert.equal(list.data.proposals.length, 2);
-    assert.equal(list.data.repos[0].url, API);
+    assert.equal(list.data.repos, undefined);
 
     const acc = await call("accept_task_proposal", { id: a.id, start: true });
     assert.ok(!acc.isError, acc.text);
@@ -306,11 +251,5 @@ describe("MCP tools", () => {
     const missing = await call("accept_task_proposal", { id: "nope" });
     assert.ok(missing.isError);
     assert.match(missing.text, /list_task_proposals/);
-
-    const scan = await call("scan_repository_for_tasks", { repoUrl: "git@github.com:acme/api.git" });
-    assert.ok(!scan.isError, scan.text);
-    assert.equal(scan.data.scan.trigger, "manual");
-    const unknown = await call("scan_repository_for_tasks", { repoUrl: "https://github.com/acme/nope.git" });
-    assert.ok(unknown.isError);
   });
 });

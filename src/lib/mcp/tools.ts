@@ -1073,7 +1073,7 @@ const createTask: Tool = {
         items: { type: "string", enum: [...CONNECTOR_TYPE_IDS] },
         description: "Connected accounts the agent may use as tools (Settings → Connectors): " +
           CONNECTOR_TYPES.map((t) => `${t.id} (${t.name})`).join(", ") +
-          ". Read-only unless write access is enabled on the connector. Omit to use the repo's or workload's default; [] = none.",
+          ". Read-only unless write access is enabled on the connector. Omit to use the workload's default (Settings → Connectors); [] = none.",
       },
       createValidationTask: { type: "boolean", description: "Spawn a follow-up validation task once this one completes. Omit to use the repo's default." },
       tokenBudget: { type: "integer", minimum: 1, description: "Max total tokens. Omit to use the repo's default." },
@@ -1711,8 +1711,8 @@ export const MCP_TOOLS: Tool[] = [
   // Rule suggestions (repeated review feedback → a permanent rule): list_rule_suggestions (read);
   // accept_rule_suggestion, dismiss_rule_suggestion, snooze_rule_suggestion (write).
   ...SUGGESTION_TOOLS,
-  // Suggested tasks (scheduled read-only repo scans → proposed to-dos): list_task_proposals (read);
-  // accept_task_proposal, dismiss_task_proposal, scan_repository_for_tasks (write).
+  // Suggested tasks (to-dos agents propose): list_task_proposals (read);
+  // accept_task_proposal, dismiss_task_proposal (write).
   ...TASK_PROPOSAL_TOOLS,
   // Agents (long-lived, goal-driven owners of tasks): list_agents, get_agent (read); create_agent,
   // update_agent, wake_agent, delete_agent (write).
@@ -1847,10 +1847,11 @@ export const MCP_INSTRUCTIONS = [
   "Each saved repository has a memory: short lessons learned from reviews (and ones the user adds), injected into " +
     "its later tasks within a token budget. list_repo_memory reads them; add_repo_memory, update_repo_memory " +
     "(edit, pin, archive) and delete_repo_memory manage them; update_repository memoryEnabled switches it per repo.",
-  "Saved repositories can opt in to suggested tasks (update_repository suggestionsEnabled, suggestionsSchedule, " +
-    "suggestionsMaxProposals): a scheduled read-only scan proposes to-do tasks. list_task_proposals reads them; " +
-    "accept_task_proposal turns one into a task (backlog by default, start: true to run it), dismiss_task_proposal " +
-    "declines it with an optional reason, and scan_repository_for_tasks scans a repo now.",
+  "Agents can propose to-do tasks instead of creating them (suggested tasks). list_task_proposals reads them; " +
+    "accept_task_proposal turns one into a task (backlog by default, start: true to run it) and dismiss_task_proposal " +
+    "declines it with an optional reason. Repositories have no suggested-task scans, default connectors or approval " +
+    "rules of their own: proposing work, connectors and guardrails are set on agents (create_agent, update_agent, " +
+    "create_approval_rule with scope agent).",
   "Agent teams are ordered pipelines of agents (e.g. Planner → Coder → Tester) a task can run through (teamId): " +
     "list_teams/get_team read them, and create_team (optionally with its members, in order), update_team, " +
     "delete_team, add_team_member, update_team_member, remove_team_member and reorder_team_members create and edit " +

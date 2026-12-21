@@ -355,16 +355,15 @@ describe("per-task connector selection", () => {
     assert.equal(parseConnectorsInput("gmail").ok, false);
   });
 
-  it("an explicit choice wins over repo and workload defaults; [] means none", () => {
-    assert.deepEqual(resolveTaskConnectors(["notion"], ["gmail"], ["google-drive"]), ["notion"]);
-    assert.deepEqual(resolveTaskConnectors([], ["gmail"], ["google-drive"]), []);
-    assert.deepEqual(resolveTaskConnectors(null, ["gmail"], ["google-drive"]), []);
+  it("an explicit choice wins over the workload default; [] means none", () => {
+    assert.deepEqual(resolveTaskConnectors(["notion"], ["google-drive"]), ["notion"]);
+    assert.deepEqual(resolveTaskConnectors([], ["google-drive"]), []);
+    assert.deepEqual(resolveTaskConnectors(null, ["google-drive"]), []);
   });
 
-  it("falls back to the repo default, then the workload default, else none", () => {
-    assert.deepEqual(resolveTaskConnectors(undefined, ["gmail"], ["google-drive"]), ["gmail"]);
-    assert.deepEqual(resolveTaskConnectors(undefined, undefined, ["google-drive"]), ["google-drive"]);
-    assert.deepEqual(resolveTaskConnectors(undefined, undefined, undefined), []);
+  it("falls back to the workload default, else none (saved repos have no connector default)", () => {
+    assert.deepEqual(resolveTaskConnectors(undefined, ["google-drive"]), ["google-drive"]);
+    assert.deepEqual(resolveTaskConnectors(undefined, undefined), []);
   });
 
   it("normalizes workload defaults", () => {

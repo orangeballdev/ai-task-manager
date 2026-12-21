@@ -62,7 +62,7 @@ export const CONNECTORS_DOC = {
     "**New/edit task form**: Advanced options → **Connectors**.",
     "**REST API**: `connectors` on `POST /api/v1/tasks` and `PATCH /api/v1/tasks/{id}`, e.g. `\"connectors\": [\"gmail\", \"notion\"]`.",
     "**MCP**: `connectors` on `create_task` (and the assistant's `create_tasks`) and `update_task`.",
-    "**Defaults**: Settings → Connectors → *Defaults per workload*, and *Default connectors* on a saved repository (which wins). Defaults are copied onto the task when it's created and only apply when the caller leaves `connectors` out; `[]` means none.",
+    "**Defaults**: Settings → Connectors → *Defaults per workload*. They're copied onto the task when it's created and only apply when the caller leaves `connectors` out; `[]` means none. An agent's tasks get the agent's connectors. Saved repositories have no connector default.",
   ],
   usingProviders:
     "Connectors reach the agent as an MCP server named `connectors`, so they work with the **Claude CLI** and " +

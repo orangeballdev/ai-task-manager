@@ -77,8 +77,6 @@ export interface RepoHistory {
   // Prefills the workload picker when this repo is picked, unless the user
   // already chose a workload for this task.
   defaultWorkload?: string;
-  // Connector types saved as this repo's default (Settings → Connectors accounts).
-  defaultConnectors?: string[];
 }
 
 export function deriveAlias(url: string): string {

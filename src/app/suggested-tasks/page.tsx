@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { Check, ChevronDown, Lightbulb, Pencil, Play, ScanSearch, X } from "lucide-react";
+import { Check, ChevronDown, Lightbulb, Pencil, Play, X } from "lucide-react";
 import { fetchJson } from "@/lib/fetch-json";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -18,10 +18,10 @@ import {
   normalizeCategory,
   normalizeSize,
 } from "@/lib/task-suggestions";
-import type { PublicProposal, RepoSuggestionStatus } from "@/lib/task-suggestions-store";
+import type { PublicProposal } from "@/lib/task-suggestions-store";
 
-// Suggested tasks: to-dos proposed by scheduled read-only scans of opted-in saved repos
-// (src/lib/task-suggestions.ts). Same service layer as /api/v1/task-proposals and the MCP tools.
+// Suggested tasks: to-dos proposed by agents (src/lib/task-suggestions.ts), plus any left by the
+// old per-repository scans. Same service layer as /api/v1/task-proposals and the MCP tools.
 
 type View = "pending" | "accepted" | "dismissed";
 
@@ -34,7 +34,6 @@ const VIEWS: { id: View; label: string }[] = [
 interface ListResponse {
   pendingCount: number;
   proposals: PublicProposal[];
-  repos: RepoSuggestionStatus[];
 }
 
 function formatWhen(iso: string | null | undefined): string {
@@ -50,16 +49,23 @@ export default function SuggestedTasksPage() {
   const [data, setData] = useState<ListResponse | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [bulkBusy, setBulkBusy] = useState(false);
-  const [scanning, setScanning] = useState<string | null>(null);
+  // Repositories seen in the unfiltered list, for the filter (kept while a filter is applied).
+  const [repoOptions, setRepoOptions] = useState<{ url: string; alias: string }[]>([]);
 
   const load = useCallback(async () => {
     try {
       const q = new URLSearchParams({ status: view, limit: "200" });
       if (repoFilter) q.set("repoUrl", repoFilter);
-      setData(await fetchJson<ListResponse>(`/api/task-proposals?${q}`));
+      const next = await fetchJson<ListResponse>(`/api/task-proposals?${q}`);
+      setData(next);
+      if (!repoFilter) {
+        const seen = new Map<string, string>();
+        for (const p of next.proposals) if (p.repoUrl && !seen.has(p.repoUrl)) seen.set(p.repoUrl, p.repoAlias || p.repoUrl);
+        setRepoOptions([...seen].map(([url, alias]) => ({ url, alias })));
+      }
     } catch {
       toast.error("Couldn't load suggested tasks");
-      setData({ pendingCount: 0, proposals: [], repos: [] });
+      setData({ pendingCount: 0, proposals: [] });
     }
   }, [view, repoFilter]);
 
@@ -69,26 +75,12 @@ export default function SuggestedTasksPage() {
   }, [load]);
 
   const proposals = useMemo(() => data?.proposals ?? [], [data]);
-  const enabledRepos = (data?.repos ?? []).filter((r) => r.enabled);
   const allSelected = proposals.length > 0 && proposals.every((p) => selected.has(p.id));
 
   function afterChange() {
     void load();
     // The nav badge count is rendered by the root layout.
     router.refresh();
-  }
-
-  async function scanNow(url: string) {
-    setScanning(url);
-    try {
-      const res = await fetch("/api/task-proposals/scan", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ repoUrl: url }) });
-      const body = await res.json().catch(() => ({}));
-      if (!res.ok) { toast.error(body.error ?? "Couldn't start the scan"); return; }
-      toast.success("Scan started — proposals appear here when it finishes");
-      void load();
-    } finally {
-      setScanning(null);
-    }
   }
 
   async function bulk(action: "accept" | "dismiss", extra: Record<string, unknown> = {}) {
@@ -120,53 +112,12 @@ export default function SuggestedTasksPage() {
         <div>
           <h1 className="text-2xl font-bold">Suggested tasks</h1>
           <p className="text-sm text-muted-foreground mt-0.5 max-w-3xl">
-            Repositories you opt in on the <Link href="/repositories" className="underline underline-offset-2">Repositories</Link> page
-            are scanned on a schedule by a read-only agent that proposes worthwhile to-dos — TODO/FIXME comments, outdated
-            dependencies, missing tests, bugs, security issues, dead code, docs and small UX fixes. Accept one to add it to
-            the backlog (or start it straight away), or dismiss it — your reason is passed to later scans.
+            To-dos your <Link href="/agents" className="underline underline-offset-2">agents</Link> proposed instead of
+            starting them. Accept one to add it to the backlog as that agent&apos;s task (or start it straight away), or
+            dismiss it. To have a repository&apos;s work proposed regularly, give an agent that repository, a goal and a schedule.
           </p>
         </div>
       </div>
-
-      {data && (
-        <Card>
-          <CardContent className="py-3 flex flex-col gap-2">
-            {enabledRepos.length === 0 ? (
-              <p className="text-sm text-muted-foreground">
-                No repository is opted in yet. Open a repo on the <Link href="/repositories" className="underline underline-offset-2">Repositories</Link> page
-                and switch on <strong>Suggest tasks</strong>, or scan one once:
-              </p>
-            ) : null}
-            <div className="flex flex-col divide-y divide-border/60">
-              {(enabledRepos.length > 0 ? enabledRepos : data.repos).map((r) => {
-                const running = r.lastScan?.status === "running" || r.lastScan?.status === "processing";
-                return (
-                  <div key={r.url} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
-                    <div className="min-w-0">
-                      <span className="font-medium">{r.alias}</span>
-                      <span className="text-xs text-muted-foreground ml-2">
-                        {running
-                          ? "Scanning now…"
-                          : r.lastScan
-                            ? `Last scan ${formatWhen(r.lastScan.createdAt)}${r.lastScan.status === "failed" ? " (failed)" : ` · ${r.lastScan.proposalCount} proposed`}${r.lastScan.estimatedCost != null ? ` · $${r.lastScan.estimatedCost.toFixed(2)}` : ""}`
-                            : "Not scanned yet"}
-                        {r.enabled && r.nextScanAt && !running ? ` · next ${formatWhen(r.nextScanAt)}` : ""}
-                      </span>
-                      {r.lastScan?.taskId && (
-                        <Link href={`/tasks/${r.lastScan.taskId}`} className="text-xs text-muted-foreground underline underline-offset-2 ml-2">scan task</Link>
-                      )}
-                    </div>
-                    <Button size="sm" variant="outline" className="h-8" disabled={running || scanning === r.url} onClick={() => void scanNow(r.url)}>
-                      <ScanSearch className="size-3.5" />
-                      {scanning === r.url ? "Starting…" : "Scan now"}
-                    </Button>
-                  </div>
-                );
-              })}
-            </div>
-          </CardContent>
-        </Card>
-      )}
 
       <div className="flex flex-wrap items-center gap-2">
         {VIEWS.map((v) => (
@@ -177,7 +128,7 @@ export default function SuggestedTasksPage() {
             )}
           </Button>
         ))}
-        {data && data.repos.length > 1 && (
+        {(repoOptions.length > 1 || repoFilter) && (
           <select
             aria-label="Filter by repository"
             value={repoFilter}
@@ -185,7 +136,7 @@ export default function SuggestedTasksPage() {
             className="h-8 rounded-md border border-input bg-background px-2 text-sm"
           >
             <option value="">All repositories</option>
-            {data.repos.map((r) => <option key={r.url} value={r.url}>{r.alias}</option>)}
+            {repoOptions.map((r) => <option key={r.url} value={r.url}>{r.alias}</option>)}
           </select>
         )}
       </div>
@@ -220,7 +171,7 @@ export default function SuggestedTasksPage() {
         <Card>
           <CardContent className="py-10 text-center text-sm text-muted-foreground flex flex-col items-center gap-2">
             <Lightbulb className="size-6" />
-            {view === "pending" ? "No suggested tasks waiting. New ones appear here after each scan." : `No ${view} suggestions.`}
+            {view === "pending" ? "No suggested tasks waiting. New ones appear here when an agent proposes work." : `No ${view} suggestions.`}
           </CardContent>
         </Card>
       ) : (
@@ -339,7 +290,7 @@ function ProposalCard({ p, selected, onSelect, onDone }: { p: PublicProposal; se
         {pending && dismissing && (
           <div className="flex flex-wrap items-end gap-2">
             <div className="flex flex-col gap-1.5 grow min-w-60">
-              <Label htmlFor={`reason-${p.id}`}>Why not? (optional — later scans take it into account)</Label>
+              <Label htmlFor={`reason-${p.id}`}>Why not? (optional)</Label>
               <Input
                 id={`reason-${p.id}`}
                 value={reason}

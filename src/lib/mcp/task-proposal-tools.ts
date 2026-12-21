@@ -1,5 +1,5 @@
-// MCP tools for suggested tasks — to-do tasks proposed by scheduled read-only scans of opted-in
-// saved repositories (src/lib/task-suggestions.ts). Same service layer
+// MCP tools for suggested tasks — to-do tasks proposed by agents' cycles
+// (src/lib/task-suggestions.ts). Same service layer
 // (src/lib/task-suggestions-store.ts) as the Suggested page and /api/v1/task-proposals.
 import { McpToolError, type McpToolDefinition } from "./protocol";
 import { PROPOSAL_VIEWS } from "@/lib/task-suggestions";
@@ -8,7 +8,6 @@ import {
   bulkProposalAction,
   dismissProposal,
   listProposals,
-  startSuggestionScan,
   type ProposalServiceResult,
 } from "@/lib/task-suggestions-store";
 
@@ -24,21 +23,21 @@ const userOf = (ctx: unknown): string | null => ((ctx ?? {}) as Ctx).createdByUs
 
 const listTaskProposalsTool: Tool = {
   name: "list_task_proposals",
-  title: "List suggested tasks from repository scans",
+  title: "List suggested tasks",
   access: "read",
   annotations: { readOnlyHint: true },
   description:
-    "Saved repositories with suggestionsEnabled (update_repository) are scanned on a schedule (suggestionsSchedule, " +
-    "default Mondays 06:00) by a read-only agent that proposes up to suggestionsMaxProposals to-do tasks (default 5): " +
-    "TODO/FIXME work, outdated dependencies, missing tests, bugs, security issues, dead code, docs, small UX fixes. " +
-    "Each proposal has a title, an agent-ready description, a rationale, a size (xs/s/m/l) and a category; duplicates " +
-    "of open tasks and earlier proposals are dropped. Defaults to pending proposals. Also returns every saved repo's " +
-    "scan status (enabled, schedule, last scan with its cost, next scan).",
+    "To-do tasks proposed by agents (see list_agents): when an agent's cycle decides work needs the user's go-ahead it " +
+    "proposes it instead of creating a task. Each proposal has a title, an agent-ready description, a rationale, a " +
+    "size (xs/s/m/l), a category, the repository it's for (may be empty) and agentId. Older proposals may come from " +
+    "the per-repository scans that no longer exist (scanId set, agentId null); they can still be accepted or " +
+    "dismissed. Defaults to pending proposals.",
   inputSchema: {
     type: "object",
     properties: {
       status: { type: "string", enum: [...PROPOSAL_VIEWS], description: "Which proposals (default pending)." },
       repoUrl: { type: "string", description: "Only this repository's proposals." },
+      agentId: { type: "string", description: "Only this agent's proposals." },
       limit: { type: "number", minimum: 1, maximum: 200, description: "At most this many (default 50)." },
     },
     additionalProperties: false,
@@ -54,7 +53,8 @@ const acceptTaskProposalTool: Tool = {
   access: "write",
   annotations: { destructiveHint: false, idempotentHint: false },
   description:
-    "Turns a proposal into a real task on its repository, with the repo's saved defaults. By default it's parked in " +
+    "Turns a proposal into a real task on its repository, with the repo's saved defaults (an agent's proposal becomes " +
+    "that agent's task, with its connectors and budgets). By default it's parked in " +
     "the backlog (To Do, not started); start: true queues it at once. title/description edit it first. Pass ids " +
     "(instead of id) to accept several at once.",
   inputSchema: {
@@ -82,14 +82,13 @@ const dismissTaskProposalTool: Tool = {
   access: "write",
   annotations: { destructiveHint: false, idempotentHint: true },
   description:
-    "Dismisses a proposal. The optional reason is shown to later scans of the repo, and look-alike proposals are " +
-    "dropped for 90 days. Pass ids (instead of id) to dismiss several at once.",
+    "Dismisses a proposal, keeping the optional reason with it. Pass ids (instead of id) to dismiss several at once.",
   inputSchema: {
     type: "object",
     properties: {
       id: { type: "string", description: "Proposal id." },
       ids: { type: "array", items: { type: "string" }, description: "Several proposal ids." },
-      reason: { type: "string", description: "Why not — fed into later scans." },
+      reason: { type: "string", description: "Why not (kept with the proposal)." },
     },
     additionalProperties: false,
   },
@@ -101,24 +100,4 @@ const dismissTaskProposalTool: Tool = {
   },
 };
 
-const scanRepositoryTool: Tool = {
-  name: "scan_repository_for_tasks",
-  title: "Scan a repository for suggested tasks now",
-  access: "write",
-  annotations: { destructiveHint: false, idempotentHint: false },
-  description:
-    "Starts a suggested-task scan of a saved repository now (whether or not it opted in to scheduled scans): a " +
-    "read-only agent task (label suggestion-scan) with the repo's provider/model and budget defaults. Its proposals " +
-    "show up in list_task_proposals once it finishes, usually within minutes. Fails while a scan is already running.",
-  inputSchema: {
-    type: "object",
-    properties: { repoUrl: { type: "string", description: "The saved repository's URL (see list_repositories)." } },
-    required: ["repoUrl"],
-    additionalProperties: false,
-  },
-  async handler(args, ctx) {
-    return { started: true, ...unwrap(await startSuggestionScan(args.repoUrl, { trigger: "manual", createdByUserId: userOf(ctx) })) };
-  },
-};
-
-export const TASK_PROPOSAL_TOOLS: Tool[] = [listTaskProposalsTool, acceptTaskProposalTool, dismissTaskProposalTool, scanRepositoryTool];
+export const TASK_PROPOSAL_TOOLS: Tool[] = [listTaskProposalsTool, acceptTaskProposalTool, dismissTaskProposalTool];

@@ -7,6 +7,7 @@
 // returns a result object instead of an HTTP response so each caller can shape its own
 // error envelope.
 import { resolveConnectorsForNewTask } from "@/lib/connectors/defaults-runtime";
+import { parseStoredStringList } from "@/lib/agents";
 import { parseConnectorsInput, serializeConnectors } from "@/lib/connectors/registry";
 import { recordTaskReview } from "./task-evaluation";
 import { triggerMemoryExtraction } from "./repo-memory-runtime";
@@ -235,9 +236,12 @@ export async function createTaskFromInput(input: CreateTaskInput): Promise<Actio
     const team = await prisma.team.findUnique({ where: { id: teamId }, select: { id: true } });
     if (!team) return fail(404, "not_found", `No team found with id '${teamId}'.`);
   }
+  // An agent's task that names no connectors gets the agent's (e.g. an accepted agent proposal).
+  let agentConnectors: string[] | undefined;
   if (input.agentId) {
-    const agent = await prisma.agent.findUnique({ where: { id: input.agentId }, select: { id: true } });
+    const agent = await prisma.agent.findUnique({ where: { id: input.agentId }, select: { id: true, connectors: true } });
     if (!agent) return fail(404, "not_found", `No agent found with id '${input.agentId}' (agentId).`);
+    agentConnectors = parseStoredStringList(agent.connectors);
   }
   if (aiProviderId) {
     const providerError = await checkProviderUsable(aiProviderId);
@@ -258,7 +262,9 @@ export async function createTaskFromInput(input: CreateTaskInput): Promise<Actio
     repoDefaults,
   );
   const resolvedRepos = await resolveRepoBranches(cleanRepos.map((r) => ({ ...r, branch: r.branch?.trim() })));
-  const conn = await resolveConnectorsForNewTask(input.connectors, repoDefaults.defaultConnectors, wl.value.workload);
+  // Connectors: the task's own choice, else its agent's, else the workload default. Saved repos
+  // have no connector default.
+  const conn = await resolveConnectorsForNewTask(input.connectors !== undefined ? input.connectors : agentConnectors, wl.value.workload);
   if (!conn.ok) return fail(400, "invalid_request", conn.message);
   // A default team deleted since it was saved is dropped (the task runs as a single agent).
   const resolvedTeamId = d.teamFromDefault ? await existingTeamId(d.teamId) : d.teamId;

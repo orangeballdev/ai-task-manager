@@ -13,7 +13,7 @@
  *   processing  ← its task ended: read `.agent-actions.json`, create tasks / proposals
  *   completed | blocked | failed
  *
- * The planning run reuses the suggested-task scan pattern: an ordinary outputType "result"
+ * The planning run is an ordinary outputType "result"
  * Task created through createTaskFromInput(), so the provider, budget enforcement, logs and stats
  * all come for free; tasks it asks for are created through createTaskFromInput() too (same shape
  * and parser as agent-created subtasks), with the agent's team, connectors and repos.
@@ -29,7 +29,7 @@ import { prisma } from "./db";
 import { normalizeScope } from "./git-urls";
 import { getWorkspacePath } from "./workspace";
 import { createTaskFromInput } from "./task-actions";
-import { cronExpressionError, nextCronAfter } from "./task-suggestions-schedule";
+import { cronExpressionError, nextCronAfter } from "./cron-schedule";
 import { loadInboxItems } from "./inbox-store";
 import { openItemsByAgent, type InboxItem } from "./inbox";
 import { getConnectorType } from "./connectors/registry";

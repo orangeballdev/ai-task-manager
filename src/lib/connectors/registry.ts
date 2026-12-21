@@ -255,18 +255,13 @@ export function normalizeWorkloadDefaults(input: unknown): Record<string, Connec
 /**
  * The connectors a new task gets. The one rule (same as every other task default): a
  * value the caller passed — including `[]`/`null`, "none" — always wins; only when the
- * caller left it out (`undefined`) does the saved repo's default apply, then the
- * workload's. Resolved once at creation and stored on the task, so the worker never
- * enables a connector the task didn't ask for.
+ * caller left it out (`undefined`) does the workload's default apply. An agent's tasks get
+ * the agent's connectors as an explicit value. Saved repositories have no connector default.
+ * Resolved once at creation and stored on the task, so the worker never enables a connector
+ * the task didn't ask for.
  */
-export function resolveTaskConnectors(
-  explicit: unknown,
-  repoDefault: unknown,
-  workloadDefault: unknown,
-): ConnectorTypeId[] {
+export function resolveTaskConnectors(explicit: unknown, workloadDefault: unknown): ConnectorTypeId[] {
   if (explicit !== undefined) return normalizeConnectorSelection(explicit);
-  const fromRepo = normalizeConnectorSelection(repoDefault);
-  if (fromRepo.length > 0) return fromRepo;
   return normalizeConnectorSelection(workloadDefault);
 }
 

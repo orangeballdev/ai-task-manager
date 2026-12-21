@@ -94,7 +94,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   const taskBoardEnabled = taskBoardSetting?.value !== "false";
   // Rule suggestions waiting for a decision: one indexed count; the link only shows when > 0.
   const pendingSuggestions = await countPendingSuggestions();
-  // Suggested tasks from repository scans waiting for accept/dismiss: same pattern.
+  // Suggested tasks (agent proposals) waiting for accept/dismiss: same pattern.
   const pendingProposals = await countPendingProposals();
   const monitoringRows = await prisma.setting.findMany({ where: { key: { in: Object.values(USER_MONITORING_KEYS) } } });
   const userMonitoring = resolveUserMonitoring(Object.fromEntries(monitoringRows.map((r: { key: string; value: string }) => [r.key, r.value])));

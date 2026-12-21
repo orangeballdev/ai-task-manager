@@ -1,12 +1,13 @@
 "use client";
-// Rules & Permissions: the approval rules for one scope (global, a saved repository or an agent),
-// with add / edit / enable / delete, and — on a repository or agent — the global rules that also
-// apply. Used by Settings → Rules & Permissions, the agent page's tab and the repository panel's
-// tab. Rules save immediately. Pure rules: src/lib/approval-rules.ts.
+// Rules & Permissions: the approval rules for one scope (global or an agent), with add / edit /
+// enable / delete, and — on an agent — the global rules that also apply. Used by Settings →
+// Rules & Permissions and the agent page's tab (rules aren't set per repository). Rules save
+// immediately. Pure rules: src/lib/approval-rules.ts. On the global scope it also shows the
+// one-time notice of how old repository rules were converted.
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { toast } from "sonner";
-import { Pencil, Plus, ShieldCheck, Trash2 } from "lucide-react";
+import { Info, Pencil, Plus, ShieldCheck, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -75,13 +76,46 @@ function EffectWord({ effect }: { effect: "require" | "allow" }) {
     : <span className="rounded-full bg-muted px-2 py-px text-[11px] font-medium text-muted-foreground">Allowed</span>;
 }
 
-export function ApprovalRulesPanel({ scope, repoUrl, agentId }: { scope: RuleScope; repoUrl?: string; agentId?: string }) {
+/** How old repository rules were converted (shown once, on the global scope, until dismissed). */
+function ConversionNotice() {
+  const [lines, setLines] = useState<string[] | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/approval-rules/conversion-notice")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: { notice?: { lines: string[] } | null } | null) => { if (!cancelled) setLines(d?.notice?.lines ?? null); })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, []);
+  if (!lines || lines.length === 0) return null;
+  async function dismiss() {
+    setLines(null);
+    await fetch("/api/approval-rules/conversion-notice", { method: "DELETE" }).catch(() => {});
+  }
+  return (
+    <div className="flex flex-col gap-2 rounded-md border border-border bg-muted/40 p-3 text-xs">
+      <div className="flex items-start justify-between gap-2">
+        <p className="flex items-start gap-1.5 font-medium text-foreground">
+          <Info className="mt-px size-3.5 shrink-0" />
+          Repository rules were removed. Each one that asked for approval is now a rule on every agent working in that repository, plus a
+          global rule so tasks no agent owns stay protected — review the global rules below and narrow or delete any that are too broad.
+        </p>
+        <Button size="icon" variant="ghost" className="size-6 shrink-0" aria-label="Dismiss" onClick={() => void dismiss()}><X className="size-3.5" /></Button>
+      </div>
+      <ul className="flex flex-col gap-1 pl-5 text-muted-foreground">
+        {lines.map((l, i) => <li key={i} className="list-disc">{l}</li>)}
+      </ul>
+    </div>
+  );
+}
+
+export function ApprovalRulesPanel({ scope, agentId }: { scope: RuleScope; agentId?: string }) {
   const [rules, setRules] = useState<PublicApprovalRule[] | null>(null);
   const [globalRules, setGlobalRules] = useState<PublicApprovalRule[]>([]);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const query = scope === "repository" ? `repoUrl=${encodeURIComponent(repoUrl ?? "")}` : scope === "agent" ? `agentId=${encodeURIComponent(agentId ?? "")}` : "scope=global";
+  const query = scope === "agent" ? `agentId=${encodeURIComponent(agentId ?? "")}` : "scope=global";
   const load = useCallback(async () => {
     const [own, global] = await Promise.all([
       fetch(`/api/approval-rules?${query}`).then((r) => (r.ok ? r.json() : null)),
@@ -109,7 +143,7 @@ export function ApprovalRulesPanel({ scope, repoUrl, agentId }: { scope: RuleSco
     }
   }
 
-  const target = scope === "repository" ? { scope, repoUrl } : scope === "agent" ? { scope, agentId } : { scope };
+  const target = scope === "agent" ? { scope, agentId } : { scope };
 
   async function save() {
     if (!draft) return;
@@ -128,7 +162,7 @@ export function ApprovalRulesPanel({ scope, repoUrl, agentId }: { scope: RuleSco
     if (await call(`/api/approval-rules/${rule.id}`, "DELETE")) toast.success("Rule deleted");
   }
 
-  const where = scope === "global" ? "every task" : scope === "repository" ? "tasks on this repository" : "this agent's tasks";
+  const where = scope === "global" ? "every task" : "this agent's tasks";
 
   return (
     <div className="flex flex-col gap-4">
@@ -136,10 +170,12 @@ export function ApprovalRulesPanel({ scope, repoUrl, agentId }: { scope: RuleSco
         <h3 className="flex items-center gap-1.5 text-sm font-semibold"><ShieldCheck className="size-4" /> Approval rules</h3>
         <p className="text-xs text-muted-foreground">
           Risky actions on {where} wait in your <Link href="/inbox" className="underline">Inbox</Link> until you approve them. The most
-          specific rule wins: an agent rule beats a repository rule, which beats a global one — so an <em>Allowed</em> rule here exempts{" "}
-          {where} from a broader <em>Needs approval</em> rule.
+          specific rule wins: an agent rule beats a global one — so an <em>Allowed</em> rule on an agent exempts its tasks from a
+          global <em>Needs approval</em> rule.
         </p>
       </div>
+
+      {scope === "global" && <ConversionNotice />}
 
       {rules === null ? (
         <p className="text-sm text-muted-foreground">Loading…</p>

@@ -203,23 +203,19 @@ export const MCP_USE_CASES: { id: string; title: string; intro: string; prompts:
   },
   {
     id: "suggested-tasks",
-    title: "Suggested tasks from repository scans",
+    title: "Suggested tasks from agents",
     intro:
-      "Opt a saved repository in with update_repository suggestionsEnabled: true and it's scanned on a schedule " +
-      "(suggestionsSchedule, a cron expression — weekly on Mondays at 06:00 by default) by a read-only agent that never " +
-      "commits or pushes. It looks for worthwhile work — TODO/FIXME comments, outdated or deprecated dependencies, " +
-      "missing or failing tests, obvious bugs, security issues, dead code, missing docs, small UX fixes — and proposes " +
-      "up to suggestionsMaxProposals tasks (default 5), each with a title, agent-ready instructions, why it's worth " +
-      "doing, a size (XS–L) and a category. Anything already an open task, already proposed, or dismissed in the last " +
-      "90 days is skipped. The scan runs as a task labelled suggestion-scan with the repo's provider, model and budget " +
-      "defaults, so its cost shows up in stats. list_task_proposals reads the inbox; accept_task_proposal turns one into " +
-      "a backlog task (start: true runs it at once, title/description edit it first); dismiss_task_proposal declines it " +
-      "with an optional reason later scans take into account; scan_repository_for_tasks scans a repo now.",
+      "Agents propose to-do tasks when work needs your go-ahead before it starts. To have a repository's work " +
+      "proposed regularly, create an agent with that repository, a goal and a schedule (create_agent). Repositories " +
+      "have no scans of their own. Each proposal has a title, agent-ready instructions, why it's worth doing, a size " +
+      "(XS–L), a category and the agent that proposed it. list_task_proposals reads them (filter by status, repoUrl or " +
+      "agentId); accept_task_proposal turns one into a backlog task for that agent (start: true runs it at once, " +
+      "title/description edit it first); dismiss_task_proposal declines it with an optional reason. Proposals left by " +
+      "the old per-repository scans can still be accepted or dismissed.",
     prompts: [
-      "Turn on weekly suggested tasks for acme/api, at most 3 per scan.",
-      "What tasks has the scan suggested this week?",
+      "Create an agent that keeps acme/api's dependencies up to date and proposes the upgrades weekly.",
+      "What tasks have my agents suggested this week?",
       "Accept the dependency upgrade suggestion and start it; dismiss the docs one — we're rewriting the README.",
-      "Scan acme/web for suggested tasks now.",
     ],
   },
   {
@@ -298,12 +294,12 @@ export const MCP_USE_CASES: { id: string; title: string; intro: string; prompts:
     title: "Set approval rules",
     intro:
       "Approval rules make risky actions wait for you: pushing straight to a protected branch, posting publicly, sending an " +
-      "external message, a task estimated over a cost, or a run using stored secrets — globally, per saved repository or per " +
-      "agent. list_approval_rules shows them; create_approval_rule, update_approval_rule and delete_approval_rule change them. " +
+      "external message, a task estimated over a cost, or a run using stored secrets — globally or per agent (an agent rule " +
+      "covers its tasks in every repository it works in; there are no per-repository rules). list_approval_rules shows them; create_approval_rule, update_approval_rule and delete_approval_rule change them. " +
       "list_approval_decisions is the audit log of every request a rule raised and how it was decided, and " +
       "decide_approval_request approves one or rejects it with a reason the agent gets.",
     prompts: [
-      "Require my approval before anything is pushed to main on the api repo.",
+      "Require my approval before the release agent pushes anything to main.",
       "Any task estimated over $5 should wait for me — except the docs agent, which may spend up to $15.",
       "What did I approve or reject this week, and why?",
     ],

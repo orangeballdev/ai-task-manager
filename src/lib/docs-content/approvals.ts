@@ -21,17 +21,23 @@ export const APPROVALS_DOC = {
   ],
 
   scopesIntro:
-    "Rules can be set in three places, all under **Rules & Permissions**:",
+    "Rules can be set in two places, both under **Rules & Permissions**:",
   scopes: [
     "**Global** — [Settings → Rules & Permissions](/settings/approvals), for every task.",
-    "**Repository** — the Rules & Permissions tab of a saved repository on the [Repositories](/repositories) page, for tasks on it.",
-    "**Agent** — the Rules & Permissions tab on an agent's page, for the tasks it owns.",
+    "**Agent** — the Rules & Permissions tab on an agent's page, for the tasks it owns, in every repository it works in.",
   ],
   precedence:
-    "A rule either **needs approval** or **allows** an action. The most specific matching rule wins: agent over repository " +
-    "over global, and *needs approval* over *allowed* at the same level. So rules that need approval add up, and an " +
-    "*allowed* rule on a repository or agent exempts it from a broader one — for example, a global \"tasks over $2 need " +
-    "approval\" with an agent rule \"allow up to $10\".",
+    "A rule either **needs approval** or **allows** an action. The most specific matching rule wins: agent over global, " +
+    "and *needs approval* over *allowed* at the same level. So rules that need approval add up, and an *allowed* rule " +
+    "on an agent exempts its tasks from a broader one — for example, a global \"tasks over $2 need approval\" with an " +
+    "agent rule \"allow up to $10\".",
+  repoRulesNote:
+    "Rules aren't set per repository. Guardrails for a repository's work belong to the agents that work in it. When " +
+    "repository rules were removed, each one that needed approval became a rule on every agent whose repositories " +
+    "include that repository, plus a global rule with the same settings, so tasks that no agent owns stayed " +
+    "protected. A note on each converted rule says where it came from, and Settings → Rules & Permissions shows a " +
+    "one-time summary. Narrow or delete a converted global rule if it's broader than you want. Repository rules " +
+    "that *allowed* an action, or were switched off, were dropped. Their past requests stay in the audit log.",
 
   decidingIntro: "A waiting request can be decided from:",
   deciding: [
@@ -56,12 +62,13 @@ export const APPROVALS_DOC = {
   auditIntro:
     "Every request is recorded with what would happen, the rules behind it, the decision, the note, who decided and " +
     "where (Inbox, task page, API key, MCP token) and when an approval was used. See it on Settings → Rules & " +
-    "Permissions, the repository and agent tabs, `GET /api/v1/approval-requests` or MCP `list_approval_decisions`.",
+    "Permissions, an agent's tab, `GET /api/v1/approval-requests` or MCP `list_approval_decisions` (filter by task, " +
+    "agent or the task's repository).",
 
   apiIntro: "Rules and decisions are also available programmatically:",
   apiHead: ["REST", "MCP", "What it does"],
   apiRows: [
-    ["`GET /api/v1/approval-rules`", "`list_approval_rules`", "List rules (filter by scope, repository, agent, action)."],
+    ["`GET /api/v1/approval-rules`", "`list_approval_rules`", "List rules (filter by scope — global or agent —, agent, action)."],
     ["`POST /api/v1/approval-rules`", "`create_approval_rule`", "Add a rule."],
     ["`PATCH /api/v1/approval-rules/{id}`", "`update_approval_rule`", "Change its effect, settings, note or turn it off."],
     ["`DELETE /api/v1/approval-rules/{id}`", "`delete_approval_rule`", "Remove it (its requests stay in the log)."],
@@ -83,6 +90,7 @@ export function approvalsDocsMarkdown(origin: string): string {
       d.scopesIntro,
       mdList(d.scopes),
       d.precedence,
+      d.repoRulesNote,
       "## Deciding",
       d.decidingIntro,
       mdList(d.deciding),

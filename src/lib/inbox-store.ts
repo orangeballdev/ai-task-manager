@@ -157,7 +157,7 @@ const taskProvider: InboxProvider = {
 const proposalProvider: InboxProvider = {
   kinds: ["proposal"],
   async load(agentRef, db) {
-    // Agent proposals only; repo-scan proposals keep their own Suggested page.
+    // Agent proposals only; proposals left by the removed per-repo scans stay on the Suggested page.
     const rows = await db.taskProposal.findMany({ where: { status: "pending", agentId: { not: null } }, orderBy: { createdAt: "desc" }, take: 200 });
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     return rows.map((p: any) => proposalItem(p, agentRef(p.agentId)));

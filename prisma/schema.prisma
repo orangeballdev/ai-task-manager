@@ -1406,10 +1406,10 @@ model RuleSuggestion {
   @@index([status, updatedAt])
 }
 
-// Suggested tasks (src/lib/task-suggestions.ts): a scheduled, read-only agent scan of a saved
-// repo that opted in (`suggestionsEnabled`) proposes to-do tasks. One row per scan run; the
-// run itself is an ordinary Task (`taskId`, outputType "result") so it gets the repo's
-// provider/budget defaults and its cost lands in stats like any other task.
+// History only: the per-repository suggested-task scans that were removed (agents propose tasks
+// now). Nothing creates rows any more; they're kept because the proposals those scans made
+// (TaskProposal.scanId) can still be accepted or dismissed. See migration
+// 20261222150000_remove_repo_settings.
 model SuggestionScan {
   id             String    @id @default(cuid())
   repoUrl        String
@@ -1440,6 +1440,7 @@ model SuggestionScan {
 // A to-do task an agent proposed (not a real Task until accepted).
 model TaskProposal {
   id            String    @id @default(cuid())
+  // Set on proposals the removed per-repo scans made (history); agent proposals leave it null.
   scanId        String?
   scan          SuggestionScan? @relation(fields: [scanId], references: [id], onDelete: SetNull)
   repoUrl       String
@@ -1607,11 +1608,14 @@ model AgentCycle {
 // exempts what a broader "require" rule would catch. See docs/architecture/approval-rules.md.
 model ApprovalRule {
   id          String    @id @default(cuid())
-  // "global" | "repository" | "agent"
+  // "global" | "agent". ("repository" rows from before repository rules were removed are converted
+  // at start-up — src/lib/repo-settings-removal-runtime.ts; "repository_converting" while that runs.)
   scope       String    @default("global")
-  // repository: normalizeScope(url) (SSH and HTTPS share rules); agent: unused (agentId); global: "".
+  // Unused since repository rules were removed ("" on new rows); read by the one-time conversion
+  // (normalizeScope() of an old repository rule's URL). Kept, not dropped — see migration
+  // 20261222150000_remove_repo_settings.
   scopeKey    String    @default("")
-  // The URL the rule was saved with (display only).
+  // Unused since repository rules were removed (null on new rows); same as scopeKey.
   repoUrl     String?
   agentId     String?
   agent       Agent?    @relation(fields: [agentId], references: [id], onDelete: Cascade)

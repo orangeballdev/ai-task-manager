@@ -1,7 +1,7 @@
 "use client";
 // Settings → Rules & Permissions: the global approval rules (src/lib/approval-rules.ts) and the
-// log of every request they raised and how it was decided. Repository and agent rules are on the
-// Rules & Permissions tabs of the Repositories page and each agent's page.
+// log of every request they raised and how it was decided. Agent rules are on the Rules &
+// Permissions tab of each agent's page; there are no per-repository rules.
 import Link from "next/link";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { ApprovalRulesPanel } from "@/components/approvals/ApprovalRulesPanel";
@@ -17,8 +17,8 @@ export default function ApprovalsSettingsPage() {
         <CardContent className="flex flex-col gap-3">
           <ApprovalRulesPanel scope="global" />
           <p className="text-xs text-muted-foreground">
-            Rules for one repository live on its <Link href="/repositories" className="underline">Repositories</Link> panel, and rules
-            for one agent on its page (<Link href="/agents" className="underline">Agents</Link>) — both under Rules &amp; Permissions.
+            Rules for one agent live on its page (<Link href="/agents" className="underline">Agents</Link>) under Rules &amp; Permissions;
+            an agent rule applies to that agent&apos;s tasks in every repository it works in. Rules aren&apos;t set per repository.
             When a rule stops a task, it waits as <em>Needs you</em> with an item in your Inbox saying what will happen and why. Approve
             and it carries on; reject and it goes back to the agent with your reason. The same rules and decisions are available over
             the REST API and MCP (<Link href="/docs/approvals" className="underline">guide</Link>).

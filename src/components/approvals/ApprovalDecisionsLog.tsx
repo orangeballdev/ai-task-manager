@@ -1,6 +1,6 @@
 "use client";
 // The approval decisions log (audit): every request an approval rule raised — what would happen,
-// why, and who decided what, where and when. Filtered to a repository, an agent or a task by the
+// why, and who decided what, where and when. Filtered to an agent or a task by the
 // caller; GET /api/approval-requests. Pending requests are decided in the Inbox or on the task.
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
@@ -20,18 +20,17 @@ function when(iso: string | null): string {
   return iso ? new Date(iso).toLocaleString() : "";
 }
 
-export function ApprovalDecisionsLog({ repoUrl, agentId, taskId, limit = 50, title = "Decisions log" }: { repoUrl?: string; agentId?: string; taskId?: string; limit?: number; title?: string }) {
+export function ApprovalDecisionsLog({ agentId, taskId, limit = 50, title = "Decisions log" }: { agentId?: string; taskId?: string; limit?: number; title?: string }) {
   const [rows, setRows] = useState<PublicApprovalRequest[] | null>(null);
   const [status, setStatus] = useState("all");
 
   const load = useCallback(async () => {
     const q = new URLSearchParams({ limit: String(limit), status });
-    if (repoUrl) q.set("repoUrl", repoUrl);
     if (agentId) q.set("agentId", agentId);
     if (taskId) q.set("taskId", taskId);
     const res = await fetch(`/api/approval-requests?${q}`);
     if (res.ok) setRows((await res.json()) as PublicApprovalRequest[]);
-  }, [repoUrl, agentId, taskId, limit, status]);
+  }, [agentId, taskId, limit, status]);
 
   useEffect(() => { void load(); }, [load]);
 

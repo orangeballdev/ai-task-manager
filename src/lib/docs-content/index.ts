@@ -150,7 +150,7 @@ export const DOCS_TOPICS: DocsTopic[] = [
     id: "approvals",
     title: "Approval rules",
     path: "/docs/approvals",
-    summary: "Approval rules that make risky actions wait for you — pushing to a protected branch, posting publicly, sending external messages, tasks estimated over a cost, using stored secrets: global, per-repository and per-agent rules and which one wins, deciding in the Inbox, what the agent is told, the audit log, and the REST/MCP equivalents.",
+    summary: "Approval rules that make risky actions wait for you — pushing to a protected branch, posting publicly, sending external messages, tasks estimated over a cost, using stored secrets: global and per-agent rules and which one wins, deciding in the Inbox, what the agent is told, the audit log, and the REST/MCP equivalents.",
     render: (origin) => approvalsDocsMarkdown(origin),
     anchors: {
       "": "overview",

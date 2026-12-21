@@ -173,7 +173,7 @@ export const BUDGET_FIELDS = {
 export type BudgetField = keyof typeof BUDGET_FIELDS;
 
 export interface ParseAgentOptions {
-  /** Why a cron expression is invalid, or null (task-suggestions-schedule's cronExpressionError()). */
+  /** Why a cron expression is invalid, or null (cron-schedule's cronExpressionError()). */
   cronError: (expr: string) => string | null;
 }
 
@@ -441,8 +441,8 @@ export interface AgentWakeState {
 
 /**
  * Whether an active agent's cron schedule fires now: the first slot after its last wake (or its
- * creation) has passed. Downtime fires one catch-up wake, not one per missed slot (the same rule
- * as suggested-task scans). `nextCronAfter` is task-suggestions-schedule's — injected so this
+ * creation) has passed. Downtime fires one catch-up wake, not one per missed slot.
+ * `nextCronAfter` is cron-schedule's — injected so this
  * module stays dependency-free.
  */
 export function isScheduleDue(state: AgentWakeState, now: Date, nextCronAfter: (expr: string, after: Date) => Date | null): boolean {

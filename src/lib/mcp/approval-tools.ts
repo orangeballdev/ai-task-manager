@@ -59,15 +59,14 @@ const listRules: Tool = {
   access: "read",
   annotations: { readOnlyHint: true },
   description:
-    "The rules that make risky actions wait for the user's approval, set globally, per saved repository or per agent. Each rule has " +
-    "an id, scope (global | repository | agent) with its repoUrl/agentId and targetName, action, effect (require = ask first; allow = " +
-    "exempt from a broader require rule), config, note, enabled and a one-line description. The most specific matching rule decides " +
-    "(agent > repository > global; require beats allow within a scope). " + ACTIONS_DOC,
+    "The rules that make risky actions wait for the user's approval, set globally or per agent (there are no per-repository " +
+    "rules). Each rule has an id, scope (global | agent) with its agentId and targetName, action, effect (require = ask first; " +
+    "allow = exempt from a broader require rule), config, note, enabled and a one-line description. The most specific matching " +
+    "rule decides (agent > global; require beats allow within a scope). " + ACTIONS_DOC,
   inputSchema: {
     type: "object",
     properties: {
       scope: { type: "string", enum: [...RULE_SCOPES] },
-      repoUrl: { type: "string", description: "Only this saved repository's rules." },
       agentId: { type: "string", description: "Only this agent's rules." },
       action: { type: "string", enum: [...APPROVAL_ACTIONS] },
     },
@@ -84,13 +83,13 @@ const createRule: Tool = {
   access: "write",
   annotations: { destructiveHint: false, idempotentHint: false },
   description:
-    "Adds an approval rule. scope global (default), repository (repoUrl of a saved repository) or agent (agentId). effect require " +
-    "(default) or allow. " + ACTIONS_DOC + " Confirm the rule with the user before creating it.",
+    "Adds an approval rule. scope global (default, every task) or agent (agentId: that agent's tasks, in every repository it " +
+    "works in). Repository-scoped rules no longer exist and are refused. effect require (default) or allow. " + ACTIONS_DOC +
+    " Confirm the rule with the user before creating it.",
   inputSchema: {
     type: "object",
     properties: {
       scope: { type: "string", enum: [...RULE_SCOPES] },
-      repoUrl: { type: "string" },
       agentId: { type: "string" },
       action: { type: "string", enum: [...APPROVAL_ACTIONS] },
       effect: { type: "string", enum: [...RULE_EFFECTS] },
@@ -157,14 +156,15 @@ const listDecisions: Tool = {
     "The audit log of approval rules, newest first: every request a rule raised for a task — the action, what would happen (title, " +
     "details), why (reason, ruleIds), its status (pending | approved | rejected | cancelled), the decision note, who/where it was " +
     "decided (decidedVia) and when, and whether an approved grant was used (consumedAt). Pending ones can be decided with " +
-    "decide_approval_request (or decide_inbox_item with id \"rule_approval:<id>\").",
+    "decide_approval_request (or decide_inbox_item with id \"rule_approval:<id>\"). History includes requests raised by the " +
+    "repository rules that no longer exist. repoUrl filters to requests for tasks on that repository.",
   inputSchema: {
     type: "object",
     properties: {
       status: { type: "string", enum: [...REQUEST_STATUSES, "decided", "all"] },
       taskId: { type: "string" },
       agentId: { type: "string" },
-      repoUrl: { type: "string" },
+      repoUrl: { type: "string", description: "Only requests for tasks on this repository (any URL form)." },
       action: { type: "string", enum: [...APPROVAL_ACTIONS] },
       limit: { type: "number", minimum: 1, maximum: 500, description: "At most this many (default 100)." },
     },

@@ -9,6 +9,15 @@ user-noticeable fixes. Each entry is a `## YYYY-MM-DD · Title` heading, a one-p
 summary (shown on the homepage and in the feed), then optional detail. Link docs pages
 as root paths, e.g. `/docs/teams`.
 
+## 2026-12-21 · Agents own proposals, connectors and guardrails, not repositories
+
+Saved repositories no longer have default connectors, scheduled suggested-task scans or their own approval rules. Proposing work, choosing connected accounts and setting guardrails now live on agents, which already have repositories, connectors, a schedule, budgets and their own rules.
+
+- Every repository rule that asked for approval became the same rule on each agent working in that repository, plus a global rule, so nothing became less protected. Settings → Rules & Permissions shows once what was converted. Narrow or delete a converted global rule if it's too broad.
+- Suggestions your agents make still appear in Suggested tasks and the Inbox. Suggestions left by the old repository scans can still be accepted or dismissed.
+- New tasks get connectors from the task, its agent or the workload default. Existing tasks keep theirs.
+- See [/docs/approvals](/docs/approvals).
+
 ## 2026-12-21 · Chat approvals in your Inbox, Inbox filters and unread items
 
 Actions the assistant is waiting for you to approve now show up in your Inbox next to everything else, and the chat makes them much harder to miss. The Inbox can also be filtered by workload and repository, and works like an email inbox: new items are unread until you open them.

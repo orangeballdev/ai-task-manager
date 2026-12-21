@@ -18,19 +18,15 @@ import {
   deriveAlias,
   getSavedRepos,
   isRepoGitMode,
-  MAX_SUGGESTIONS_MAX_PROPOSALS,
   normalizeMaxConcurrentTasks,
-  normalizeSuggestionsMaxProposals,
   removeSavedRepo,
   upsertSavedRepo,
   type RepoSettingsInput,
   type SavedRepo,
 } from "./repos";
 import { isKnownWorkload } from "../plugins/registry";
-import { CONNECTOR_TYPE_IDS, parseConnectorsInput } from "./connectors/registry";
 import { prisma } from "./db";
 import { defaultTeamForNewRepo } from "./repo-new-defaults";
-import { cronExpressionError } from "./task-suggestions-schedule";
 import {
   RECENT_REPO_DAYS,
   RECENT_REPO_LIMIT,
@@ -54,12 +50,10 @@ function fail(status: 400 | 404 | 409, code: RepoServiceErrorCode, message: stri
  * a field and send it straight back to update.
  */
 export type PublicSavedRepo = { url: string; alias: string } & {
-  [K in Exclude<(typeof REPO_SETTING_KEYS)[number], "memoryEnabled" | "suggestionsEnabled">]: NonNullable<SavedRepo[K]> | null;
+  [K in Exclude<(typeof REPO_SETTING_KEYS)[number], "memoryEnabled">]: NonNullable<SavedRepo[K]> | null;
 } & {
   /** Repo memory on/off — always a boolean (on unless switched off). */
   memoryEnabled: boolean;
-  /** Suggested-task scans on/off — always a boolean (off unless switched on). */
-  suggestionsEnabled: boolean;
 };
 
 export function serializeSavedRepo(repo: SavedRepo): PublicSavedRepo {
@@ -67,7 +61,6 @@ export function serializeSavedRepo(repo: SavedRepo): PublicSavedRepo {
   for (const key of REPO_SETTING_KEYS) out[key] = repo[key] ?? null;
   // On unless switched off — always a boolean, never null.
   out.memoryEnabled = repo.memoryEnabled !== false;
-  out.suggestionsEnabled = repo.suggestionsEnabled === true;
   return out as PublicSavedRepo;
 }
 
@@ -84,10 +77,31 @@ export function findSavedRepo(repos: SavedRepo[], url: string): SavedRepo | unde
   return repos.find((r) => normalizeScope(r.url) === scope);
 }
 
+/**
+ * Per-repo settings that no longer exist: connectors, proposing work and guardrails belong to
+ * agents (and connectors to tasks / workload defaults), not to repositories. A request that
+ * still sends one gets a 400 that says so. Stored presets that still carry them are read fine
+ * — sanitize() in repos.ts drops unknown keys, and the next save removes them for good.
+ */
+export const REMOVED_REPO_SETTINGS: Record<string, string> = {
+  defaultConnectors: "Repositories no longer have default connectors — pick connectors on the task, on its agent, or as the workload's default.",
+  suggestionsEnabled: "Repositories no longer have suggested-task scans — create an agent (Agents) to propose work for a repo.",
+  suggestionsSchedule: "Repositories no longer have suggested-task scans — an agent's schedule decides when it proposes work.",
+  suggestionsMaxProposals: "Repositories no longer have suggested-task scans — an agent's budgets limit what it proposes.",
+};
+
+/** The error for the first removed setting the body sends (any value, even null), or null. */
+export function removedRepoSettingError(body: Record<string, unknown>): string | null {
+  for (const [key, why] of Object.entries(REMOVED_REPO_SETTINGS)) {
+    if (body[key] !== undefined) return `'${key}' isn't a repository setting any more. ${why}`;
+  }
+  return null;
+}
+
 const STRING_KEYS = new Set([
   "defaultContext", "defaultAiProviderId", "defaultModel", "defaultBranch", "defaultTargetBranch", "defaultTeamId",
 ]);
-const FLAG_KEYS = new Set(["defaultUseSmartProvider", "defaultCreateValidationTask", "defaultAllowSubtasks", "memoryEnabled", "suggestionsEnabled"]);
+const FLAG_KEYS = new Set(["defaultUseSmartProvider", "defaultCreateValidationTask", "defaultAllowSubtasks", "memoryEnabled"]);
 const BUDGET_KEYS = new Set(["defaultCostBudget", "defaultTokenBudget"]);
 
 /**
@@ -95,9 +109,13 @@ const BUDGET_KEYS = new Set(["defaultCostBudget", "defaultTokenBudget"]);
  * ("leave unchanged"); `null` and `""` pass through and clear the stored value
  * (the tri-state convention of {@link RepoSettingsInput}). Anything else must be a
  * valid value — unlike the storage layer, which silently drops bad values, a
- * caller gets told what's wrong. Unknown keys are ignored.
+ * caller gets told what's wrong. Unknown keys are ignored, except the settings that were
+ * removed from repositories ({@link REMOVED_REPO_SETTINGS}), which are refused with a pointer
+ * to where they live now, so a caller doesn't think it set something that has no effect.
  */
 export function parseRepoSettingsInput(body: Record<string, unknown>): { ok: true; value: RepoSettingsInput } | { ok: false; message: string } {
+  const removed = removedRepoSettingError(body);
+  if (removed) return { ok: false, message: removed };
   const out: Record<string, unknown> = {};
   for (const key of REPO_SETTING_KEYS) {
     const v = body[key];
@@ -118,16 +136,6 @@ export function parseRepoSettingsInput(body: Record<string, unknown>): { ok: tru
       if ((typeof v !== "number" && typeof v !== "string") || normalizeMaxConcurrentTasks(v) === undefined) {
         error = "must be a whole number of at least 1";
       }
-    } else if (key === "suggestionsSchedule") {
-      if (typeof v !== "string") error = "must be a string";
-      else {
-        const cronError = cronExpressionError(v);
-        if (cronError) error = `isn't a valid cron expression (${cronError}). Use five fields — minute hour day-of-month month day-of-week — e.g. "0 6 * * 1" for Mondays at 06:00`;
-      }
-    } else if (key === "suggestionsMaxProposals") {
-      if ((typeof v !== "number" && typeof v !== "string") || normalizeSuggestionsMaxProposals(v) === undefined) {
-        error = `must be a whole number from 1 to ${MAX_SUGGESTIONS_MAX_PROPOSALS}`;
-      }
     } else if (key === "defaultPriority") {
       if (!isTaskPriority(v)) error = "must be one of: low, normal, high, urgent";
     } else if (key === "defaultEffort") {
@@ -138,9 +146,6 @@ export function parseRepoSettingsInput(body: Record<string, unknown>): { ok: tru
       if (!Array.isArray(v) || !v.every((l) => typeof l === "string")) error = "must be a list of strings";
     } else if (key === "defaultWorkload") {
       if (!isKnownWorkload(v)) error = "must be a known workload id (e.g. coding, general, design, video)";
-    } else if (key === "defaultConnectors") {
-      const parsed = parseConnectorsInput(v);
-      if (!parsed.ok) error = `must be a list of connector types: ${CONNECTOR_TYPE_IDS.join(", ")}`;
     }
     if (error) return { ok: false, message: `'${key}' ${error}.` };
     out[key] = v;

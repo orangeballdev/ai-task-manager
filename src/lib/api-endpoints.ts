@@ -289,9 +289,6 @@ const SAVED_REPO_EXAMPLE = {
   defaultWorkload: null,
   maxConcurrentTasks: 2,
   memoryEnabled: true,
-  suggestionsEnabled: true,
-  suggestionsSchedule: null,
-  suggestionsMaxProposals: null,
 };
 
 const PROPOSAL_EXAMPLE = {
@@ -306,27 +303,10 @@ const PROPOSAL_EXAMPLE = {
   category: "dependencies",
   dismissReason: null,
   taskId: null,
-  scanId: "cmscan0001",
+  scanId: null,
+  agentId: "cmagent0001",
   createdAt: "2026-12-21T06:04:10.000Z",
   decidedAt: null,
-};
-
-const SCAN_EXAMPLE = {
-  id: "cmscan0001",
-  repoUrl: "https://github.com/acme/api.git",
-  repoAlias: "api",
-  trigger: "schedule",
-  status: "completed",
-  taskId: "clt9scan0000",
-  maxProposals: 5,
-  proposalCount: 3,
-  duplicateCount: 1,
-  inputTokens: 182000,
-  outputTokens: 4100,
-  estimatedCost: 0.41,
-  error: null,
-  createdAt: "2026-12-21T06:00:02.000Z",
-  finishedAt: "2026-12-21T06:04:10.000Z",
 };
 
 const MEMORY_EXAMPLE = {
@@ -400,17 +380,16 @@ const SUGGESTION_EXAMPLE = {
 
 const APPROVAL_RULE_EXAMPLE = {
   id: "clt9rule0001",
-  scope: "repository",
-  repoUrl: "https://github.com/acme/api.git",
-  agentId: null,
-  targetName: "api",
+  scope: "agent",
+  agentId: "cmagent0001",
+  targetName: "Release manager",
   action: "push_protected_branch",
   actionLabel: "Push to a protected branch",
   effect: "require",
   config: { branches: ["main", "release/*"] },
   note: null,
   enabled: true,
-  description: "Repository rule (api): pushing to main, release/* needs approval",
+  description: "Agent rule (Release manager): pushing to main, release/* needs approval",
   createdAt: "2026-12-21T09:00:00.000Z",
   updatedAt: "2026-12-21T09:00:00.000Z",
 };
@@ -922,7 +901,9 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
       "defaults that tasks created against it inherit (an explicit value on the task always wins). The alias is " +
       "derived from the URL when omitted (`…/acme/api.git` → `api`). Returns 409 (`repo_exists`) when the repo " +
       "is already saved, including as the same repo in another form (SSH `git@github.com:acme/api.git` vs HTTPS " +
-      "`https://github.com/acme/api.git`); change it with the update endpoint instead. Invalid values are a 400.",
+      "`https://github.com/acme/api.git`); change it with the update endpoint instead. Invalid values are a 400, and " +
+      "so are the removed settings `defaultConnectors`, `suggestionsEnabled`, `suggestionsSchedule` and " +
+      "`suggestionsMaxProposals` (connectors are chosen per task, per agent or as a workload default; agents propose work).",
     bodyParams: [
       { name: "url", type: "string", required: true, description: "Clone URL (HTTPS or SSH)." },
       { name: "alias", type: "string", description: "Short name, also the folder the repo is cloned into. Defaults to the repo name from the URL." },
@@ -945,7 +926,8 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
       "Partially updates a saved repository, found by `url` (the SSH and HTTPS forms of one repo both match). " +
       "Fields you leave out are unchanged; `null` clears one (back to the system default). Pass `newUrl` to change " +
       "the clone URL itself. Returns 404 (`repo_not_found`) when no saved repo matches, 409 (`repo_exists`) when " +
-      "`newUrl` belongs to another saved repo, and 400 for invalid values.",
+      "`newUrl` belongs to another saved repo, and 400 for invalid values or a removed setting (`defaultConnectors`, " +
+      "`suggestionsEnabled`, `suggestionsSchedule`, `suggestionsMaxProposals`).",
     bodyParams: [
       { name: "url", type: "string", required: true, description: "The saved repo's current URL." },
       { name: "newUrl", type: "string", description: "New clone URL, e.g. after the repo moved." },
@@ -1167,20 +1149,19 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     path: "/api/v1/task-proposals",
     summary: "List suggested tasks",
     description:
-      "To-do tasks proposed by repository scans. A saved repo with `suggestionsEnabled` is scanned on its " +
-      "`suggestionsSchedule` (default Mondays 06:00) by a read-only agent run that never commits or pushes; it proposes " +
-      "up to `suggestionsMaxProposals` tasks (default 5) — TODO/FIXME work, outdated dependencies, missing tests, bugs, " +
-      "security issues, dead code, docs, small UX fixes — each with a title, agent-ready description, rationale, size " +
-      "(xs/s/m/l) and category. Proposals that repeat an open task, a pending or accepted proposal, or one dismissed in " +
-      "the last 90 days are dropped. Also returns the pending count and each saved repo's scan status (last scan with its " +
-      "tokens and cost, next scheduled scan).",
+      "To-do tasks proposed by agents: when an agent's cycle decides work needs the user's go-ahead, it proposes it " +
+      "instead of creating a task. Each has a title, agent-ready description, rationale, size (xs/s/m/l), category, the " +
+      "repository it's for (may be empty) and the proposing `agentId`. Older proposals may come from the per-repository " +
+      "scans that no longer exist (`scanId` set, `agentId` null); they can still be accepted or dismissed. Also returns " +
+      "the pending count.",
     queryParams: [
       { name: "status", type: "string", description: "pending (default), accepted, dismissed or all." },
       { name: "repoUrl", type: "string", description: "Only this repository's proposals (any URL form)." },
+      { name: "agentId", type: "string", description: "Only this agent's proposals." },
       { name: "limit", type: "number", description: "At most this many (1–200, default 50)." },
     ],
     successStatus: 200,
-    responseExample: JSON.stringify({ data: { pendingCount: 1, proposals: [PROPOSAL_EXAMPLE], repos: [{ url: PROPOSAL_EXAMPLE.repoUrl, alias: "api", enabled: true, schedule: "0 6 * * 1", maxProposals: 5, nextScanAt: "2026-12-28T06:00:00.000Z", lastScan: SCAN_EXAMPLE }] } }, null, 2),
+    responseExample: JSON.stringify({ data: { pendingCount: 1, proposals: [PROPOSAL_EXAMPLE] } }, null, 2),
   },
   {
     id: "accept-task-proposal",
@@ -1189,7 +1170,8 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     summary: "Accept a suggested task",
     description:
       "Creates a real task on the proposal's repository with the repo's saved defaults (priority, effort, budgets, " +
-      "provider/model, labels, team, git mode). By default it's parked in the backlog (To Do, not started); `start: true` " +
+      "provider/model, labels, team, git mode); an agent's proposal becomes that agent's task. By default it's parked in " +
+      "the backlog (To Do, not started); `start: true` " +
       "queues it at once. Pass `title` / `description` to edit it first. 409 if the proposal was already decided.",
     pathParams: [{ name: "id", type: "string", required: true, description: "Proposal id." }],
     bodyParams: [
@@ -1207,8 +1189,7 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     path: "/api/v1/task-proposals/{id}/dismiss",
     summary: "Dismiss a suggested task",
     description:
-      "Dismisses a proposal. The optional `reason` is shown to later scans of the repo, and look-alike proposals are " +
-      "dropped for 90 days.",
+      "Dismisses a proposal, keeping the optional `reason` with it.",
     pathParams: [{ name: "id", type: "string", required: true, description: "Proposal id." }],
     bodyParams: [{ name: "reason", type: "string", description: "Why not (≤ 300 chars), e.g. \"we're replacing this module next quarter\"." }],
     bodyExample: JSON.stringify({ reason: "We pin this dependency on purpose." }, null, 2),
@@ -1230,20 +1211,6 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     bodyExample: JSON.stringify({ ids: ["cmprop0001", "cmprop0002"], action: "dismiss", reason: "Not now" }, null, 2),
     successStatus: 200,
     responseExample: JSON.stringify({ data: { results: [{ id: "cmprop0001", ok: true }, { id: "cmprop0002", ok: false, error: "That suggestion was already accepted." }] } }, null, 2),
-  },
-  {
-    id: "scan-repository-for-tasks",
-    method: "POST",
-    path: "/api/v1/task-proposals/scan",
-    summary: "Scan a repository for suggested tasks now",
-    description:
-      "Starts a scan of a saved repository now (opted in or not): a read-only agent task labelled `suggestion-scan`, run " +
-      "with the repo's provider/model/effort and cost/token budget defaults. Its proposals appear in the list once it " +
-      "finishes; its tokens and cost are on the scan and in stats. 409 while a scan of the repo is already queued or running.",
-    bodyParams: [{ name: "repoUrl", type: "string", required: true, description: "The saved repository (any URL form)." }],
-    bodyExample: JSON.stringify({ repoUrl: "https://github.com/acme/api.git" }, null, 2),
-    successStatus: 201,
-    responseExample: JSON.stringify({ data: { scan: { ...SCAN_EXAMPLE, trigger: "manual", status: "running", proposalCount: 0, duplicateCount: 0, inputTokens: null, outputTokens: null, estimatedCost: null, finishedAt: null }, task: { id: "clt9scan0000", title: "Suggest tasks: api" } } }, null, 2),
   },
   {
     id: "list-inbox",
@@ -1413,11 +1380,11 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
       "`config.branches`), `public_post`, `external_message` (Gmail's send tool is blocked until approved), `cost_over` (a task " +
       "estimated over `config.usd` before it starts) and `use_secret` (a run being handed stored credentials matching " +
       "`config.secrets`: `connector:<type>`, `mcp:<server>`, `tool:<id>`, globs allowed, empty = any). Each rule has a `scope` " +
-      "(`global`, `repository` with `repoUrl`, `agent` with `agentId`) and an `effect`: `require` asks first, `allow` exempts from " +
-      "a broader rule. The most specific matching rule decides (agent > repository > global; `require` beats `allow` within a scope).",
+      "(`global`, or `agent` with `agentId`: that agent's tasks in every repository it works in) and an `effect`: `require` asks " +
+      "first, `allow` exempts from a broader rule. The most specific matching rule decides (agent > global; `require` beats " +
+      "`allow` within a scope). There are no repository-scoped rules: `scope=repository` or `repoUrl` is a 400.",
     queryParams: [
-      { name: "scope", type: "string", description: "global, repository or agent." },
-      { name: "repoUrl", type: "string", description: "Only this saved repository's rules." },
+      { name: "scope", type: "string", description: "global or agent." },
       { name: "agentId", type: "string", description: "Only this agent's rules." },
       { name: "action", type: "string", description: "Only rules for this action." },
     ],
@@ -1429,18 +1396,17 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     method: "POST",
     path: "/api/v1/approval-rules",
     summary: "Create an approval rule",
-    description: "Adds a rule. A repository rule needs a saved repository's `repoUrl`; an agent rule an existing `agentId`. A `cost_over` rule that requires approval needs `config.usd`.",
+    description: "Adds a rule. An agent rule needs an existing `agentId`. A `cost_over` rule that requires approval needs `config.usd`. Scope `repository` and `repoUrl` are refused (400): repository rules were removed — use a global rule or a rule on the agent that works in the repository.",
     bodyParams: [
       { name: "action", type: "string", required: true, description: "push_protected_branch, public_post, external_message, cost_over or use_secret." },
-      { name: "scope", type: "string", description: "global (default), repository or agent." },
-      { name: "repoUrl", type: "string", description: "For scope repository." },
+      { name: "scope", type: "string", description: "global (default) or agent." },
       { name: "agentId", type: "string", description: "For scope agent." },
       { name: "effect", type: "string", description: "require (default) or allow." },
       { name: "config", type: "object", description: "{ branches } | { usd, requireWhenUnknown } | { secrets } | {}." },
       { name: "note", type: "string", description: "Why the rule exists (shown with every request it raises)." },
       { name: "enabled", type: "boolean", description: "Default true." },
     ],
-    bodyExample: JSON.stringify({ action: "push_protected_branch", scope: "repository", repoUrl: "https://github.com/acme/api.git", config: { branches: ["main", "release/*"] } }, null, 2),
+    bodyExample: JSON.stringify({ action: "push_protected_branch", scope: "agent", agentId: "cmagent0001", config: { branches: ["main", "release/*"] } }, null, 2),
     successStatus: 201,
     responseExample: JSON.stringify({ data: APPROVAL_RULE_EXAMPLE }, null, 2),
   },
@@ -1480,7 +1446,8 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
       "The audit log, newest first: every request a rule raised — the task, the `action`, the `phase` (`before_run`, " +
       "`during_run`, `before_push`), what would happen (`title`, `details`), why (`reason`, `ruleIds`), the `status` " +
       "(`pending`, `approved`, `rejected`, `cancelled`), the `decisionNote`, where it was decided (`decidedVia`), when, and " +
-      "when an approved grant was used (`consumedAt`). Pending requests are also Inbox items with id `rule_approval:<id>`.",
+      "when an approved grant was used (`consumedAt`). Pending requests are also Inbox items with id `rule_approval:<id>`. " +
+      "The history keeps requests raised by the repository-scoped rules that no longer exist.",
     queryParams: [
       { name: "status", type: "string", description: "pending, approved, rejected, cancelled, decided or all (default)." },
       { name: "taskId", type: "string", description: "Only this task's requests." },

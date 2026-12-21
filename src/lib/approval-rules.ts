@@ -1,5 +1,6 @@
 // Approval rules: risky actions that need the user's go-ahead before an agent (or the worker on
-// its behalf) does them. Set globally, per saved repository or per agent.
+// its behalf) does them. Set globally or per agent (repository-scoped rules were removed: guardrails
+// for a repo's work are set on the agents that own it — see src/lib/repo-rule-conversion.ts).
 //
 // Pure: the vocabulary (actions, scopes, effects), rule config validation, which rules apply to a
 // task and whether they require approval (the most specific matching rule decides), the cost
@@ -20,8 +21,13 @@ export type ApprovalAction = (typeof APPROVAL_ACTIONS)[number];
 export const APPROVAL_PHASES = ["before_run", "before_push", "during_run"] as const;
 export type ApprovalPhase = (typeof APPROVAL_PHASES)[number];
 
-export const RULE_SCOPES = ["global", "repository", "agent"] as const;
+export const RULE_SCOPES = ["global", "agent"] as const;
 export type RuleScope = (typeof RULE_SCOPES)[number];
+
+/** The scope repository rules had. Refused on create and filter; old rows are converted on startup. */
+export const REMOVED_REPOSITORY_SCOPE = "repository";
+export const REPOSITORY_SCOPE_REMOVED_MESSAGE =
+  "Repository-scoped rules were removed — use a global rule (scope 'global') or a rule on the agent that works in the repository (scope 'agent' with agentId).";
 
 export const RULE_EFFECTS = ["require", "allow"] as const;
 export type RuleEffect = (typeof RULE_EFFECTS)[number];
@@ -73,11 +79,10 @@ export const APPROVAL_ACTION_META: Record<ApprovalAction, ApprovalActionMeta> = 
 
 export const RULE_SCOPE_LABELS: Record<RuleScope, string> = {
   global: "Global",
-  repository: "Repository",
   agent: "Agent",
 };
 
-const SCOPE_RANK: Record<RuleScope, number> = { global: 0, repository: 1, agent: 2 };
+const SCOPE_RANK: Record<RuleScope, number> = { global: 0, agent: 1 };
 
 export const DEFAULT_PROTECTED_BRANCHES = ["main", "master"];
 
@@ -100,10 +105,11 @@ export const MAX_AGENT_REQUESTS_PER_RUN = 10;
 
 /**
  * Labels of the app's own read-only planning runs — an agent's planning cycle
- * (CYCLE_TASK_LABEL) and a repo scan for suggested tasks (SCAN_TASK_LABEL). They have budgets of
- * their own and change nothing, so the before-run gates (cost, secrets) skip them.
+ * (CYCLE_TASK_LABEL). They have budgets of their own and change nothing, so the before-run
+ * gates (cost, secrets) skip them. ("suggestion-scan", the old per-repo scan's label, no longer
+ * skips anything.)
  */
-export const INTERNAL_RUN_LABELS = ["agent-cycle", "suggestion-scan"];
+export const INTERNAL_RUN_LABELS = ["agent-cycle"];
 
 /** Whether a task (by its labels JSON) is one of the app's own planning runs. */
 export function isInternalPlanningRun(labels: string | null | undefined): boolean {
@@ -223,8 +229,6 @@ export function parseRuleConfig(raw: string | null | undefined): RuleConfig {
 export interface ApprovalRuleLike {
   id: string;
   scope: string;
-  scopeKey: string;
-  repoUrl?: string | null;
   agentId: string | null;
   action: string;
   effect: string;
@@ -233,10 +237,8 @@ export interface ApprovalRuleLike {
   note?: string | null;
 }
 
-/** What a task is, for deciding which rules apply to it. */
+/** What a task is, for deciding which rules apply to it: global rules always, agent rules for its agent. */
 export interface TaskRuleScope {
-  /** normalizeScope() of each of the task's repo URLs. */
-  repoScopes: string[];
   agentId: string | null;
 }
 
@@ -261,7 +263,6 @@ function configOf(rule: ApprovalRuleLike): RuleConfig {
 export function ruleAppliesToTask(rule: ApprovalRuleLike, task: TaskRuleScope): boolean {
   if (!rule.enabled) return false;
   if (rule.scope === "global") return true;
-  if (rule.scope === "repository") return task.repoScopes.includes(rule.scopeKey);
   if (rule.scope === "agent") return !!task.agentId && rule.agentId === task.agentId;
   return false;
 }
@@ -303,8 +304,8 @@ export interface RuleEvaluation {
 
 /**
  * Whether `subject` needs approval for this task. Of the rules that apply and match, the most
- * specific scope (agent > repository > global) decides; within it a "require" beats an "allow".
- * So requires add up across scopes, and an "allow" on a repo or agent exempts it from a broader
+ * specific scope (agent > global) decides; within it a "require" beats an "allow". So requires
+ * add up across scopes, and an "allow" on an agent exempts its tasks from a broader global
  * "require".
  */
 export function evaluateRules(rules: ApprovalRuleLike[], task: TaskRuleScope, subject: ApprovalSubject): RuleEvaluation {
@@ -334,9 +335,9 @@ export function describeRule(rule: ApprovalRuleLike, scopeName?: string | null):
   const c = configOf(rule);
   const where = rule.scope === "global"
     ? "Global rule"
-    : rule.scope === "repository"
-    ? `Repository rule (${scopeName ?? rule.repoUrl ?? rule.scopeKey})`
-    : `Agent rule${scopeName ? ` (${scopeName})` : ""}`;
+    : rule.scope === "agent"
+    ? `Agent rule${scopeName ? ` (${scopeName})` : ""}`
+    : "Rule";
   const allow = rule.effect === "allow";
   let what: string;
   switch (rule.action) {
@@ -384,7 +385,6 @@ export interface RuleInput {
 
 export interface RuleColumns {
   scope: RuleScope;
-  repoUrl: string | null;
   agentId: string | null;
   action: ApprovalAction;
   effect: RuleEffect;
@@ -395,24 +395,23 @@ export interface RuleColumns {
 
 /**
  * Validates a create (no `existing`) or an update (merged over `existing`: omitted = unchanged).
- * The scope's target (repo URL / agent id) is checked to exist by the store.
+ * The scope's target (the agent id) is checked to exist by the store. Scope 'repository' and a
+ * repoUrl are refused (repository rules were removed).
  */
 export function validateRuleInput(input: RuleInput, existing?: RuleColumns): Ok<RuleColumns> | Err {
   const pick = <K extends keyof RuleInput>(k: K) => (input[k] === undefined ? undefined : input[k]);
   const scope = pick("scope") ?? existing?.scope ?? "global";
-  if (!isRuleScope(scope)) return { ok: false, error: "'scope' must be one of: global, repository, agent." };
+  if (scope === REMOVED_REPOSITORY_SCOPE || (input.repoUrl !== undefined && input.repoUrl !== null)) {
+    return { ok: false, error: REPOSITORY_SCOPE_REMOVED_MESSAGE };
+  }
+  if (!isRuleScope(scope)) return { ok: false, error: "'scope' must be one of: global, agent." };
   const action = pick("action") ?? existing?.action;
   if (!isApprovalAction(action)) return { ok: false, error: `'action' must be one of: ${APPROVAL_ACTIONS.join(", ")}.` };
   const effect = pick("effect") ?? existing?.effect ?? "require";
   if (!isRuleEffect(effect)) return { ok: false, error: "'effect' must be \"require\" or \"allow\"." };
 
-  let repoUrl: string | null = null;
   let agentId: string | null = null;
-  if (scope === "repository") {
-    const r = pick("repoUrl") ?? existing?.repoUrl;
-    if (typeof r !== "string" || !r.trim()) return { ok: false, error: "A repository rule needs 'repoUrl' (a saved repository)." };
-    repoUrl = r.trim();
-  } else if (scope === "agent") {
+  if (scope === "agent") {
     const a = pick("agentId") ?? existing?.agentId;
     if (typeof a !== "string" || !a.trim()) return { ok: false, error: "An agent rule needs 'agentId'." };
     agentId = a.trim();
@@ -433,7 +432,7 @@ export function validateRuleInput(input: RuleInput, existing?: RuleColumns): Ok<
     if (typeof input.enabled !== "boolean") return { ok: false, error: "'enabled' must be true or false." };
     enabled = input.enabled;
   }
-  return { ok: true, value: { scope, repoUrl, agentId, action, effect, config: config.value, note, enabled } };
+  return { ok: true, value: { scope, agentId, action, effect, config: config.value, note, enabled } };
 }
 
 // ---------------------------------------------------------------------------------------

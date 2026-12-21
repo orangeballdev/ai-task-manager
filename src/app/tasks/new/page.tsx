@@ -105,11 +105,10 @@ function NewTaskPageContent() {
   const [effort, setEffort] = useState<string | null>(null);
   // Explicit per-task tool grants/denials; tools left out follow Settings → Agent Tools.
   const [toolAccess, setToolAccess] = useState<ToolAccessMap>({});
-  // Connected accounts the agent may use. Prefilled from the repo's / workload's default
+  // Connected accounts the agent may use. Prefilled from the workload's default
   // until the user changes it; always sent explicitly so the server never overrides it.
   const [connectors, setConnectorsState] = useState<string[]>([]);
   const connectorsTouchedRef = useRef(false);
-  const repoConnectorsRef = useRef(false);
   const [connectorWorkloadDefaults, setConnectorWorkloadDefaults] = useState<Record<string, string[]>>({});
   const setConnectors = (v: string[]) => {
     connectorsTouchedRef.current = true;
@@ -150,9 +149,9 @@ function NewTaskPageContent() {
       .catch(() => {});
     return () => { cancelled = true; };
   }, []);
-  // The workload's default connectors (Settings → Connectors), until the user or a repo default chose.
+  // The workload's default connectors (Settings → Connectors), until the user chose.
   useEffect(() => {
-    if (connectorsTouchedRef.current || repoConnectorsRef.current) return;
+    if (connectorsTouchedRef.current) return;
     setConnectorsState(normalizeConnectorSelection(connectorWorkloadDefaults[workload] ?? []));
   }, [workload, connectorWorkloadDefaults]);
   // Files items this task was seeded from (?fromFile / ?attachFile). Each remembers
@@ -604,11 +603,6 @@ function NewTaskPageContent() {
     // Default workload: prefills the workload picker when this repo is picked, unless
     // the user already chose one for this task.
     if (entry.defaultWorkload && !workloadTouchedRef.current) applyWorkload(entry.defaultWorkload, false);
-    // Default connectors: prefilled unless the user already picked some for this task.
-    if (entry.defaultConnectors?.length && !connectorsTouchedRef.current) {
-      repoConnectorsRef.current = true;
-      setConnectorsState(normalizeConnectorSelection(entry.defaultConnectors));
-    }
   }
 
   // Fired by the "Use previous run settings" button: prepopulate the branch
@@ -913,7 +907,6 @@ function NewTaskPageContent() {
               setToolAccess({});
               setConnectorsState([]);
               connectorsTouchedRef.current = false;
-              repoConnectorsRef.current = false;
               setAiProviderId(null);
               setUseSmartProvider(false);
               setTaskModel(null);

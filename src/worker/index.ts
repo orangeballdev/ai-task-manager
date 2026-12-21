@@ -46,7 +46,7 @@ import { enforceUsageCap, describeUsageCapHit } from "../lib/usage-cap";
 import { comparePriorityThenPosition } from "../lib/priority";
 import { hasReachedRunLimit } from "../lib/max-runs";
 import { getSavedRepos } from "../lib/repos";
-import { runSuggestionScanCycle } from "../lib/task-suggestions-store";
+import { ensureRepoSettingsRemoved } from "../lib/repo-settings-removal-runtime";
 import { runAgentCycleTick } from "../lib/agents-store";
 import {
   buildRepoConcurrencyLimits,
@@ -909,7 +909,7 @@ async function runTaskOnce(taskId: string) {
   let deniedSecrets = new Set<string>();
   try {
     approvedPush = isResume ? await pushOnlyApproval(prisma, taskId) : null;
-    // The app's own read-only planning runs (agent cycles, suggestion scans) have budgets of
+    // The app's own read-only planning runs (agent cycles) have budgets of
     // their own and change nothing, so the cost/secret gates skip them.
     if (!approvedPush && !isInternalPlanningRun(task.labels)) {
       const gate = await preRunApprovalGate(prisma, gateTask, {
@@ -3361,6 +3361,10 @@ async function main() {
   await refreshCapabilityHeartbeat(true);
   console.log(`Worker capabilities: ${workerCapabilities.length > 0 ? workerCapabilities.join(", ") : "none beyond the base toolchain"}`);
   await recoverInterruptedTasks();
+  // One-time conversion of the removed per-repo settings (repository-scoped approval rules →
+  // agent + global rules, saved-repo cleanup), before any task's approval gates run.
+  // Idempotent; rule reads in the app run it too (src/lib/repo-settings-removal-runtime.ts).
+  await ensureRepoSettingsRemoved().catch((err) => console.error("Converting repository approval rules failed:", err));
   // Liveness ping on its own timer, not the poll loop, so a slow pass through the loop
   // (recurring tasks, a long DB call) can't make this worker look gone to the others.
   const pingTimer = setInterval(() => {
@@ -3420,11 +3424,6 @@ async function main() {
   let lastPrReviewPollAt = 0;
   const PR_REVIEW_POLL_TICK_MS = 30 * 1000;
   const RESTART_WARN_INTERVAL_MS = 60 * 1000;
-  // Suggested tasks: finish ended scans and start due scheduled ones (cron precision is a
-  // minute, so a 30s cadence is plenty). One pass at a time.
-  let suggestionCycleRunning = false;
-  let lastSuggestionCycleAt = 0;
-  const SUGGESTION_CYCLE_INTERVAL_MS = 30 * 1000;
   // Agents: queue due/triggered wakes, run queued cycles up to their planning task, finish cycles
   // whose planning run ended, enforce budgets. One pass at a time (src/lib/agents-store.ts).
   let agentTickRunning = false;
@@ -3465,18 +3464,6 @@ async function main() {
     }
 
     await triggerRecurringTasks();
-
-    if (!suggestionCycleRunning && Date.now() - lastSuggestionCycleAt >= SUGGESTION_CYCLE_INTERVAL_MS) {
-      lastSuggestionCycleAt = Date.now();
-      suggestionCycleRunning = true;
-      runSuggestionScanCycle()
-        .then(({ finalized, started }) => {
-          if (finalized > 0) console.log(`Suggested tasks: finished ${finalized} scan(s).`);
-          if (started.length > 0) console.log(`Suggested tasks: started scheduled scan(s) of ${started.join(", ")}.`);
-        })
-        .catch((err) => console.error("Suggested tasks scan cycle failed:", err))
-        .finally(() => { suggestionCycleRunning = false; });
-    }
 
     if (!agentTickRunning && Date.now() - lastAgentTickAt >= AGENT_TICK_INTERVAL_MS) {
       lastAgentTickAt = Date.now();

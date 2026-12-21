@@ -5,10 +5,12 @@
 // is a shared mutation, so it lives in task-actions.ts (decideApprovalRequest).
 import { prisma } from "./db";
 import { normalizeScope } from "./git-urls";
-import { getSavedRepos } from "./repos";
-import { findSavedRepo } from "./repo-service";
+import { ensureRepoSettingsRemoved } from "./repo-settings-removal-runtime";
 import {
   APPROVAL_ACTION_META,
+  REMOVED_REPOSITORY_SCOPE,
+  REPOSITORY_SCOPE_REMOVED_MESSAGE,
+  RULE_SCOPES,
   describeRule,
   isApprovalAction,
   isRequestStatus,
@@ -36,7 +38,9 @@ function fail(status: number, code: string, message: string): ApprovalResult<nev
 export interface ApprovalRuleRow {
   id: string;
   scope: string;
+  /** Unused since repository rules were removed (always "" on new rows). */
   scopeKey: string;
+  /** Unused since repository rules were removed (always null on new rows). */
   repoUrl: string | null;
   agentId: string | null;
   action: string;
@@ -52,9 +56,8 @@ export interface ApprovalRuleRow {
 export interface PublicApprovalRule {
   id: string;
   scope: RuleScope;
-  repoUrl: string | null;
   agentId: string | null;
-  /** The repo alias or agent name, when known. */
+  /** The agent's name, when known. */
   targetName: string | null;
   action: ApprovalAction;
   actionLabel: string;
@@ -73,7 +76,6 @@ export function toPublicRule(row: ApprovalRuleRow, targetName: string | null = n
   return {
     id: row.id,
     scope: (isRuleScope(row.scope) ? row.scope : "global") as RuleScope,
-    repoUrl: row.repoUrl,
     agentId: row.agentId,
     targetName,
     action,
@@ -91,7 +93,6 @@ export function toPublicRule(row: ApprovalRuleRow, targetName: string | null = n
 function columnsOf(row: ApprovalRuleRow): RuleColumns {
   return {
     scope: row.scope as RuleScope,
-    repoUrl: row.repoUrl,
     agentId: row.agentId,
     action: row.action as ApprovalAction,
     effect: row.effect === "allow" ? "allow" : "require",
@@ -105,12 +106,7 @@ async function targetNames(rows: ApprovalRuleRow[], db: Db): Promise<(r: Approva
   const agentIds = [...new Set(rows.map((r) => r.agentId).filter((x): x is string => !!x))];
   const agents: { id: string; name: string }[] = agentIds.length ? await db.agent.findMany({ where: { id: { in: agentIds } }, select: { id: true, name: true } }) : [];
   const agentName = new Map(agents.map((a) => [a.id, a.name]));
-  const repos = rows.some((r) => r.scope === "repository") ? await getSavedRepos() : [];
-  return (r) => {
-    if (r.scope === "agent") return (r.agentId && agentName.get(r.agentId)) || null;
-    if (r.scope === "repository") return (r.repoUrl && findSavedRepo(repos, r.repoUrl)?.alias) || r.repoUrl;
-    return null;
-  };
+  return (r) => (r.scope === "agent" ? (r.agentId && agentName.get(r.agentId)) || null : null);
 }
 
 export interface RuleFilter {
@@ -120,16 +116,17 @@ export interface RuleFilter {
   action?: unknown;
 }
 
-/** Rules, optionally for one scope / repo / agent / action. Global rules first, then by creation. */
+/** Rules, optionally for one scope / agent / action. Global rules first, then by creation. */
 export async function listApprovalRules(filter: RuleFilter = {}, db: Db = prisma): Promise<ApprovalResult<PublicApprovalRule[]>> {
-  const where: Record<string, unknown> = {};
-  if (filter.scope !== undefined && filter.scope !== null && filter.scope !== "") {
-    if (!isRuleScope(filter.scope)) return fail(400, "invalid_request", "'scope' must be one of: global, repository, agent.");
-    where.scope = filter.scope;
+  if (filter.scope === REMOVED_REPOSITORY_SCOPE || (typeof filter.repoUrl === "string" && filter.repoUrl.trim())) {
+    return fail(400, "invalid_request", REPOSITORY_SCOPE_REMOVED_MESSAGE);
   }
-  if (typeof filter.repoUrl === "string" && filter.repoUrl.trim()) {
-    where.scope = "repository";
-    where.scopeKey = normalizeScope(filter.repoUrl);
+  // Leftover repository rules are converted before anything reads the rules.
+  await ensureRepoSettingsRemoved(db);
+  const where: Record<string, unknown> = { scope: { in: [...RULE_SCOPES] } };
+  if (filter.scope !== undefined && filter.scope !== null && filter.scope !== "") {
+    if (!isRuleScope(filter.scope)) return fail(400, "invalid_request", "'scope' must be one of: global, agent.");
+    where.scope = filter.scope;
   }
   if (typeof filter.agentId === "string" && filter.agentId.trim()) {
     where.scope = "agent";
@@ -141,21 +138,16 @@ export async function listApprovalRules(filter: RuleFilter = {}, db: Db = prisma
   }
   const rows: ApprovalRuleRow[] = await db.approvalRule.findMany({ where, orderBy: [{ createdAt: "asc" }] });
   const name = await targetNames(rows, db);
-  const order: Record<string, number> = { global: 0, repository: 1, agent: 2 };
+  const order: Record<string, number> = { global: 0, agent: 1 };
   return { ok: true, value: rows.sort((a, b) => (order[a.scope] ?? 0) - (order[b.scope] ?? 0)).map((r) => toPublicRule(r, name(r))) };
 }
 
-async function checkTarget(cols: RuleColumns, db: Db): Promise<ApprovalResult<{ scopeKey: string; repoUrl: string | null }>> {
-  if (cols.scope === "repository") {
-    const repo = findSavedRepo(await getSavedRepos(), cols.repoUrl ?? "");
-    if (!repo) return fail(404, "not_found", "Repository rules are for saved repositories — save it on the Repositories page first.");
-    return { ok: true, value: { scopeKey: normalizeScope(repo.url), repoUrl: repo.url } };
-  }
+async function checkTarget(cols: RuleColumns, db: Db): Promise<ApprovalResult<null>> {
   if (cols.scope === "agent") {
     const agent = await db.agent.findUnique({ where: { id: cols.agentId }, select: { id: true } });
     if (!agent) return fail(404, "not_found", `No agent found with id '${cols.agentId}'.`);
   }
-  return { ok: true, value: { scopeKey: "", repoUrl: null } };
+  return { ok: true, value: null };
 }
 
 export async function createApprovalRule(input: RuleInput, userId: string | null = null, db: Db = prisma): Promise<ApprovalResult<PublicApprovalRule>> {
@@ -166,8 +158,8 @@ export async function createApprovalRule(input: RuleInput, userId: string | null
   const row: ApprovalRuleRow = await db.approvalRule.create({
     data: {
       scope: v.value.scope,
-      scopeKey: target.value.scopeKey,
-      repoUrl: target.value.repoUrl,
+      scopeKey: "",
+      repoUrl: null,
       agentId: v.value.scope === "agent" ? v.value.agentId : null,
       action: v.value.action,
       effect: v.value.effect,
@@ -183,8 +175,10 @@ export async function createApprovalRule(input: RuleInput, userId: string | null
 
 /** Omitted fields stay as they are. The scope and its target can't be changed (delete and re-create). */
 export async function updateApprovalRule(id: string, input: RuleInput, db: Db = prisma): Promise<ApprovalResult<PublicApprovalRule>> {
+  if (input.repoUrl !== undefined || input.scope === REMOVED_REPOSITORY_SCOPE) return fail(400, "invalid_request", REPOSITORY_SCOPE_REMOVED_MESSAGE);
+  await ensureRepoSettingsRemoved(db);
   const existing: ApprovalRuleRow | null = await db.approvalRule.findUnique({ where: { id } });
-  if (!existing) return fail(404, "not_found", `No approval rule found with id '${id}'.`);
+  if (!existing || !isRuleScope(existing.scope)) return fail(404, "not_found", `No approval rule found with id '${id}'.`);
   if ((input.scope !== undefined && input.scope !== existing.scope) || input.repoUrl !== undefined || input.agentId !== undefined) {
     return fail(400, "invalid_request", "A rule's scope can't be changed — delete it and create a new one.");
   }
@@ -199,21 +193,26 @@ export async function updateApprovalRule(id: string, input: RuleInput, db: Db = 
 }
 
 export async function deleteApprovalRule(id: string, db: Db = prisma): Promise<ApprovalResult<{ id: string }>> {
-  const r = await db.approvalRule.deleteMany({ where: { id } });
+  await ensureRepoSettingsRemoved(db);
+  const r = await db.approvalRule.deleteMany({ where: { id, scope: { in: [...RULE_SCOPES] } } });
   if (r.count === 0) return fail(404, "not_found", `No approval rule found with id '${id}'.`);
   return { ok: true, value: { id } };
 }
 
-/** Every enabled rule that could apply to a task with these repos / agent. */
+/**
+ * Every enabled rule that could apply to a task of this agent (global rules, plus the agent's).
+ * Converts leftover repository rules first, and throws if that fails — the worker's gates then
+ * refuse to start the task instead of running it without the protection those rules gave.
+ */
 export async function loadRulesForTask(scope: TaskRuleScope, db: Db = prisma): Promise<ApprovalRuleRow[]> {
+  await ensureRepoSettingsRemoved(db);
   const or: Record<string, unknown>[] = [{ scope: "global" }];
-  if (scope.repoScopes.length) or.push({ scope: "repository", scopeKey: { in: scope.repoScopes } });
   if (scope.agentId) or.push({ scope: "agent", agentId: scope.agentId });
   return db.approvalRule.findMany({ where: { enabled: true, OR: or } });
 }
 
-export function taskRuleScope(task: { agentId?: string | null; repos?: { url: string }[] }): TaskRuleScope {
-  return { repoScopes: [...new Set((task.repos ?? []).map((r) => normalizeScope(r.url)))], agentId: task.agentId ?? null };
+export function taskRuleScope(task: { agentId?: string | null }): TaskRuleScope {
+  return { agentId: task.agentId ?? null };
 }
 
 // ---------------------------------------------------------------------------------------

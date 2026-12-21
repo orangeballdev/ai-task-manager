@@ -3,7 +3,7 @@ import { findSession } from "@/lib/auth/session";
 import { SESSION_COOKIE } from "@/lib/auth/policy";
 import { createApprovalRule, listApprovalRules } from "@/lib/approval-rules-store";
 
-// GET /api/approval-rules?scope=&repoUrl=&agentId=&action= — the Rules & Permissions tabs and
+// GET /api/approval-rules?scope=global|agent&agentId=&action= — the agent page's Rules & Permissions tab and
 // Settings → Approvals. POST creates a rule. Same service layer as /api/v1/approval-rules and MCP.
 export async function GET(req: NextRequest) {
   const q = req.nextUrl.searchParams;

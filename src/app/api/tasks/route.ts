@@ -188,8 +188,8 @@ export async function POST(req: NextRequest) {
   // A repo the caller didn't give a branch is cloned at its saved default branch.
   const resolvedRepos = await resolveRepoBranches(repos as { alias: string; url: string; branch?: string }[]);
   // Connectors: the form always sends its choice; headless callers that omit it get the
-  // repo's / workload's default (src/lib/connectors/defaults-runtime.ts).
-  const conn = await resolveConnectorsForNewTask(connectors, repoDefaults.defaultConnectors, wl.value.workload);
+  // workload's default (src/lib/connectors/defaults-runtime.ts); saved repos have none.
+  const conn = await resolveConnectorsForNewTask(connectors, wl.value.workload);
   if (!conn.ok) return NextResponse.json({ error: conn.message }, { status: 400 });
   // Vault secrets granted to this task, by name (docs/design/secrets-vault.md). Values are
   // never part of the task; the worker injects them as env vars at run time.
