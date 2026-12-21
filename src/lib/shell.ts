@@ -343,6 +343,13 @@ export interface HomePrompt {
   repo?: string | null;
 }
 
+/**
+ * The Home composer's chips on a fresh load or a new conversation: none. Chips are only what
+ * the user added with "+ Repo or workload" for this prompt — never a default workload, the
+ * last-used repo, a default team or anything remembered between page loads.
+ */
+export const INITIAL_COMPOSER: { readonly workload: string | null; readonly repo: string | null } = Object.freeze({ workload: null, repo: null });
+
 /** The /chat URL the home hero submits to; the chat sends it as its first message. */
 export function assistantHrefFor(prompt: HomePrompt): string {
   const params = new URLSearchParams();

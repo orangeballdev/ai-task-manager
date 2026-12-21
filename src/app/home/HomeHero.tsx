@@ -15,7 +15,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { WorkloadIcon } from "@/components/shell/icons";
-import { assistantHrefFor, type ShellWorkload } from "@/lib/shell";
+import { assistantHrefFor, INITIAL_COMPOSER, type ShellWorkload } from "@/lib/shell";
 
 export interface RepoChoice {
   alias: string;
@@ -46,16 +46,16 @@ function Chip({ children, onRemove, label }: { children: React.ReactNode; onRemo
   );
 }
 
-export function HomeHero({ workloads, repos, defaultWorkload, defaultRepo }: {
+export function HomeHero({ workloads, repos }: {
   workloads: ShellWorkload[];
   repos: RepoChoice[];
-  defaultWorkload: string | null;
-  defaultRepo: string | null;
 }) {
   const router = useRouter();
   const [text, setText] = useState("");
-  const [workload, setWorkload] = useState<string | null>(defaultWorkload);
-  const [repo, setRepo] = useState<string | null>(defaultRepo);
+  // Always start empty: chips are only what the user picked for this prompt (never a default
+  // workload, the last-used repo or anything remembered between page loads).
+  const [workload, setWorkload] = useState<string | null>(INITIAL_COMPOSER.workload);
+  const [repo, setRepo] = useState<string | null>(INITIAL_COMPOSER.repo);
   const [submitting, setSubmitting] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const wl = workloads.find((w) => w.id === workload) ?? null;
