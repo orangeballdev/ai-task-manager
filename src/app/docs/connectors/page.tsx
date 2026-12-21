@@ -73,6 +73,12 @@ export default function ConnectorsDocsPage() {
         <ProseList items={d.securityPoints} />
       </section>
 
+      <section id="vault" className="scroll-mt-6 flex flex-col gap-3">
+        <h2 className={H2}>Vault: secrets for services without a connector</h2>
+        <Prose text={d.vaultIntro} />
+        <ProseList items={d.vaultPoints} />
+      </section>
+
       <section id="troubleshooting" className="scroll-mt-6 flex flex-col gap-3">
         <h2 className={H2}>Troubleshooting</h2>
         <ProseList items={d.troubleshooting} />

@@ -214,10 +214,10 @@ export function ApprovalRulesPanel({ scope, repoUrl, agentId }: { scope: RuleSco
           {draft.action === "use_secret" && (
             <div className="flex flex-col gap-1.5">
               <Label className="text-xs" htmlFor="rule-secrets">Secrets</Label>
-              <Input id="rule-secrets" className="h-9 sm:h-8" value={draft.secrets} onChange={(e) => setDraft({ ...draft, secrets: e.target.value })} placeholder="Blank = any · connector:gmail, mcp:*, tool:github-cli" />
+              <Input id="rule-secrets" className="h-9 sm:h-8" value={draft.secrets} onChange={(e) => setDraft({ ...draft, secrets: e.target.value })} placeholder="Blank = any · connector:gmail, mcp:*, tool:github-cli, vault:stripe-*" />
               <p className="text-xs text-muted-foreground">
                 <code>connector:&lt;type&gt;</code> for a connected account, <code>mcp:&lt;server&gt;</code> for an MCP server&apos;s credentials,{" "}
-                <code>tool:&lt;id&gt;</code> for an agent tool&apos;s token. Asked once per task, before it starts.
+                <code>tool:&lt;id&gt;</code> for an agent tool&apos;s token, <code>vault:&lt;name&gt;</code> for a vault secret. Asked once per task, before it starts.
               </p>
             </div>
           )}

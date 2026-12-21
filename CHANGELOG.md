@@ -9,6 +9,17 @@ user-noticeable fixes. Each entry is a `## YYYY-MM-DD · Title` heading, a one-p
 summary (shown on the homepage and in the feed), then optional detail. Link docs pages
 as root paths, e.g. `/docs/teams`.
 
+## 2026-12-21 · Secrets vault: API keys for agents without pasting them into tasks
+
+Store API keys and other secrets in an encrypted vault and grant them to the tasks and agents that need them. Agents get them as environment variables at run time; the value never appears in the prompt, the task or the logs.
+
+- Add secrets under Settings → Connectors & Vault. Values are encrypted at rest and can be replaced but never shown again.
+- Grant a secret to one task, to an agent (all its tasks) or to a recurring task. Pass `secrets` when creating a task through the API.
+- Every task log line is cleaned of the run's secrets, including their base64 and URL-encoded forms, and of common token formats.
+- Turn on "Ask before every use" to approve each run in the Inbox, or cover secrets with approval rules (`vault:<name>`). Every use and change goes in the access log.
+- Prefer a connector when one exists: with a connector the agent never holds the token at all.
+- Guide: /docs/connectors
+
 ## 2026-12-21 · Assistant chat: pending approvals you can't miss
 
 When the assistant prepares something that needs your approval, it no longer gets lost as the conversation scrolls on. A bar above the chat input lists every action still waiting, with Approve and Reject right there, and the Assistant entry in the sidebar shows an orange count from any page.

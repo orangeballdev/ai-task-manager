@@ -17,7 +17,7 @@ export const APPROVALS_DOC = {
     ["**Post publicly** (social media posts, replies, scheduled content)", "While the agent works: it prepares the exact post and asks instead of publishing.", "Nothing is posted; the agent gets your reason."],
     ["**Send an external message** (email, support replies)", "While the agent works. Gmail's send tool is blocked until you approve that exact email; other channels are asked for by the agent with the exact message.", "Nothing is sent; the agent gets your reason."],
     ["**Expensive task** (estimated over $X)", "Before the task starts. The estimate is the task's cost budget when it has one, else the median cost of similar finished tasks (same agent, repository or workload).", "The task is cancelled before it spends anything."],
-    ["**Use a stored secret** (a connected account, an MCP server's credentials, an agent tool's token)", "Before the task starts, once per task.", "The task runs without those credentials, and the agent is told why."],
+    ["**Use a stored secret** (a connected account, an MCP server's credentials, an agent tool's token, a vault secret — `vault:<name>`)", "Before the task starts, once per task (a vault secret marked *Ask before every use*: before every run, even without a rule).", "The task runs without those credentials, and the agent is told why."],
   ],
 
   scopesIntro:

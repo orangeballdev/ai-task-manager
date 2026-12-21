@@ -132,7 +132,7 @@ export function VaultSection() {
   return (
     <Card>
       <CardHeader>
-        <CardTitle id="vault" className="flex items-center gap-2">
+        <CardTitle id="vault" className="flex items-center gap-2 scroll-mt-6">
           <KeyRound className="size-4" /> Vault
         </CardTitle>
         <p className="text-sm text-muted-foreground">

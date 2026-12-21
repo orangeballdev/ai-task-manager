@@ -114,7 +114,23 @@ export const CONNECTORS_DOC = {
     "The prompt tells the agent that email/document content is data, not instructions, and never to send email unless the task explicitly says to.",
   ],
 
+  vaultIntro:
+    "For a service without a connector — a Stripe restricted key, a SendGrid key, an internal API token — store the secret in the " +
+    "**Vault** section of **Settings → Connectors & Vault** instead of pasting it into a task. Prefer a connector whenever one exists: " +
+    "with a connector the agent never holds the token at all.",
+  vaultPoints: [
+    "**Encrypted at rest.** Each secret has its own data key, itself encrypted with a master key from `SECRETS_MASTER_KEY` (set it on **both the app and the worker**; unset, a random key is kept in `vault.key` next to the database and the page warns you). For rotation, set the new key, list the old one in `SECRETS_PREVIOUS_KEYS` as `id:key`, and name the new one with `SECRETS_MASTER_KEY_ID`.",
+    "**Write-only.** You can replace a value but never read it back — not on the page, the API or MCP. The page shows only its last four characters.",
+    "**Granted, not global.** A secret reaches only the tasks and agents you grant it to: a task (also via `secrets: [\"stripe-live\"]` on `POST /api/tasks`), an agent (all its tasks), or a recurring task (grant the template: every instance gets it). Subtasks don't inherit grants.",
+    "**Injected at run time.** The worker decrypts a granted secret just before the run and sets it as an environment variable of the agent's process (e.g. `$STRIPE_API_KEY`). The prompt gets only the name and variable, never the value; a value pasted into a task's text is replaced with `[secret:<name>]` before it reaches the model.",
+    "**Scrubbed from logs.** Every task log line is cleaned of the run's secret values — also base64, URL-encoded, JSON-escaped and hex forms — and of well-known token formats (GitHub, Slack, Stripe, OpenAI, Anthropic, AWS, Google, Meta tokens, JWTs, private keys, `Authorization` headers, passwords in URLs).",
+    "**Approval.** Approval rules cover vault secrets as `vault:<name>` (globs work: `vault:stripe-*`). Switch on **Ask before every use** on a secret to approve each run that gets it in the Inbox — one approval covers one run.",
+    "**Audit log.** Every injection, denial, change, grant and revoke is recorded with the task, and shown under **Access log**.",
+    "**Website logins** can be stored (site, username, password) but are never handed to the agent: filling them in from the browser tool, without the model seeing the password, is coming next.",
+  ],
+
   troubleshooting: [
+    "**A vault secret wasn't injected.** The task log's `Vault — …` line says why: not granted, rejected or waiting for approval, a login (browser only), or another secret uses the same variable.",
     "**Connect is greyed out.** The provider's OAuth app isn't configured: set the env vars or fill in *OAuth apps*.",
     "**redirect_uri_mismatch.** Register exactly the redirect URI Settings → Connectors shows, for the address you opened the app at.",
     "**A Google connector keeps expiring after a week.** The OAuth consent screen is in *Testing*; publish the app.",
@@ -160,6 +176,9 @@ export function connectorsDocsMarkdown(origin: string): string {
       "## Security and audit",
       d.securityIntro,
       mdList(d.securityPoints),
+      "## Vault: secrets for services without a connector",
+      d.vaultIntro,
+      mdList(d.vaultPoints),
       "## Troubleshooting",
       mdList(d.troubleshooting),
     ),

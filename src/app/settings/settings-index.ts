@@ -505,6 +505,14 @@ export const SETTINGS_INDEX: SettingsIndexEntry[] = [
     description: "Google and Notion OAuth client id/secret and the redirect URI to register.",
     keywords: ["oauth", "client id", "client secret", "redirect uri", "google cloud", "notion integration"],
   },
+  {
+    title: "Vault",
+    href: "/settings/connectors",
+    section: "Connectors",
+    anchor: "vault",
+    description: "Encrypted API keys and other secrets, granted to tasks and agents and injected as environment variables at run time; per-use approval and the access log.",
+    keywords: ["vault", "secret", "api key", "token", "password", "credential", "env", "environment variable", "stripe", "encrypt", "audit"],
+  },
   // ---- MCP ----
   {
     title: "MCP Access Tokens",

@@ -131,7 +131,7 @@ export const DOCS_TOPICS: DocsTopic[] = [
     id: "connectors",
     title: "Connectors",
     path: "/docs/connectors",
-    summary: "Connect Google Calendar, Gmail, Google Drive and Notion so agents can use them as tools: OAuth app setup and env vars, read-only by default with opt-in write access, selecting connectors per task (form, REST `connectors`, MCP), the tools and their size limits, the audit log, and an example weekly-report recurring task.",
+    summary: "Connect Google Calendar, Gmail, Google Drive and Notion so agents can use them as tools: OAuth app setup and env vars, read-only by default with opt-in write access, selecting connectors per task (form, REST `connectors`, MCP), the tools and their size limits, the audit log, an example weekly-report recurring task, and the Vault: encrypted API keys granted per task/agent, injected as env vars, scrubbed from logs, with per-use approval and an access log.",
     render: (origin) => connectorsDocsMarkdown(origin),
     anchors: {
       "": "overview",
@@ -142,6 +142,7 @@ export const DOCS_TOPICS: DocsTopic[] = [
       Tools: "tools",
       "Example: a weekly report": "example",
       "Security and audit": "security",
+      "Vault: secrets for services without a connector": "vault",
       Troubleshooting: "troubleshooting",
     },
   },
