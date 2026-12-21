@@ -90,6 +90,7 @@ import { SUGGESTION_TOOLS } from "./suggestion-tools";
 import { TASK_PROPOSAL_TOOLS } from "./task-proposal-tools";
 import { AGENT_TOOLS as AGENT_MCP_TOOLS } from "./agent-tools";
 import { INBOX_TOOLS } from "./inbox-tools";
+import { RECENT_TOOLS } from "./recent-tools";
 import { assertNotSelfApproval } from "./self-approval";
 import { APPROVAL_TOOLS } from "./approval-tools";
 import { sumMemoryStats, taskMemoryStats } from "@/lib/repo-memory";
@@ -1718,6 +1719,9 @@ export const MCP_TOOLS: Tool[] = [
   ...AGENT_MCP_TOOLS,
   // The Inbox (everything waiting for a human): list_inbox, get_inbox_item (read); decide_inbox_item (write).
   ...INBOX_TOOLS,
+  // Recent (the sidebar's Recent list and Home's grid) and its per-user pins: list_recent (read);
+  // pin_item, unpin_item (write).
+  ...RECENT_TOOLS,
   // Approval rules (risky actions wait for the user): list_approval_rules, list_approval_decisions
   // (read); create_approval_rule, update_approval_rule, delete_approval_rule, decide_approval_request (write).
   ...APPROVAL_TOOLS,

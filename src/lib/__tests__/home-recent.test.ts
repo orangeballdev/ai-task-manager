@@ -2,7 +2,7 @@
 // diff-stat and markdown-excerpt parsing behind it, and pin ordering.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { markdownExcerpt, orderByPins, parsePins, parseShortStat, pickRecentPreview, togglePin, type RecentFile, type RecentTaskInput } from "../home-recent";
+import { markdownExcerpt, mergeRecent, orderByPins, parsePins, parseRecentArgs, parseShortStat, pickRecentPreview, RECENT_DEFAULT_LIMIT, togglePin, type RecentFile, type RecentTaskInput } from "../home-recent";
 
 const task = (over: Partial<RecentTaskInput> = {}): RecentTaskInput => ({ workload: "coding", title: "Task", prUrl: null, prNumber: null, targetBranch: null, repos: [], ...over });
 const file = (id: string, name: string, mimeType: string | null = null): RecentFile => ({ id, name, mimeType, size: 100 });
@@ -63,4 +63,21 @@ test("pins: toggle, parse defensively, pinned first (latest pin first)", () => {
   assert.deepEqual(togglePin(pins, "c"), ["b"]);
   const items = ["a", "b", "c", "d"].map((id) => ({ id }));
   assert.deepEqual(orderByPins(items, pins).map((i) => i.id), ["c", "b", "a", "d"]);
+});
+
+test("list_recent arguments: defaults, query-string values and validation", () => {
+  assert.deepEqual(parseRecentArgs({}), { ok: true, value: { pinnedOnly: false, limit: RECENT_DEFAULT_LIMIT } });
+  assert.deepEqual(parseRecentArgs({ pinnedOnly: "true", limit: "12" }), { ok: true, value: { pinnedOnly: true, limit: 12 } });
+  assert.deepEqual(parseRecentArgs({ pinnedOnly: false, limit: 50 }), { ok: true, value: { pinnedOnly: false, limit: 50 } });
+  assert.equal(parseRecentArgs({ limit: 0 }).ok, false);
+  assert.equal(parseRecentArgs({ limit: 51 }).ok, false);
+  assert.equal(parseRecentArgs({ limit: "3.5" }).ok, false);
+  assert.equal(parseRecentArgs({ pinnedOnly: "maybe" }).ok, false);
+});
+
+test("Recent = pins first, then the latest without duplicates, capped at limit", () => {
+  const t = (id: string) => ({ id });
+  assert.deepEqual(mergeRecent([t("p1"), t("p2")], [t("a"), t("p1"), t("b")], 4).map((x) => x.id), ["p1", "p2", "a", "b"]);
+  assert.deepEqual(mergeRecent([t("p1"), t("p2")], [t("a")], 1).map((x) => x.id), ["p1"]);
+  assert.deepEqual(mergeRecent([t("p1")], [t("a")], 9, true).map((x) => x.id), ["p1"]);
 });

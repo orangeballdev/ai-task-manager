@@ -6,6 +6,7 @@ import { getEnabledPlugins } from "@/lib/workload-settings";
 import { enabledWorkloads } from "@/plugins/registry";
 import { loadRepoChoices } from "@/lib/shell-store";
 import { loadHomeRecent } from "@/lib/home-recent-store";
+import { getCurrentSession } from "@/lib/auth/session";
 import { HomeHero } from "./HomeHero";
 import { RecentGrid } from "./RecentGrid";
 
@@ -13,10 +14,11 @@ export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Home · AI Task Manager" };
 
 export default async function HomePage() {
+  const userId = (await getCurrentSession())?.user.id ?? null;
   const [enabled, repos, recent, lastWithRepo, boardSetting] = await Promise.all([
     getEnabledPlugins(prisma),
     loadRepoChoices(),
-    loadHomeRecent(),
+    loadHomeRecent(userId),
     prisma.task.findFirst({
       where: { isRecurringTemplate: false, repos: { some: {} } },
       orderBy: { updatedAt: "desc" },

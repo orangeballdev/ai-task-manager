@@ -149,9 +149,13 @@ function strip(s: string): string {
 }
 
 // ---------------------------------------------------------------------------------------
-// Pins (kept per browser in localStorage)
+// Pins (stored per user on the server: RecentPin, src/lib/recent-store.ts)
 // ---------------------------------------------------------------------------------------
 
+/**
+ * Where pins lived before they moved server-side. The Home grid imports what it finds here
+ * once (POST /api/recent/pins/import) and then removes the key.
+ */
 export const HOME_PINS_KEY = "ctm-home-pins";
 
 export function parsePins(raw: string | null | undefined): string[] {
@@ -173,4 +177,47 @@ export function orderByPins<T extends { id: string }>(items: T[], pins: string[]
   const rank = new Map(pins.map((id, i) => [id, i]));
   const pinned = items.filter((i) => rank.has(i.id)).sort((a, b) => rank.get(a.id)! - rank.get(b.id)!);
   return [...pinned, ...items.filter((i) => !rank.has(i.id))];
+}
+
+// ---------------------------------------------------------------------------------------
+// list_recent / GET /api/v1/recent arguments
+// ---------------------------------------------------------------------------------------
+
+/** Home's grid shows 9 cards; list_recent defaults to the same. */
+export const RECENT_DEFAULT_LIMIT = 9;
+export const RECENT_MAX_LIMIT = 50;
+/** At most this many pins are imported from a browser in one go. */
+export const MAX_PIN_IMPORT = 100;
+
+export type ParsedRecentArgs =
+  | { ok: true; value: { pinnedOnly: boolean; limit: number } }
+  | { ok: false; message: string };
+
+/** `{ pinnedOnly?, limit? }` from MCP arguments or query-string values ("true", "12"). */
+export function parseRecentArgs(raw: Record<string, unknown>): ParsedRecentArgs {
+  let pinnedOnly = false;
+  const p = raw.pinnedOnly;
+  if (p !== undefined && p !== null && p !== "") {
+    if (p === true || p === "true" || p === "1") pinnedOnly = true;
+    else if (p === false || p === "false" || p === "0") pinnedOnly = false;
+    else return { ok: false, message: "pinnedOnly must be true or false." };
+  }
+  let limit = RECENT_DEFAULT_LIMIT;
+  const l = raw.limit;
+  if (l !== undefined && l !== null && l !== "") {
+    const n = typeof l === "number" ? l : typeof l === "string" && /^\d+$/.test(l.trim()) ? Number(l) : NaN;
+    if (!Number.isInteger(n) || n < 1 || n > RECENT_MAX_LIMIT) return { ok: false, message: `limit must be a whole number from 1 to ${RECENT_MAX_LIMIT}.` };
+    limit = n;
+  }
+  return { ok: true, value: { pinnedOnly, limit } };
+}
+
+/**
+ * What Recent shows, in order: pinned tasks first (newest pin first), then the latest of the
+ * rest by updatedAt, `limit` in all. `latest` is already sorted newest first.
+ */
+export function mergeRecent<T extends { id: string }>(pinned: T[], latest: T[], limit: number, pinnedOnly = false): T[] {
+  const seen = new Set(pinned.map((t) => t.id));
+  const rest = pinnedOnly ? [] : latest.filter((t) => !seen.has(t.id));
+  return [...pinned, ...rest].slice(0, limit);
 }

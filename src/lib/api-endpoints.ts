@@ -1311,6 +1311,56 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     responseExample: JSON.stringify({ data: { id: "review:clt9task0001", decision: "reject", message: "Changes requested — the task runs again." } }, null, 2),
   },
   {
+    id: "list-recent",
+    method: "GET",
+    path: "/api/v1/recent",
+    summary: "List recent tasks",
+    description:
+      "What the app's Recent list and Home's Recent grid show, for the account that created the API key (a key with no account " +
+      "uses the shared pins of the app when sign-in is off): pinned tasks first (newest pin first), then the most recently " +
+      "updated tasks, `limit` in all. Each item has `taskId`, `title`, `workload`, the raw `status` and the `statusLabel` the " +
+      "app shows (Running, Needs you, In review, Failed, Queued, Scheduled …) with its `tone`, `needsYou` (awaiting a decision, " +
+      "or finished In Review with no review yet), `context` (the repo alias, or the workload) and `contextIsRepo`, `pinned` / " +
+      "`pinnedAt`, `updatedAt` and `previewType` (html, image, video, markdown, pr or placeholder). `pinnedCount` is the total " +
+      "number of pins. Recurring templates never appear. Errors: 400 `invalid_request`.",
+    queryParams: [
+      { name: "pinnedOnly", type: "boolean", description: "`true` = only pinned tasks." },
+      { name: "limit", type: "number", description: "At most this many (1–50, default 9 — the Home grid's size)." },
+    ],
+    successStatus: 200,
+    responseExample: JSON.stringify({
+      data: [
+        { taskId: "clt9task0001", title: "Document the billing endpoints", workload: "coding", status: "completed", statusLabel: "In review", tone: "review", needsYou: true, context: "api", contextIsRepo: true, pinned: true, pinnedAt: "2026-12-21T09:12:00.000Z", updatedAt: "2026-12-21T10:40:00.000Z", previewType: "pr" },
+        { taskId: "clt9task0002", title: "Landing page mockups", workload: "design", status: "running", statusLabel: "Running", tone: "running", needsYou: false, context: "design", contextIsRepo: false, pinned: false, pinnedAt: null, updatedAt: "2026-12-21T10:31:00.000Z", previewType: "html" },
+      ],
+      pinnedCount: 1,
+    }, null, 2),
+  },
+  {
+    id: "pin-recent-task",
+    method: "POST",
+    path: "/api/v1/recent/{taskId}/pin",
+    summary: "Pin a task in Recent",
+    description:
+      "Pins a task to the top of Home's Recent grid for the API key's account, on every device. Idempotent: pinning a pinned " +
+      "task keeps its original `pinnedAt`. Errors: 400 `invalid_request` (a recurring template), 404 `not_found`.",
+    pathParams: [{ name: "taskId", type: "string", required: true, description: "The task's id.", example: "clt9task0001" }],
+    successStatus: 200,
+    responseExample: JSON.stringify({ data: { taskId: "clt9task0001", title: "Document the billing endpoints", pinned: true, pinnedAt: "2026-12-21T09:12:00.000Z" } }, null, 2),
+  },
+  {
+    id: "unpin-recent-task",
+    method: "DELETE",
+    path: "/api/v1/recent/{taskId}/pin",
+    summary: "Unpin a task in Recent",
+    description:
+      "Removes the API key account's pin from a task; it goes back to its place by last update. Idempotent: unpinning a task " +
+      "that isn't pinned succeeds. The task itself is untouched. Errors: 404 `not_found`.",
+    pathParams: [{ name: "taskId", type: "string", required: true, description: "The task's id.", example: "clt9task0001" }],
+    successStatus: 200,
+    responseExample: JSON.stringify({ data: { taskId: "clt9task0001", title: "Document the billing endpoints", pinned: false, pinnedAt: null } }, null, 2),
+  },
+  {
     id: "list-approval-rules",
     method: "GET",
     path: "/api/v1/approval-rules",

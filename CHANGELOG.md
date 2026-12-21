@@ -74,7 +74,8 @@ See [the MCP server](/docs/mcp) and [the REST API](/docs/api) docs for the agent
 The app has a calmer, lighter design with navigation on the left: an icon rail for jumping between workloads, Files, Skills, Repositories and Settings, and a sidebar with your Inbox, Tasks and the tasks you worked on most recently. A new Home page asks "What should your agents work on?": describe a goal, pick the workload and repository, and the assistant turns it into tasks.
 
 - **Inbox** lists every task that needs you, either waiting for a decision or finished and ready to review, with a count in the sidebar.
-- **Recent** on the Home page shows real previews of what tasks produced: designs, videos, reports and pull requests with their +/- line counts. Pin the ones you keep coming back to.
+- **Recent** on the Home page shows real previews of what tasks produced: designs, videos, reports and pull requests with their +/- line counts. Pin the ones you keep coming back to: pins are saved to your account, so they follow you to every device, and pins you made earlier in this browser are moved over automatically.
+- Your recent tasks and pins are also available to AI assistants and scripts: the MCP tools `list_recent`, `pin_item` and `unpin_item`, and `GET /api/v1/recent` with `POST`/`DELETE /api/v1/recent/{taskId}/pin`. Guide: /docs/mcp
 - Press ⌘K (Ctrl-K) anywhere to jump to a page, a recent task or an action.
 - The board has workload filter chips, and each workload icon in the rail opens the board filtered to it.
 - Collapse the sidebar to the icon rail when you need room. On phones everything moves into a menu drawer.

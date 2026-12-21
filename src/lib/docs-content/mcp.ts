@@ -273,6 +273,22 @@ export const MCP_USE_CASES: { id: string; title: string; intro: string; prompts:
     ],
   },
   {
+    id: "recent",
+    title: "Recent tasks and pins",
+    intro:
+      "list_recent returns what the sidebar's Recent list and Home's Recent grid show: your pinned tasks first, then the most " +
+      "recently updated ones, each with its status word (Running, Needs you, In review …), whether it needs you, its repo or " +
+      "workload, whether it's pinned, when it was last updated and which preview its card shows. pinnedOnly lists just the " +
+      "pins; limit sets how many (default 9, the grid's size). pin_item keeps a task at the top of the grid on every device " +
+      "and unpin_item puts it back; both are safe to repeat. Pins belong to the signed-in user in the assistant chat; MCP " +
+      "tokens share the app's pins.",
+    prompts: [
+      "What have I been working on recently? Which of those need me?",
+      "Pin the billing docs task so it stays at the top of Home.",
+      "Unpin everything that's done.",
+    ],
+  },
+  {
     id: "approvals",
     title: "Set approval rules",
     intro:

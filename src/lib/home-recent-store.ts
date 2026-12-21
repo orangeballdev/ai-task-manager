@@ -1,15 +1,17 @@
-// The DB/disk half of the Home page's Recent grid (rules in home-recent.ts): the latest
-// tasks, their output files, a markdown excerpt and, for PR tasks still on disk, a
+// The DB/disk half of the Home page's Recent grid (rules in home-recent.ts): the user's pinned
+// tasks and the latest ones (loadRecentRows() in recent-store.ts, shared with list_recent),
+// their output files, a markdown excerpt and, for PR tasks still on disk, a
 // `git diff --shortstat` of the work.
 import { execFile } from "child_process";
 import { existsSync } from "fs";
 import { open } from "fs/promises";
 import { prisma } from "./db";
 import { getRepoDest } from "./workspace";
-import { markdownExcerpt, parseShortStat, pickRecentPreview, type DiffStat, type RecentFile, type RecentPreview } from "./home-recent";
+import { markdownExcerpt, parseShortStat, pickRecentPreview, RECENT_DEFAULT_LIMIT, type DiffStat, type RecentPreview } from "./home-recent";
+import { loadRecentRows } from "./recent-store";
 import { recentRowStatus, type StatusTone } from "./shell";
 
-export const HOME_RECENT_LIMIT = 9;
+export const HOME_RECENT_LIMIT = RECENT_DEFAULT_LIMIT;
 
 export interface HomeRecentCard {
   id: string;
@@ -18,6 +20,8 @@ export interface HomeRecentCard {
   statusLabel: string;
   tone: StatusTone;
   needsYou: boolean;
+  /** Pinned by this user (RecentPin) — shown first, with a filled pin. */
+  pinned: boolean;
   updatedAt: string;
   preview: RecentPreview;
 }
@@ -56,30 +60,10 @@ async function readHead(file: { content: string | null; diskPath: string | null 
   }
 }
 
-export async function loadHomeRecent(limit = HOME_RECENT_LIMIT): Promise<HomeRecentCard[]> {
-  const tasks = (await prisma.task.findMany({
-    where: { isRecurringTemplate: false },
-    select: {
-      id: true, title: true, workload: true, status: true, reviewStatus: true, prUrl: true, prUrls: true, prNumber: true,
-      targetBranch: true, scheduledFor: true, isEnabled: true, fileReviews: true, updatedAt: true,
-      repos: { select: { alias: true, branch: true } },
-    },
-    orderBy: { updatedAt: "desc" },
-    take: limit,
-  })) as {
-    id: string; title: string; workload: string | null; status: string; reviewStatus: string | null; prUrl: string | null; prUrls: string | null;
-    prNumber: number | null; targetBranch: string | null; scheduledFor: Date | null; isEnabled: boolean; fileReviews: string | null; updatedAt: Date;
-    repos: { alias: string; branch: string | null }[];
-  }[];
+/** Home's Recent grid for this user: pinned cards first, then the latest (loadRecentRows()). */
+export async function loadHomeRecent(userId: string | null | undefined, limit = HOME_RECENT_LIMIT): Promise<HomeRecentCard[]> {
+  const { rows: tasks, pins, files: byTask } = await loadRecentRows(userId, { limit });
   if (tasks.length === 0) return [];
-
-  const files = (await prisma.file.findMany({
-    where: { taskId: { in: tasks.map((t) => t.id) }, isFolder: false },
-    select: { id: true, name: true, mimeType: true, size: true, taskId: true },
-    orderBy: { createdAt: "asc" },
-  })) as (RecentFile & { taskId: string })[];
-  const byTask = new Map<string, RecentFile[]>();
-  for (const f of files) byTask.set(f.taskId, [...(byTask.get(f.taskId) ?? []), f]);
 
   const now = new Date();
   return Promise.all(
@@ -99,6 +83,7 @@ export async function loadHomeRecent(limit = HOME_RECENT_LIMIT): Promise<HomeRec
         statusLabel: s.label,
         tone: s.tone,
         needsYou: s.needsYou,
+        pinned: pins.has(t.id),
         updatedAt: t.updatedAt.toISOString(),
         preview,
       };

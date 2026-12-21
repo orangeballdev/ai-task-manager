@@ -339,6 +339,7 @@ model Task {
   logs                  TaskLog[]
   messages              TaskMessage[]
   files                 File[]
+  recentPins            RecentPin[]
 
   // Foreign-key lookups hit on every task delete: the route nulls these out, and
   // SQLite's own ON DELETE SET NULL checks scan them. Without indexes each delete
@@ -1623,4 +1624,20 @@ model ApprovalRequest {
   @@index([status])
   @@index([taskId])
   @@index([requestedAt])
+}
+
+/// A task pinned to the top of Home's Recent grid (list_recent / pin_item / unpin_item, GET and
+/// POST/DELETE /api/v1/recent*). Per user: userKey is the user's id, or "local" while sign-in is
+/// off and for MCP tokens and API keys with no account (userPreferenceKey()). Newest pin first.
+/// Service layer: src/lib/recent-store.ts.
+model RecentPin {
+  id        String   @id @default(cuid())
+  userKey   String
+  taskId    String
+  task      Task     @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@unique([userKey, taskId])
+  @@index([userKey, createdAt])
+  @@index([taskId])
 }

@@ -1,9 +1,11 @@
 "use client";
 // Home's Recent section: a 3-column grid (or a list) of the latest tasks with a real preview
 // of their output where there is one, "Edited X ago", search, a grid/list toggle, "See all"
-// and pins (kept in this browser). Previews are chosen server-side (src/lib/home-recent.ts).
+// and pins (stored per user on the server, so they follow you across devices; same service as the
+// MCP pin_item / unpin_item tools — src/lib/recent-store.ts). Previews are chosen server-side (src/lib/home-recent.ts).
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { LayoutGrid, List, Pin, Play, Search, X } from "lucide-react";
 import type { HomeRecentCard } from "@/lib/home-recent-store";
 import { HOME_PINS_KEY, orderByPins, parsePins, togglePin, type RecentPreview } from "@/lib/home-recent";
@@ -23,6 +25,13 @@ function readStorage(key: string): string | null {
 function writeStorage(key: string, value: string) {
   try {
     window.localStorage.setItem(key, value);
+  } catch {
+    // ignore
+  }
+}
+function removeStorage(key: string) {
+  try {
+    window.localStorage.removeItem(key);
   } catch {
     // ignore
   }
@@ -127,18 +136,41 @@ export function PreviewThumb({ preview, workload }: { preview: RecentPreview; wo
 
 export function RecentGrid({ cards, seeAllHref }: { cards: HomeRecentCard[]; seeAllHref: string }) {
   const [view, setView] = useState<"grid" | "list">("grid");
-  const [pins, setPins] = useState<string[]>([]);
+  const router = useRouter();
+  // Pinned ids, newest pin first. The server sends cards pinned-first in that order.
+  const serverPins = useMemo(() => cards.filter((c) => c.pinned).map((c) => c.id), [cards]);
+  const [pins, setPins] = useState<string[]>(serverPins);
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState("");
   const searchRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    // localStorage is client-only, so the saved view and pins are applied after hydration.
+    // localStorage is client-only, so the saved view is applied after hydration.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     if (readStorage(VIEW_KEY) === "list") setView("list");
+    // One-time migration: pins this browser kept before they moved server-side.
+    const raw = readStorage(HOME_PINS_KEY);
+    if (raw !== null) {
+      const legacy = parsePins(raw);
+      if (legacy.length === 0) {
+        removeStorage(HOME_PINS_KEY);
+        return;
+      }
+      fetch("/api/recent/pins/import", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ taskIds: legacy }) })
+        .then((res) => {
+          if (!res.ok) return;
+          removeStorage(HOME_PINS_KEY);
+          router.refresh();
+        })
+        .catch(() => {});
+    }
+  }, [router]);
+
+  // A refresh (another device, MCP, the import above) brings new server pins.
+  useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    setPins(parsePins(readStorage(HOME_PINS_KEY)));
-  }, []);
+    setPins(serverPins);
+  }, [serverPins]);
 
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -151,9 +183,16 @@ export function RecentGrid({ cards, seeAllHref }: { cards: HomeRecentCard[]; see
     writeStorage(VIEW_KEY, v);
   }
   function pin(id: string) {
-    const next = togglePin(pins, id);
-    setPins(next);
-    writeStorage(HOME_PINS_KEY, JSON.stringify(next));
+    const wasPinned = pins.includes(id);
+    setPins((p) => togglePin(p, id));
+    fetch(`/api/recent/${encodeURIComponent(id)}/pin`, { method: wasPinned ? "DELETE" : "POST" })
+      .then((res) => {
+        if (!res.ok) throw new Error(String(res.status));
+      })
+      .catch(() => {
+        // Put it back as it was if the server didn't take it.
+        setPins((p) => (p.includes(id) === wasPinned ? p : togglePin(p, id)));
+      });
   }
 
   const now = new Date();
