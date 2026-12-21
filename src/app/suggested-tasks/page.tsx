@@ -110,9 +110,9 @@ export default function SuggestedTasksPage() {
   return (
     <div className="w-full flex flex-col gap-6">
       <div className="flex flex-wrap items-start justify-between gap-4">
-        <div>
+        <div className="min-w-0 flex-1 basis-80">
           <h1 className="text-2xl font-bold">Suggested tasks</h1>
-          <p className="text-sm text-muted-foreground mt-0.5 max-w-3xl">
+          <p className="text-sm text-muted-foreground mt-0.5">
             To-dos your <Link href="/agents" className="underline underline-offset-2">agents</Link> proposed instead of
             starting them. Accept one to add it to the backlog as that agent&apos;s task (or start it straight away), or
             dismiss it. To have a repository&apos;s work proposed regularly, give an agent that repository, a goal and a schedule.

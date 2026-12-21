@@ -9,6 +9,40 @@ user-noticeable fixes. Each entry is a `## YYYY-MM-DD · Title` heading, a one-p
 summary (shown on the homepage and in the feed), then optional detail. Link docs pages
 as root paths, e.g. `/docs/teams`.
 
+## 2026-12-21 · A home for scheduled tasks
+
+Tasks now has Board, List and Scheduled tabs, so you can see what's due to run in one place.
+
+- Scheduled shows one-off tasks waiting for their time as well as your recurring tasks.
+
+## 2026-12-21 · Connectors are switched off for now
+
+The built-in Gmail, Google Calendar, Google Drive and Notion connectors are no longer available, because each one needed you to register your own OAuth app first. Tasks and agents that used them still run, but without access to those accounts.
+
+- To give agents other tools, add an MCP server in Settings → MCP Servers.
+- If you had connected an account, disconnect it in Settings → Vault to delete the stored sign-in.
+- The [Vault](/docs/connectors) for API keys and other secrets works as before.
+
+## 2026-12-21 · One navigation bar
+
+The second sidebar is gone, so every page has more room. Everything it held is now in the icon bar on the left, and your agents have their own page.
+
+- Inbox, Assistant and Agents show a count on their icon when something needs you.
+- Task list, Analytics, Teams and Webhooks are under More. On phones the menu shows every item with its name.
+
+## 2026-12-21 · Agents work out their own repositories
+
+You no longer have to paste repository URLs when you create an agent. Describe the goal and the agent picks the repositories it needs from your saved and recently used ones, as the Assistant does.
+
+- This also applies to existing agents that had no repositories set. To keep an agent to certain repositories, list them by name or URL.
+
+## 2026-12-21 · The app opens on the Assistant, and a tidier Inbox
+
+The app now opens on the Assistant, where you describe a goal and have it turned into tasks, instead of a separate Home page. And the Inbox filters fit on one line.
+
+- Prefer another start page? Pick it in Settings → General → Home page, such as the task board.
+- The Inbox has All and Unread tabs, with type, workload, repository and sender in a single Filter menu that only lists what's in your Inbox.
+
 ## 2026-12-21 · Claude Opus 5.6 and Claude Sonnet 5.6
 
 Claude Opus 5.6 and Claude Sonnet 5.6 are now in the model pickers, and Opus 5.6 is the new default for the assistant and for strong-tier work in the smart model picker and teams. They cost the same as the 5.5 models they replace, and both default to Medium effort.
@@ -45,7 +79,7 @@ The assistant now finishes its reply on the server even if you navigate away, cl
 
 ## 2026-12-21 · Dark mode
 
-The app now has a dark theme. Choose Light, Dark or System (follows your device) in Settings → General → Appearance; Home, the assistant chat and every other page follow it.
+The app now has a dark theme, on by default. Choose Light, Dark or System (follows your device) in Settings → General → Appearance; Home, the assistant chat and every other page follow it.
 
 ## 2026-12-21 · Secrets vault: API keys for agents without pasting them into tasks
 

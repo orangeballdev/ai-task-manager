@@ -1,8 +1,8 @@
-// The Home page's Recent grid: which preview a task's card shows. A real preview when an
+// Recent tasks (list_recent, /api/v1/recent): which preview a task has. A real preview when an
 // output exists (a design's HTML page, a video's thumbnail or first frame, a markdown
 // excerpt, a PR summary with +/- counts), otherwise the peach placeholder with the
 // workload icon. Pure — unit-tested in __tests__/home-recent.test.ts; the queries are in
-// home-recent-store.ts.
+// recent-store.ts.
 import { isHtmlFile } from "./html-preview";
 
 export interface RecentFile {
@@ -100,93 +100,12 @@ export function pickRecentPreview(task: RecentTaskInput, files: RecentFile[], di
   return { kind: "placeholder", workload };
 }
 
-/** `git diff --shortstat` → counts ("3 files changed, 42 insertions(+), 187 deletions(-)"). */
-export function parseShortStat(out: string): Omit<DiffStat, "paths"> | null {
-  const files = /(\d+) files? changed/.exec(out);
-  if (!files) return null;
-  const added = /(\d+) insertions?\(\+\)/.exec(out);
-  const removed = /(\d+) deletions?\(-\)/.exec(out);
-  return { files: Number(files[1]), added: added ? Number(added[1]) : 0, removed: removed ? Number(removed[1]) : 0 };
-}
-
-/**
- * A short plain-text excerpt of a markdown output for its card: the first heading (if any)
- * and the first paragraph-ish lines, markdown syntax stripped.
- */
-export function markdownExcerpt(md: string, maxChars = 260): { heading: string | null; text: string } {
-  const lines = md.replace(/\r\n/g, "\n").split("\n");
-  let heading: string | null = null;
-  const body: string[] = [];
-  let inFence = false;
-  for (const raw of lines) {
-    const line = raw.trim();
-    if (line.startsWith("```")) {
-      inFence = !inFence;
-      continue;
-    }
-    if (inFence || !line || /^(-{3,}|\|[-:| ]+\|)$/.test(line)) continue;
-    const h = /^#{1,6}\s+(.*)$/.exec(line);
-    if (h) {
-      if (heading === null && body.length === 0) heading = strip(h[1]);
-      else if (body.length) break;
-      continue;
-    }
-    body.push(strip(line.replace(/^([-*+]|\d+\.)\s+/, "• ")));
-    if (body.join(" ").length >= maxChars) break;
-  }
-  let text = body.join(" ");
-  if (text.length > maxChars) text = `${text.slice(0, maxChars - 1).trimEnd()}…`;
-  return { heading, text };
-}
-
-function strip(s: string): string {
-  return s
-    .replace(/!\[[^\]]*\]\([^)]*\)/g, "")
-    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
-    .replace(/[*_`~]+/g, "")
-    .replace(/<[^>]+>/g, "")
-    .trim();
-}
-
-// ---------------------------------------------------------------------------------------
-// Pins (stored per user on the server: RecentPin, src/lib/recent-store.ts)
-// ---------------------------------------------------------------------------------------
-
-/**
- * Where pins lived before they moved server-side. The Home grid imports what it finds here
- * once (POST /api/recent/pins/import) and then removes the key.
- */
-export const HOME_PINS_KEY = "ctm-home-pins";
-
-export function parsePins(raw: string | null | undefined): string[] {
-  if (!raw) return [];
-  try {
-    const v = JSON.parse(raw);
-    return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
-  } catch {
-    return [];
-  }
-}
-
-export function togglePin(pins: string[], id: string): string[] {
-  return pins.includes(id) ? pins.filter((p) => p !== id) : [id, ...pins];
-}
-
-/** Pinned cards first (most recently pinned first), then the rest in their order. */
-export function orderByPins<T extends { id: string }>(items: T[], pins: string[]): T[] {
-  const rank = new Map(pins.map((id, i) => [id, i]));
-  const pinned = items.filter((i) => rank.has(i.id)).sort((a, b) => rank.get(a.id)! - rank.get(b.id)!);
-  return [...pinned, ...items.filter((i) => !rank.has(i.id))];
-}
-
 // ---------------------------------------------------------------------------------------
 // list_recent / GET /api/v1/recent arguments
 // ---------------------------------------------------------------------------------------
 
-/** Home's grid shows 9 cards; list_recent defaults to the same. */
+/** How many tasks list_recent returns by default. */
 export const RECENT_DEFAULT_LIMIT = 9;
-/** Home shows a short Recent list under the composer (pins first); "View all" opens the board. */
-export const HOME_RECENT_LIMIT = 6;
 export const RECENT_MAX_LIMIT = 50;
 /** At most this many pins are imported from a browser in one go. */
 export const MAX_PIN_IMPORT = 100;

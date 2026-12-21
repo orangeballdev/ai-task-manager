@@ -183,7 +183,7 @@ export default function AgentPage({ params }: { params: Promise<{ id: string }> 
           <CardContent className="flex flex-col gap-2 text-sm">
             <p><span className="text-muted-foreground">Schedule: </span>{agent.schedule ?? "none"}{agent.nextWakeAt ? ` · next ${formatWhen(agent.nextWakeAt)}` : ""}</p>
             <p><span className="text-muted-foreground">Also wakes when: </span>{agent.triggers.length ? agent.triggers.map((t) => AGENT_TRIGGER_LABELS[t].toLowerCase()).join("; ") : "—"}</p>
-            <p><span className="text-muted-foreground">Repositories: </span>{agent.repos.length ? agent.repos.map((r) => r.alias).join(", ") : "none"}</p>
+            <p><span className="text-muted-foreground">Repositories: </span>{agent.repos.length ? agent.repos.map((r) => r.alias).join(", ") : "automatic, chosen from the goal"}</p>
             {agent.team && <p><span className="text-muted-foreground">Team: </span>{agent.team.name}</p>}
             <p><span className="text-muted-foreground">Max new tasks per cycle <InfoTip text={CYCLE_EXPLAINER} label="What is a cycle?" />: </span>{agent.maxNewTasksPerCycle}</p>
             <p><span className="text-muted-foreground">Triage on the fast model: </span>{agent.triageEnabled ? "on" : "off"}</p>

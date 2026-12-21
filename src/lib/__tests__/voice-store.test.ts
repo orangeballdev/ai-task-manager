@@ -93,7 +93,7 @@ describe("Voice skill", () => {
   it("dismisses a rule; a model saying 'nothing to learn' proposes nothing", async () => {
     const none = await store.proposeVoiceRule({ feedback: "wrong date" }, async () => ({ text: '{"rule": null, "reason": "A factual fix."}', model: "test" }));
     assert.ok(none.ok && !none.value.proposed);
-    const r = await store.proposeVoiceRule({ before: "Hi!! Great news!! It's live!!", after: "Hi. It's live." }, null);
+    const r = await store.proposeVoiceRule({ before: "Just wanted to say hello. It's live.", after: "It's live." }, null);
     assert.ok(r.ok && r.value.proposed);
     if (!r.ok || !r.value.proposed) return;
     const d = await inbox.decideInboxItem({ id: `voice_rule:${r.value.suggestion.id}`, decision: "reject" });

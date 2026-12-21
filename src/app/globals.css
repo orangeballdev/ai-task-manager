@@ -135,7 +135,6 @@
   --duet-pill-r: 10px;
   --duet-card-r: 14px;
   --duet-rail-w: 52px;
-  --duet-side-w: 300px;
 
   /* shadcn tokens mapped onto the palette */
   --background: var(--duet-main);
@@ -274,8 +273,8 @@
 
 /* ---------------------------------------------------------------------------------------
    Calm Duet app shell (src/components/shell/*). The signed-in app is a fixed frame: html and
-   body are exactly the viewport and never scroll, the shell fills them (h-full), the rail and
-   the sidebar stretch to its full height and only the content column scrolls (shellFrame()
+   body are exactly the viewport and never scroll, the shell fills them (h-full), the rail
+   stretches to its full height and only the content column scrolls (shellFrame()
    in src/lib/shell.ts). So nothing after the shell (toasts, dialogs, analytics) can add blank
    page height, and there is one scrollbar. `100%` (not 100vh) also matches iOS Safari's
    visible area.
@@ -285,17 +284,13 @@ html.app-frame, html.app-frame body {
   overflow: hidden;
   overscroll-behavior: none;
 }
-/* Collapsed (remembered in localStorage, applied before paint by the inline script in the
-   root layout): icon rail only, main area full width. */
-html[data-sidebar="collapsed"] .shell-side { display: none; }
-
-/* Icon rail tooltips: hover and keyboard focus. */
-.rail-tip { position: relative; }
-.rail-tip::after {
-  content: attr(data-tip);
-  position: absolute;
-  left: 46px;
-  top: 50%;
+/* Icon rail: its item list scrolls on short screens (no visible scrollbar), and its tooltip
+   (hover and keyboard focus) is positioned by IconRail so that scrolling can't clip it. */
+.shell-rail { width: var(--duet-rail-w); }
+.rail-scroll { scrollbar-width: none; }
+.rail-scroll::-webkit-scrollbar { display: none; }
+.rail-tooltip {
+  position: fixed;
   transform: translateY(-50%);
   background: var(--duet-tip);
   color: #fff;
@@ -304,13 +299,10 @@ html[data-sidebar="collapsed"] .shell-side { display: none; }
   line-height: 1.2;
   padding: 5px 9px;
   border-radius: 7px;
-  white-space: nowrap;
+  white-space: pre;
   pointer-events: none;
-  opacity: 0;
-  transition: opacity .12s;
   z-index: 60;
 }
-.rail-tip:hover::after, .rail-tip:focus-visible::after { opacity: 1; }
 
 /* Status word + dot ("● Running"). */
 .status-dot {
@@ -325,24 +317,23 @@ html[data-sidebar="collapsed"] .shell-side { display: none; }
 @keyframes duet-pulse { 50% { box-shadow: 0 0 0 5px color-mix(in srgb, var(--duet-ok) 0%, transparent); } }
 @media (prefers-reduced-motion: reduce) { .status-dot[data-pulse="true"] { animation: none; } }
 
-/* Below 900px the rail and the sidebar leave the layout and become one drawer. */
+/* Below 900px the rail leaves the layout and becomes a drawer with labelled items. */
 .shell-scrim { display: none; }
 @media (max-width: 899.98px) {
-  .shell-rail, .shell-side {
+  .shell-rail {
     position: fixed;
     top: 0;
     bottom: 0;
-    height: auto;
+    left: 0;
+    z-index: 50; /* no higher: the More and You menus (z-50, later in the page) open over it */
+    width: min(300px, calc(100vw - 56px));
     transform: translateX(-120%);
     transition: transform .25s ease;
     visibility: hidden;
   }
-  .shell-rail { left: 0; z-index: 51; }
-  .shell-side { left: var(--duet-rail-w); width: min(320px, calc(100vw - 92px)); z-index: 50; }
-  html[data-sidebar="collapsed"] .shell-side { display: flex; }
-  .shell[data-drawer="open"] .shell-rail,
-  .shell[data-drawer="open"] .shell-side { transform: none; visibility: visible; }
+  .shell[data-drawer="open"] .shell-rail { transform: none; visibility: visible; }
   .shell[data-drawer="open"] .shell-scrim { display: block; position: fixed; inset: 0; background: rgba(20, 20, 24, .3); z-index: 49; }
+  .rail-tooltip { display: none; }
 }
 @media (min-width: 900px) {
   .shell-menu-btn { display: none; }

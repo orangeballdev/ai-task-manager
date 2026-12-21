@@ -3,7 +3,8 @@
 /**
  * Settings → Connectors: connect Google Calendar, Gmail, Google Drive and Notion
  * accounts, opt in to write access per connector, test and disconnect them, set the
- * per-workload defaults and configure the OAuth apps. See src/lib/connectors/.
+ * per-workload defaults and configure the OAuth apps. While CONNECTORS_ENABLED is false the
+ * page is just the Vault, plus Disconnect for accounts connected earlier. See src/lib/connectors/.
  */
 import { useCallback, useEffect, useState } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -15,7 +16,7 @@ import { Switch } from "@/components/ui/switch";
 import { toast } from "sonner";
 import { confirm } from "@/components/ui/confirm-dialog";
 import { CheckCircle2, Copy, ExternalLink, Loader2, LogIn, PlugZap, RefreshCw, Trash2, TriangleAlert } from "lucide-react";
-import type { ConnectorTypeDef, PublicConnector } from "@/lib/connectors/registry";
+import { CONNECTORS_ENABLED, type ConnectorTypeDef, type PublicConnector } from "@/lib/connectors/registry";
 import { VaultSection } from "./VaultSection";
 
 interface OAuthAppInfo {
@@ -194,6 +195,38 @@ export default function ConnectorsSettingsPage() {
     return (
       <div className="flex items-center gap-2 text-sm text-muted-foreground">
         <Loader2 className="size-4 animate-spin" /> Loading…
+      </div>
+    );
+  }
+
+  if (!CONNECTORS_ENABLED) {
+    const leftover = data.connectors.filter((c) => c.hasCredentials);
+    return (
+      <div className="flex flex-col gap-4">
+        {leftover.length > 0 && (
+          <Card>
+            <CardHeader>
+              <CardTitle id="connected-accounts">Previously connected accounts</CardTitle>
+              <p className="text-sm text-muted-foreground">
+                Connectors are switched off, so agents can&apos;t use these accounts. Disconnect to delete the stored sign-in.
+              </p>
+            </CardHeader>
+            <CardContent className="flex flex-col gap-3">
+              {leftover.map((c) => {
+                const type = data.types.find((t) => t.id === c.type);
+                return type && (
+                  <div key={c.id} className="flex flex-wrap items-center justify-between gap-3">
+                    <span className="text-sm">{type.name}{c.accountLabel ? ` · ${c.accountLabel}` : ""}</span>
+                    <Button size="sm" variant="destructive" onClick={() => disconnect(c, type)}>
+                      <Trash2 className="size-3.5" /> Disconnect
+                    </Button>
+                  </div>
+                );
+              })}
+            </CardContent>
+          </Card>
+        )}
+        <VaultSection />
       </div>
     );
   }

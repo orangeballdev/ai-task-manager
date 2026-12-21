@@ -29,6 +29,18 @@ export function resolveTasksHome(opts: {
   );
 }
 
+export const DEFAULT_HOME_PAGE = "/chat";
+
+/**
+ * Where "/" goes: the page picked in Settings → General, else the assistant chat. "/" and
+ * "/home" are older saved values that mean the default. A picked board falls back to the list
+ * while the board is off.
+ */
+export function resolveHomePage(homePage: string | null | undefined, boardEnabled = true): string {
+  const page = !homePage || homePage === "/" || homePage === "/home" ? DEFAULT_HOME_PAGE : homePage;
+  return page === TASKS_VIEW_HREF.kanban && !boardEnabled ? TASKS_VIEW_HREF.list : page;
+}
+
 /** The `tasks_view` value in a `document.cookie` string. */
 export function lastTasksViewFromCookie(cookie: string | null | undefined): TasksView | null {
   for (const part of (cookie ?? "").split(";")) {

@@ -1,3 +1,5 @@
+import { CONNECTORS_ENABLED } from "@/lib/connectors/registry";
+
 // Static nav for the public docs site (/docs). Modeled on settings-index.ts: one flat
 // config that both the sidebar and (eventually) a docs search box can read from, so
 // adding a new docs section later is just adding an entry here plus a page under
@@ -64,7 +66,7 @@ export const DOCS_NAV: DocsNavSection[] = [
     items: [
       { title: "Workload plugins", href: "/docs/workloads" },
       { title: "Storage connections", href: "/docs/storage" },
-      { title: "Connectors", href: "/docs/connectors" },
+      { title: CONNECTORS_ENABLED ? "Connectors" : "Vault", href: "/docs/connectors" },
       { title: "Approval rules", href: "/docs/approvals" },
       { title: "Files", href: "/docs/files" },
       { title: "Design workflow", href: "/docs/design-workflow", plugin: "design" },

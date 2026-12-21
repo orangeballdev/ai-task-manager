@@ -13,7 +13,7 @@ import { PromptBuilderModal } from "@/components/PromptBuilderModal";
 import { DEFAULT_PRIORITY, normalizePriority } from "@/lib/priority";
 import { normalizeEffortChoice } from "@/lib/effort";
 import { normalizeToolAccess, type ToolAccessMap } from "@/lib/agent-tools";
-import { normalizeConnectorSelection } from "@/lib/connectors/registry";
+import { CONNECTORS_ENABLED, normalizeConnectorSelection } from "@/lib/connectors/registry";
 import { ReviewTaskForm, reviewFormValuesFromTask } from "@/components/ReviewTaskForm";
 import { workloadPluginOrDefault } from "@/plugins/registry";
 import type { WorkloadOptions } from "@/plugins/types";
@@ -304,7 +304,8 @@ function EditTaskPageContent({ id }: { id: string }) {
           priority,
           effort: effort || null,
           toolAccess,
-          connectors,
+          // Left out while connectors are switched off, so the stored choice is kept.
+          ...(CONNECTORS_ENABLED && { connectors }),
           systemPrompt: systemPrompt || null,
           createValidationTask: createValidationTask || false,
           allowSubtasks: allowSubtasks || false,

@@ -79,7 +79,7 @@ export interface ChatModelInitial {
 }
 
 /**
- * The pickers' state, shared by the chat reply box (ChatApp) and the Home composer (HomeHero):
+ * The pickers' state for the chat reply box (ChatApp):
  * the raw choices, the options loaded for them, the effort levels on offer and the effort
  * fitted to them (what to send). `pickerProps` wires ChatModelPicker to it; changing the
  * provider resets the model, since another connection's models differ.

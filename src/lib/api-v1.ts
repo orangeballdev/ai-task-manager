@@ -4,7 +4,7 @@
 // public contract just because a new field got added to the Task model.
 import { taskMemoryStats } from "./repo-memory";
 import { taskPreferenceStats } from "./user-preferences";
-import { normalizeConnectorSelection } from "./connectors/registry";
+import { activeConnectors } from "./connectors/registry";
 import type { Task, TaskRepo } from "@/generated/prisma/client";
 import { readReviewMetadata, type ReviewMetadata } from "@/lib/review-only";
 
@@ -101,7 +101,7 @@ export function serializeTask(task: Task & { repos?: TaskRepo[] }): PublicTask {
     priority: task.priority,
     effort: task.effort,
     toolAccess: safeJsonParse<Record<string, boolean>>(task.toolAccess),
-    connectors: normalizeConnectorSelection(task.connectors),
+    connectors: activeConnectors(task.connectors),
     allowSubtasks: task.allowSubtasks,
     parentTaskId: task.parentTaskId,
     agentId: task.agentId ?? null,

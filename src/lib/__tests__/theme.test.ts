@@ -1,4 +1,4 @@
-// Theming: the new pages (Home, its composer and chips, Recent, the chat) follow the selected
+// Theming: the new pages (the chat) follow the selected
 // theme. Checked on what decides it: the ThemeProvider in the root layout (puts .dark on
 // <html>), a dark value for every Calm Duet token in globals.css, AA contrast for text on the
 // page and sidebar backgrounds in both palettes, the light-only contrast fixes being scoped to
@@ -42,7 +42,7 @@ test("the root layout applies the theme: ThemeProvider (class on <html>), no lig
   assert.match(layout, /colorScheme: "light dark"/);
   const provider = read("src/components/ThemeProvider.tsx");
   assert.match(provider, /attribute="class"/);
-  assert.match(provider, /defaultTheme="system"/);
+  assert.match(provider, /defaultTheme="dark"/);
   assert.match(provider, /enableSystem/);
 });
 
@@ -80,11 +80,11 @@ test("the light-theme contrast fixes don't apply in dark mode", () => {
   for (const r of rules) assert.match(r, /^html:not\(\.dark\) /, r);
 });
 
-test("Home and the chat use theme tokens, not hard-coded colours", () => {
+test("the chat uses theme tokens, not hard-coded colours", () => {
   // Allowed: overlays drawn on top of media (a play button on a video frame, the HTML preview's
   // own white page) and the decorative video card in the hero illustration.
   const allowed = [/bg-white\/90 text-\[#222\]/, /overflow-hidden bg-white">/, /#8fd0e6|#3d8fb3|#1d5f80/, /text-white \[text-shadow/];
-  for (const file of ["src/app/home/HomeHero.tsx", "src/app/home/RecentGrid.tsx", "src/components/chat/ChatApp.tsx", "src/components/chat/ChatComposer.tsx", "src/components/chat/ChatSidebar.tsx"]) {
+  for (const file of ["src/components/chat/ChatApp.tsx", "src/components/chat/ChatComposer.tsx", "src/components/chat/ChatSidebar.tsx"]) {
     for (const line of read(file).split("\n")) {
       // The chat's Claude-orange accents (#c96442, #b85a3b, #d97757) work on both themes.
       if (!/bg-white|text-\[#(?!d97757)|bg-\[#(?!c96442|b85a3b|d97757)|bg-black\/\[/.test(line)) continue;

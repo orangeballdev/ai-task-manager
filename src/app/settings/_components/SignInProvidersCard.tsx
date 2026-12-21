@@ -253,7 +253,7 @@ export function SignInProvidersCard() {
             <Button size="sm" onClick={startNew}>Add a provider</Button>
           </div>
         ) : (
-          <form onSubmit={save} className="flex flex-col gap-3 rounded-md border border-border p-3 max-w-2xl">
+          <form onSubmit={save} className="flex flex-col gap-3 rounded-md border border-border p-3">
             <div className="flex flex-col gap-1.5">
               <Label>Type</Label>
               <div className="flex flex-wrap gap-2">

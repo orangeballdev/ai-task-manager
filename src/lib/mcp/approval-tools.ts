@@ -2,6 +2,7 @@
 // wait for the user — and the log of their decisions. Same service layer
 // (src/lib/approval-rules-store.ts, decideApprovalRequest in task-actions.ts) as the Rules &
 // Permissions tabs, Settings → Approvals and /api/v1/approval-rules + /api/v1/approval-requests.
+import { CONNECTORS_ENABLED } from "@/lib/connectors/registry";
 import { McpToolError, type McpToolDefinition } from "./protocol";
 import { APPROVAL_ACTIONS, REQUEST_STATUSES, RULE_EFFECTS, RULE_SCOPES } from "@/lib/approval-rules";
 import {
@@ -39,7 +40,7 @@ const ACTIONS_DOC =
   "public_post (posting/scheduling/replying publicly, e.g. social media), external_message (email, support replies; Gmail's send " +
   "tool is blocked until approved), cost_over (a task estimated over config.usd dollars before it starts — from its cost budget or " +
   "the median of similar tasks; config.requireWhenUnknown also asks when there's no estimate), use_secret (a run being handed stored " +
-  "credentials: connector:<type>, mcp:<server>, tool:<id>, globs allowed; config.secrets empty = any).";
+  "credentials: " + (CONNECTORS_ENABLED ? "connector:<type>, " : "") + "mcp:<server>, tool:<id>, globs allowed; config.secrets empty = any).";
 
 const CONFIG_SCHEMA = {
   type: "object",

@@ -681,6 +681,38 @@ export function showRepoFilter(workload: string | null | undefined): boolean {
   return isAll(workload) || workload === "coding";
 }
 
+export interface InboxFilterMenu {
+  key: "type" | "workload" | "repo" | "agent";
+  label: string;
+  value: string | null;
+  options: { value: string; label: string; count: number }[];
+}
+
+/**
+ * The Filter menu: only the filters worth offering. Options with no items are left out (unless
+ * picked), and a filter with fewer than two options is too, since it couldn't narrow anything —
+ * except Repository, where one repo still separates its items from those without a repo.
+ */
+export function inboxFilterMenus(
+  listing: { items: InboxItem[]; counts: InboxCounts; workloads?: { id: string; label: string; count: number }[]; sources: InboxSource[] },
+  f: InboxUrlFilters,
+): InboxFilterMenu[] {
+  const menu = (key: InboxFilterMenu["key"], label: string, all: InboxFilterMenu["options"], min = 2): InboxFilterMenu | null => {
+    const value = f[key];
+    const options = all.filter((o) => o.count > 0 || o.value === value);
+    if (value && !options.some((o) => o.value === value)) options.push({ value, label: value, count: 0 });
+    return value || options.length >= min ? { key, label, value, options } : null;
+  };
+  return [
+    menu("type", "Type", INBOX_TYPES.map((t) => ({ value: t, label: INBOX_TYPE_LABELS[t], count: listing.counts[t] }))),
+    menu("workload", "Workload", (listing.workloads ?? []).map((w) => ({ value: w.id, label: w.label, count: w.count }))),
+    showRepoFilter(f.workload)
+      ? menu("repo", "Repository", inboxRepos(filterInbox(listing.items, { workload: f.workload })).map((r) => ({ value: r.alias, label: r.alias, count: r.count })), 1)
+      : null,
+    menu("agent", "From", listing.sources.map((s) => ({ value: s.key, label: s.name, count: s.count }))),
+  ].filter((m) => m !== null);
+}
+
 /** Unread items. */
 export function unreadCount(items: InboxItem[]): number {
   return items.reduce((n, it) => n + (it.read ? 0 : 1), 0);

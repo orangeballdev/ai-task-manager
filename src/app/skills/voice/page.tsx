@@ -220,7 +220,7 @@ function SetupTab({ voice, onSaved }: { voice: PublicVoice; onSaved: (v: PublicV
       </div>
 
       {step === "questions" && (
-        <div className="flex flex-col gap-4 max-w-3xl">
+        <div className="flex flex-col gap-4">
           {VOICE_QUESTIONS.map((q) => (
             <div key={q.id} className="flex flex-col gap-1.5">
               <Label htmlFor={`q-${q.id}`}>{q.question}</Label>
@@ -233,7 +233,7 @@ function SetupTab({ voice, onSaved }: { voice: PublicVoice; onSaved: (v: PublicV
       )}
 
       {step === "samples" && (
-        <div className="flex flex-col gap-4 max-w-3xl">
+        <div className="flex flex-col gap-4">
           <p className="text-sm text-muted-foreground">
             Paste {MIN_SAMPLES}–{MAX_SAMPLES} things you&apos;ve written and were happy with — emails, posts, support replies. Remove anything private.
           </p>
@@ -510,7 +510,7 @@ export default function VoicePage() {
           <Badge variant="secondary"><Lock />Built-in</Badge>
           {voice && voice.version > 0 && <Badge variant="outline"><History />v{voice.version}</Badge>}
         </div>
-        <p className="text-sm text-muted-foreground max-w-4xl">
+        <p className="text-sm text-muted-foreground">
           A short guide to how you write, kept in the Skills Library. It&apos;s added to tasks that write external communication —
           emails, blog posts, support replies, social captions — so they sound like you. Tasks labelled <code>external-comms</code> get
           it (it&apos;s added automatically when a task looks like one); label a task <code>no-voice</code> to leave it out. Keep it to about a page:

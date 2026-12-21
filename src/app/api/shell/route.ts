@@ -4,8 +4,8 @@ import { callerUserId } from "@/lib/assistant-http";
 
 export const dynamic = "force-dynamic";
 
-// GET /api/shell — what the app shell's sidebar shows: Recent tasks (status word, needs-you
-// dot), the Inbox "needs you" count, the task count and the enabled
+// GET /api/shell — what the app shell shows: recent tasks (for the command palette),
+// the Inbox "needs you" count, the task count and the enabled
 // workloads, plus the caller's pending assistant-chat approvals (the Assistant badge, also
 // counted in "needs you"). The root layout renders the first copy; the sidebar polls this to stay live.
 export async function GET(req: NextRequest) {

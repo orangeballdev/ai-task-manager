@@ -147,7 +147,7 @@ describe("assistant webhooks", () => {
         const r = lastToolResult(messages);
         assert.equal(r.is_error, true);
         assert.match(r.content, /Denied by this webhook's guardrails: 'delete_task' isn't an allowed action/);
-        return [toolUse("tu2", "create_tasks", { tasks: [{ title: "Fix A", description: "Fix A" }, { title: "Fix B", description: "Fix B" }] })];
+        return [toolUse("tu2", "create_tasks", { tasks: [{ title: "Fix A", description: "Fix A", workload: "general" }, { title: "Fix B", description: "Fix B", workload: "general" }] })];
       },
       (messages) => {
         assert.equal(JSON.parse(lastToolResult(messages).content).status, "awaiting_confirmation");

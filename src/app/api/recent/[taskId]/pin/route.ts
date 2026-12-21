@@ -3,7 +3,7 @@ import { findSession } from "@/lib/auth/session";
 import { SESSION_COOKIE } from "@/lib/auth/policy";
 import { pinRecentTask, unpinRecentTask, type RecentResult } from "@/lib/recent-store";
 
-// Home's Recent grid: pin / unpin a task for the signed-in user (the shared "local" profile
+// Recent tasks: pin / unpin a task for the signed-in user (the shared "local" profile
 // while sign-in is off). Same service layer (src/lib/recent-store.ts) as
 // /api/v1/recent/{taskId}/pin and the MCP pin_item / unpin_item tools.
 

@@ -16,7 +16,7 @@
  * Everything in this file is pure (no DB, no fs, no npm imports) and unit-tested in
  * src/lib/__tests__/agents.test.ts.
  */
-import { parseConnectorsInput, type ConnectorTypeId } from "./connectors/registry";
+import { activeConnectors, parseConnectorsInput, type ConnectorTypeId } from "./connectors/registry";
 import { parseSubtaskRequests, type SubtaskRequest } from "./subtasks";
 import {
   DEFAULT_MEMORY_CAP_TOKENS,
@@ -504,6 +504,8 @@ export interface SummaryInput {
     /** The memory block (buildMemoryBlock in agent-memory.ts): pinned facts + approved learned notes. */
     memoryBlock: string;
     repos: AgentRepo[];
+    /** Repos to choose from when `repos` is empty (src/lib/agent-repos.ts). */
+    availableRepos?: AgentRepo[];
     maxNewTasksPerCycle: number;
   };
   trigger: CycleTrigger;
@@ -553,6 +555,7 @@ export function buildCycleSummary(s: SummaryInput): string {
   }
   if (a.instructions.trim()) out.push("", "## Role & instructions", a.instructions.trim());
   if (a.repos.length) out.push("", "## Repositories", ...a.repos.map((r) => `- ${r.alias}: ${r.url}`));
+  else if (a.availableRepos?.length) out.push("", "## Available repositories (choose the ones the goal needs)", ...a.availableRepos.map((r) => `- ${r.alias}: ${r.url}`));
   out.push("", a.memoryBlock.trim() || "## Memory\n(empty)");
 
   const taskLine = (t: SummaryTask) => {
@@ -608,12 +611,16 @@ export const TRIAGE_SYSTEM_PROMPT =
   "isn't met, a task failed or finished and needs a follow-up, a proposal was decided, or the metric is off " +
   "target. There is NO work when everything needed is already queued or running, nothing changed since the " +
   "last cycle, or the goal is met. Reply with ONLY a JSON object: " +
-  '{"work": true|false, "reason": "<one short sentence>"}';
+  '{"work": true|false, "reason": "<one short sentence>"}. ' +
+  'If the summary has an "Available repositories" section, also add "repos": the names from that list whose code ' +
+  "must be read to plan the work (at most 5; [] when the goal isn't about any of them).";
 
 export interface TriageVerdict {
   /** null = the reply couldn't be read (the cycle escalates rather than skipping work). */
   work: boolean | null;
   reason: string;
+  /** Repositories the planning run should read; unset when the reply had none. */
+  repos?: string[];
 }
 
 /** Read the triage model's reply: the first JSON object in it, else a bare yes/no. */
@@ -626,7 +633,8 @@ export function parseTriageReply(reply: string): TriageVerdict {
       const raw = data.work ?? data.hasWork ?? data.needsWork;
       const work = typeof raw === "boolean" ? raw : raw === "true" ? true : raw === "false" ? false : null;
       const reason = typeof data.reason === "string" ? clip(data.reason, 300) : "";
-      if (work !== null) return { work, reason };
+      const repos = Array.isArray(data.repos) ? { repos: data.repos.filter((r): r is string => typeof r === "string") } : {};
+      if (work !== null) return { work, reason, ...repos };
     } catch { /* fall through */ }
   }
   if (/^(yes|true)\b/i.test(t)) return { work: true, reason: clip(t.replace(/^(yes|true)\W*/i, ""), 300) };
@@ -639,8 +647,10 @@ export function parseTriageReply(reply: string): TriageVerdict {
 // ---------------------------------------------------------------------------------------
 
 /** Description (the agent's instructions) of a cycle's planning run. */
-export function buildCycleDescription(a: { name: string; maxActions: number; repoAliases: string[]; hasTeam: boolean }): string {
-  const repoNote = a.repoAliases.length
+export function buildCycleDescription(a: { name: string; maxActions: number; repoAliases: string[]; hasTeam: boolean; choosesRepos?: boolean }): string {
+  const repoNote = a.choosesRepos
+    ? `You choose your own repositories from "Available repositories" in the context below, by what the goal and instructions are about. ${a.repoAliases.length ? `${a.repoAliases.join(", ")} ${a.repoAliases.length === 1 ? "is" : "are"} cloned in the workspace as read-only context — don't change anything there: this run never commits or pushes.` : "None are cloned for this run."} For every task that needs code, list the repositories it works in by name in "repos" (and set "repo" on a proposal); they don't have to be cloned here. A task without "repos" runs without any code.`
+    : a.repoAliases.length
     ? `Your repositories (${a.repoAliases.join(", ")}) are cloned in the workspace as read-only context — read what you need, but don't change them: this run never commits or pushes. Each task gets all of them unless you list a subset in "repos".`
     : "You have no repositories; tasks you create run without one.";
   return `You are "${a.name}", a long-lived agent working toward the goal in the context below. This is ONE short planning cycle, not the work itself: look at the summary (goal, memory, open to-dos, recent outcomes), check anything you need to, then decide the next 1–${a.maxActions} most valuable actions and exit. Don't repeat work that is already open, and don't create anything when nothing is needed.
@@ -817,7 +827,7 @@ export function serializeAgent(a: any): PublicAgent {
     metricUpdatedAt: iso(a.metricUpdatedAt),
     instructions: a.instructions ?? "",
     repos: parseStoredRepos(a.repos),
-    connectors: parseStoredStringList(a.connectors) as ConnectorTypeId[],
+    connectors: activeConnectors(a.connectors),
     teamId: a.teamId ?? null,
     schedule: a.schedule ?? null,
     triggers: parseStoredTriggers(a.triggers),

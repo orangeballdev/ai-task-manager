@@ -662,7 +662,7 @@ describe("clearing a conversation's history", () => {
   });
 });
 
-describe("starting a chat from Home with the composer's provider, model and effort", () => {
+describe("starting a chat from a prompt link with its provider, model and effort", () => {
   it("the first message runs on the picked connection, model and effort, and the chat keeps them", async () => {
     const { assistantHrefFor, assistantMessageFor, homeModelChoice, homePromptFromParams } = await import("../shell");
     const { chatMessageBody } = await import("../assistant-chat");
@@ -671,7 +671,7 @@ describe("starting a chat from Home with the composer's provider, model and effo
       data: { name: "Second Anthropic", type: "api", isDefault: false, isEnabled: true, apiKey: "sk-second", baseUrl, model: "claude-opus-5-5" },
     });
     try {
-      // Home → /chat?q=…&provider=…&model=…&effort=… → the chat's first message, as ChatApp sends it.
+      // Link → /chat?q=…&provider=…&model=…&effort=… → the chat's first message, as ChatApp sends it.
       const href = assistantHrefFor({ text: "Plan the release", providerId: second.id, model: "claude-sonnet-5-5", effort: "high" });
       const params = new URLSearchParams(href.split("?")[1]);
       const body = chatMessageBody(assistantMessageFor(homePromptFromParams(params)!), [], homeModelChoice(params));

@@ -346,13 +346,16 @@ describe("per-task connector selection", () => {
   });
 
   it("validates API/MCP input strictly", () => {
-    assert.deepEqual(parseConnectorsInput(["gmail"]), { ok: true, value: ["gmail"] });
+    assert.deepEqual(parseConnectorsInput(["gmail"], true), { ok: true, value: ["gmail"] });
     assert.deepEqual(parseConnectorsInput(null), { ok: true, value: [] });
     assert.deepEqual(parseConnectorsInput([]), { ok: true, value: [] });
-    const bad = parseConnectorsInput(["gmail", "slack"]);
+    const bad = parseConnectorsInput(["gmail", "slack"], true);
     assert.equal(bad.ok, false);
     assert.match(!bad.ok ? bad.message : "", /unknown connector 'slack'/);
     assert.equal(parseConnectorsInput("gmail").ok, false);
+    // Switched off (CONNECTORS_ENABLED): only "none" is accepted.
+    assert.equal(parseConnectorsInput(["gmail"], false).ok, false);
+    assert.deepEqual(parseConnectorsInput([], false), { ok: true, value: [] });
   });
 
   it("an explicit choice wins over the workload default; [] means none", () => {

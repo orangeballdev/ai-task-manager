@@ -133,7 +133,7 @@ describe("accept and dismiss", () => {
 
 
 describe("agent proposals end to end", () => {
-  it("an agent's proposal is listed, accepted as the agent's task with its connectors, or dismissed", async () => {
+  it("an agent's proposal is listed, accepted as the agent's task, or dismissed", async () => {
     await saveRepo(API);
     const agent = await prisma.agent.create({
       data: { name: "Deps bot", goal: "Keep dependencies current", repos: JSON.stringify([{ url: API, alias: "api" }]), connectors: JSON.stringify(["notion"]) },
@@ -154,7 +154,7 @@ describe("agent proposals end to end", () => {
     assert.ok(acc.ok, JSON.stringify(acc));
     const task = await prisma.task.findUnique({ where: { id: acc.value.task.id } });
     assert.equal(task.agentId, agent.id);
-    assert.equal(task.connectors, JSON.stringify(["notion"]));
+    assert.equal(task.connectors, null); // connectors are switched off (CONNECTORS_ENABLED)
     assert.match(task.context, /Suggested by an agent/);
 
     const dis = await store.dismissProposal(b.id, { reason: "later" });

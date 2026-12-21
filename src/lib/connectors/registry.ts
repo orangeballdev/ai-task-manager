@@ -18,6 +18,16 @@
  * all read the registry, so nothing else needs to change.
  */
 
+/**
+ * Connectors are switched off for now: every type needs an OAuth app the user registers with the
+ * provider, which is too much setup. While this is false nothing offers or uses them (settings,
+ * task form, API, MCP, docs, worker); stored selections and accounts are kept, and an account
+ * connected earlier can still be disconnected. Set it to true to bring them back.
+ */
+export const CONNECTORS_ENABLED: boolean = false;
+
+export const CONNECTORS_OFF_MESSAGE = "Connectors are currently switched off. Leave 'connectors' out, or attach an MCP server in Settings → MCP Servers.";
+
 export const CONNECTOR_TYPE_IDS = ["google-calendar", "gmail", "google-drive", "notion"] as const;
 export type ConnectorTypeId = (typeof CONNECTOR_TYPE_IDS)[number];
 
@@ -209,6 +219,11 @@ export function normalizeConnectorSelection(input: unknown): ConnectorTypeId[] {
   return CONNECTOR_TYPE_IDS.filter((id) => wanted.has(id));
 }
 
+/** The stored selection that's in effect: none while connectors are switched off. */
+export function activeConnectors(input: unknown): ConnectorTypeId[] {
+  return CONNECTORS_ENABLED ? normalizeConnectorSelection(input) : [];
+}
+
 /** Stored form of a task's selection: a JSON array, or null for none. */
 export function serializeConnectors(input: unknown): string | null {
   const list = normalizeConnectorSelection(input);
@@ -217,13 +232,15 @@ export function serializeConnectors(input: unknown): string | null {
 
 /**
  * Strict validation for API / MCP callers: an explicit value must be an array of known
- * type ids (or null / [] for none). Returns the cleaned list, or an error message.
+ * type ids (or null / [] for none). Returns the cleaned list, or an error message. While
+ * connectors are switched off, only "none" is accepted.
  */
-export function parseConnectorsInput(input: unknown): { ok: true; value: ConnectorTypeId[] } | { ok: false; message: string } {
+export function parseConnectorsInput(input: unknown, enabled: boolean = CONNECTORS_ENABLED): { ok: true; value: ConnectorTypeId[] } | { ok: false; message: string } {
   if (input === null) return { ok: true, value: [] };
   if (!Array.isArray(input) || !input.every((v) => typeof v === "string")) {
     return { ok: false, message: `'connectors' must be a list of connector types: ${CONNECTOR_TYPE_IDS.join(", ")}.` };
   }
+  if (!enabled) return input.length === 0 ? { ok: true, value: [] } : { ok: false, message: CONNECTORS_OFF_MESSAGE };
   const unknown = input.filter((v) => !isConnectorType(v.trim()));
   if (unknown.length > 0) {
     return { ok: false, message: `'connectors': unknown connector ${unknown.map((u) => `'${u}'`).join(", ")}. Known: ${CONNECTOR_TYPE_IDS.join(", ")}.` };

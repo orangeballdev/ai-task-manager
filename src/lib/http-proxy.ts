@@ -73,6 +73,9 @@ export function createProxyDispatcher(settings: ProxySettings): Dispatcher | nul
     // Like undici's own default: HTTPS traffic uses HTTP_PROXY when HTTPS_PROXY is unset.
     httpsProxy: settings.httpsProxy ?? settings.httpProxy,
     noProxy: settings.noProxy ?? "",
+    // Plain-HTTP requests are forwarded, not tunnelled with CONNECT (undici's default): many
+    // proxies refuse CONNECT to port 80, and undici then retries forever. HTTPS still tunnels.
+    proxyTunnel: false,
   });
 }
 

@@ -34,6 +34,8 @@ The Voice skill is one Skills Library row with `Skill.builtIn = "voice"` (create
 
 ## Connectors (connected accounts)
 
+**Switched off for now** (`CONNECTORS_ENABLED = false` in `src/lib/connectors/registry.ts`), because every type needs an OAuth app the user registers. While off: the settings page and docs show only the Vault, the task form, REST and MCP don't offer `connectors` (a non-empty value is refused, `parseConnectorsInput()`), sign-in returns 410, and stored selections on tasks/agents/workload defaults are kept but ignored (`activeConnectors()` — use it, not `normalizeConnectorSelection()`, wherever a selection takes effect). Accounts connected earlier can still be disconnected on the settings page. The rest of this section describes the feature when on.
+
 Connectors (Settings → Connectors, `/settings/connectors`, `Connector` model) let agents use the user's own Google Calendar, Gmail, Google Drive and Notion accounts. Code lives in `src/lib/connectors/`; user docs in `src/lib/docs-content/connectors.ts` (`/docs/connectors`, MCP `get_docs`).
 
 - **Model.** One `Connector` row per (type, owner): `type`, `name`, `ownerUserId` (null when sign-in is off), `accountLabel`, `status` (`pending`|`connected`|`expired`|`error`) + `statusMessage`, `credentials` (AES-256-GCM JSON `{accessToken, refreshToken?, expiresAt?}`, `crypto.ts`; key from `CONNECTORS_ENCRYPTION_KEY` or a generated `connectors.key` beside the DB, `loadConnectorKey()` in `store.ts`), granted `scopes`, opted-in write `capabilities`, pending OAuth state, `lastUsedAt`/`lastTestedAt`. `toPublicConnector()` never returns credentials.

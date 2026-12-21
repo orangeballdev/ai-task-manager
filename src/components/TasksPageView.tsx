@@ -2,20 +2,21 @@
 
 import { RecurringTemplateList } from "@/components/RecurringTemplateList";
 import { TaskList } from "@/components/TaskList";
+import { UpcomingTasks } from "@/components/UpcomingTasks";
+import { taskListFilter, type TaskListFilter } from "@/lib/tasks-tabs";
 import type { Task } from "@/lib/types";
 import Link from "next/link";
-import { Flame, LayoutGrid, LayoutList, List, Repeat, Table2, Webhook, Zap } from "lucide-react";
+import { Flame, LayoutGrid, LayoutList, List, Table2, Webhook, Zap } from "lucide-react";
 import { useState, useMemo, useCallback } from "react";
 import { toast } from "sonner";
 import { useRouter, useSearchParams } from "next/navigation";
 import { setViewMode, useViewMode, type ViewMode } from "@/lib/use-layout-preferences";
 import { getAnalytics } from "@/components/WebAnalytics";
 
-type Tab = "all" | "adhoc" | "scheduled" | "webhook";
-const TABS: Tab[] = ["all", "adhoc", "scheduled", "webhook"];
 export type { ViewMode } from "@/lib/use-layout-preferences";
 
-function TabButton({
+/** All / Ad-hoc / Webhook: filter chips inside the List tab. */
+function FilterChip({
   active,
   onClick,
   children,
@@ -26,11 +27,11 @@ function TabButton({
 }) {
   return (
     <button
+      type="button"
       onClick={onClick}
-      className={`relative px-2.5 sm:px-4 py-2.5 text-sm font-medium transition-colors whitespace-nowrap ${
-        active
-          ? "text-foreground after:absolute after:bottom-0 after:left-0 after:right-0 after:h-0.5 after:bg-foreground after:rounded-full"
-          : "text-muted-foreground hover:text-foreground"
+      aria-pressed={active}
+      className={`inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-full border px-[13px] text-[13.5px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring ${
+        active ? "border-primary bg-primary text-primary-foreground" : "border-line2 bg-background text-[var(--duet-text2)] hover:bg-hover"
       }`}
     >
       {children}
@@ -41,11 +42,7 @@ function TabButton({
 function CountBadge({ count, active }: { count: number; active: boolean }) {
   return (
     <span
-      className={`ml-1.5 text-xs px-1.5 py-0.5 rounded-full font-normal tabular-nums ${
-        active
-          ? "bg-foreground/10 text-foreground"
-          : "bg-muted text-muted-foreground"
-      }`}
+      className={`text-[12.5px] tabular-nums ${active ? "opacity-65" : "text-faint"}`}
     >
       {count}
     </span>
@@ -87,31 +84,30 @@ export function TasksPageView({
   tasks,
   scheduledTasks,
   webhookTasks,
+  upcoming,
   recurringTemplates,
   instanceStats = {},
 }: {
   tasks: Task[];
   scheduledTasks: Task[];
   webhookTasks: Task[];
+  /** One-off tasks waiting for their scheduled time, soonest first. */
+  upcoming: Task[];
   recurringTemplates: Task[];
   instanceStats?: InstanceStats;
 }) {
   const router = useRouter();
   const searchParams = useSearchParams();
-  // Default to the "All" tab on first load so users always land on the
-  // full combined task list rather than being routed to "Scheduled" based on
-  // the current task mix. A tab param in the URL (set when the user switches
-  // tabs) overrides this so the back button can restore the tab they left.
-  const tabParam = searchParams.get("tab");
-  const initialTab: Tab = TABS.includes(tabParam as Tab) ? (tabParam as Tab) : "all";
-  const [activeTab, setActiveTab] = useState<Tab>(initialTab);
+  // The page's tab and the list's filter both live in ?tab=, so Back restores them.
+  const tab = searchParams.get("tab");
+  const scheduled = tab === "scheduled";
+  const filter = taskListFilter(tab);
   const [runningHailMary, setRunningHailMary] = useState(false);
   const viewMode = useViewMode();
 
-  const selectTab = useCallback((tab: Tab) => {
-    setActiveTab(tab);
-    router.replace(tab === "all" ? "/tasks" : `/tasks?tab=${tab}`, { scroll: false });
-  }, [router]);
+  // Everything is already loaded, so a filter only changes the URL (no server round trip).
+  const selectFilter = (next: TaskListFilter) =>
+    window.history.replaceState(null, "", next === "all" ? "/tasks" : `/tasks?tab=${next}`);
 
   const enabledCount = recurringTemplates.filter((t) => t.isEnabled).length;
   const hailMaryCount = recurringTemplates.filter((t) => t.isHailMary && t.isEnabled).length;
@@ -144,8 +140,6 @@ export function TasksPageView({
   const INACTIVE_STATUSES = ["completed", "no_changes", "failed", "killed", "timedout"] as const;
   const adHocActiveCount = tasks.filter((t) => !INACTIVE_STATUSES.includes(t.status as typeof INACTIVE_STATUSES[number])).length;
   const webhookActiveCount = webhookTasks.filter((t) => !INACTIVE_STATUSES.includes(t.status as typeof INACTIVE_STATUSES[number])).length;
-  const scheduledActiveCount = scheduledTasks.filter((t) => !INACTIVE_STATUSES.includes(t.status as typeof INACTIVE_STATUSES[number])).length;
-  const scheduledBadgeCount = enabledCount + scheduledActiveCount;
 
   // All non-template tasks combined for the "All" tab (sorted by updatedAt desc)
   const allTasks = useMemo(() => {
@@ -157,56 +151,48 @@ export function TasksPageView({
 
   return (
     <div>
-      <div className="flex items-center justify-between border-b border-border mb-6">
-        <div className="flex overflow-x-auto">
-          <TabButton active={activeTab === "all"} onClick={() => selectTab("all")}>
-            <span className="inline-flex items-center gap-1.5">
-              <List className="size-3.5" />
+      <div className="mb-5 flex flex-wrap items-center gap-2">
+        {!scheduled && (
+          <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filter by source">
+            <FilterChip active={filter === "all"} onClick={() => selectFilter("all")}>
+              <List className="size-3.5" aria-hidden="true" />
               All
-            </span>
-            {allTasks.length > 0 && <CountBadge count={allActiveCount || allTasks.length} active={activeTab === "all"} />}
-          </TabButton>
-          <TabButton active={activeTab === "adhoc"} onClick={() => selectTab("adhoc")}>
-            <span className="inline-flex items-center gap-1.5">
-              <Zap className="size-3.5" />
-              <span className="hidden sm:inline">Ad-hoc</span>
-              <span className="sm:hidden">Ad-hoc</span>
-            </span>
-            {tasks.length > 0 && <CountBadge count={adHocActiveCount || tasks.length} active={activeTab === "adhoc"} />}
-          </TabButton>
-          <TabButton active={activeTab === "scheduled"} onClick={() => selectTab("scheduled")}>
-            <span className="inline-flex items-center gap-1.5">
-              <Repeat className="size-3.5" />
-              Scheduled
-            </span>
-            {scheduledBadgeCount > 0 && (
-              <CountBadge count={scheduledBadgeCount} active={activeTab === "scheduled"} />
-            )}
-          </TabButton>
-          <TabButton active={activeTab === "webhook"} onClick={() => selectTab("webhook")}>
-            <span className="inline-flex items-center gap-1.5">
-              <Webhook className="size-3.5" />
+              {allTasks.length > 0 && <CountBadge count={allActiveCount || allTasks.length} active={filter === "all"} />}
+            </FilterChip>
+            <FilterChip active={filter === "adhoc"} onClick={() => selectFilter("adhoc")}>
+              <Zap className="size-3.5" aria-hidden="true" />
+              Ad-hoc
+              {tasks.length > 0 && <CountBadge count={adHocActiveCount || tasks.length} active={filter === "adhoc"} />}
+            </FilterChip>
+            <FilterChip active={filter === "webhook"} onClick={() => selectFilter("webhook")}>
+              <Webhook className="size-3.5" aria-hidden="true" />
               Webhook
-            </span>
-            {webhookTasks.length > 0 && (
-              <CountBadge count={webhookActiveCount || webhookTasks.length} active={activeTab === "webhook"} />
-            )}
-          </TabButton>
-        </div>
-        <LayoutToggle value={viewMode} />
+              {webhookTasks.length > 0 && <CountBadge count={webhookActiveCount || webhookTasks.length} active={filter === "webhook"} />}
+            </FilterChip>
+          </div>
+        )}
+        <div className="ml-auto"><LayoutToggle value={viewMode} /></div>
       </div>
 
-      {activeTab === "all" && (
+      {!scheduled && filter === "all" && (
         <TaskList initialTasks={allTasks} viewMode={viewMode} />
       )}
 
-      {activeTab === "adhoc" && <TaskList initialTasks={tasks} viewMode={viewMode} />}
+      {!scheduled && filter === "adhoc" && <TaskList initialTasks={tasks} viewMode={viewMode} />}
 
-      {activeTab === "scheduled" && (
-        <>
+      {scheduled && (
+        <div className="flex flex-col gap-8">
+          {upcoming.length > 0 && (
+            <section className="flex flex-col gap-3">
+              <h2 className="text-sm font-medium text-foreground">
+                Upcoming <span className="text-muted-foreground font-normal">· one-off tasks waiting for their time</span>
+              </h2>
+              <UpcomingTasks tasks={upcoming} />
+            </section>
+          )}
           {recurringTemplates.length === 0 ? (
             <div className="text-center py-16 text-muted-foreground">
-              No scheduled tasks yet.{" "}
+              {upcoming.length > 0 ? "No recurring tasks yet." : "No scheduled tasks yet."}{" "}
               <Link href="/tasks/new" className="text-blue-400 hover:text-blue-300 underline">
                 Create a recurring task
               </Link>
@@ -215,7 +201,7 @@ export function TasksPageView({
             <div className="flex flex-col gap-6">
               <div className="flex items-center gap-2">
                 <h2 className="text-sm font-medium text-foreground">
-                  Schedules <span className="text-muted-foreground font-normal">· {enabledCount} of {recurringTemplates.length} enabled</span>
+                  Recurring <span className="text-muted-foreground font-normal">· {enabledCount} of {recurringTemplates.length} enabled</span>
                 </h2>
                 {hailMaryCount > 0 && (
                   <button
@@ -233,10 +219,10 @@ export function TasksPageView({
               <RecurringTemplateList initialTemplates={recurringTemplates} instanceStats={instanceStats} viewMode={viewMode} />
             </div>
           )}
-        </>
+        </div>
       )}
 
-      {activeTab === "webhook" && (
+      {!scheduled && filter === "webhook" && (
         <>
           {webhookTasks.length === 0 ? (
             <div className="text-center py-16 text-muted-foreground flex flex-col items-center gap-3">

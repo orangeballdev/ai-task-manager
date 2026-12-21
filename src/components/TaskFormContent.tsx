@@ -17,6 +17,7 @@ import {
 } from "@/components/AdvancedOptions";
 import { ToolAccessPicker } from "@/components/ToolAccessPicker";
 import { ConnectorsPicker } from "@/components/ConnectorsPicker";
+import { CONNECTORS_ENABLED } from "@/lib/connectors/registry";
 import type { ToolAccessMap } from "@/lib/agent-tools";
 import { isReadOnlyOutput } from "@/lib/output-type";
 import { FolderSelector } from "@/components/FolderSelector";
@@ -1699,7 +1700,7 @@ export function TaskFormContent({
               contextFiles.length > 0 && "context files",
               dependsOnTaskId && "depends on",
               toolAccess && Object.keys(toolAccess).length > 0 && "tool access",
-              connectors && connectors.length > 0 && `connectors (${connectors.length})`,
+              CONNECTORS_ENABLED && connectors && connectors.length > 0 && `connectors (${connectors.length})`,
             ].filter(Boolean) as string[]}
             onSuggestBudget={() => void suggestBudget()}
             suggestingBudget={suggestingBudget}
@@ -1830,7 +1831,7 @@ export function TaskFormContent({
                     <ToolAccessPicker value={toolAccess ?? {}} onChange={onToolAccessChange} />
                   )}
                   {/* Connected accounts (Gmail, Notion, …) */}
-                  {onConnectorsChange && showsSection("connectors") && (
+                  {CONNECTORS_ENABLED && onConnectorsChange && showsSection("connectors") && (
                     <ConnectorsPicker value={connectors ?? []} onChange={onConnectorsChange} />
                   )}
                   {/* Split into subtasks */}

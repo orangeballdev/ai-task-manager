@@ -21,12 +21,12 @@ test("html and body are exactly the viewport and never scroll (so scrollHeight =
   // The signed-in <html> opts in, and its <body> no longer adds a 100vh min-height.
   assert.match(layout, /<html lang="en" className=\{`app-frame /);
   assert.doesNotMatch(layout, /<body className="min-h-screen bg-background text-foreground">\n\s*<a href="#main"/);
-  // The rail and the sidebar are no longer sticky one-viewport boxes inside a taller page.
-  assert.doesNotMatch(css, /\.shell-rail, \.shell-side \{\s*position: sticky/);
+  // The rail isn't a sticky one-viewport box inside a taller page.
+  assert.doesNotMatch(css, /\.shell-rail \{\s*position: sticky/);
 });
 
 test("the shell fills its frame; only the content column scrolls", () => {
-  for (const p of ["/home", "/chat", "/tasks/kanban", "/settings/general"]) {
+  for (const p of ["/inbox", "/chat", "/tasks/kanban", "/settings/general"]) {
     const f = shellFrame(p);
     const shell = classes(f.shell);
     assert.ok(shell.has("h-full") && shell.has("overflow-hidden"), `${p} shell`);
@@ -38,11 +38,11 @@ test("the shell fills its frame; only the content column scrolls", () => {
 
 test("a fill page (the chat) takes the remaining height; other pages grow and scroll", () => {
   assert.equal(fillsViewport("/chat"), true);
-  assert.equal(fillsViewport("/home"), false);
+  assert.equal(fillsViewport("/inbox"), false);
   assert.equal(fillsViewport("/chatter"), false);
   const chat = classes(shellFrame("/chat").main);
   for (const c of ["flex", "flex-col", "flex-1", "min-h-0"]) assert.ok(chat.has(c), `chat main ${c}`);
-  const home = classes(shellFrame("/home").main);
+  const home = classes(shellFrame("/inbox").main);
   assert.ok(home.has("flex-[1_0_auto]"), "a normal page's main never shrinks below its content");
   // The chat sizes itself from the frame, not from a magic calc(100dvh - …).
   const chatApp = readFileSync(path.join(root, "src/components/chat/ChatApp.tsx"), "utf8");

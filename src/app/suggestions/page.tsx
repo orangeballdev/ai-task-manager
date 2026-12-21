@@ -65,9 +65,9 @@ export default function SuggestionsPage() {
   return (
     <div className="w-full flex flex-col gap-6">
       <div className="flex flex-wrap items-start justify-between gap-4">
-        <div>
+        <div className="min-w-0 flex-1 basis-80">
           <h1 className="text-2xl font-bold">Suggested rules</h1>
-          <p className="text-sm text-muted-foreground mt-0.5 max-w-3xl">
+          <p className="text-sm text-muted-foreground mt-0.5">
             When you request the same kind of change on several tasks, it&apos;s suggested here as a permanent rule, so the
             agents follow it without being told again. Accept one to add it to the repo&apos;s default context, a{" "}
             <Link href="/skills" className="underline underline-offset-2">skill</Link> or your{" "}

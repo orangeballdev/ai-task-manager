@@ -1,8 +1,8 @@
-// Home's Recent grid (src/lib/home-recent.ts): which real preview a task's card shows, the
-// diff-stat and markdown-excerpt parsing behind it, and pin ordering.
+// Recent tasks (src/lib/home-recent.ts): which preview a task has, list_recent's arguments and
+// the order of pins and latest tasks.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { markdownExcerpt, mergeRecent, orderByPins, parsePins, parseRecentArgs, parseShortStat, pickRecentPreview, RECENT_DEFAULT_LIMIT, togglePin, type RecentFile, type RecentTaskInput } from "../home-recent";
+import { mergeRecent, parseRecentArgs, pickRecentPreview, RECENT_DEFAULT_LIMIT, type RecentFile, type RecentTaskInput } from "../home-recent";
 
 const task = (over: Partial<RecentTaskInput> = {}): RecentTaskInput => ({ workload: "coding", title: "Task", prUrl: null, prNumber: null, targetBranch: null, repos: [], ...over });
 const file = (id: string, name: string, mimeType: string | null = null): RecentFile => ({ id, name, mimeType, size: 100 });
@@ -37,32 +37,6 @@ test("no output → the peach placeholder with the workload icon", () => {
 
 test("an image output is used when nothing better exists; MIME types count too", () => {
   assert.deepEqual(pickRecentPreview(task({ workload: "general" }), [file("p", "chart", "image/png")]), { kind: "image", url: "/api/files/p/download?inline=1", label: "chart", play: false });
-});
-
-test("git --shortstat parsing", () => {
-  assert.deepEqual(parseShortStat(" 3 files changed, 42 insertions(+), 187 deletions(-)"), { files: 3, added: 42, removed: 187 });
-  assert.deepEqual(parseShortStat(" 1 file changed, 1 insertion(+)"), { files: 1, added: 1, removed: 0 });
-  assert.deepEqual(parseShortStat(" 2 files changed, 5 deletions(-)"), { files: 2, added: 0, removed: 5 });
-  assert.equal(parseShortStat(""), null);
-});
-
-test("markdown excerpt: first heading + first lines, syntax stripped, fences skipped", () => {
-  const md = "# WhosFreeWhen iOS — after the update\n\n**Verdict:** healthy, [no crash](http://x) increase.\n\n```js\nconst a = 1\n```\n- Sessions up 18%\n\n## Details\nmore";
-  assert.deepEqual(markdownExcerpt(md), { heading: "WhosFreeWhen iOS — after the update", text: "Verdict: healthy, no crash increase. • Sessions up 18%" });
-  const long = markdownExcerpt("x ".repeat(400), 20);
-  assert.ok(long.text.length <= 20 && long.text.endsWith("…"));
-});
-
-test("pins: toggle, parse defensively, pinned first (latest pin first)", () => {
-  assert.deepEqual(parsePins('["a","b"]'), ["a", "b"]);
-  assert.deepEqual(parsePins("not json"), []);
-  assert.deepEqual(parsePins('{"a":1}'), []);
-  let pins = togglePin([], "b");
-  pins = togglePin(pins, "c");
-  assert.deepEqual(pins, ["c", "b"]);
-  assert.deepEqual(togglePin(pins, "c"), ["b"]);
-  const items = ["a", "b", "c", "d"].map((id) => ({ id }));
-  assert.deepEqual(orderByPins(items, pins).map((i) => i.id), ["c", "b", "a", "d"]);
 });
 
 test("list_recent arguments: defaults, query-string values and validation", () => {

@@ -10,16 +10,15 @@
 // Like an email inbox: new items are unread (bold title, blue dot); opening one — clicking it in
 // the list, Enter, or keeping it selected in the split view for READ_DWELL_MS — marks it read
 // (POST /api/inbox/read, stored per user) but leaves it here until it's decided. Filters (type,
-// from, workload, repository, unread) combine, live in the URL and show as removable chips.
+// from, workload, repository, unread) combine and live in the URL: All / Unread tabs, and one Filter
+// menu for the rest, whose picks show as removable chips.
 // Pure rules in src/lib/inbox.ts.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { AlertTriangle, Brain, CheckCircle2, Columns2, Hand, HelpCircle, Inbox as InboxIcon, Lightbulb, List, Mail, MailOpen, MessageSquare, PenLine, Send, Wrench, X } from "lucide-react";
+import { AlertTriangle, Brain, CheckCircle2, Columns2, Hand, HelpCircle, Inbox as InboxIcon, Lightbulb, List, ListFilter, Mail, MailOpen, MessageSquare, PenLine, Send, Wrench, X } from "lucide-react";
 import {
-  INBOX_TYPES,
-  INBOX_TYPE_LABELS,
   NO_INBOX_FILTERS,
   READ_DWELL_MS,
   UNDO_WINDOW_MS,
@@ -30,9 +29,9 @@ import {
   groupByDay,
   hasActiveFilter,
   idsToMarkRead,
+  inboxFilterMenus,
   inboxFilterQuery,
   inboxKeyAction,
-  inboxRepos,
   inboxSummary,
   moveInboxSelection,
   readInboxView,
@@ -48,6 +47,16 @@ import {
 import type { InboxListing } from "@/lib/inbox-store";
 import { SHELL_REFRESH_EVENT, timeAgo } from "@/lib/shell";
 import { WorkloadIcon } from "@/components/shell/icons";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { MarkdownContent } from "@/components/MarkdownContent";
 
 const POLL_MS = 10_000;
@@ -175,7 +184,7 @@ function Preview({ item, large = false }: { item: InboxItem; large?: boolean }) 
   }
   if (p.kind === "text") {
     return (
-      <div className="mt-3 max-w-[680px] whitespace-pre-wrap rounded-[10px] border-l-[3px] border-line2 bg-soft px-3.5 py-3 text-[13.5px]">
+      <div className="mt-3 whitespace-pre-wrap rounded-[10px] border-l-[3px] border-line2 bg-soft px-3.5 py-3 text-[13.5px]">
         <div className="text-muted-foreground">{p.label}</div>
         {p.text}
       </div>
@@ -289,7 +298,7 @@ function InboxCard({ item, pending, onAct, onUndo, onToggleRead, selected, now, 
                   onKeyDown={(e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) press(composer); }}
                   placeholder={composer.decision === "reply" || item.kind === "voice_rule" ? item.replyPlaceholder : composer.feedback === "required" ? "What should change?" : "Add a note (optional)"}
                   rows={3}
-                  className="w-full max-w-[680px] resize-y rounded-[12px] border border-line2 bg-background px-3 py-2 text-[14px] outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  className="w-full resize-y rounded-[12px] border border-line2 bg-background px-3 py-2 text-[14px] outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 />
               </div>
             )}
@@ -363,7 +372,7 @@ function InboxDetail({ item, pending, onAct, onUndo, onToggleRead, now, replyRef
     void Promise.resolve(onAct(item, spec, text)).then((ok) => { if (ok) setText(""); });
   };
   return (
-    <section className="max-w-[760px]" aria-labelledby="inbox-detail-title" data-testid="inbox-detail">
+    <section aria-labelledby="inbox-detail-title" data-testid="inbox-detail">
       <div className="flex flex-wrap items-center gap-2 text-[13.5px] text-muted-foreground">
         <span className="inline-flex items-center gap-[7px] font-[550] text-[var(--duet-text2)]"><Avatar item={item} />{sourceName(item)}</span>
         <span>·</span>
@@ -445,19 +454,6 @@ function InboxDetail({ item, pending, onAct, onUndo, onToggleRead, now, replyRef
   );
 }
 
-function Chip({ on, onClick, children }: { on: boolean; onClick: () => void; children: React.ReactNode }) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      aria-pressed={on}
-      className={`inline-flex h-8 items-center gap-1.5 rounded-full border px-[13px] text-[13.5px] outline-none focus-visible:ring-2 focus-visible:ring-ring ${on ? "border-primary bg-primary text-primary-foreground" : "border-line2 bg-background text-[var(--duet-text2)] hover:bg-hover"}`}
-    >
-      {children}
-    </button>
-  );
-}
-
 function isEditable(t: EventTarget | null): boolean {
   const el = t as HTMLElement | null;
   if (!el) return false;
@@ -476,8 +472,6 @@ async function postRead(ids: string[], read: boolean): Promise<boolean> {
     return false;
   }
 }
-
-const selectClass = "h-8 max-w-full rounded-full border border-line2 bg-background px-3 text-[13.5px] text-[var(--duet-text2)] outline-none hover:bg-hover focus-visible:ring-2 focus-visible:ring-ring";
 
 export function InboxClient({ initial, initialFilters = NO_INBOX_FILTERS }: { initial: InboxListing; initialFilters?: InboxUrlFilters }) {
   const router = useRouter();
@@ -652,7 +646,8 @@ export function InboxClient({ initial, initialFilters = NO_INBOX_FILTERS }: { in
   // page), u toggles read / unread on it.
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
-      if (e.defaultPrevented) return;
+      // The Filter menu has its own arrow / Enter / type-ahead keys.
+      if (e.defaultPrevented || (e.target instanceof Element && e.target.closest('[role="menu"]'))) return;
       const a = inboxKeyAction({ key: e.key, metaKey: e.metaKey, ctrlKey: e.ctrlKey, altKey: e.altKey, targetIsEditable: isEditable(e.target) });
       if (!a) return;
       const target = e.target as HTMLElement | null;
@@ -692,90 +687,84 @@ export function InboxClient({ initial, initialFilters = NO_INBOX_FILTERS }: { in
   const unreadShown = unreadCount(shown);
   const refFor = (id: string) => (el: HTMLElement | null) => { if (el) nodes.current.set(id, el); else nodes.current.delete(id); };
   const workloadOptions = listing.workloads ?? [];
-  const repoOptions = useMemo(() => inboxRepos(filterInbox(listing.items, { workload })), [listing.items, workload]);
+  const menus = useMemo(() => inboxFilterMenus(listing, filters), [listing, filters]);
   const workloadLabel = (id: string) => workloadOptions.find((w) => w.id === id)?.label ?? id;
   const agentLabel = (key: string) => listing.sources.find((s) => s.key === key)?.name ?? key;
-  const chips = activeFilterChips(filters, { workload: workloadLabel, agent: agentLabel });
+  // Unread has its own tab, so only the Filter menu's picks show as chips.
+  const chips = activeFilterChips({ ...filters, unread: false }, { workload: workloadLabel, agent: agentLabel });
   const clearFilters = () => setFilters(NO_INBOX_FILTERS);
-  const labelCls = `w-11 shrink-0 text-[12.5px] text-faint ${view === "split" ? "hidden" : ""}`;
+  const tabs = [
+    { label: "All", on: !unreadOnly, count: counts.all, unread: false },
+    { label: "Unread", on: unreadOnly, count: unreadTotal, unread: true },
+  ];
 
   const filtersUi = (
-    <div className="flex flex-col gap-2.5" data-testid="inbox-filters">
-      <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Show">
-        <span className={labelCls}>Show</span>
-        <Chip on={!unreadOnly} onClick={() => setFilter("unread", false)}>All</Chip>
-        <Chip on={unreadOnly} onClick={() => setFilter("unread", !unreadOnly)}>
-          Unread <span className={unreadOnly ? "text-primary-foreground/65" : "text-faint"}>{unreadTotal}</span>
-        </Chip>
-      </div>
-      <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Filter by type">
-        <span className={labelCls}>Type</span>
-        <Chip on={!type} onClick={() => setFilter("type", null)}>All <span className={!type ? "text-primary-foreground/65" : "text-faint"}>{counts.all}</span></Chip>
-        {INBOX_TYPES.filter((t) => counts[t] > 0 || t === type).map((t) => (
-          <Chip key={t} on={type === t} onClick={() => setFilter("type", type === t ? null : t)}>
-            {INBOX_TYPE_LABELS[t]} <span className={type === t ? "text-primary-foreground/65" : "text-faint"}>{counts[t]}</span>
-          </Chip>
-        ))}
-      </div>
-      {workloadOptions.length > 1 || workload ? (
-        <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Filter by workload">
-          <span className={labelCls}>Work</span>
-          <Chip on={!workload} onClick={() => setFilter("workload", null)}>All</Chip>
-          {workloadOptions.map((w) => (
-            <Chip key={w.id} on={workload === w.id} onClick={() => setFilter("workload", workload === w.id ? null : w.id)}>
-              <WorkloadIcon workload={w.id} className="size-3.5" />
-              {w.label} <span className={workload === w.id ? "text-primary-foreground/65" : "text-faint"}>{w.count}</span>
-            </Chip>
+    <div className="flex flex-col gap-2" data-testid="inbox-filters">
+      <div className={`flex items-center gap-2 ${view === "split" ? "justify-between" : ""}`}>
+        <div className="inline-flex rounded-[10px] bg-soft p-0.5" role="group" aria-label="Show">
+          {tabs.map((t) => (
+            <button
+              key={t.label}
+              type="button"
+              aria-pressed={t.on}
+              onClick={() => setFilter("unread", t.unread)}
+              className={`inline-flex h-7 items-center gap-1.5 rounded-[8px] px-3 text-[13px] outline-none focus-visible:ring-2 focus-visible:ring-ring ${t.on ? "bg-background font-[550] shadow-sm" : "text-muted-foreground hover:text-foreground"}`}
+            >
+              {t.label} <span className="font-normal text-faint">{t.count}</span>
+            </button>
           ))}
         </div>
-      ) : null}
-      {showRepoFilter(workload) && (repoOptions.length > 0 || repo) ? (
-        <div className="flex flex-wrap items-center gap-2">
-          <label htmlFor="inbox-repo-filter" className={labelCls}>Repo</label>
-          <select
-            id="inbox-repo-filter"
-            value={repo ?? ""}
-            onChange={(e) => setFilter("repo", e.target.value || null)}
-            aria-label="Filter by repository"
-            data-testid="inbox-repo-filter"
-            className={selectClass}
-          >
-            <option value="">All repositories</option>
-            {repo && !repoOptions.some((r) => r.alias === repo) ? <option value={repo}>{repo} (0)</option> : null}
-            {repoOptions.map((r) => <option key={r.alias} value={r.alias}>{r.alias} ({r.count})</option>)}
-          </select>
-        </div>
-      ) : null}
-      {listing.sources.length > 1 || source ? (
-        <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Filter by source">
-          <span className={labelCls}>From</span>
-          <Chip on={!source} onClick={() => setFilter("agent", null)}>Everyone</Chip>
-          {listing.sources.map((s) => (
-            <Chip key={s.key} on={source === s.key} onClick={() => setFilter("agent", source === s.key ? null : s.key)}>
-              {s.agent ? <span className="grid size-[18px] place-items-center rounded-[5px] text-[8px] font-bold" style={{ background: s.agent.avatarBg, color: s.agent.avatarFg }} aria-hidden="true">{s.agent.initials}</span> : null}
-              {s.name} <span className={source === s.key ? "text-primary-foreground/65" : "text-faint"}>{s.count}</span>
-            </Chip>
-          ))}
-        </div>
-      ) : null}
+        {menus.length > 0 && (
+          <DropdownMenu>
+            <DropdownMenuTrigger className={`${btnGhost} h-8 px-2.5 text-[13px]`} data-testid="inbox-filter-menu">
+              <ListFilter className="size-3.5" aria-hidden="true" />
+              Filter
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align={view === "split" ? "end" : "start"} className="min-w-56">
+              {menus.map((m) => (
+                <DropdownMenuSub key={m.key}>
+                  <DropdownMenuSubTrigger>
+                    {m.label}
+                    <span className="ml-auto max-w-32 truncate pl-4 text-xs text-muted-foreground">{m.options.find((o) => o.value === m.value)?.label ?? "Any"}</span>
+                  </DropdownMenuSubTrigger>
+                  <DropdownMenuSubContent className="max-h-80 min-w-48 max-w-72 overflow-y-auto">
+                    <DropdownMenuRadioGroup value={m.value ?? ""} onValueChange={(v) => setFilter(m.key, (v || null) as never)}>
+                      <DropdownMenuRadioItem value="" closeOnClick>Any</DropdownMenuRadioItem>
+                      {m.options.map((o) => (
+                        <DropdownMenuRadioItem key={o.value} value={o.value} closeOnClick>
+                          {m.key === "workload" ? <WorkloadIcon workload={o.value} className="size-3.5" /> : null}
+                          <span className="min-w-0 truncate">{o.label}</span>
+                          <span className="ml-auto pl-3 text-xs text-muted-foreground">{o.count}</span>
+                        </DropdownMenuRadioItem>
+                      ))}
+                    </DropdownMenuRadioGroup>
+                  </DropdownMenuSubContent>
+                </DropdownMenuSub>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        )}
+      </div>
       {chips.length ? (
-        <div className="flex flex-wrap items-center gap-1.5" aria-label="Active filters" data-testid="inbox-active-filters">
+        <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Active filters" data-testid="inbox-active-filters">
           {chips.map((c) => (
-            <span key={c.key} className="inline-flex h-7 items-center gap-1 rounded-full bg-pill pl-2.5 pr-1 text-[12.5px] font-[550] text-[var(--duet-text2)]">
-              {c.label}
+            <span key={c.key} className="inline-flex h-7 max-w-full items-center gap-1 rounded-full bg-pill pl-2.5 pr-1 text-[12.5px] font-[550] text-[var(--duet-text2)]">
+              <span className="truncate">{c.label}</span>
               <button
                 type="button"
-                onClick={() => setFilter(c.key, (c.key === "unread" ? false : null) as never)}
+                onClick={() => setFilter(c.key, null as never)}
                 aria-label={`Remove filter ${c.label}`}
-                className="grid size-5 place-items-center rounded-full outline-none hover:bg-hover focus-visible:ring-2 focus-visible:ring-ring"
+                className="grid size-5 shrink-0 place-items-center rounded-full outline-none hover:bg-hover focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <X className="size-3" aria-hidden="true" />
               </button>
             </span>
           ))}
-          <button type="button" onClick={clearFilters} className="ml-1 rounded px-1 text-[12.5px] text-muted-foreground underline-offset-2 outline-none hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring">
-            Clear filters
-          </button>
+          {chips.length > 1 && (
+            <button type="button" onClick={() => setFilters({ ...NO_INBOX_FILTERS, unread: unreadOnly })} className="ml-1 rounded px-1 text-[12.5px] text-muted-foreground underline-offset-2 outline-none hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring">
+              Clear
+            </button>
+          )}
         </div>
       ) : null}
     </div>
@@ -868,7 +857,7 @@ export function InboxClient({ initial, initialFilters = NO_INBOX_FILTERS }: { in
       {header}
       {filtersUi}
       {shown.length === 0 ? empty : (
-        <div className="max-w-[920px]">
+        <div>
           {groupByDay(shown, now).map((g) => (
             <div key={g.label}>
               <div className="mb-2 mt-5 text-[13px] font-semibold text-muted-foreground first:mt-1">{g.label}</div>

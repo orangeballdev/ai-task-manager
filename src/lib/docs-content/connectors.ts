@@ -2,6 +2,8 @@
 // Keep it in step with src/lib/connectors/ (registry, tools, oauth).
 import { absoluteLinks, mdCode, mdDoc, mdList, mdTable } from "./markdown";
 
+import { CONNECTORS_ENABLED } from "../connectors/registry";
+
 export const CONNECTORS_DOC = {
   title: "Connectors",
   intro:
@@ -115,9 +117,10 @@ export const CONNECTORS_DOC = {
   ],
 
   vaultIntro:
-    "For a service without a connector — a Stripe restricted key, a SendGrid key, an internal API token — store the secret in the " +
-    "**Vault** section of **Settings → Connectors & Vault** instead of pasting it into a task. Prefer a connector whenever one exists: " +
-    "with a connector the agent never holds the token at all.",
+    "When a task needs a Stripe restricted key, a SendGrid key or an internal API token, store it in the " +
+    (CONNECTORS_ENABLED ? "**Vault** section of **Settings → Connectors & Vault**" : "**Settings → Vault**") +
+    " instead of pasting it into the task." +
+    (CONNECTORS_ENABLED ? " Prefer a connector whenever one exists: with a connector the agent never holds the token at all." : ""),
   vaultPoints: [
     "**Encrypted at rest.** Each secret has its own data key, itself encrypted with a master key from `SECRETS_MASTER_KEY` (set it on **both the app and the worker**; unset, a random key is kept in `vault.key` next to the database and the page warns you). For rotation, set the new key, list the old one in `SECRETS_PREVIOUS_KEYS` as `id:key`, and name the new one with `SECRETS_MASTER_KEY_ID`.",
     "**Write-only.** You can replace a value but never read it back — not on the page, the API or MCP. The page shows only its last four characters.",
@@ -140,8 +143,17 @@ export const CONNECTORS_DOC = {
   ],
 };
 
+/** While connectors are switched off, the page is only about the Vault. */
+export const VAULT_DOC_TITLE = "Vault";
+
 export function connectorsDocsMarkdown(origin: string): string {
   const d = CONNECTORS_DOC;
+  if (!CONNECTORS_ENABLED) {
+    return absoluteLinks(
+      mdDoc(`# ${VAULT_DOC_TITLE}`, d.vaultIntro, "## How it works", mdList(d.vaultPoints), "## Troubleshooting", mdList(d.troubleshooting.slice(0, 1))),
+      origin,
+    );
+  }
   return absoluteLinks(
     mdDoc(
       `# ${d.title}`,

@@ -1,11 +1,10 @@
-// The DB half of the Calm Duet app shell: what the icon rail, the sidebar (Inbox badge,
-// Recent tasks). The Inbox's items come from src/lib/inbox-store.ts. Rendered once by the root
-// layout and then refreshed by the sidebar through GET /api/shell. Pure rules in
+// The DB half of the Calm Duet app shell: what the icon rail (Inbox, Assistant
+// and Agents badges, workloads) and the command palette (recent tasks) show. The Inbox's items come from src/lib/inbox-store.ts. Rendered once by the root
+// layout and then refreshed by the shell through GET /api/shell. Pure rules in
 // src/lib/shell.ts.
 import { prisma } from "./db";
 import { getEnabledPlugins } from "./workload-settings";
 import { enabledWorkloads } from "../plugins/registry";
-import { getSavedRepos } from "./repos";
 import { loadShellAgents } from "./agents-store";
 import { loadInboxItems } from "./inbox-store";
 import { loadChatApprovals, loadRunningChats } from "./assistant-store";
@@ -15,8 +14,8 @@ import { recentRowContext, recentRowStatus, type ShellData, type ShellTask } fro
 
 export type { ShellAgent, ShellData, ShellTask, ShellWorkload } from "./shell";
 
-/** How many tasks the sidebar's Recent section lists. */
-export const RECENT_LIMIT = 7;
+/** How many recent tasks the command palette lists. */
+export const RECENT_LIMIT = 5;
 
 const SHELL_TASK_SELECT = {
   id: true,
@@ -95,10 +94,4 @@ export async function loadShellData(userId: string | null = null): Promise<Shell
     workloads: enabledWorkloads(enabled).map((p) => ({ id: p.id, label: p.label, icon: p.icon })),
     agents,
   };
-}
-
-/** Saved repositories for the home hero's repo chip: alias + URL. */
-export async function loadRepoChoices(): Promise<{ alias: string; url: string }[]> {
-  const repos = await getSavedRepos();
-  return repos.map((r) => ({ alias: r.alias, url: r.url }));
 }

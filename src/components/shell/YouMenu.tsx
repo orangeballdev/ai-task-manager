@@ -1,7 +1,6 @@
 "use client";
-// The "You" menu at the bottom of the nav: the sidebar footer's avatar + name (expanded
-// sidebar and the mobile drawer) and an avatar at the foot of the icon rail (collapsed
-// sidebar). Contents come from youMenuEntries() (src/lib/you-menu.ts): account items when
+// The "You" menu at the foot of the nav: an avatar on the icon rail, avatar + name in the
+// mobile drawer. Contents come from youMenuEntries() (src/lib/you-menu.ts): account items when
 // sign-in is on, Provider health (with its status), Docs, Help, Settings, Sign in/out.
 // Base UI's Menu gives it keyboard support (arrows, Home/End, typeahead), Esc / outside-click
 // closing, focus return, and keeps the popup inside the viewport (YOU_MENU_POSITION).
@@ -46,10 +45,7 @@ const TONE_TEXT: Record<HealthTone, string> = {
 };
 const TONE_DOT: Record<"warn" | "bad", string> = { warn: "bg-status-needs", bad: "bg-status-bad" };
 
-const FOCUS = "outline-none focus-visible:ring-2 focus-visible:ring-ring";
-
 export interface YouMenuProps {
-  variant: "sidebar" | "rail";
   /** "Require sign-in" (Settings → Security). Off: no sign-in, sign-out or account items. */
   authEnabled: boolean;
   /** The signed-in user (null without a session, or while sign-in is off). */
@@ -72,7 +68,7 @@ function AlertDot({ alert, className }: { alert: ReturnType<typeof youMenuAlert>
   return <span className={`absolute size-2.5 rounded-full ring-2 ${TONE_DOT[alert.tone]} ${className}`} data-testid="you-alert" data-tone={alert.tone} aria-hidden="true" />;
 }
 
-export function YouMenu({ variant, authEnabled, user, health, docsUrl, onHelp, onNavigate }: YouMenuProps) {
+export function YouMenu({ authEnabled, user, health, docsUrl, onHelp, onNavigate }: YouMenuProps) {
   const shownUser = authEnabled ? user : null;
   const displayName = shownUser?.name || shownUser?.email || "You";
   const initials = shownUser ? initialsOf(shownUser.name, shownUser.email) : initialsOf(displayName);
@@ -81,38 +77,21 @@ export function YouMenu({ variant, authEnabled, user, health, docsUrl, onHelp, o
   const label = alert ? `You — account and help menu. ${alert.label}` : "You — account and help menu";
   const link = (href: string) => <Link href={href} onClick={onNavigate} />;
 
-  const trigger =
-    variant === "sidebar" ? (
+  return (
+    <DropdownMenu>
       <DropdownMenuTrigger
-        className={`flex min-w-0 flex-1 items-center gap-2.5 rounded-lg p-1 -m-1 text-left hover:bg-hover ${FOCUS}`}
-        aria-label={label}
-        title={alert?.label ?? shownUser?.email ?? "You"}
-        data-testid="you-menu-trigger"
-      >
-        <span className="relative grid size-8 shrink-0 place-items-center rounded-full bg-me text-xs font-bold text-me-fg" aria-hidden="true">
-          {initials}
-          <AlertDot alert={alert} className="-right-0.5 -top-0.5 ring-side" />
-        </span>
-        <span className="min-w-0 truncate text-sm font-[550]">{displayName}</span>
-      </DropdownMenuTrigger>
-    ) : (
-      <DropdownMenuTrigger
-        className={`rail-tip relative grid size-9 place-items-center rounded-[10px] outline-none hover:bg-rail-hover focus-visible:ring-2 focus-visible:ring-focus-soft`}
+        className="flex h-11 w-full shrink-0 items-center gap-3 rounded-[10px] px-2 text-left outline-none hover:bg-rail-hover focus-visible:ring-2 focus-visible:ring-focus-soft min-[900px]:h-9 min-[900px]:w-9 min-[900px]:justify-center min-[900px]:px-0"
         aria-label={label}
         data-tip={alert ? `You — ${alert.label}` : "You"}
         data-testid="you-menu-trigger"
       >
-        <span className="grid size-7 place-items-center rounded-full bg-me text-[11px] font-bold text-me-fg" aria-hidden="true">
+        <span className="relative grid size-7 shrink-0 place-items-center rounded-full bg-me text-[11px] font-bold text-me-fg" aria-hidden="true">
           {initials}
+          <AlertDot alert={alert} className="-right-0.5 -top-0.5 ring-rail" />
         </span>
-        <AlertDot alert={alert} className="right-0.5 top-0.5 ring-rail" />
+        <span className="min-w-0 truncate text-[15px] text-white min-[900px]:hidden">{displayName}</span>
       </DropdownMenuTrigger>
-    );
-
-  return (
-    <DropdownMenu>
-      {trigger}
-      <DropdownMenuContent {...YOU_MENU_POSITION[variant]} className="w-auto min-w-60 max-w-[calc(100vw-16px)]" aria-label="You">
+      <DropdownMenuContent {...YOU_MENU_POSITION} className="w-auto min-w-60 max-w-[calc(100vw-16px)]" aria-label="You">
         {entries.map((e) => {
           if (e.kind === "separator") return <DropdownMenuSeparator key={e.id} />;
           if (e.kind === "identity") {

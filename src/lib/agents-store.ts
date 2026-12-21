@@ -32,7 +32,10 @@ import { createTaskFromInput } from "./task-actions";
 import { cronExpressionError, nextCronAfter } from "./cron-schedule";
 import { loadInboxItems } from "./inbox-store";
 import { openItemsByAgent, type InboxItem } from "./inbox";
-import { getConnectorType } from "./connectors/registry";
+import { activeConnectors, getConnectorType } from "./connectors/registry";
+import { MAX_CATALOG_REPOS, MAX_PLANNING_REPOS, buildRepoCatalog, matchRepos, mentionedRepos, resolveActionRepos, type CatalogRepo } from "./agent-repos";
+import { getSavedRepos } from "./repos";
+import { listRecentRepositories } from "./repo-service";
 import { applyCycleMemory, loadMemoryBlock, memorySummaryFor } from "./agent-memory-store";
 import {
   ACTIONS_FILE,
@@ -109,7 +112,7 @@ export interface CycleDeps {
 async function defaultTriage(summary: string): ReturnType<TriageCall> {
   // Lazy import: the model clients are only needed in the worker.
   const { callFastModel } = await import("./repo-memory-runtime");
-  const r = await callFastModel(summary, null, false, { system: TRIAGE_SYSTEM_PROMPT, feature: "agent_triage", maxOutputTokens: 150 });
+  const r = await callFastModel(summary, null, false, { system: TRIAGE_SYSTEM_PROMPT, feature: "agent_triage", maxOutputTokens: 300 });
   if (!r) return null;
   const u = r.usage as { inputTokens?: number; outputTokens?: number; cacheReadTokens?: number; cacheCreationTokens?: number };
   return { text: r.text, model: r.model, inputTokens: (u.inputTokens ?? 0) + (u.cacheReadTokens ?? 0) + (u.cacheCreationTokens ?? 0), outputTokens: u.outputTokens ?? 0, cost: r.cost };
@@ -227,7 +230,7 @@ export async function loadAgentLiveContext(db: Db = prisma, items?: InboxItem[])
 /** Names of the connectors an agent uses that its owner hasn't got connected. */
 export function missingConnectorsFor(a: { connectors?: string | null; createdByUserId?: string | null }, ctx: AgentLiveContext): string[] {
   const owner = a.createdByUserId ?? null;
-  return parseStoredStringList(a.connectors ?? null)
+  return activeConnectors(a.connectors)
     .filter((type) => !ctx.connected.some((c) => c.type === type && (c.ownerUserId ?? null) === owner))
     .map((type) => getConnectorType(type)?.name ?? type);
 }
@@ -338,8 +341,30 @@ async function checkTeam(teamId: string | null | undefined, db: Db): Promise<Age
   return team ? null : fail(404, "not_found", `No team found with id '${teamId}'.`);
 }
 
+/** The repositories an agent without its own list chooses from: saved, then recently used. */
+async function loadRepoCatalog(): Promise<CatalogRepo[]> {
+  const saved = await getSavedRepos();
+  return buildRepoCatalog(saved, await listRecentRepositories({ savedUrls: saved.map((r) => r.url) }));
+}
+
+/** Replaces repository names in a create/update body with the saved or recent repo they mean. */
+async function resolveRepoNames(body: unknown): Promise<AgentServiceResult<unknown>> {
+  const list = (body as { repos?: unknown } | null)?.repos;
+  // Anything with a scheme, an scp-style host or a leading slash is already a location.
+  const isName = (r: unknown): r is string => typeof r === "string" && !!r.trim() && !r.includes(":") && !r.trim().startsWith("/");
+  if (!Array.isArray(list) || !list.some(isName)) return { ok: true, value: body };
+  const catalog = await loadRepoCatalog();
+  const { unknown } = matchRepos(list.filter(isName), catalog);
+  if (unknown.length) {
+    return fail(400, "invalid_request", `Unknown repositories: ${unknown.join(", ")}. Use the name of a saved or recently used repository, or a Git URL — or leave repos empty and the agent picks them from its goal.`);
+  }
+  return { ok: true, value: { ...(body as object), repos: list.map((r) => (isName(r) ? matchRepos([r], catalog).repos[0] : r)) } };
+}
+
 export async function createAgent(body: unknown, createdByUserId: string | null = null, db: Db = prisma): Promise<AgentServiceResult<AgentDetails>> {
-  const parsed = parseAgentInput(body, "create", { cronError: cronExpressionError });
+  const named = await resolveRepoNames(body);
+  if (!named.ok) return named;
+  const parsed = parseAgentInput(named.value, "create", { cronError: cronExpressionError });
   if (!parsed.ok) return fail(400, "invalid_request", parsed.message);
   const teamErr = await checkTeam(parsed.value.teamId, db);
   if (teamErr) return teamErr as AgentServiceResult<never>;
@@ -350,7 +375,9 @@ export async function createAgent(body: unknown, createdByUserId: string | null 
 export async function updateAgent(id: unknown, body: unknown, db: Db = prisma): Promise<AgentServiceResult<AgentDetails>> {
   const loaded = await loadAgent(id, db);
   if (!loaded.ok) return loaded;
-  const parsed = parseAgentInput(body, "update", { cronError: cronExpressionError });
+  const named = await resolveRepoNames(body);
+  if (!named.ok) return named;
+  const parsed = parseAgentInput(named.value, "update", { cronError: cronExpressionError });
   if (!parsed.ok) return fail(400, "invalid_request", parsed.message);
   if (Object.keys(parsed.value).length === 0) return fail(400, "invalid_request", "Nothing to update.");
   const teamErr = await checkTeam(parsed.value.teamId, db);
@@ -586,7 +613,7 @@ async function lastResultLine(taskId: string, db: Db): Promise<string | null> {
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-async function buildSummaryFor(a: any, cycle: any, spend: { week: Spend; goal: Spend }, now: Date, db: Db): Promise<string> {
+async function buildSummaryFor(a: any, cycle: any, spend: { week: Spend; goal: Spend }, availableRepos: CatalogRepo[], now: Date, db: Db): Promise<string> {
   const exclude = await cycleTaskIds(a.id, db);
   const taskSelect = { id: true, title: true, status: true, reviewStatus: true, prUrl: true, updatedAt: true };
   const [open, ended, pending, decided, cycles, memoryBlock] = await Promise.all([
@@ -609,7 +636,7 @@ async function buildSummaryFor(a: any, cycle: any, spend: { week: Spend; goal: S
   return buildCycleSummary({
     agent: {
       name: a.name, goal: a.goal, successMetric: a.successMetric, metricTarget: a.metricTarget, metricCurrent: a.metricCurrent,
-      instructions: a.instructions, memoryBlock, repos: parseStoredRepos(a.repos), maxNewTasksPerCycle: a.maxNewTasksPerCycle,
+      instructions: a.instructions, memoryBlock, repos: parseStoredRepos(a.repos), availableRepos, maxNewTasksPerCycle: a.maxNewTasksPerCycle,
     },
     trigger: cycle.trigger,
     triggerDetail: cycle.triggerDetail,
@@ -644,18 +671,26 @@ export async function processQueuedCycle(cycleId: string, deps: CycleDeps = {}, 
       await blockAgent(a.id, before, db);
       return finish({ status: "blocked", error: before });
     }
-    const summary = await buildSummaryFor(a, cycle, spend, now, db);
+    // No repositories set → the agent works them out: offer the ones its goal names first.
+    const ownRepos = parseStoredRepos(a.repos);
+    const choosesRepos = ownRepos.length === 0;
+    const catalog = choosesRepos ? await loadRepoCatalog() : [];
+    const mentioned = mentionedRepos(`${a.name}\n${a.goal}\n${a.instructions}`, catalog);
+    const available = [...mentioned, ...catalog.filter((r) => !mentioned.includes(r))].slice(0, MAX_CATALOG_REPOS);
+    const summary = await buildSummaryFor(a, cycle, spend, available, now, db);
     await db.agentCycle.update({ where: { id: cycleId }, data: { inputSummary: summary } });
 
     // Triage: one cheap call on the fast model. No usable model or an unreadable reply → escalate.
     let cycleSpend: Spend = ZERO_SPEND;
     let triageNote: string | null = null;
+    let pickedRepos: string[] | undefined;
     if (a.triageEnabled) {
-      let verdict: { work: boolean | null; reason: string } = { work: null, reason: "" };
+      let verdict: ReturnType<typeof parseTriageReply> = { work: null, reason: "" };
       try {
         const r = await (deps.triage ?? defaultTriage)(summary);
         if (r) {
           verdict = parseTriageReply(r.text);
+          pickedRepos = verdict.repos;
           cycleSpend = { usd: r.cost ?? 0, tokens: r.inputTokens + r.outputTokens };
           await db.agentCycle.update({
             where: { id: cycleId },
@@ -688,12 +723,15 @@ export async function processQueuedCycle(cycleId: string, deps: CycleDeps = {}, 
     const tier = "strong" as const;
     const pick = await (deps.resolveTier ?? defaultResolveTier)(tier).catch(() => null);
     const headroom = remainingBudget(budgets, { week: addSpend(spend.week, cycleSpend), goal: addSpend(spend.goal, cycleSpend), cycle: cycleSpend });
-    const repos = parseStoredRepos(a.repos);
+    // Triage picks what to read; without its answer, use the repos the goal or instructions name.
+    const repos = choosesRepos
+      ? (pickedRepos ? matchRepos(pickedRepos, catalog).repos : mentioned).slice(0, MAX_PLANNING_REPOS)
+      : ownRepos;
     const created = await createTaskFromInput({
       createdByUserId: a.createdByUserId ?? null,
       agentId: a.id,
       title: `Agent cycle: ${a.name}`,
-      description: buildCycleDescription({ name: a.name, maxActions: a.maxNewTasksPerCycle, repoAliases: repos.map((r) => r.alias), hasTeam: !!a.teamId }),
+      description: buildCycleDescription({ name: a.name, maxActions: a.maxNewTasksPerCycle, repoAliases: repos.map((r) => r.alias), hasTeam: !!a.teamId, choosesRepos: available.length > 0 }),
       context: triageNote ? `${summary}\n\n(${triageNote})` : summary,
       repos: repos.map((r) => ({ url: r.url, alias: r.alias })),
       workload: "coding",
@@ -701,7 +739,7 @@ export async function processQueuedCycle(cycleId: string, deps: CycleDeps = {}, 
       teamId: null,
       allowSubtasks: false,
       createValidationTask: false,
-      connectors: parseStoredStringList(a.connectors),
+      connectors: activeConnectors(a.connectors),
       pushToMain: false,
       createPR: false,
       labels: [CYCLE_TASK_LABEL],
@@ -748,12 +786,16 @@ export async function finalizeCycle(cycleId: string, deps: CycleDeps = {}, now: 
     }
     // The planning run isn't work to review.
     await db.task.update({ where: { id: task.id }, data: { reviewStatus: "done" } });
-    const repos = parseStoredRepos(a.repos);
-    const raw = (deps.readActions ?? readActionsFile)(task.id);
+    const ownRepos = parseStoredRepos(a.repos);
+    const choosesRepos = ownRepos.length === 0;
+    const repos = choosesRepos ? await loadRepoCatalog() : ownRepos;
+    const written = (deps.readActions ?? readActionsFile)(task.id);
+    const resolved = written !== null && choosesRepos ? resolveActionRepos(written, repos) : { raw: written, warnings: [] };
+    const raw = resolved.raw;
     const parsed = raw === null ? null : parseAgentActions(raw, { repoAliases: repos.map((r) => r.alias), maxActions: a.maxNewTasksPerCycle });
     if (!parsed) return finish({ status: "failed", error: raw === null ? `The planning run didn't write ${ACTIONS_FILE}.` : `${ACTIONS_FILE} wasn't a JSON object.` });
 
-    const actions: CycleAction[] = parsed.warnings.map((w) => ({ type: "warning", detail: w }));
+    const actions: CycleAction[] = [...resolved.warnings, ...parsed.warnings].map((w) => ({ type: "warning", detail: w }));
     const budgets = budgetsOf(a);
     const spend = await agentSpend(a.id, now, db);
     const block = budgetBlockReason(budgets, { ...spend, cycle: addSpend(triage, run) });
@@ -780,7 +822,7 @@ export async function finalizeCycle(cycleId: string, deps: CycleDeps = {}, now: 
       const share = (v: number | null) => (v === null || parsed.tasks.length === 0 ? null : v / parsed.tasks.length);
       let prevId: string | null = null;
       for (const t of parsed.tasks) {
-        const taskRepos = t.repos ? repos.filter((r) => t.repos!.includes(r.alias)) : repos;
+        const taskRepos = t.repos ? repos.filter((r) => t.repos!.includes(r.alias)) : choosesRepos ? [] : repos;
         const tokenBudget = capBudget(undefined, share(headroom.tokens));
         const created = await createTaskFromInput({
           createdByUserId: a.createdByUserId ?? null,
@@ -791,7 +833,7 @@ export async function finalizeCycle(cycleId: string, deps: CycleDeps = {}, now: 
           repos: taskRepos.map((r) => ({ url: r.url, alias: r.alias })),
           ...(taskRepos.length === 0 ? { outputType: "result" } : {}),
           ...(a.teamId ? { teamId: a.teamId } : {}),
-          connectors: parseStoredStringList(a.connectors),
+          connectors: activeConnectors(a.connectors),
           labels: [AGENT_TASK_LABEL],
           allowSubtasks: false,
           autoStart: true,
@@ -806,7 +848,7 @@ export async function finalizeCycle(cycleId: string, deps: CycleDeps = {}, now: 
         }
       }
       for (const p of parsed.proposals) {
-        const repo = (p.repo ? repos.find((r) => r.alias === p.repo) : repos[0]) ?? null;
+        const repo = (p.repo ? repos.find((r) => r.alias === p.repo) : choosesRepos ? null : repos[0]) ?? null;
         const row = await db.taskProposal.create({
           data: {
             agentId: a.id,

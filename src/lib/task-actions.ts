@@ -7,8 +7,7 @@
 // returns a result object instead of an HTTP response so each caller can shape its own
 // error envelope.
 import { resolveConnectorsForNewTask } from "@/lib/connectors/defaults-runtime";
-import { parseStoredStringList } from "@/lib/agents";
-import { parseConnectorsInput, serializeConnectors } from "@/lib/connectors/registry";
+import { activeConnectors, parseConnectorsInput, serializeConnectors } from "@/lib/connectors/registry";
 import { recordTaskReview } from "./task-evaluation";
 import { triggerMemoryExtraction } from "./repo-memory-runtime";
 import { triggerPreferenceLearning } from "./user-preferences-runtime";
@@ -241,7 +240,7 @@ export async function createTaskFromInput(input: CreateTaskInput): Promise<Actio
   if (input.agentId) {
     const agent = await prisma.agent.findUnique({ where: { id: input.agentId }, select: { id: true, connectors: true } });
     if (!agent) return fail(404, "not_found", `No agent found with id '${input.agentId}' (agentId).`);
-    agentConnectors = parseStoredStringList(agent.connectors);
+    agentConnectors = activeConnectors(agent.connectors);
   }
   if (aiProviderId) {
     const providerError = await checkProviderUsable(aiProviderId);

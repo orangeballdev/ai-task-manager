@@ -362,7 +362,7 @@ function KanbanSettingsModal({
         <div>
           <h3 className="text-sm font-semibold">Scheduled Tasks</h3>
           <p className="text-xs text-muted-foreground mt-0.5">
-            To Do cards queued to run at a later time. They still run on schedule when hidden, and appear on the board once their time comes.
+            To Do cards queued to run at a later time. They still run on schedule when hidden, and appear on the board once their time comes. The Scheduled tab always lists them.
           </p>
         </div>
         <div className="flex items-center gap-3">
@@ -1505,7 +1505,7 @@ function KanbanColumn({ col, tasks, collapsed, onToggleCollapsed, ...cardProps }
 
 export function KanbanBoard({ tasks: initialTasks, initialWorkload, workloads: enabledWorkloadList = [] }: {
   tasks: Task[];
-  /** `?workload=` from the URL (the shell's workload icons): overrides the saved filter. */
+  /** `?workload=` from the URL (a link such as the ⌘K palette's): overrides the saved filter. */
   initialWorkload?: string | null;
   /** Enabled workload plugins, offered as filter chips even before the board holds one. */
   workloads?: { id: string; label: string; icon: string }[];
@@ -1627,13 +1627,13 @@ export function KanbanBoard({ tasks: initialTasks, initialWorkload, workloads: e
     setSettings(loadSettings());
     const savedFilters = loadKanbanFilters();
     setRepoFilter(savedFilters.repoFilter);
-    // A workload in the URL (from the rail) wins over the remembered one; "All" drops it.
+    // A workload in the URL wins over the remembered one; "All" drops it.
     setWorkloadFilter(initialWorkload !== undefined ? initialWorkload ?? null : savedFilters.workloadFilter);
     setSearchQuery(savedFilters.searchQuery);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Following another workload icon in the rail re-renders this page with a new ?workload.
+  // Following another workload link re-renders this page with a new ?workload.
   const firstWorkload = useRef<string | null | undefined>(initialWorkload);
   useEffect(() => {
     if (initialWorkload === firstWorkload.current) return;
@@ -1641,7 +1641,7 @@ export function KanbanBoard({ tasks: initialTasks, initialWorkload, workloads: e
     setWorkloadFilter(initialWorkload ?? null);
   }, [initialWorkload]);
 
-  /** A chip click: filter, and mirror it in the URL so the rail highlights the workload. */
+  /** A chip click: filter, and mirror it in the URL. */
   const chooseWorkload = useCallback((id: string | null) => {
     setWorkloadFilter(id);
     const url = new URL(window.location.href);
@@ -2280,7 +2280,7 @@ export function KanbanBoard({ tasks: initialTasks, initialWorkload, workloads: e
     <div>
       {/* Header stacks onto two lines below `sm` — title on the first, the action
           buttons on the second — so the controls don't get squashed on phones. */}
-      {/* Workload filter chips (Calm Duet tasks board); the rail's workload icons set ?workload. */}
+      {/* Workload filter chips (Calm Duet tasks board), mirrored in ?workload. */}
       {(boardWorkloads.length > 1 || workloadFilter) && (
         <div className="mb-3 flex flex-wrap items-center gap-1.5" role="group" aria-label="Filter by workload" data-testid="workload-chips">
           {[null, ...boardWorkloads].map((id) => {
@@ -2304,7 +2304,7 @@ export function KanbanBoard({ tasks: initialTasks, initialWorkload, workloads: e
       )}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between mb-4">
         <div className="flex items-center gap-2 min-w-0">
-          <h1 className="text-xl font-semibold tracking-tight">Task Board</h1>
+          <h1 className="sr-only">Task board</h1>
           {selectedIds.size > 0 && (
             <span className="inline-flex items-center gap-1.5 text-xs bg-primary/10 text-primary px-2 py-1 rounded-full border border-primary/20">
               {selectedIds.size} selected

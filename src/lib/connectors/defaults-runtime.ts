@@ -6,6 +6,7 @@
  */
 import { prisma } from "@/lib/db";
 import {
+  CONNECTORS_ENABLED,
   CONNECTOR_WORKLOAD_DEFAULTS_KEY,
   normalizeWorkloadDefaults,
   parseConnectorsInput,
@@ -15,6 +16,7 @@ import {
 } from "./registry";
 
 export async function getWorkloadConnectorDefaults(): Promise<Record<string, ConnectorTypeId[]>> {
+  if (!CONNECTORS_ENABLED) return {};
   const row = await prisma.setting.findUnique({ where: { key: CONNECTOR_WORKLOAD_DEFAULTS_KEY } });
   return normalizeWorkloadDefaults(row?.value ?? "{}");
 }

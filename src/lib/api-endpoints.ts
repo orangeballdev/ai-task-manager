@@ -7,6 +7,7 @@
 // This deliberately mirrors OpenAPI's shape (params/requestBody/responses) without
 // pulling in a dependency — swap it for a real OpenAPI doc later if this grows.
 
+import { CONNECTORS_ENABLED } from "./connectors/registry";
 import { uploadCurlScript } from "./upload-script";
 import { REPO_SETTING_FIELDS } from "./repo-fields";
 
@@ -211,8 +212,8 @@ const AGENT_FIELD_PARAMS: ApiParam[] = [
   { name: "metricTarget", type: "number | null", description: "Optional numeric target." },
   { name: "metricCurrent", type: "number | null", description: "Latest measured value (cycles update it too)." },
   { name: "instructions", type: "string", description: "Role and standing instructions for every cycle." },
-  { name: "repos", type: "(string | { url, alias? })[] | null", description: "Repositories it may work in. Cycles read them (read-only); its tasks run in them." },
-  { name: "connectors", type: "string[] | null", description: "Connectors its runs may use (gmail, google-calendar, google-drive, notion)." },
+  { name: "repos", type: "(string | { url, alias? })[] | null", description: "Limit the agent to these repositories (names of saved or recently used ones, or URLs). Empty or null: it chooses among the saved and recently used repositories from its goal and instructions. Cycles read them (read-only); its tasks run in them." },
+  ...(CONNECTORS_ENABLED ? [{ name: "connectors", type: "string[] | null", description: "Connectors its runs may use (gmail, google-calendar, google-drive, notion)." }] : []),
   { name: "teamId", type: "string | null", description: "Team pipeline the tasks it creates run through." },
   { name: "schedule", type: "string | null", description: "Cron expression for scheduled wakes; null = triggers and wake only." },
   { name: "triggers", type: "string[] | null", description: "Events that wake it: `task_completed`, `task_failed` (one of its tasks), `proposal_decided` (one of its proposals). At most one event wake per 5 minutes." },
@@ -451,7 +452,7 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
       { name: "effort", type: "string", description: "'low' | 'medium' | 'high' | 'xhigh' | 'max'. Omit to use the repo's default, else the provider default." },
       { name: "model", type: "string", description: "Override model id. Omit to use the repo's default, else the configured default." },
       { name: "toolAccess", type: "object", description: "Per-task external tool access, e.g. { \"github-cli\": true } to let the agent use the GitHub CLI, or false to deny it. Tools left out follow Settings → Agent Tools." },
-      { name: "connectors", type: "array", description: "Connected accounts the agent may use as tools: any of 'google-calendar', 'gmail', 'google-drive', 'notion' (connect them in Settings → Connectors). Omit to use the saved repo's or workload's default; [] = none. Write actions also need write access enabled on the connector." },
+      ...(CONNECTORS_ENABLED ? [{ name: "connectors", type: "array", description: "Connected accounts the agent may use as tools: any of 'google-calendar', 'gmail', 'google-drive', 'notion' (connect them in Settings → Connectors). Omit to use the saved repo's or workload's default; [] = none. Write actions also need write access enabled on the connector." }] : []),
       { name: "labels", type: "array", description: "Freeform string labels, e.g. [\"bug\", \"backend\"]. Omit to use the repo's default labels." },
       { name: "pushToMain", type: "boolean", description: "Push directly to the default branch instead of opening a PR." },
       { name: "createPR", type: "boolean", description: "Open a pull request when the task finishes." },
@@ -558,7 +559,7 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     path: "/api/v1/tasks/{id}",
     summary: "Update a task",
     description:
-      "Edits a task's ticket fields — title, description, context, priority, labels and notes — its `connectors`, and, on a " +
+      "Edits a task's ticket fields — title, description, context, priority, labels and notes — " + (CONNECTORS_ENABLED ? "its `connectors`, " : "") + "and, on a " +
       "review-only ticket, its `reviewMetadata`. Only the fields you send change; inside `reviewMetadata` only the " +
       "keys you send change, and `null`, `\"\"` or `[]` clears one. Description and context can't change while the " +
       "task is running. Run settings (repos, provider, schedule, …) are edited from the UI or the MCP update_task tool.",
@@ -570,7 +571,7 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
       { name: "priority", type: "string", description: "'low' | 'normal' | 'high' | 'urgent'." },
       { name: "labels", type: "array", description: "Replaces the labels; null or [] clears them." },
       { name: "notes", type: "string", description: "Replaces the notes; null clears them." },
-      { name: "connectors", type: "array", description: "Replaces the connectors the task may use (e.g. [\"gmail\", \"notion\"]); null or [] = none. Applies from the next run." },
+      ...(CONNECTORS_ENABLED ? [{ name: "connectors", type: "array", description: "Replaces the connectors the task may use (e.g. [\"gmail\", \"notion\"]); null or [] = none. Applies from the next run." }] : []),
       { name: "reviewMetadata", type: "object", description: "Review-only tickets: { repo?, branch?, commits?, prUrl? } — same rules as on create." },
     ],
     bodyExample: JSON.stringify(
@@ -903,7 +904,7 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
       "is already saved, including as the same repo in another form (SSH `git@github.com:acme/api.git` vs HTTPS " +
       "`https://github.com/acme/api.git`); change it with the update endpoint instead. Invalid values are a 400, and " +
       "so are the removed settings `defaultConnectors`, `suggestionsEnabled`, `suggestionsSchedule` and " +
-      "`suggestionsMaxProposals` (connectors are chosen per task, per agent or as a workload default; agents propose work).",
+      "`suggestionsMaxProposals` (" + (CONNECTORS_ENABLED ? "connectors are chosen per task, per agent or as a workload default; " : "") + "agents propose work).",
     bodyParams: [
       { name: "url", type: "string", required: true, description: "Clone URL (HTTPS or SSH)." },
       { name: "alias", type: "string", description: "Short name, also the folder the repo is cloned into. Defaults to the repo name from the URL." },
@@ -1326,7 +1327,7 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     path: "/api/v1/recent",
     summary: "List recent tasks",
     description:
-      "What the app's Recent list and Home's Recent grid show, for the account that created the API key (a key with no account " +
+      "Recent tasks for the account that created the API key (a key with no account " +
       "uses the shared pins of the app when sign-in is off): pinned tasks first (newest pin first), then the most recently " +
       "updated tasks, `limit` in all. Each item has `taskId`, `title`, `workload`, the raw `status` and the `statusLabel` the " +
       "app shows (Running, Needs you, In review, Failed, Queued, Scheduled …) with its `tone`, `needsYou` (awaiting a decision, " +
@@ -1335,7 +1336,7 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
       "number of pins. Recurring templates never appear. Errors: 400 `invalid_request`.",
     queryParams: [
       { name: "pinnedOnly", type: "boolean", description: "`true` = only pinned tasks." },
-      { name: "limit", type: "number", description: "At most this many (1–50, default 9 — the Home grid's size)." },
+      { name: "limit", type: "number", description: "At most this many (1–50, default 9)." },
     ],
     successStatus: 200,
     responseExample: JSON.stringify({
@@ -1352,7 +1353,7 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     path: "/api/v1/recent/{taskId}/pin",
     summary: "Pin a task in Recent",
     description:
-      "Pins a task to the top of Home's Recent grid for the API key's account, on every device. Idempotent: pinning a pinned " +
+      "Pins a task to the top of the recent tasks for the API key's account. Idempotent: pinning a pinned " +
       "task keeps its original `pinnedAt`. Errors: 400 `invalid_request` (a recurring template), 404 `not_found`.",
     pathParams: [{ name: "taskId", type: "string", required: true, description: "The task's id.", example: "clt9task0001" }],
     successStatus: 200,
@@ -1379,7 +1380,7 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
       "Rules that make risky actions wait for a human: `push_protected_branch` (the worker pushing straight to a branch in " +
       "`config.branches`), `public_post`, `external_message` (Gmail's send tool is blocked until approved), `cost_over` (a task " +
       "estimated over `config.usd` before it starts) and `use_secret` (a run being handed stored credentials matching " +
-      "`config.secrets`: `connector:<type>`, `mcp:<server>`, `tool:<id>`, globs allowed, empty = any). Each rule has a `scope` " +
+      "`config.secrets`: " + (CONNECTORS_ENABLED ? "`connector:<type>`, " : "") + "`mcp:<server>`, `tool:<id>`, globs allowed, empty = any). Each rule has a `scope` " +
       "(`global`, or `agent` with `agentId`: that agent's tasks in every repository it works in) and an `effect`: `require` asks " +
       "first, `allow` exempts from a broader rule. The most specific matching rule decides (agent > global; `require` beats " +
       "`allow` within a scope). There are no repository-scoped rules: `scope=repository` or `repoUrl` is a 400.",

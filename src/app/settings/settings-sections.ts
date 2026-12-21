@@ -2,6 +2,8 @@
 // the sidebar shows. Pure data (no React) so the search index and its test can
 // check against it. Add a page here when adding a new /settings/* route.
 
+import { CONNECTORS_ENABLED } from "@/lib/connectors/registry";
+
 export interface SettingsPage {
   /** Route, e.g. "/settings/general". */
   href: string;
@@ -77,8 +79,10 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
       },
       {
         href: "/settings/connectors",
-        label: "Connectors",
-        description: "Google Calendar, Gmail, Google Drive and Notion accounts agents can use, read-only by default.",
+        label: CONNECTORS_ENABLED ? "Connectors" : "Vault",
+        description: CONNECTORS_ENABLED
+          ? "Google Calendar, Gmail, Google Drive and Notion accounts agents can use, read-only by default."
+          : "Encrypted API keys and other secrets, granted to the tasks and agents that need them.",
       },
       {
         href: "/settings/approvals",

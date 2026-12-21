@@ -1,5 +1,4 @@
-// Recent tasks and their pins: the service layer behind the sidebar's Recent list and Home's
-// Recent grid (src/lib/home-recent-store.ts adds the grid's rich previews), the MCP tools
+// Recent tasks and their pins: the service layer behind the MCP tools
 // list_recent / pin_item / unpin_item (src/lib/mcp/recent-tools.ts), GET /api/v1/recent and
 // POST/DELETE /api/v1/recent/{taskId}/pin, and the app's own /api/recent/* routes.
 //
@@ -47,7 +46,7 @@ export interface RecentItem {
   pinned: boolean;
   pinnedAt: string | null;
   updatedAt: string;
-  /** Which preview the Home card shows: html, image, video, markdown, pr or placeholder. */
+  /** What kind of output the task has to preview: html, image, video, markdown, pr or placeholder. */
   previewType: RecentPreview["kind"];
 }
 

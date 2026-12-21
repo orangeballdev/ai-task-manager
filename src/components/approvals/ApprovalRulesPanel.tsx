@@ -4,6 +4,7 @@
 // Rules & Permissions and the agent page's tab (rules aren't set per repository). Rules save
 // immediately. Pure rules: src/lib/approval-rules.ts. On the global scope it also shows the
 // one-time notice of how old repository rules were converted.
+import { CONNECTORS_ENABLED } from "@/lib/connectors/registry";
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { toast } from "sonner";
@@ -251,9 +252,9 @@ export function ApprovalRulesPanel({ scope, agentId }: { scope: RuleScope; agent
           {draft.action === "use_secret" && (
             <div className="flex flex-col gap-1.5">
               <Label className="text-xs" htmlFor="rule-secrets">Secrets</Label>
-              <Input id="rule-secrets" className="h-9 sm:h-8" value={draft.secrets} onChange={(e) => setDraft({ ...draft, secrets: e.target.value })} placeholder="Blank = any · connector:gmail, mcp:*, tool:github-cli, vault:stripe-*" />
+              <Input id="rule-secrets" className="h-9 sm:h-8" value={draft.secrets} onChange={(e) => setDraft({ ...draft, secrets: e.target.value })} placeholder={`Blank = any · ${CONNECTORS_ENABLED ? "connector:gmail, " : ""}mcp:*, tool:github-cli, vault:stripe-*`} />
               <p className="text-xs text-muted-foreground">
-                <code>connector:&lt;type&gt;</code> for a connected account, <code>mcp:&lt;server&gt;</code> for an MCP server&apos;s credentials,{" "}
+                {CONNECTORS_ENABLED && <><code>connector:&lt;type&gt;</code> for a connected account, </>}<code>mcp:&lt;server&gt;</code> for an MCP server&apos;s credentials,{" "}
                 <code>tool:&lt;id&gt;</code> for an agent tool&apos;s token, <code>vault:&lt;name&gt;</code> for a vault secret. Asked once per task, before it starts.
               </p>
             </div>

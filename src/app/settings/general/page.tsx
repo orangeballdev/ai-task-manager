@@ -5,6 +5,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { toast } from "sonner";
+import { DEFAULT_HOME_PAGE, resolveHomePage } from "@/lib/tasks-home";
 import { Flame } from "lucide-react";
 import SettingsSection from "../_components/SettingsSection";
 import LayoutPreferences from "../_components/LayoutPreferences";
@@ -20,11 +21,10 @@ async function saveSetting(key: string, value: string) {
 }
 
 const HOME_PAGE_OPTIONS: { value: string; label: string }[] = [
-  { value: "/home", label: "Home" },
-  { value: "/tasks", label: "Tasks" },
-  { value: "/tasks/kanban", label: "Board" },
+  { value: "/chat", label: "Assistant" },
+  { value: "/tasks/kanban", label: "Task board" },
+  { value: "/tasks", label: "Task list" },
   { value: "/tasks/new", label: "New Task" },
-  { value: "/chat", label: "Chat" },
   { value: "/analytics", label: "Analytics" },
 ];
 
@@ -33,7 +33,7 @@ export default function GeneralSettingsPage() {
   const [timeout, setTimeout_] = useState("60");
   const [concurrentTasks, setConcurrentTasks] = useState("1");
   const [maxAutoRetries, setMaxAutoRetries] = useState("0");
-  const [homePage, setHomePage] = useState("/home");
+  const [homePage, setHomePage] = useState(DEFAULT_HOME_PAGE);
   const [taskBoardEnabled, setTaskBoardEnabled] = useState(true);
   const [hailMaryEnabled, setHailMaryEnabled] = useState(true);
   const [hailMaryThreshold, setHailMaryThreshold] = useState("20");
@@ -53,7 +53,7 @@ export default function GeneralSettingsPage() {
         if (data.task_timeout_minutes) setTimeout_(data.task_timeout_minutes);
         if (data.concurrent_tasks) setConcurrentTasks(data.concurrent_tasks);
         if (data.max_auto_retries) setMaxAutoRetries(data.max_auto_retries);
-        if (data.home_page) setHomePage(data.home_page === "/" ? "/home" : data.home_page);
+        if (data.home_page) setHomePage(resolveHomePage(data.home_page));
         // Enabled by default: only an explicit "false" turns it off.
         setTaskBoardEnabled(data.task_board_enabled !== "false");
         setHailMaryEnabled(data.hail_mary_enabled !== "false");
@@ -340,7 +340,7 @@ export default function GeneralSettingsPage() {
           </CardHeader>
           <CardContent className="flex flex-col gap-4">
             <p className="text-sm text-muted-foreground">
-              The page shown when you load the app and the page the logo links to. Defaults to Tasks.
+              The page shown when you load the app and the page the logo links to. Defaults to the Assistant.
             </p>
             <div className="flex flex-col gap-2 max-w-xs">
               <Label htmlFor="homePage">Home page</Label>

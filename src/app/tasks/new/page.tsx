@@ -15,7 +15,7 @@ import type { StorageInputSpec, StorageOutputSpec } from "@/lib/storage";
 import { DEFAULT_PRIORITY, normalizePriority } from "@/lib/priority";
 import { normalizeEffort, normalizeEffortChoice } from "@/lib/effort";
 import { normalizeToolAccess, type ToolAccessMap } from "@/lib/agent-tools";
-import { normalizeConnectorSelection } from "@/lib/connectors/registry";
+import { CONNECTORS_ENABLED, normalizeConnectorSelection } from "@/lib/connectors/registry";
 import { getAnalytics } from "@/components/WebAnalytics";
 import { ReviewTaskForm } from "@/components/ReviewTaskForm";
 
@@ -142,6 +142,7 @@ function NewTaskPageContent() {
   }
   const [draftRestored, setDraftRestored] = useState(false);
   useEffect(() => {
+    if (!CONNECTORS_ENABLED) return;
     let cancelled = false;
     fetch("/api/connectors")
       .then((r) => (r.ok ? r.json() : null))
@@ -194,7 +195,7 @@ function NewTaskPageContent() {
     fetch("/api/settings")
       .then((r) => r.json())
       .then((data: Record<string, string>) => {
-        if (data.home_page && data.home_page !== "/") setHomePage(data.home_page);
+        if (data.home_page && data.home_page !== "/" && data.home_page !== "/home") setHomePage(data.home_page);
         setAutoEnhanceDescription(data.auto_enhance_description === "true");
         setAutoApplyPreviousRunSettings(data.git_auto_apply_previous_run_settings === "true");
         // When the global Smart Provider Picker is enabled, default new tasks to it
@@ -821,7 +822,7 @@ function NewTaskPageContent() {
           priority,
           effort: clearedIfTouched("effort", effort || undefined),
           toolAccess,
-          connectors: (plugin.sections as string[]).includes("connectors") ? connectors : [],
+          connectors: CONNECTORS_ENABLED && (plugin.sections as string[]).includes("connectors") ? connectors : [],
           systemPrompt: systemPrompt || undefined,
           createValidationTask: clearedIfTouched("createValidationTask", createValidationTask || undefined),
           allowSubtasks: clearedIfTouched("allowSubtasks", allowSubtasks || undefined),

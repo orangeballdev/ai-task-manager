@@ -82,7 +82,7 @@ services:
       AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
       AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
       AWS_REGION: ${AWS_REGION:-}
-      # Connectors (Settings -> Connectors): OAuth apps for Google and Notion. Optional;
+      # Connectors (switched off for now): OAuth apps for Google and Notion. Optional;
       # they can also be entered in the app. Both the app and the worker need them.
       CONNECTORS_GOOGLE_CLIENT_ID: ${CONNECTORS_GOOGLE_CLIENT_ID:-}
       CONNECTORS_GOOGLE_CLIENT_SECRET: ${CONNECTORS_GOOGLE_CLIENT_SECRET:-}
@@ -134,7 +134,7 @@ services:
       AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
       AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
       AWS_REGION: ${AWS_REGION:-}
-      # Connectors (Settings -> Connectors): OAuth apps for Google and Notion. Optional;
+      # Connectors (switched off for now): OAuth apps for Google and Notion. Optional;
       # they can also be entered in the app. Both the app and the worker need them.
       CONNECTORS_GOOGLE_CLIENT_ID: ${CONNECTORS_GOOGLE_CLIENT_ID:-}
       CONNECTORS_GOOGLE_CLIENT_SECRET: ${CONNECTORS_GOOGLE_CLIENT_SECRET:-}

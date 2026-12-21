@@ -1,10 +1,11 @@
-import Link from "next/link";
 import { prisma } from "@/lib/db";
 import { getProvider } from "@/lib/smart-provider";
 import { TasksPageView } from "@/components/TasksPageView";
 import { WorkerStatus } from "@/components/WorkerStatus";
 import { RememberTasksView } from "@/components/RememberTasksView";
-import { buttonVariants } from "@/components/ui/button";
+import { TasksTabs } from "@/components/TasksTabs";
+import { loadTasksTabs } from "@/lib/tasks-tabs-store";
+import { upcomingTasks } from "@/lib/tasks-tabs";
 import type { Task } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
@@ -13,7 +14,8 @@ function thirtyDaysAgo(): Date {
   return new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
 }
 
-export default async function TasksPage() {
+export default async function TasksPage({ searchParams }: { searchParams: Promise<{ tab?: string }> }) {
+  const [{ tab }, tabs] = await Promise.all([searchParams, loadTasksTabs()]);
   const webhookEvents = await prisma.webhookEvent.findMany({
     where: { taskId: { not: null } },
     select: { taskId: true },
@@ -90,10 +92,8 @@ export default async function TasksPage() {
   return (
     <div className="w-full">
       <RememberTasksView view="list" />
-      <div className="flex items-center justify-between mb-6">
-        <h1 className="text-2xl font-bold">Tasks</h1>
-        <Link href="/tasks/new" className={buttonVariants()}>+ New Task</Link>
-      </div>
+      <h1 className="sr-only">Tasks</h1>
+      <TasksTabs active={tab === "scheduled" ? "scheduled" : "list"} {...tabs} />
 
       <WorkerStatus />
 
@@ -101,6 +101,7 @@ export default async function TasksPage() {
         tasks={injectProvider(adHocTasks) as unknown as Task[]}
         scheduledTasks={injectProvider(scheduledTasks) as unknown as Task[]}
         webhookTasks={injectProvider(webhookTasks) as unknown as Task[]}
+        upcoming={upcomingTasks([...adHocTasks, ...scheduledTasks, ...webhookTasks] as unknown as Task[])}
         recurringTemplates={recurringTemplates as unknown as Task[]}
         instanceStats={instanceStats}
       />

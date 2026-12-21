@@ -143,7 +143,7 @@ describe("wake and the cycle runner", () => {
 
   it("escalates to one read-only planning run, then turns its actions into agent-owned tasks and proposals", async () => {
     const team = await prisma.team.create({ data: { name: "Coder + reviewer" } });
-    const a = await newAgent({ teamId: team.id, connectors: ["gmail"], budgets: { perCycleTokens: 10000, perWeekTokens: 100000 } });
+    const a = await newAgent({ teamId: team.id, budgets: { perCycleTokens: 10000, perWeekTokens: 100000 } });
     await store.wakeAgent(a.id);
     await store.runAgentCycleTick(new Date(), deps({ resolveTier: async () => ({ model: "strong-model" }) }));
 
@@ -190,7 +190,7 @@ describe("wake and the cycle runner", () => {
     assert.equal(tasks[1].dependsOnTaskId, tasks[0].id);
     for (const t of tasks) {
       assert.equal(t.teamId, team.id);
-      assert.deepEqual(JSON.parse(t.connectors), ["gmail"]);
+      assert.equal(t.connectors, null);
       assert.deepEqual(JSON.parse(t.labels), ["agent"]);
       assert.equal(t.costBudget, null);
       assert.ok(t.tokenBudget > 0 && t.tokenBudget <= 100000, String(t.tokenBudget));
@@ -206,6 +206,42 @@ describe("wake and the cycle runner", () => {
     assert.equal(note.status, "pending");
     assert.equal(note.cycleId, cycle.id);
     assert.ok(recorded.some((x: { type: string; detail?: string }) => x.type === "memory" && /waiting in the Inbox/.test(x.detail ?? "")));
+  });
+
+  it("without repositories set, picks them from the saved ones", async () => {
+    const { upsertSavedRepo } = await import("../repos");
+    await upsertSavedRepo({ url: API, alias: "api" });
+    await upsertSavedRepo({ url: WEB, alias: "web" });
+    const a = await newAgent({ repos: [] });
+    await store.wakeAgent(a.id);
+    const pickApi: CycleDeps["triage"] = async () => ({ text: '{"work": true, "reason": "Go", "repos": ["api"]}', model: "m", inputTokens: 1, outputTokens: 1, cost: null });
+    await store.runAgentCycleTick(new Date(), deps({ triage: pickApi }));
+    const cycle = await prisma.agentCycle.findFirst({});
+    assert.match(cycle.inputSummary, /## Available repositories[^\n]*\n(- .*\n)*- api: /);
+    const plan = await prisma.task.findUnique({ where: { id: cycle.taskId }, include: { repos: true } });
+    assert.deepEqual(plan.repos.map((r: { url: string }) => r.url), [API]);
+
+    await finishTask(plan.id);
+    const actions = JSON.stringify({
+      tasks: [
+        { title: "Fix web", description: "d", repos: ["Web"] },
+        { title: "Lost", description: "d", repos: ["nope"] },
+        { title: "Research", description: "d" },
+      ],
+    });
+    await store.runAgentCycleTick(new Date(), deps({ readActions: () => actions }));
+    const tasks = await prisma.task.findMany({ where: { agentId: a.id, id: { not: plan.id } }, include: { repos: true }, orderBy: { title: "asc" } });
+    assert.deepEqual(tasks.map((t: { title: string; repos: { url: string }[] }) => [t.title, t.repos.map((r) => r.url)]), [["Fix web", [WEB]], ["Research", []]]);
+    assert.match((await prisma.agentCycle.findUnique({ where: { id: cycle.id } })).actions, /Lost.*unknown repositories nope/);
+  });
+
+  it("accepts saved repository names and refuses unknown ones", async () => {
+    const { upsertSavedRepo } = await import("../repos");
+    await upsertSavedRepo({ url: API, alias: "api" });
+    const a = await newAgent({ repos: ["api"] });
+    assert.deepEqual(a.repos, [{ url: API, alias: "api" }]);
+    const bad = await store.createAgent({ name: "x", goal: "y", repos: ["nope"] });
+    assert.equal(bad.ok, false);
   });
 
   it("never creates more than maxNewTasksPerCycle tasks and proposals together", async () => {

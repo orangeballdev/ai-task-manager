@@ -1,5 +1,6 @@
 // Registry of documentation topics served by the MCP `get_docs` tool. Each topic is the same
 // content as its /docs page (see the per-topic modules), rendered as markdown for this deployment.
+import { CONNECTORS_ENABLED } from "../connectors/registry";
 import { API_ENDPOINTS } from "@/lib/api-endpoints";
 import { buildDocsSearchIndex, type DocsSearchEntry } from "@/lib/docs-search";
 import { WORKLOAD_PLUGINS } from "@/plugins/registry";
@@ -129,11 +130,13 @@ export const DOCS_TOPICS: DocsTopic[] = [
   },
   {
     id: "connectors",
-    title: "Connectors",
+    title: CONNECTORS_ENABLED ? "Connectors" : "Vault",
     path: "/docs/connectors",
-    summary: "Connect Google Calendar, Gmail, Google Drive and Notion so agents can use them as tools: OAuth app setup and env vars, read-only by default with opt-in write access, selecting connectors per task (form, REST `connectors`, MCP), the tools and their size limits, the audit log, an example weekly-report recurring task, and the Vault: encrypted API keys granted per task/agent, injected as env vars, scrubbed from logs, with per-use approval and an access log.",
+    summary: CONNECTORS_ENABLED
+      ? "Connect Google Calendar, Gmail, Google Drive and Notion so agents can use them as tools: OAuth app setup and env vars, read-only by default with opt-in write access, selecting connectors per task (form, REST `connectors`, MCP), the tools and their size limits, the audit log, an example weekly-report recurring task, and the Vault: encrypted API keys granted per task/agent, injected as env vars, scrubbed from logs, with per-use approval and an access log."
+      : "Encrypted API keys and other secrets, granted per task or agent, injected as env vars at run time, scrubbed from logs, with per-use approval and an access log.",
     render: (origin) => connectorsDocsMarkdown(origin),
-    anchors: {
+    anchors: !CONNECTORS_ENABLED ? { "": "overview", "How it works": "vault", Troubleshooting: "troubleshooting" } : {
       "": "overview",
       "Setting up the OAuth apps": "setup",
       "Connecting an account": "connecting",

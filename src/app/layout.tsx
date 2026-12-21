@@ -20,7 +20,6 @@ import { USER_MONITORING_KEYS, resolveUserMonitoring } from "@/lib/user-monitori
 import { countPendingSuggestions } from "@/lib/rule-suggestions-store";
 import { countPendingProposals } from "@/lib/task-suggestions-store";
 import { loadShellData } from "@/lib/shell-store";
-import { SIDEBAR_BOOT_SCRIPT } from "@/lib/shell";
 
 // Calm Duet type: Inter for everything, JetBrains Mono for repos and paths.
 const inter = Inter({
@@ -98,16 +97,12 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   const pendingProposals = await countPendingProposals();
   const monitoringRows = await prisma.setting.findMany({ where: { key: { in: Object.values(USER_MONITORING_KEYS) } } });
   const userMonitoring = resolveUserMonitoring(Object.fromEntries(monitoringRows.map((r: { key: string; value: string }) => [r.key, r.value])));
-  // The shell's first copy of Recent / the Inbox badge / spend; the sidebar refreshes it from /api/shell.
+  // The shell's first copy of the Inbox badge, agents and recent tasks (⌘K); the rail refreshes it from /api/shell.
   const shellData = await loadShellData(session?.user.id ?? null);
 
   return (
-    // suppressHydrationWarning: SIDEBAR_BOOT_SCRIPT sets data-sidebar on <html> before React hydrates.
+    // suppressHydrationWarning: next-themes sets the theme class on <html> before React hydrates.
     <html lang="en" className={`app-frame ${inter.variable} ${jetbrainsMono.variable} antialiased`} suppressHydrationWarning>
-      <head>
-        {/* Applies the remembered collapsed sidebar before first paint (no flash). */}
-        <script dangerouslySetInnerHTML={{ __html: SIDEBAR_BOOT_SCRIPT }} />
-      </head>
       <body className="bg-background text-foreground">
         <ThemeProvider>
           <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-[200] focus:rounded-md focus:bg-background focus:px-3 focus:py-2 focus:ring-2 focus:ring-ring">

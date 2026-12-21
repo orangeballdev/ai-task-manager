@@ -56,8 +56,10 @@ test("search index anchors exist on their page", () => {
       sources.set(dir, [...files.map((f) => readFileSync(path.join(dir, f), "utf8")), ...extra, shared].join("\n"));
     }
     const src = sources.get(dir)!;
+    // The Git host cards share one component, whose id is built from the host's.
+    const gitHost = /^(github|gitlab|bitbucket)-integration$/.test(entry.anchor) && src.includes("id={`${id}-integration`}");
     assert.ok(
-      src.includes(`"${entry.anchor}"`),
+      gitHost || src.includes(`"${entry.anchor}"`),
       `${entry.title}: anchor #${entry.anchor} not found under ${entry.href}`,
     );
   }

@@ -1,57 +1,38 @@
 "use client";
-// The Calm Duet app shell: dark icon rail + light sidebar + main area with a page header.
+// The Calm Duet app shell: one dark icon rail + main area with a page header.
 // The shell fills exactly the viewport; only the content column scrolls (shellFrame()).
-// Collapsing (icon rail only) is remembered in localStorage and applied before paint via
-// <html data-sidebar> (SIDEBAR_BOOT_SCRIPT in the root layout). Below 900px the rail and
-// the sidebar become one drawer opened from the page header; Esc, the scrim or following
-// a link closes it. ⌘K / Ctrl-K opens the command palette. Layout rules: src/lib/shell.ts.
-import { Suspense, useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
+// Below 900px the rail becomes a labelled drawer opened from the page header; Esc, the scrim,
+// its close button or following a link closes it. ⌘K / Ctrl-K opens the command palette.
+// Layout rules: src/lib/shell.ts.
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { usePathname, useRouter } from "next/navigation";
 import {
   activeNavKey,
   buildPaletteItems,
   CHAT_RUNNING_REFRESH_MS,
   finishedChats,
   pageMetaFor,
-  readSidebarCollapsed,
   shellFrame,
   shellReducer,
   SHELL_REFRESH_EVENT,
-  writeSidebarCollapsed,
   type ShellData,
 } from "@/lib/shell";
 import { toast } from "sonner";
 import { IconRail } from "./IconRail";
-import { Sidebar, type ShellUser } from "./Sidebar";
 import { PageHeader } from "./PageHeader";
 import { CommandPalette } from "./CommandPalette";
 import { AboutDialog } from "@/components/AboutModal";
 import { useProviderHealth } from "@/components/provider-health/useProviderHealth";
 import type { BuildInfo } from "@/lib/build-info";
+import type { YouMenuUser } from "@/lib/you-menu";
 
-/** How often the sidebar refreshes Recent / the Inbox badge / spend while the tab is visible. */
+/** How often the rail refreshes its Inbox / Agents badges (and the palette's recent tasks) while the tab is visible. */
 const REFRESH_MS = 30_000;
-
-function safeLocalStorage(): Storage | null {
-  try {
-    return typeof window === "undefined" ? null : window.localStorage;
-  } catch {
-    return null;
-  }
-}
-
-/** Reads ?workload= (the rail's workload icons) in its own Suspense boundary. */
-function WorkloadParam({ onChange }: { onChange: (w: string | null) => void }) {
-  const params = useSearchParams();
-  const workload = params.get("workload");
-  useEffect(() => onChange(workload), [workload, onChange]);
-  return null;
-}
 
 export interface AppShellProps {
   initialData: ShellData;
   /** The signed-in user (null without a session, or while sign-in is off). */
-  user: ShellUser | null;
+  user: YouMenuUser | null;
   /**
    * "Require sign-in" (authRequired(), Settings → Security). Off: no Sign in, Sign out or
    * account items anywhere in the shell.
@@ -73,8 +54,7 @@ export interface AppShellProps {
 export function AppShell({ initialData, user, authEnabled, buildInfo, taskBoardEnabled, pendingProposals, pendingSuggestions, docsUrl, banner, footer, children }: AppShellProps) {
   const pathname = usePathname() ?? "/";
   const router = useRouter();
-  const [workload, setWorkload] = useState<string | null>(null);
-  const [state, dispatch] = useReducer(shellReducer, { collapsed: false, drawerOpen: false });
+  const [state, dispatch] = useReducer(shellReducer, { drawerOpen: false });
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const openHelp = useCallback(() => setHelpOpen(true), []);
@@ -86,25 +66,6 @@ export function AppShell({ initialData, user, authEnabled, buildInfo, taskBoardE
   const menuButtonRef = useRef<HTMLButtonElement>(null);
   const drawerRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
-  const hydrated = useRef(false);
-
-  // Restore the remembered collapsed state (the boot script already applied it to <html>).
-  useEffect(() => {
-    if (readSidebarCollapsed(safeLocalStorage())) dispatch({ type: "set-collapsed", collapsed: true });
-  }, []);
-
-  // Mirror collapsed onto <html data-sidebar> (CSS hides the sidebar) and remember it.
-  useEffect(() => {
-    if (!hydrated.current) {
-      // First run: nothing changed yet (the restore above re-runs this with the stored value).
-      hydrated.current = true;
-      return;
-    }
-    const root = document.documentElement;
-    if (state.collapsed) root.dataset.sidebar = "collapsed";
-    else delete root.dataset.sidebar;
-    writeSidebarCollapsed(safeLocalStorage(), state.collapsed);
-  }, [state.collapsed]);
 
   // Following a link closes the drawer.
   useEffect(() => {
@@ -150,7 +111,7 @@ export function AppShell({ initialData, user, authEnabled, buildInfo, taskBoardE
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  // Keep Recent / the Inbox badge / spend fresh.
+  // Keep the Inbox badge, agents and the palette's recent tasks fresh.
   const refresh = useCallback(async () => {
     if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
     try {
@@ -163,7 +124,7 @@ export function AppShell({ initialData, user, authEnabled, buildInfo, taskBoardE
   useEffect(() => {
     const t = setInterval(refresh, REFRESH_MS);
     document.addEventListener("visibilitychange", refresh);
-    // A page that just changed what the sidebar shows (an Inbox decision) asks for a refresh now.
+    // A page that just changed what the rail shows (an Inbox decision) asks for a refresh now.
     window.addEventListener(SHELL_REFRESH_EVENT, refresh);
     return () => {
       clearInterval(t);
@@ -194,9 +155,8 @@ export function AppShell({ initialData, user, authEnabled, buildInfo, taskBoardE
     if (pathname !== firstPath.current) void refresh();
   }, [pathname, refresh]);
 
-  const active = activeNavKey(pathname, workload);
+  const active = activeNavKey(pathname);
   const meta = pageMetaFor(pathname);
-  const activeTaskId = /^\/tasks\/(?!new$|kanban$)([^/]+)/.exec(pathname)?.[1] ?? null;
   const paletteItems = useMemo(
     () => buildPaletteItems({ needsYouCount: data.needsYouCount, recent: data.recent, workloads: data.workloads, taskBoardEnabled, pendingProposals, pendingSuggestions, docsUrl }),
     [data, taskBoardEnabled, pendingProposals, pendingSuggestions, docsUrl],
@@ -209,35 +169,16 @@ export function AppShell({ initialData, user, authEnabled, buildInfo, taskBoardE
 
   return (
     <div className={frame.shell} data-drawer={state.drawerOpen ? "open" : "closed"} data-testid="app-shell">
-      <Suspense fallback={null}>
-        <WorkloadParam onChange={setWorkload} />
-      </Suspense>
       <div id="shell-drawer" ref={drawerRef} className="contents">
         <IconRail
-          active={active}
-          workloads={data.workloads}
-          collapsed={state.collapsed}
-          drawerOpen={state.drawerOpen}
-          onToggleSidebar={() => dispatch({ type: "toggle-sidebar", width: window.innerWidth })}
-          onSearch={() => setPaletteOpen(true)}
-          onNavigate={closeDrawer}
-          chatApprovals={data.chatApprovals}
-          taskBoardEnabled={taskBoardEnabled}
-          you={you}
-        />
-        <Sidebar
           data={data}
           active={active}
-          activeTaskId={activeTaskId}
-          user={you.user}
-          authEnabled={authEnabled}
-          health={health}
-          onHelp={onHelp}
+          onSearch={() => { closeDrawer(); setPaletteOpen(true); }}
+          onNavigate={closeDrawer}
           taskBoardEnabled={taskBoardEnabled}
           pendingProposals={pendingProposals}
           pendingSuggestions={pendingSuggestions}
-          docsUrl={docsUrl}
-          onNavigate={closeDrawer}
+          you={you}
         />
       </div>
       <div className="shell-scrim" onClick={closeDrawer} aria-hidden="true" data-testid="drawer-scrim" />

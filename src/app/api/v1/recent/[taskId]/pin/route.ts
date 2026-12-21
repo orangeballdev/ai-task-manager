@@ -3,7 +3,7 @@ import { authenticateApiRequest, apiError } from "@/lib/api-auth";
 import { pinRecentTask, unpinRecentTask, type RecentResult } from "@/lib/recent-store";
 
 // Public API — pin (POST) or unpin (DELETE) a task at the top of Recent for the API key's
-// account. Same service layer as the Home grid and the MCP pin_item / unpin_item tools
+// account. Same service layer as the MCP pin_item / unpin_item tools
 // (src/lib/recent-store.ts). Documented in src/lib/api-endpoints.ts; keep the two in sync.
 
 function respond<T>(result: RecentResult<T>): NextResponse {

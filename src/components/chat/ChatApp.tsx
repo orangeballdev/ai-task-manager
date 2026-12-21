@@ -353,7 +353,7 @@ export function ChatApp() {
     if (activeRef.current === convId && epochRef.current.isCurrent(epoch) && !outcome.gone) setQueuePaused(pauseReason(outcome));
   }
 
-  // The Home hero's hand-off (/chat?q=…&workload=…&repo=…, see assistantHrefFor()): sent once
+  // A prompt link (/chat?q=…&workload=…&repo=…, see assistantHrefFor()): sent once
   // as the first message of a new chat, so the assistant turns it into tasks straight away.
   const handoffRef = useRef(false);
   useEffect(() => {

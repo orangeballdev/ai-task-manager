@@ -20,7 +20,7 @@ import {
   MIN_MEMORY_EXPIRY_CYCLES,
 } from "@/lib/agent-memory";
 import { getAgentMemory, proposeMemoryNote, updateAgentMemory, type MemoryServiceResult } from "@/lib/agent-memory-store";
-import { CONNECTOR_TYPE_IDS } from "@/lib/connectors/registry";
+import { CONNECTORS_ENABLED, CONNECTOR_TYPE_IDS } from "@/lib/connectors/registry";
 import {
   agentRunCaller,
   createAgent,
@@ -74,9 +74,9 @@ const AGENT_FIELDS = {
   repos: {
     type: ["array", "null"],
     items: { anyOf: [{ type: "string" }, { type: "object", properties: { url: { type: "string" }, alias: { type: "string" } }, required: ["url"] }] },
-    description: "Repositories it may work in (URLs or { url, alias }). Cycles read them; its tasks run in them.",
+    description: "Limit the agent to these repositories: names of saved or recently used ones, URLs, or { url, alias }. Usually leave it out (or null): the agent then works out the repositories from its goal and instructions, choosing among the saved and recently used ones.",
   },
-  connectors: { type: ["array", "null"], items: { type: "string", enum: [...CONNECTOR_TYPE_IDS] }, description: "Connectors its runs may use." },
+  ...(CONNECTORS_ENABLED && { connectors: { type: ["array", "null"], items: { type: "string", enum: [...CONNECTOR_TYPE_IDS] }, description: "Connectors its runs may use." } }),
   teamId: { type: ["string", "null"], description: "Team pipeline the tasks it creates run through (list_teams); null = a single agent." },
   schedule: { type: ["string", "null"], description: "Cron expression for scheduled wakes, e.g. \"0 9 * * 1-5\"; null = triggers / wake_agent only." },
   triggers: { type: ["array", "null"], items: { type: "string", enum: [...AGENT_TRIGGERS] }, description: "Events that wake it: one of its tasks finished or failed, or one of its proposals was decided." },
@@ -156,7 +156,7 @@ const createAgentTool: Tool = {
   annotations: { destructiveHint: false, idempotentHint: false },
   description:
     "Creates a goal-driven agent. name and goal are required. Give it a schedule (cron) and/or triggers so it wakes on its " +
-    "own, or wake it with wake_agent. Set budgets — they're enforced hard. The tasks it creates use its repos, connectors and team.",
+    "own, or wake it with wake_agent. Set budgets — they're enforced hard. The tasks it creates use its repos" + (CONNECTORS_ENABLED ? ", connectors" : "") + " and team.",
   inputSchema: { type: "object", properties: { ...AGENT_FIELDS }, required: ["name", "goal"], additionalProperties: false },
   async handler(args, ctx) {
     return { created: true, agent: unwrap(await createAgent(args, userOf(ctx))) };

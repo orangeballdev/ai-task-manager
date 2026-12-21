@@ -42,7 +42,7 @@ import {
   type TaskRuleScope,
 } from "./approval-rules";
 import { loadRulesForTask, taskRuleScope, type ApprovalRequestRow, type ApprovalRuleRow } from "./approval-rules-store";
-import { normalizeConnectorSelection, getConnectorType } from "./connectors/registry";
+import { activeConnectors, getConnectorType, serializeConnectors } from "./connectors/registry";
 import { resolveToolAccess } from "./agent-tools";
 import { loadAgentToolDefaults } from "./agent-tools-runtime";
 import { providerSupportsMcp } from "./mcp-servers";
@@ -146,7 +146,7 @@ export async function listTaskSecrets(prisma: PrismaLike, task: GateTask, provid
   const out: TaskSecret[] = [];
   const mcp = providerSupportsMcp(providerType);
   if (mcp) {
-    for (const type of normalizeConnectorSelection(task.connectors)) {
+    for (const type of activeConnectors(task.connectors)) {
       out.push({ id: `connector:${type}`, label: `${getConnectorType(type)?.name ?? type} account (connector)` });
     }
     const servers: { name: string; headers: string; env: string; authType: string }[] = await prisma.mcpServer.findMany({
@@ -283,7 +283,7 @@ export async function preRunApprovalGate(prisma: PrismaLike, task: GateTask, opt
 export async function approvalPromptSections(prisma: PrismaLike, task: GateTask, workspacePath: string, opts: { pushBranch: string | null }): Promise<string[]> {
   const state = await loadTaskApprovalState(prisma, task);
   const actions = (["public_post", "external_message"] as ApprovalAction[]).filter((a) => actionMayNeedApproval(state.rules, state.scope, a));
-  const selected = new Set(normalizeConnectorSelection(task.connectors));
+  const selected = new Set(activeConnectors(task.connectors));
   const gatedTools = Object.entries(CONNECTOR_TOOL_ACTIONS)
     .filter(([, g]) => selected.has(g.connector as never) && actionMayNeedApproval(state.rules, state.scope, g.action))
     .map(([tool]) => tool);
@@ -440,8 +440,8 @@ export async function pushOnlyApproval(prisma: PrismaLike, taskId: string): Prom
  * selection, agent tools turned off for this run, MCP servers excluded by name.
  */
 export function deniedSecretOverrides(task: GateTask, denied: Set<string>): { connectors: string | null; toolAccess: string | null; mcpExclude: string[] } {
-  if (denied.size === 0) return { connectors: task.connectors ?? null, toolAccess: task.toolAccess ?? null, mcpExclude: [] };
-  const connectors = normalizeConnectorSelection(task.connectors).filter((c) => !denied.has(`connector:${c}`));
+  if (denied.size === 0) return { connectors: serializeConnectors(activeConnectors(task.connectors)), toolAccess: task.toolAccess ?? null, mcpExclude: [] };
+  const connectors = activeConnectors(task.connectors).filter((c) => !denied.has(`connector:${c}`));
   let access: Record<string, boolean> = {};
   try {
     const parsed = JSON.parse(task.toolAccess || "{}");

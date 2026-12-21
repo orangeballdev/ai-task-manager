@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { lastTasksViewFromCookie, resolveTasksHome } from "../tasks-home";
+import { lastTasksViewFromCookie, resolveHomePage, resolveTasksHome } from "../tasks-home";
 
 test("an explicit from wins", () => {
   assert.equal(resolveTasksHome({ from: "kanban", lastView: "list" }), "/tasks/kanban");
@@ -17,6 +17,16 @@ test("falls back to the last tasks view, then a tasks home page, then /tasks", (
 test("the board is skipped while it's disabled", () => {
   assert.equal(resolveTasksHome({ lastView: "kanban", boardEnabled: false }), "/tasks");
   assert.equal(resolveTasksHome({ from: "kanban", boardEnabled: false, homePage: "/tasks" }), "/tasks");
+});
+
+test("the home page is the assistant chat unless another page is picked", () => {
+  for (const unset of [undefined, null, "", "/", "/home"]) {
+    assert.equal(resolveHomePage(unset), "/chat");
+    assert.equal(resolveHomePage(unset, false), "/chat");
+  }
+  assert.equal(resolveHomePage("/tasks/kanban"), "/tasks/kanban");
+  assert.equal(resolveHomePage("/analytics"), "/analytics");
+  assert.equal(resolveHomePage("/tasks/kanban", false), "/tasks");
 });
 
 test("reads the view from a cookie string", () => {

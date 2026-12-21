@@ -11,7 +11,7 @@
 import { parseToolRequestState } from "@/lib/agent-packages";
 import { buildTeamProgressView, parseTeamProgress } from "@/lib/team-progress";
 import { prisma } from "@/lib/db";
-import { CONNECTOR_TYPES, CONNECTOR_TYPE_IDS, normalizeConnectorSelection } from "@/lib/connectors/registry";
+import { CONNECTORS_ENABLED, CONNECTOR_TYPES, CONNECTOR_TYPE_IDS, activeConnectors } from "@/lib/connectors/registry";
 import { WORKLOAD_PLUGINS } from "@/plugins/registry";
 import { publicStorageConnection } from "@/lib/storage";
 import { createUpload, SUGGESTED_UPLOAD_CHUNK_BYTES } from "@/lib/local-uploads";
@@ -517,7 +517,7 @@ const getTask: Tool = {
       }),
       recurringTemplate: task.recurringTemplate,
       allowSubtasks: task.allowSubtasks,
-      connectors: normalizeConnectorSelection(task.connectors),
+      connectors: activeConnectors(task.connectors),
       dependsOn: task.dependsOn,
       dependents: task.dependents,
       parentTask: task.parentTask,
@@ -1068,13 +1068,13 @@ const createTask: Tool = {
       dependsOnTaskId: { type: "string", description: "Don't run until this task has finished." },
       teamId: { type: "string", description: "Run through an agent team (see list_teams) instead of a single agent. Omit to use the repo's default team (defaultTeamId in list_repositories), if it has one; \"\" = run as a single agent anyway." },
       allowSubtasks: { type: "boolean", description: "Let the agent queue follow-up subtasks of its own. Omit to use the repo's default." },
-      connectors: {
+      ...(CONNECTORS_ENABLED && { connectors: {
         type: "array",
         items: { type: "string", enum: [...CONNECTOR_TYPE_IDS] },
         description: "Connected accounts the agent may use as tools (Settings → Connectors): " +
           CONNECTOR_TYPES.map((t) => `${t.id} (${t.name})`).join(", ") +
           ". Read-only unless write access is enabled on the connector. Omit to use the workload's default (Settings → Connectors); [] = none.",
-      },
+      } }),
       createValidationTask: { type: "boolean", description: "Spawn a follow-up validation task once this one completes. Omit to use the repo's default." },
       tokenBudget: { type: "integer", minimum: 1, description: "Max total tokens. Omit to use the repo's default." },
       costBudget: { type: "number", description: "Max spend in USD. Omit to use the repo's default." },
@@ -1278,11 +1278,11 @@ const updateTask: Tool = {
       dependsOnTaskId: { type: "string", description: "Don't run until this task has finished. Empty string removes the dependency." },
       teamId: { type: "string", description: "Run through an agent team (see list_teams). Empty string = single agent." },
       allowSubtasks: { type: "boolean", description: "Let the agent queue follow-up subtasks of its own." },
-      connectors: {
+      ...(CONNECTORS_ENABLED && { connectors: {
         type: ["array", "null"],
         items: { type: "string", enum: [...CONNECTOR_TYPE_IDS] },
         description: "Replaces the connectors the task may use (" + CONNECTOR_TYPE_IDS.join(", ") + "); [] or null = none. Applies from the next run.",
-      },
+      } }),
       tokenBudget: { type: ["integer", "null"], minimum: 0, description: "Max tokens; 0 or null removes the budget." },
       costBudget: { type: ["number", "null"], minimum: 0, description: "Max spend in USD; 0 or null removes the budget." },
       provider: {
@@ -1719,7 +1719,7 @@ export const MCP_TOOLS: Tool[] = [
   ...AGENT_MCP_TOOLS,
   // The Inbox (everything waiting for a human): list_inbox, get_inbox_item (read); decide_inbox_item (write).
   ...INBOX_TOOLS,
-  // Recent (the sidebar's Recent list and Home's grid) and its per-user pins: list_recent (read);
+  // Recent tasks and their per-user pins: list_recent (read);
   // pin_item, unpin_item (write).
   ...RECENT_TOOLS,
   // Approval rules (risky actions wait for the user): list_approval_rules, list_approval_decisions
@@ -1850,7 +1850,7 @@ export const MCP_INSTRUCTIONS = [
   "Agents can propose to-do tasks instead of creating them (suggested tasks). list_task_proposals reads them; " +
     "accept_task_proposal turns one into a task (backlog by default, start: true to run it) and dismiss_task_proposal " +
     "declines it with an optional reason. Repositories have no suggested-task scans, default connectors or approval " +
-    "rules of their own: proposing work, connectors and guardrails are set on agents (create_agent, update_agent, " +
+    "rules of their own: proposing work" + (CONNECTORS_ENABLED ? ", connectors" : "") + " and guardrails are set on agents (create_agent, update_agent, " +
     "create_approval_rule with scope agent).",
   "Agent teams are ordered pipelines of agents (e.g. Planner → Coder → Tester) a task can run through (teamId): " +
     "list_teams/get_team read them, and create_team (optionally with its members, in order), update_team, " +

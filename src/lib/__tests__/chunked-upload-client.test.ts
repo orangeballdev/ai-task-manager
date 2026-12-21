@@ -24,7 +24,9 @@ function fakeServer(size: number, plan: PutBehaviour[]) {
     const body = init!.body as Blob;
     if (behaviour === "hang") {
       return new Promise<Response>((_, reject) => {
-        init!.signal!.addEventListener("abort", () => reject(init!.signal!.reason));
+        // AbortSignal.timeout() doesn't keep Node running; a real pending request would.
+        const keepAlive = setInterval(() => {}, 1000);
+        init!.signal!.addEventListener("abort", () => { clearInterval(keepAlive); reject(init!.signal!.reason); });
       });
     }
     if (behaviour === "network") throw new TypeError("fetch failed");

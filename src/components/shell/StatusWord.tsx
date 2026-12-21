@@ -10,12 +10,3 @@ export function StatusWord({ label, tone, dot = true }: { label: string; tone: S
     </span>
   );
 }
-
-/** The blue "needs you" dot on a row. */
-export function NeedsYouDot() {
-  return (
-    <span className="size-2 shrink-0 rounded-full bg-status-unread" data-testid="needs-you-dot" title="Needs you">
-      <span className="sr-only">Needs you</span>
-    </span>
-  );
-}

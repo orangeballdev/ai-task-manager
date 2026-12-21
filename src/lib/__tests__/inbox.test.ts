@@ -30,6 +30,7 @@ import {
   sortInbox,
   writeInboxView,
   activeFilterChips,
+  inboxFilterMenus,
   applyReadState,
   chatActionItem,
   chatActionTargets,
@@ -58,7 +59,7 @@ function task(p: Partial<InboxTaskRow> = {}): InboxTaskRow {
   return {
     id: "t1", title: "Document billing", workload: "coding", status: "completed", reviewStatus: "in_review",
     prSummary: "## Summary\n\nAdded docs for 4 endpoints.\n\n- GET /invoices", prUrl: "https://github.com/a/b/pull/1",
-    teamProgress: null, toolRequest: null, agentId: null, updatedAt: new Date("2026-12-21T09:00:00"), repos: [{ alias: "api" }], ...p,
+    teamProgress: null, toolRequest: null, agentId: null, updatedAt: new Date("2026-12-21T09:00:00Z"), repos: [{ alias: "api" }], ...p,
   };
 }
 
@@ -393,6 +394,25 @@ describe("workload and repository filters", () => {
       "4 unread · 3 of 5 need you · 2 to approve · 3 to review",
     );
     assert.equal(inboxSummary(counts, { unread: 0 }), "0 unread · 5 need you · 2 to approve · 3 to review");
+  });
+});
+
+describe("the Filter menu", () => {
+  const items = [itemsForTask(task({ id: "t1" }), null)[0]];
+  const listing = { items, counts: inboxCounts(items), sources: inboxSources(items), workloads: [{ id: "coding", label: "Coding", count: 1 }, { id: "design", label: "Design", count: 0 }] };
+  const none = { type: null, agent: null, workload: null, repo: null, unread: false };
+
+  it("leaves out empty options and filters that couldn't narrow anything", () => {
+    const keys = inboxFilterMenus(listing, none).map((m) => m.key);
+    assert.ok(!keys.includes("type") && !keys.includes("workload") && !keys.includes("agent"));
+    const two = inboxFilterMenus({ ...listing, workloads: [...listing.workloads, { id: "video", label: "Video", count: 2 }] }, none);
+    assert.deepEqual(two.find((m) => m.key === "workload")?.options.map((o) => o.value), ["coding", "video"]);
+  });
+
+  it("keeps a picked value even with no items left, and drops Repository for other workloads", () => {
+    const menus = inboxFilterMenus(listing, { ...none, workload: "design", agent: "gone" });
+    assert.deepEqual(menus.map((m) => [m.key, m.value]), [["workload", "design"], ["agent", "gone"]]);
+    assert.deepEqual(menus[1].options.at(-1), { value: "gone", label: "gone", count: 0 });
   });
 });
 

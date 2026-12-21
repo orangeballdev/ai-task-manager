@@ -1,6 +1,5 @@
 /**
- * The "You" menu at the bottom of the nav (sidebar footer, and the icon rail while the sidebar
- * is collapsed): what it contains, and the warning dot on its trigger. Pure and client-safe,
+ * The "You" menu at the bottom of the nav (the foot of the icon rail): what it contains, and the warning dot on its trigger. Pure and client-safe,
  * so it's unit-tested (__tests__/shell-components.test.tsx); src/components/shell/YouMenu.tsx
  * renders it.
  *
@@ -23,14 +22,11 @@ import { PROVIDER_HEALTH_HREF } from "./provider-health-view";
 export const YOU_MENU_HEALTH_HREF = PROVIDER_HEALTH_HREF;
 
 /**
- * How the menu is placed: above the trigger, clamped to the viewport (Base UI flips/shifts it
+ * How the menu is placed: beside the rail, clamped to the viewport (Base UI flips/shifts it
  * to stay at least `collisionPadding` px inside the visible area, and caps its height to the
  * space available, scrolling inside).
  */
-export const YOU_MENU_POSITION = {
-  sidebar: { side: "top", align: "start", sideOffset: 6, collisionPadding: 8 },
-  rail: { side: "right", align: "end", sideOffset: 8, collisionPadding: 8 },
-} as const;
+export const YOU_MENU_POSITION = { side: "right", align: "end", sideOffset: 8, collisionPadding: 8 } as const;
 
 export interface YouMenuUser {
   name: string | null;

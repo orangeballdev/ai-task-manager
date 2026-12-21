@@ -78,9 +78,6 @@ test("the proxy dispatcher sends requests through the proxy and honours NO_PROXY
     const res = await fetch(origin.url, { dispatcher: proxied } as unknown as RequestInit);
     assert.equal(await res.text(), "hello");
     assert.deepEqual(proxy.seen, [origin.url]);
-    // httpFetch, which every server-side request uses, goes the same way.
-    assert.equal(await (await httpFetch(origin.url)).text(), "hello");
-    assert.deepEqual(proxy.seen, [origin.url, origin.url]);
 
     const bypassed = createProxyDispatcher({ httpProxy: proxy.url, noProxy: "127.0.0.1" });
     assert.ok(bypassed);

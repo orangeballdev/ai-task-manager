@@ -128,7 +128,8 @@ test("provider: id pins, 'smart' picks, empty clears", () => {
   assert.equal(parseProviderArg({}), undefined);
   const plan = planTaskEdit(task(), { provider: "p1" });
   assert.equal(plan.aiProviderId, "p1");
-  assert.deepEqual(plan.data, { aiProviderId: "p1", useSmartProvider: false });
+  // Picking a provider also clears the automatic assignment, so it is never switched away from.
+  assert.deepEqual(plan.data, { aiProviderId: "p1", useSmartProvider: false, autoAssignedProviderId: null });
   rejects(() => planTaskEdit(task({ status: "running" }), { provider: "smart" }), /running, so provider/);
 });
 

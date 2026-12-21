@@ -1,6 +1,7 @@
 // Content of the /docs/mcp page, shared with the MCP get_docs tool. The tools and prompts
 // reference is generated from the live definitions, which are passed in (rather than imported)
 // because src/lib/mcp/tools.ts imports this module for get_docs.
+import { CONNECTORS_ENABLED } from "../connectors/registry";
 import { mcpClientSnippets, mcpEndpoint, mcpOAuthClientSnippets } from "@/lib/mcp/client-config";
 import type { McpPromptDefinition, McpToolDefinition, ToolInputSchema } from "@/lib/mcp/protocol";
 import { absoluteLinks, mdCode, mdDoc, mdList, mdTable } from "./markdown";
@@ -223,7 +224,9 @@ export const MCP_USE_CASES: { id: string; title: string; intro: string; prompts:
     title: "Goal-driven agents",
     intro:
       "An agent is a long-lived team member with a goal (and an optional numeric success metric) that owns its own tasks. " +
-      "create_agent sets its goal, instructions, repositories, connectors, an optional team for the tasks it creates, a cron " +
+      "You don't have to list repositories: the agent works out which of your saved and recently used ones it needs from its goal, " +
+      "or you can limit it to some by name or URL. " +
+      "create_agent sets its goal, instructions, " + (CONNECTORS_ENABLED ? "connectors, " : "") + "an optional team for the tasks it creates, a cron " +
       "schedule and/or triggers (one of its tasks finished or failed, one of its proposals was decided), optional token limits per " +
       "cycle, per week and per goal (agents have no money limits), and how many tasks one cycle may create (3 by default). It never runs " +
       "continuously: each wake is one short cycle. A cheap triage call on the fast model reads a compact summary — goal, memory, " +
@@ -277,15 +280,15 @@ export const MCP_USE_CASES: { id: string; title: string; intro: string; prompts:
     id: "recent",
     title: "Recent tasks and pins",
     intro:
-      "list_recent returns what the sidebar's Recent list and Home's Recent section show: your pinned tasks first, then the most " +
+      "list_recent returns your recent tasks: pinned tasks first, then the most " +
       "recently updated ones, each with its status word (Running, Needs you, In review …), whether it needs you, its repo or " +
-      "workload, whether it's pinned, when it was last updated and which preview its card shows. pinnedOnly lists just the " +
-      "pins; limit sets how many (default 9, the grid's size). pin_item keeps a task at the top of the grid on every device " +
+      "workload, whether it's pinned, when it was last updated and what kind of output it has. pinnedOnly lists just the " +
+      "pins; limit sets how many (default 9). pin_item keeps a task at the top of this list " +
       "and unpin_item puts it back; both are safe to repeat. Pins belong to the signed-in user in the assistant chat; MCP " +
       "tokens share the app's pins.",
     prompts: [
       "What have I been working on recently? Which of those need me?",
-      "Pin the billing docs task so it stays at the top of Home.",
+      "Pin the billing docs task so it stays at the top of my recent tasks.",
       "Unpin everything that's done.",
     ],
   },

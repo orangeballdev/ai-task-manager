@@ -137,8 +137,8 @@ export function VaultSection() {
           <KeyRound className="size-4" /> Vault
         </CardTitle>
         <p className="text-sm text-muted-foreground">
-          For services without a connector: API keys and other secrets, encrypted at rest and handed only to the tasks and agents you grant them to — as environment
-          variables, at run time. They&apos;re never put in the prompt, and every log line is scrubbed of them. Prefer a connector when one exists. Values can be replaced but
+          API keys and other secrets, encrypted at rest and handed only to the tasks and agents you grant them to — as environment
+          variables, at run time. They&apos;re never put in the prompt, and every log line is scrubbed of them. Values can be replaced but
           never shown again.
         </p>
         {data?.keySource === "file" && (

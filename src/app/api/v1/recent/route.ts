@@ -2,9 +2,9 @@ import { NextRequest, NextResponse } from "next/server";
 import { authenticateApiRequest, apiError } from "@/lib/api-auth";
 import { listRecent } from "@/lib/recent-store";
 
-// Public API — what the sidebar's Recent list and Home's Recent grid show, for the account that
+// Public API — recent tasks, for the account that
 // created the API key (the shared "local" pins for a key with no account): pinned tasks first,
-// then the latest. Same service layer as the Home page and the MCP list_recent tool
+// then the latest. Same service layer as the MCP list_recent tool
 // (src/lib/recent-store.ts). Documented in src/lib/api-endpoints.ts; keep the two in sync.
 export async function GET(req: NextRequest) {
   const auth = await authenticateApiRequest(req);

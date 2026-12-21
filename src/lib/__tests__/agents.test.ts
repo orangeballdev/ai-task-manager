@@ -52,19 +52,19 @@ describe("parseAgentInput", () => {
 
   it("validates repos, triggers, connectors and the cron schedule", () => {
     const ok = parseAgentInput(
-      { name: "a", goal: "g", repos: ["https://github.com/acme/api.git", { url: "git@github.com:acme/web.git", alias: "front" }], triggers: ["task_failed", "task_completed"], connectors: ["gmail"], schedule: "0 9 * * 1-5" },
+      { name: "a", goal: "g", repos: ["https://github.com/acme/api.git", { url: "git@github.com:acme/web.git", alias: "front" }], triggers: ["task_failed", "task_completed"], connectors: [], schedule: "0 9 * * 1-5" },
       "create",
       opts,
     );
     assert.ok(ok.ok);
     assert.deepEqual(JSON.parse(ok.value.repos!), [{ url: "https://github.com/acme/api.git", alias: "api" }, { url: "git@github.com:acme/web.git", alias: "front" }]);
     assert.deepEqual(JSON.parse(ok.value.triggers!), ["task_completed", "task_failed"]); // canonical order
-    assert.deepEqual(JSON.parse(ok.value.connectors!), ["gmail"]);
+    assert.equal(ok.value.connectors, null);
     assert.equal(ok.value.schedule, "0 9 * * 1-5");
 
     assert.match((parseAgentInput({ triggers: ["on_push"] }, "update", opts) as { message: string }).message, /Unknown trigger/);
     assert.match((parseAgentInput({ schedule: "every day" }, "update", opts) as { message: string }).message, /cron/);
-    assert.match((parseAgentInput({ connectors: ["slack"] }, "update", opts) as { message: string }).message, /unknown connector/);
+    assert.match((parseAgentInput({ connectors: ["slack"] }, "update", opts) as { message: string }).message, /switched off/);
     assert.match((parseAgentInput({ repos: ["https://x/a.git", "https://y/a.git"] }, "update", opts) as { message: string }).message, /alias/);
     const cleared = parseAgentInput({ schedule: "", repos: null, triggers: [] }, "update", opts);
     assert.ok(cleared.ok);
@@ -294,7 +294,7 @@ describe("buildCycleDescription / serializeAgent", () => {
       triggers: '["task_failed","bogus"]', budgetWeekTokens: 5000, budgetWeekUsd: 5, status: "active", createdAt: T0, updatedAt: T0,
     });
     assert.deepEqual(a.repos, [{ url: "https://github.com/acme/api.git", alias: "api" }]);
-    assert.deepEqual(a.connectors, ["gmail"]);
+    assert.deepEqual(a.connectors, []); // stored, but connectors are switched off
     assert.deepEqual(a.triggers, ["task_failed"]);
     assert.deepEqual(a.budgets, { perCycleTokens: null, perWeekTokens: 5000, perGoalTokens: null }); // no money limits, even from a stray column
     assert.equal(a.maxNewTasksPerCycle, 3);

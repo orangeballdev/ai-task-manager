@@ -1,5 +1,5 @@
-// MCP tools for Recent — what the sidebar's Recent list and Home's Recent grid show — and its
-// pins. Same service layer (src/lib/recent-store.ts) as the Home page, GET /api/v1/recent and
+// MCP tools for Recent — pinned tasks, then the latest — and its
+// pins. Same service layer (src/lib/recent-store.ts) as GET /api/v1/recent and
 // POST/DELETE /api/v1/recent/{taskId}/pin. Pins are per user: the in-app assistant runs these
 // as the signed-in user; MCP tokens have no account, so they use the shared "local" pins.
 import { McpToolError, type McpToolDefinition } from "./protocol";
@@ -20,11 +20,11 @@ const TASK_ID = { taskId: { type: "string", description: "The task's id (from li
 
 const listRecentTool: Tool = {
   name: "list_recent",
-  title: "List recent tasks (sidebar Recent and Home grid)",
+  title: "List recent tasks and pins",
   access: "read",
   annotations: { readOnlyHint: true },
   description:
-    "What the app's Recent list and Home's Recent grid show: pinned tasks first (newest pin first), then the most recently " +
+    "Recent tasks: pinned tasks first (newest pin first), then the most recently " +
     "updated tasks. Each item has taskId, title, workload, status (raw) and statusLabel (the coloured word the app shows: " +
     "Running, Needs you, In review, Failed, Queued, Scheduled …) with its tone, needsYou (the blue dot: awaiting a decision, " +
     "or finished In Review with no review yet), context (the repo alias, or the workload when there's no repo) and " +
@@ -34,7 +34,7 @@ const listRecentTool: Tool = {
     type: "object",
     properties: {
       pinnedOnly: { type: "boolean", description: "Only pinned tasks." },
-      limit: { type: "number", minimum: 1, maximum: RECENT_MAX_LIMIT, description: `At most this many (default ${RECENT_DEFAULT_LIMIT}, the Home grid's size).` },
+      limit: { type: "number", minimum: 1, maximum: RECENT_MAX_LIMIT, description: `At most this many (default ${RECENT_DEFAULT_LIMIT}).` },
     },
     additionalProperties: false,
   },
@@ -49,7 +49,7 @@ const pinItemTool: Tool = {
   access: "write",
   annotations: { destructiveHint: false, idempotentHint: true },
   description:
-    "Pins a task so it stays at the top of Home's Recent grid (and list_recent), on every device. Pinning a task that is " +
+    "Pins a task so it stays at the top of list_recent. Pinning a task that is " +
     "already pinned changes nothing. Recurring templates can't be pinned. Returns { taskId, title, pinned, pinnedAt }.",
   inputSchema: { type: "object", properties: TASK_ID, required: ["taskId"], additionalProperties: false },
   async handler(args, ctx) {

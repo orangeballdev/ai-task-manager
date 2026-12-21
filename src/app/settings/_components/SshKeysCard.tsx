@@ -174,7 +174,7 @@ export function SshKeysCard() {
             <Button size="sm" variant="outline" onClick={() => setMode("import")}>Import an existing key</Button>
           </div>
         ) : (
-          <form onSubmit={add} className="flex flex-col gap-3 max-w-xl">
+          <form onSubmit={add} className="flex flex-col gap-3">
             <div className="flex flex-col gap-1.5">
               <Label htmlFor="ssh-key-name">Name</Label>
               <Input

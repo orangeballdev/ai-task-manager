@@ -1,6 +1,7 @@
 // MCP tools for suggested tasks — to-do tasks proposed by agents' cycles
 // (src/lib/task-suggestions.ts). Same service layer
 // (src/lib/task-suggestions-store.ts) as the Suggested page and /api/v1/task-proposals.
+import { CONNECTORS_ENABLED } from "@/lib/connectors/registry";
 import { McpToolError, type McpToolDefinition } from "./protocol";
 import { PROPOSAL_VIEWS } from "@/lib/task-suggestions";
 import {
@@ -54,7 +55,7 @@ const acceptTaskProposalTool: Tool = {
   annotations: { destructiveHint: false, idempotentHint: false },
   description:
     "Turns a proposal into a real task on its repository, with the repo's saved defaults (an agent's proposal becomes " +
-    "that agent's task, with its connectors and budgets). By default it's parked in " +
+    "that agent's task, with its " + (CONNECTORS_ENABLED ? "connectors and " : "") + "budgets). By default it's parked in " +
     "the backlog (To Do, not started); start: true queues it at once. title/description edit it first. Pass ids " +
     "(instead of id) to accept several at once.",
   inputSchema: {

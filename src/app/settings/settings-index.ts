@@ -5,6 +5,8 @@
 // results can deep-link and scroll straight to it. Keep this in sync when
 // adding or removing settings on the pages below.
 
+import { CONNECTORS_ENABLED } from "@/lib/connectors/registry";
+
 export interface SettingsIndexEntry {
   /** The setting's display title (matches the card heading on the page). */
   title: string;
@@ -496,7 +498,7 @@ export const SETTINGS_INDEX: SettingsIndexEntry[] = [
     keywords: ["mcp", "model context protocol", "server", "connection", "connector", "agent", "tools", "stdio", "http", "sse", "integration"],
   },
   // ---- Connectors ----
-  {
+  ...(CONNECTORS_ENABLED ? [{
     title: "Connected Accounts",
     href: "/settings/connectors",
     section: "Connectors",
@@ -519,11 +521,11 @@ export const SETTINGS_INDEX: SettingsIndexEntry[] = [
     anchor: "oauth-apps",
     description: "Google and Notion OAuth client id/secret and the redirect URI to register.",
     keywords: ["oauth", "client id", "client secret", "redirect uri", "google cloud", "notion integration"],
-  },
+  }] : []),
   {
     title: "Vault",
     href: "/settings/connectors",
-    section: "Connectors",
+    section: CONNECTORS_ENABLED ? "Connectors" : "Vault",
     anchor: "vault",
     description: "Encrypted API keys and other secrets, granted to tasks and agents and injected as environment variables at run time; per-use approval and the access log.",
     keywords: ["vault", "secret", "api key", "token", "password", "credential", "env", "environment variable", "stripe", "encrypt", "audit"],

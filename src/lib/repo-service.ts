@@ -8,6 +8,7 @@
 // the normalised scope (normalizeScope()), so the SSH and HTTPS forms of one repo
 // find the same preset — and adding a repo that's already saved in the other form
 // is a duplicate.
+import { CONNECTORS_ENABLED } from "@/lib/connectors/registry";
 import { normalizeScope } from "./git-urls";
 import { normalizeEffortChoice } from "./effort";
 import { isTaskPriority } from "./priority";
@@ -84,7 +85,9 @@ export function findSavedRepo(repos: SavedRepo[], url: string): SavedRepo | unde
  * — sanitize() in repos.ts drops unknown keys, and the next save removes them for good.
  */
 export const REMOVED_REPO_SETTINGS: Record<string, string> = {
-  defaultConnectors: "Repositories no longer have default connectors — pick connectors on the task, on its agent, or as the workload's default.",
+  defaultConnectors: CONNECTORS_ENABLED
+    ? "Repositories no longer have default connectors — pick connectors on the task, on its agent, or as the workload's default."
+    : "Repositories no longer have default connectors, and connectors are currently switched off.",
   suggestionsEnabled: "Repositories no longer have suggested-task scans — create an agent (Agents) to propose work for a repo.",
   suggestionsSchedule: "Repositories no longer have suggested-task scans — an agent's schedule decides when it proposes work.",
   suggestionsMaxProposals: "Repositories no longer have suggested-task scans — an agent's budgets limit what it proposes.",

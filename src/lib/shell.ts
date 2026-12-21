@@ -1,8 +1,9 @@
 // The Calm Duet app shell's pure logic (src/components/shell/*): how a task reads in the
-// sidebar's Recent list, which tasks "need you", the collapsed-sidebar preference, the
-// mobile drawer's state machine, the page header for a route, the home prompt → assistant
-// hand-off and the command palette's filtering. No I/O — unit-tested in
+// command palette's recent tasks, which tasks "need you", the
+// mobile drawer's state machine, the page header for a route, the /chat?q= prompt
+// link and the command palette's filtering. No I/O — unit-tested in
 // src/lib/__tests__/shell.test.ts; the DB half is src/lib/shell-store.ts.
+import { CONNECTORS_ENABLED } from "./connectors/registry";
 import { columnFor } from "./kanban-column";
 import { parseFileReviews } from "./file-review";
 import type { Task } from "./types";
@@ -132,6 +133,7 @@ export interface ShellWorkload {
 }
 
 export interface ShellData {
+  /** Recently updated tasks, for the command palette. */
   recent: ShellTask[];
   /**
    * Everything that needs the user: open Inbox items for the caller (src/lib/inbox-store.ts),
@@ -158,11 +160,11 @@ export interface ShellData {
   /** Tasks on the board (excluding recurring templates). */
   taskCount: number;
   workloads: ShellWorkload[];
-  /** Agents for the sidebar's Agents section (loadShellAgents() in src/lib/agents-store.ts). */
+  /** Agents and their live status, for the rail's Agents badge (loadShellAgents() in src/lib/agents-store.ts). */
   agents: ShellAgent[];
 }
 
-/** One agent row in the sidebar (rendered by src/components/shell/AgentsSection.tsx). */
+/** One agent as the shell sees it; the rail counts the ones that need the user. */
 export interface ShellAgent {
   id: string;
   name: string;
@@ -197,7 +199,7 @@ export function finishedChats(
 /** How often the shell refreshes while a chat reply runs (to say when it's finished). */
 export const CHAT_RUNNING_REFRESH_MS = 5_000;
 
-/** Window event a page dispatches to make the sidebar refetch /api/shell at once (badge, agents). */
+/** Window event a page dispatches to make the rail refetch /api/shell at once (badge, agents). */
 export const SHELL_REFRESH_EVENT = "ctm:shell-refresh";
 
 // ---------------------------------------------------------------------------------------
@@ -221,38 +223,7 @@ export function timeAgo(date: Date | string, now: Date = new Date()): string {
 }
 
 // ---------------------------------------------------------------------------------------
-// Collapsed sidebar preference (localStorage)
-// ---------------------------------------------------------------------------------------
-
-export const SIDEBAR_COLLAPSED_KEY = "ctm-sidebar-collapsed";
-
-type StorageLike = Pick<Storage, "getItem" | "setItem">;
-
-/** Whether the user collapsed the sidebar last time. Storage that throws (private mode) → expanded. */
-export function readSidebarCollapsed(storage: StorageLike | null | undefined): boolean {
-  try {
-    return storage?.getItem(SIDEBAR_COLLAPSED_KEY) === "1";
-  } catch {
-    return false;
-  }
-}
-
-export function writeSidebarCollapsed(storage: StorageLike | null | undefined, collapsed: boolean): void {
-  try {
-    storage?.setItem(SIDEBAR_COLLAPSED_KEY, collapsed ? "1" : "0");
-  } catch {
-    // Storage blocked: the toggle still works for this page view.
-  }
-}
-
-/**
- * Inline script for the root layout's <head>: applies the remembered collapsed state to
- * <html data-sidebar> before first paint, so a collapsed sidebar never flashes open.
- */
-export const SIDEBAR_BOOT_SCRIPT = `try{if(localStorage.getItem(${JSON.stringify(SIDEBAR_COLLAPSED_KEY)})==="1")document.documentElement.dataset.sidebar="collapsed"}catch(e){}`;
-
-// ---------------------------------------------------------------------------------------
-// Responsive drawer (below 900px the rail and sidebar become one drawer)
+// Responsive drawer (below 900px the rail becomes a drawer)
 // ---------------------------------------------------------------------------------------
 
 export const DRAWER_BREAKPOINT = 900;
@@ -262,18 +233,12 @@ export function isDrawerViewport(width: number): boolean {
 }
 
 export interface ShellLayoutState {
-  /** Desktop: sidebar hidden, icon rail only (persisted). */
-  collapsed: boolean;
   /** Mobile: drawer open (never persisted). */
   drawerOpen: boolean;
 }
 
 export type ShellAction =
-  /** The rail's panel toggle: collapses/expands on desktop, closes the drawer on mobile. */
-  | { type: "toggle-sidebar"; width: number }
   /** The page header's menu button (mobile only). */
-  /** Restoring the remembered preference on load. */
-  | { type: "set-collapsed"; collapsed: boolean }
   | { type: "toggle-drawer" }
   | { type: "close-drawer" }
   | { type: "escape" }
@@ -284,11 +249,6 @@ export type ShellAction =
 
 export function shellReducer(state: ShellLayoutState, action: ShellAction): ShellLayoutState {
   switch (action.type) {
-    case "toggle-sidebar":
-      if (isDrawerViewport(action.width)) return { ...state, drawerOpen: !state.drawerOpen };
-      return { ...state, collapsed: !state.collapsed };
-    case "set-collapsed":
-      return state.collapsed === action.collapsed ? state : { ...state, collapsed: action.collapsed };
     case "toggle-drawer":
       return { ...state, drawerOpen: !state.drawerOpen };
     case "close-drawer":
@@ -310,7 +270,6 @@ export type ShellIcon =
   | "settings" | "analytics" | "teams" | "webhooks" | "suggestions" | "docs" | "task" | "agents";
 
 const PAGE_META: { prefix: string; title: string; icon: ShellIcon; exact?: boolean }[] = [
-  { prefix: "/home", title: "New", icon: "new" },
   { prefix: "/inbox", title: "Inbox", icon: "inbox" },
   { prefix: "/tasks/kanban", title: "Tasks", icon: "board" },
   { prefix: "/tasks/new", title: "New task", icon: "new" },
@@ -321,7 +280,7 @@ const PAGE_META: { prefix: string; title: string; icon: ShellIcon; exact?: boole
   { prefix: "/skills/voice", title: "Voice", icon: "skills" },
   { prefix: "/skills", title: "Skills & Voice", icon: "skills" },
   { prefix: "/repositories", title: "Repositories", icon: "repos" },
-  { prefix: "/settings/connectors", title: "Connectors & Vault", icon: "connectors" },
+  { prefix: "/settings/connectors", title: CONNECTORS_ENABLED ? "Connectors & Vault" : "Vault", icon: "connectors" },
   { prefix: "/settings/approvals", title: "Rules & Permissions", icon: "settings" },
   { prefix: "/settings", title: "Settings", icon: "settings" },
   { prefix: "/analytics", title: "Analytics", icon: "analytics" },
@@ -330,6 +289,7 @@ const PAGE_META: { prefix: string; title: string; icon: ShellIcon; exact?: boole
   { prefix: "/suggested-tasks", title: "Suggested tasks", icon: "suggestions" },
   { prefix: "/suggestions", title: "Suggested rules", icon: "suggestions" },
   { prefix: "/docs", title: "Docs", icon: "docs" },
+  { prefix: "/agents/new", title: "New agent", icon: "agents" },
   { prefix: "/agents", title: "Agents", icon: "agents" },
 ];
 
@@ -357,7 +317,7 @@ export function fillsViewport(pathname: string): boolean {
 
 /**
  * The shell's layout classes. The shell is exactly the viewport (html/body are `height:100%`
- * and don't scroll — `html.app-frame` in globals.css); the rail and the sidebar stretch to its
+ * and don't scroll — `html.app-frame` in globals.css); the rail stretches to its
  * full height; only the content column scrolls (page header sticky inside it, footer after
  * the page). A fill page's <main> takes the remaining height and never makes the column scroll.
  */
@@ -371,16 +331,20 @@ export function shellFrame(pathname: string): { shell: string; column: string; m
   };
 }
 
-/** Which rail / sidebar item is "on" for a route (and, for the board, its ?workload filter). */
-export function activeNavKey(pathname: string, workload?: string | null): string | null {
+/** Which rail item is "on" for a route. Workloads are filters on the board, not rail items. */
+export function activeNavKey(pathname: string): string | null {
   const path = pathname.replace(/\/+$/, "") || "/";
-  if (path === "/home") return "new";
+  if (path === "/tasks/new") return "new";
   if (path === "/inbox") return "inbox";
-  if (path === "/tasks/kanban") return workload ? `workload:${workload}` : "tasks";
-  if (path === "/tasks") return "tasks";
+  if (path === "/tasks/kanban") return "tasks";
+  if (path === "/tasks") return "task-list";
   if (path === "/chat") return "chat";
   if (path.startsWith("/suggested-tasks")) return "suggested-tasks";
   if (path.startsWith("/suggestions")) return "suggestions";
+  if (path === "/agents" || path.startsWith("/agents/")) return "agents";
+  if (path.startsWith("/analytics")) return "analytics";
+  if (path.startsWith("/teams")) return "teams";
+  if (path.startsWith("/webhooks")) return "webhooks";
   if (path.startsWith("/files")) return "files";
   if (path.startsWith("/skills")) return "skills";
   if (path.startsWith("/repositories")) return "repos";
@@ -390,7 +354,7 @@ export function activeNavKey(pathname: string, workload?: string | null): string
 }
 
 // ---------------------------------------------------------------------------------------
-// Home prompt → assistant chat
+// Prompt link (/chat?q=…) → assistant chat
 // ---------------------------------------------------------------------------------------
 
 export interface HomePrompt {
@@ -398,7 +362,7 @@ export interface HomePrompt {
   workload?: string | null;
   repo?: string | null;
   /**
-   * The composer's provider / model / effort pickers (the chat reply box's, ChatModelPicker).
+   * The chat reply box's provider / model / effort picks (ChatModelPicker).
    * Provider and model use the picker's values: "" or left out = automatic provider / the
    * connection's own model. Effort is a level; left out = the chat's default.
    */
@@ -414,14 +378,7 @@ export interface HomeModelChoice {
   effort: TaskEffort | null;
 }
 
-/**
- * The Home composer's chips on a fresh load or a new conversation: none. Chips are only what
- * the user added with "+ Repo or workload" for this prompt — never a default workload, the
- * last-used repo, a default team or anything remembered between page loads.
- */
-export const INITIAL_COMPOSER: { readonly workload: string | null; readonly repo: string | null } = Object.freeze({ workload: null, repo: null });
-
-/** The /chat URL the home hero submits to; the chat sends it as its first message. */
+/** A /chat URL carrying a prompt; the chat sends it as its first message. */
 export function assistantHrefFor(prompt: HomePrompt): string {
   const params = new URLSearchParams();
   params.set("q", prompt.text.trim());
@@ -460,7 +417,7 @@ export function homeModelChoice(params: { get(name: string): string | null }): H
 }
 
 /**
- * The first chat message built from the hero: the user's words, then the chosen chips as
+ * The first chat message built from a prompt link: the user's words, then the chosen chips as
  * plain context lines the assistant's create_tasks tool understands (workload id, repo URL).
  */
 export function assistantMessageFor(prompt: HomePrompt, labels: { workload?: string | null; repo?: string | null } = {}): string {
@@ -530,14 +487,14 @@ export function buildPaletteItems(opts: {
     { id: "inbox", group: "Jump to", label: "Inbox", href: "/inbox", icon: "inbox", hint: opts.needsYouCount ? `${opts.needsYouCount} need you` : undefined },
     { id: "tasks", group: "Jump to", label: opts.taskBoardEnabled ? "Tasks board" : "Tasks", href: tasksHref, icon: "board", keywords: "kanban" },
     ...(opts.taskBoardEnabled ? [{ id: "task-list", group: "Jump to" as const, label: "Task list", href: "/tasks", icon: "tasks" as const }] : []),
-    { id: "home", group: "Jump to", label: "Home", href: "/home", icon: "home", keywords: "new prompt" },
-    { id: "chat", group: "Jump to", label: "Assistant chat", href: "/chat", icon: "chat", keywords: "assistant" },
+    { id: "scheduled", group: "Jump to", label: "Scheduled tasks", href: "/tasks?tab=scheduled", icon: "tasks", keywords: "recurring cron schedule later upcoming" },
+    { id: "chat", group: "Jump to", label: "Assistant chat", href: "/chat", icon: "chat", keywords: "assistant home" },
     ...opts.workloads.map((w) => ({ id: `wl:${w.id}`, group: "Jump to" as const, label: `${w.label} tasks`, href: `/tasks/kanban?workload=${encodeURIComponent(w.id)}`, icon: `workload:${w.id}` as const, keywords: "workload" })),
     { id: "files", group: "Jump to", label: "Files", href: "/files", icon: "files" },
     { id: "skills", group: "Jump to", label: "Skills", href: "/skills", icon: "skills" },
     { id: "voice", group: "Jump to", label: "Voice", href: "/skills/voice", icon: "skills", keywords: "writing style tone onboarding" },
     { id: "repos", group: "Jump to", label: "Repositories", href: "/repositories", icon: "repos" },
-    { id: "connectors", group: "Jump to", label: "Connectors & Vault", href: "/settings/connectors", icon: "connectors" },
+    { id: "connectors", group: "Jump to", label: CONNECTORS_ENABLED ? "Connectors & Vault" : "Vault", href: "/settings/connectors", icon: "connectors" },
     { id: "settings", group: "Jump to", label: "Settings", href: "/settings", icon: "settings" },
     { id: "provider-health", group: "Jump to", label: "Provider health", href: "/settings/ai/health", icon: "settings", keywords: "ai providers status rate limit usage quota unhealthy" },
     { id: "approvals", group: "Jump to", label: "Rules & Permissions", href: "/settings/approvals", icon: "settings", keywords: "approval rules permissions audit protected branch" },
@@ -559,8 +516,7 @@ export function buildPaletteItems(opts: {
   }));
   const actions: PaletteItem[] = [
     { id: "new-task", group: "Actions", label: "New task", href: "/tasks/new", icon: "new", hint: "N", keywords: "create" },
-    { id: "new-prompt", group: "Actions", label: "Ask the assistant to plan work", href: "/home", icon: "chat", keywords: "prompt goal" },
-    { id: "new-chat", group: "Actions", label: "New chat", href: "/chat", icon: "chat" },
+    { id: "new-chat", group: "Actions", label: "New chat", href: "/chat", icon: "chat", keywords: "ask assistant plan work prompt goal" },
   ];
   return [...jump, ...recent, ...actions];
 }
