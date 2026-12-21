@@ -1,10 +1,12 @@
 "use client";
 // The message box: a growing textarea in a rounded card, attached files above it, an
-// attach button (also drag-and-drop and paste) and send / stop. Enter sends, Shift+Enter
+// attach button (also drag-and-drop and paste — screenshots straight from the clipboard,
+// see composerFiles()) and send / stop. Enter sends, Shift+Enter
 // adds a line. While a reply streams, sending still works: the parent queues the message.
 import { useEffect, useRef, useState } from "react";
 import { ArrowUp, ListPlus, Paperclip, Square } from "lucide-react";
 import { ACCEPTED_ATTACHMENT_EXTENSIONS, MAX_ATTACHMENTS_PER_MESSAGE } from "@/lib/assistant-attachments";
+import { chatTransferFiles, type DataTransferLike } from "@/lib/pasted-images";
 import { AttachmentChip } from "./ChatMessages";
 
 /** A file in the composer: uploading, uploaded (has `attachmentId`) or failed. */
@@ -16,6 +18,8 @@ export interface ComposerAttachment {
   status: "uploading" | "ready" | "error";
   attachmentId?: string;
   error?: string;
+  /** Thumbnail source for an uploaded image (its attachment URL). */
+  previewUrl?: string;
 }
 
 interface Props {
@@ -41,6 +45,19 @@ const MAX_TEXTAREA_PX = 320;
 export function canSend(value: string, attachments: ComposerAttachment[]): boolean {
   if (attachments.some((a) => a.status === "uploading")) return false;
   return value.trim().length > 0 || attachments.some((a) => a.status === "ready");
+}
+
+/**
+ * The files a paste or drop hands the composer, renamed where the clipboard gave a generic
+ * or missing name (a screenshot arrives as "image.png", or nameless through `items`).
+ * Empty when the payload is text (or has no files), so the browser handles it as before.
+ * A paste that carries text as well as an image (a word-processor copy) stays a text paste;
+ * a drop always takes its files.
+ */
+export function composerFiles(data: DataTransferLike | null | undefined, mode: "paste" | "drop", now: Date = new Date()): File[] {
+  return chatTransferFiles<File>(data, { ignoreWhenText: mode === "paste", now }).map(({ file, name }) =>
+    name === file.name ? file : new File([file], name, { type: file.type, lastModified: file.lastModified }),
+  );
 }
 
 export function ChatComposer({
@@ -99,10 +116,11 @@ export function ChatComposer({
         setDragging(false);
       }}
       onDrop={(e) => {
-        if (!e.dataTransfer.files.length) return;
-        e.preventDefault();
         setDragging(false);
-        addFiles(e.dataTransfer.files);
+        const files = composerFiles(e.dataTransfer, "drop");
+        if (!files.length) return;
+        e.preventDefault();
+        if (!disabled) addFiles(files);
       }}
       className={`relative rounded-2xl border bg-card shadow-[0_0.25rem_1.25rem_rgba(0,0,0,0.25)] transition-colors focus-within:border-foreground/25 ${
         dragging ? "border-[#d97757] border-dashed" : "border-border"
@@ -121,6 +139,7 @@ export function ChatComposer({
               attachment={a}
               status={a.status}
               error={a.error}
+              previewUrl={a.previewUrl}
               onRemove={() => onRemoveAttachment(a.localId)}
             />
           ))}
@@ -135,11 +154,10 @@ export function ChatComposer({
         aria-label="Message"
         onChange={(e) => onChange(e.target.value)}
         onPaste={(e) => {
-          const files = Array.from(e.clipboardData.files);
-          if (files.length) {
-            e.preventDefault();
-            addFiles(files);
-          }
+          const files = composerFiles(e.clipboardData, "paste");
+          if (!files.length) return; // plain text: the browser pastes it as usual
+          e.preventDefault();
+          addFiles(files);
         }}
         onKeyDown={(e) => {
           if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {

@@ -116,11 +116,18 @@ export function checkAttachment(name: string, declaredType: string, size: number
   } else if (TEXT_EXTENSIONS.has(ext) || TEXT_FILE_NAMES.has(name.toLowerCase()) || type.startsWith("text/")) {
     kind = "text";
     mimeType = "text/plain";
+  } else if (Object.values(IMAGE_TYPES).includes(type)) {
+    // A clipboard image without a usable extension ("Pasted Graphic", "image"): go by the
+    // declared type. The server still checks the bytes (checkAttachmentBytes()).
+    kind = "image";
+    mimeType = type;
   }
   if (!kind) {
     return {
       ok: false,
-      message: `${name}: this file type can't be attached. Attach text, code or data files, PNG/JPEG/GIF/WebP images, or PDFs.`,
+      message: type.startsWith("image/")
+        ? `${name}: ${type.slice(6).split("+")[0].toUpperCase()} images can't be attached. Use a PNG, JPEG, GIF or WebP image.`
+        : `${name}: this file type can't be attached. Attach text, code or data files, PNG/JPEG/GIF/WebP images, or PDFs.`,
     };
   }
   if (size <= 0) return { ok: false, message: `${name} is empty.` };
@@ -167,6 +174,22 @@ export function checkAttachmentBytes(name: string, kind: AttachmentKind, mimeTyp
     return { ok: false, message: `${name} isn't UTF-8 text.` };
   }
   return { ok: true, kind, mimeType };
+}
+
+/**
+ * Why a provider can't take this conversation's images/PDFs, or null when it can. The
+ * Anthropic API, the Claude CLI and OpenAI-compatible connections all take images (the CLI
+ * as stream-json content blocks, OpenAI as image_url parts); Codex is text-only, and the
+ * LLM gateway would otherwise refuse the turn mid-stream with a less helpful error.
+ * `kinds` are the kinds of the new message's files plus any already in the history (every
+ * call resends the whole history).
+ */
+export function unsupportedAttachmentsMessage(providerType: string | null | undefined, kinds: Iterable<AttachmentKind>): string | null {
+  if (providerType !== "codex-cli") return null;
+  const media = new Set([...kinds].filter((k) => k !== "text"));
+  if (!media.size) return null;
+  const what = media.has("image") && media.has("pdf") ? "Images and PDFs" : media.has("image") ? "Images" : "PDFs";
+  return `${what} can't be sent to a Codex connection: it only reads text. Pick an Anthropic API or Claude CLI provider in the chat's provider menu, or remove the file.`;
 }
 
 // ---------------------------------------------------------------------------

@@ -22,15 +22,19 @@ export function AttachmentChip({
   href,
   status,
   error,
+  previewUrl,
   onRemove,
 }: {
   attachment: Pick<ChatAttachment, "name" | "mimeType" | "size">;
   href?: string;
   status?: "uploading" | "ready" | "error";
   error?: string;
+  /** Thumbnail for an image; a sent image uses its `href`. */
+  previewUrl?: string;
   onRemove?: () => void;
 }) {
   const isImage = attachment.mimeType.startsWith("image/");
+  const thumb = isImage && status !== "uploading" && status !== "error" ? previewUrl ?? href : undefined;
   const ext = attachment.name.includes(".") ? attachment.name.split(".").pop()!.toUpperCase().slice(0, 4) : "FILE";
   const body = (
     <>
@@ -43,6 +47,9 @@ export function AttachmentChip({
           <Loader2 className="size-4 animate-spin" />
         ) : status === "error" ? (
           <AlertCircle className="size-4" />
+        ) : thumb ? (
+          // eslint-disable-next-line @next/next/no-img-element -- a private attachment URL, not an optimisable asset
+          <img src={thumb} alt="" data-testid="attachment-thumb" className="size-9 rounded-lg object-cover" />
         ) : isImage ? (
           <ImageIcon className="size-4" />
         ) : (

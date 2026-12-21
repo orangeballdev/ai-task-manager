@@ -8,7 +8,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { assistantToolContext, callerUserId, resolveAssistantModel, sseResponse, traceAssistant } from "@/lib/assistant-http";
 import { clearConversationHistory, conversationDetail, findConversation } from "@/lib/assistant-store";
 import { AssistantBusyError, cancelAssistantTurn, isAssistantBusy, runAssistantTurn } from "@/lib/assistant-runtime";
-import { claimAttachmentsForMessage, deleteConversationFiles } from "@/lib/assistant-attachments-store";
+import { claimAttachmentsForMessage, deleteConversationFiles, listAttachments } from "@/lib/assistant-attachments-store";
+import { unsupportedAttachmentsMessage, type AttachmentKind } from "@/lib/assistant-attachments";
 
 export const dynamic = "force-dynamic";
 
@@ -40,6 +41,14 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     typeof body.effort === "string" ? body.effort : conversation.effort,
   );
   if (!resolved.ok) return NextResponse.json({ error: resolved.message }, { status: 400 });
+  // A text-only connection can't take images/PDFs — this message's or any already sent
+  // (the whole history goes with every call). Refused before anything is stored.
+  if (resolved.value.provider.type === "codex-cli") {
+    const sent = (await listAttachments(id)).filter((a) => a.sentAt);
+    const kinds = [...claimed.attachments, ...sent].map((a) => a.kind as AttachmentKind);
+    const unsupported = unsupportedAttachmentsMessage(resolved.value.provider.type, kinds);
+    if (unsupported) return NextResponse.json({ error: unsupported }, { status: 400 });
+  }
   const ctx = await assistantToolContext(req, userId);
 
   return sseResponse((emit) =>

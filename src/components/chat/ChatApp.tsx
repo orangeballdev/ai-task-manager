@@ -18,7 +18,7 @@ import Link from "next/link";
 import { Eraser, Menu, SquarePen } from "lucide-react";
 import { toast } from "sonner";
 import { confirm } from "@/components/ui/confirm-dialog";
-import { checkAttachment } from "@/lib/assistant-attachments";
+import { checkAttachment, unsupportedAttachmentsMessage, type AttachmentKind } from "@/lib/assistant-attachments";
 import type { DisplayMessage } from "@/lib/assistant";
 import {
   applyEvent,
@@ -51,7 +51,7 @@ import { clearConversation, createChatEpoch } from "@/lib/assistant-chat-clear";
 import { afterDeletion, bulkDeleteConfirmation, conversationsOlderThan, describeDays } from "@/lib/assistant-history";
 import { ChatQueue } from "./ChatQueue";
 import { ChatSidebar } from "./ChatSidebar";
-import { ChatMessageList } from "./ChatMessages";
+import { ChatMessageList, attachmentUrl } from "./ChatMessages";
 import { ChatComposer, type ComposerAttachment } from "./ChatComposer";
 import { ClaudeSpark } from "./ClaudeSpark";
 import { ChatModelPicker, useChatModelChoice } from "./ChatModelPicker";
@@ -160,7 +160,7 @@ export function ChatApp() {
   // to a new chat; opening a conversation switches to what it last used. A hand-off from
   // Home (?q=…&provider=…&model=…&effort=…) starts with what was picked there, so its first
   // message (sent on mount, below) and the reply box use the same choice.
-  const { providerChoice, setProviderChoice, modelChoice, setModelChoice, setEffortChoice, effort, pickerProps } = useChatModelChoice(
+  const { providerChoice, setProviderChoice, modelChoice, setModelChoice, setEffortChoice, effort, options: modelOptions, pickerProps } = useChatModelChoice(
     !searchParams.get("c") && homePromptFromParams(searchParams) ? homeModelChoice(searchParams) : {},
   );
   const abortRef = useRef<AbortController | null>(null);
@@ -256,7 +256,7 @@ export function ChatApp() {
       setAttachments(
         d.attachments
           .filter((a) => !a.sent)
-          .map((a) => ({ localId: localId(), name: a.name, size: a.size, mimeType: a.mimeType, status: "ready" as const, attachmentId: a.id })),
+          .map((a) => ({ localId: localId(), name: a.name, size: a.size, mimeType: a.mimeType, status: "ready" as const, attachmentId: a.id, previewUrl: a.mimeType.startsWith("image/") ? attachmentUrl(id, a.id) : undefined })),
       );
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Couldn't load the conversation");
@@ -386,11 +386,16 @@ export function ChatApp() {
       };
     });
     setAttachments((list) => [...list, ...items.map((i) => i.item)]);
+    // Too big, wrong type…: the chip says why too, but a paste should never fail silently.
+    for (const { item } of items) if (item.status === "error") toast.error(item.error ?? `${item.name} can't be attached.`);
     const toUpload = items.filter((i) => i.item.status === "uploading");
-    if (!toUpload.length) {
-      toast.error(items[0]?.item.error ?? "That file can't be attached.");
-      return;
-    }
+    if (!toUpload.length) return;
+    // Attaching still works (the provider can be changed before sending); say so up front.
+    const unsupported = unsupportedAttachmentsMessage(
+      modelOptions.effective?.type,
+      toUpload.map(({ item }): AttachmentKind => (item.mimeType.startsWith("image/") ? "image" : item.mimeType === "application/pdf" ? "pdf" : "text")),
+    );
+    if (unsupported) toast.warning(unsupported);
     let id: string;
     try {
       id = await ensureConversation();
@@ -409,7 +414,18 @@ export function ChatApp() {
           const body = (await res.json()) as { attachments: (ChatAttachment & { size: number })[] };
           const saved = body.attachments[0];
           setAttachments((list) =>
-            list.map((a) => (a.localId === item.localId ? { ...a, status: "ready", attachmentId: saved.id, mimeType: saved.mimeType, size: saved.size } : a)),
+            list.map((a) =>
+              a.localId === item.localId
+                ? {
+                    ...a,
+                    status: "ready",
+                    attachmentId: saved.id,
+                    mimeType: saved.mimeType,
+                    size: saved.size,
+                    previewUrl: saved.mimeType.startsWith("image/") ? attachmentUrl(id, saved.id) : undefined,
+                  }
+                : a,
+            ),
           );
         } catch (err) {
           const message = err instanceof Error ? err.message : "Upload failed";

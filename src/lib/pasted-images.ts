@@ -103,3 +103,34 @@ export function extractOtherFiles<F extends FileLike>(data: DataTransferLike | n
 export function extractTransferFiles<F extends FileLike>(data: DataTransferLike | null | undefined, opts: { ignoreWhenText?: boolean } = {}): F[] {
   return [...extractImageFiles<F>(data, opts), ...extractOtherFiles<F>(data)];
 }
+
+/** One file a paste/drop brings into the chat composer, with the name to upload it under. */
+export interface NamedTransferFile<F extends FileLike> {
+  file: F;
+  /** `file.name`, or a `screenshot-<time>.<ext>` name for a nameless/generic clipboard image. */
+  name: string;
+}
+
+/**
+ * The files a paste or drop brings into the assistant chat composer, each with the name to
+ * upload it under. Reads `files` and falls back to `items` (several browsers expose a
+ * pasted screenshot only as a `kind: "file"` item, leaving `files` empty), and keeps a
+ * text paste a text paste (see extractImageFiles). Clipboard images get a timestamped name
+ * with the right extension, so they pass the extension check and don't all read
+ * "image.png". An empty result means "not ours": let the browser paste/drop as usual.
+ */
+export function chatTransferFiles<F extends FileLike>(
+  data: DataTransferLike | null | undefined,
+  opts: { ignoreWhenText?: boolean; now?: Date } = {},
+): NamedTransferFile<F>[] {
+  const now = opts.now ?? new Date();
+  let imageIndex = 0;
+  return extractTransferFiles<F>(data, opts).map((file) => {
+    if (!ATTACHABLE_IMAGE_TYPES.has(file.type)) return { file, name: file.name || "file" };
+    const name = pastedImageName(file, now, imageIndex++);
+    // A clipboard image named without (or with the wrong) extension, e.g. "Pasted Graphic".
+    const ext = EXT_BY_TYPE[file.type];
+    const hasExt = new RegExp(`\\.(${ext === "jpg" ? "jpe?g" : ext})$`, "i").test(name);
+    return { file, name: hasExt ? name : `${name.replace(/\.[a-z0-9]{1,5}$/i, "")}.${ext}` };
+  });
+}

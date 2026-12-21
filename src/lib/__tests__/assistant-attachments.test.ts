@@ -10,6 +10,7 @@ import {
   attachmentMarker,
   checkAttachment,
   checkAttachmentBytes,
+  unsupportedAttachmentsMessage,
   expandAttachments,
   formatBytes,
   parseAttachmentMarker,
@@ -139,4 +140,30 @@ test("expandAttachments truncates very long text files", () => {
   const out = expandAttachments(history, new Map([["t1", { ...a, kind: "text" as const, data }]]));
   const text = ((out[0].content as Anthropic.TextBlockParam[])[0]).text;
   assert.match(text, /truncated: showing the first 150000 of 150010 characters/);
+});
+
+test("a clipboard image without a usable extension is accepted by its declared type", () => {
+  assert.deepEqual(checkAttachment("Pasted Graphic", "image/png", 2048), { ok: true, kind: "image", mimeType: "image/png" });
+  assert.deepEqual(checkAttachment("image", "image/webp", 2048), { ok: true, kind: "image", mimeType: "image/webp" });
+  // Image formats the model can't read get a message that says which ones it can.
+  const tiff = checkAttachment("scan.tiff", "image/tiff", 2048);
+  assert.equal(tiff.ok, false);
+  assert.match(!tiff.ok ? tiff.message : "", /TIFF images can't be attached\. Use a PNG, JPEG, GIF or WebP image/);
+});
+
+test("an oversized pasted screenshot is refused with the size and the limit", () => {
+  const r = checkAttachment("screenshot-2026-12-21-090507.png", "image/png", MAX_ATTACHMENT_BYTES.image + 1);
+  assert.equal(r.ok, false);
+  assert.match(!r.ok ? r.message : "", /is 5\.0 MB; Images can be at most 5\.0 MB/);
+});
+
+test("unsupportedAttachmentsMessage: only a text-only (Codex) connection refuses images and PDFs", () => {
+  for (const type of ["api", "cli", "openai", "claude-pki", null, undefined]) {
+    assert.equal(unsupportedAttachmentsMessage(type, ["image", "pdf"]), null, String(type));
+  }
+  assert.equal(unsupportedAttachmentsMessage("codex-cli", ["text"]), null);
+  assert.equal(unsupportedAttachmentsMessage("codex-cli", []), null);
+  assert.match(unsupportedAttachmentsMessage("codex-cli", ["image"]) ?? "", /^Images can't be sent to a Codex connection/);
+  assert.match(unsupportedAttachmentsMessage("codex-cli", ["text", "pdf"]) ?? "", /^PDFs can't/);
+  assert.match(unsupportedAttachmentsMessage("codex-cli", ["image", "pdf"]) ?? "", /^Images and PDFs can't/);
 });

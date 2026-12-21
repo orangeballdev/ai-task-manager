@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ChatMessageList, AttachmentChip, ToolCallRow } from "@/components/chat/ChatMessages";
 import { ConfirmationCard } from "@/components/chat/ConfirmationCard";
-import { ChatComposer, canSend, type ComposerAttachment } from "@/components/chat/ChatComposer";
+import { ChatComposer, canSend, composerFiles, type ComposerAttachment } from "@/components/chat/ChatComposer";
 import { ChatModelPicker, chatPickerLabels, type ChatModelOptions } from "@/components/chat/ChatModelPicker";
 import { ChatSidebar } from "@/components/chat/ChatSidebar";
 import { TaskLinks } from "@/components/chat/TaskLinks";
@@ -194,6 +194,49 @@ test("composer: attachments above the box, send enabled only when there's someth
   assert.match(busy, /aria-label="Stop"/);
   assert.doesNotMatch(busy, /aria-label="Send message"/);
   assert.doesNotMatch(busy, /aria-label="Queue message"/); // nothing typed yet
+});
+
+test("composer paste: a clipboard screenshot becomes a named image file; plain text is left to the browser", () => {
+  const at = new Date(2026, 11, 21, 9, 5, 7);
+  const shot = new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], "image.png", { type: "image/png" });
+  // Chrome/Edge: in `files`. Safari/Firefox from some apps: only as a `kind: "file"` item.
+  const viaFiles = composerFiles({ files: [shot], getData: () => "" }, "paste", at);
+  const viaItems = composerFiles({ files: [], items: [{ kind: "file", type: "image/png", getAsFile: () => shot }], getData: () => "" }, "paste", at);
+  for (const out of [viaFiles, viaItems]) {
+    assert.equal(out.length, 1);
+    assert.ok(out[0] instanceof File);
+    assert.equal(out[0].name, "screenshot-2026-12-21-090507.png");
+    assert.equal(out[0].type, "image/png");
+    assert.equal(out[0].size, shot.size);
+  }
+  // Plain text (and text with a bundled rendering of it) pastes as text, as before.
+  assert.deepEqual(composerFiles({ files: [], items: [{ kind: "string", type: "text/plain", getAsFile: () => null }], getData: () => "hello" }, "paste"), []);
+  assert.deepEqual(composerFiles({ files: [shot], getData: () => "hello" }, "paste"), []);
+  // A drop takes its files even when the drag also carries text; real names are kept.
+  const dropped = new File(["x"], "mockup.png", { type: "image/png" });
+  const drop = composerFiles({ files: [dropped], getData: () => "https://example.com/mockup.png" }, "drop", at);
+  assert.equal(drop.length, 1);
+  assert.equal(drop[0], dropped);
+});
+
+test("composer: an uploaded image shows its thumbnail with a remove button; uploading and failed ones don't", () => {
+  const files: ComposerAttachment[] = [
+    { localId: "1", name: "screenshot.png", size: 10, mimeType: "image/png", status: "ready", attachmentId: "a1", previewUrl: "/api/assistant/conversations/c1/attachments/a1" },
+    { localId: "2", name: "next.png", size: 10, mimeType: "image/png", status: "uploading" },
+    { localId: "3", name: "huge.png", size: 10, mimeType: "image/png", status: "error", error: "huge.png is 7.0 MB; Images can be at most 5.0 MB." },
+  ];
+  const html = renderToStaticMarkup(
+    <ChatComposer value="" onChange={noop} attachments={files} onAttachFiles={noop} onRemoveAttachment={noop} onSend={noop} />,
+  );
+  assert.equal(count(html, 'data-testid="attachment-thumb"'), 1);
+  assert.match(html, /<img src="\/api\/assistant\/conversations\/c1\/attachments\/a1"/);
+  assert.match(html, /aria-label="Remove screenshot\.png"/);
+  assert.match(html, /Images can be at most 5\.0 MB/);
+  // A sent image in the conversation shows its thumbnail from its link.
+  const sent = renderToStaticMarkup(<AttachmentChip attachment={{ name: "shot.png", mimeType: "image/png", size: 10 }} href="/x/shot" />);
+  assert.match(sent, /<img src="\/x\/shot"/);
+  const text = renderToStaticMarkup(<AttachmentChip attachment={{ name: "plan.md", mimeType: "text/plain", size: 10 }} href="/x/plan" />);
+  assert.doesNotMatch(text, /<img/);
 });
 
 test("composer while busy: the box stays usable and a draft can be queued next to Stop", () => {
