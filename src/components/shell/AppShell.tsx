@@ -185,7 +185,8 @@ export function AppShell({ initialData, user, taskBoardEnabled, pendingProposals
         />
       </div>
       <div className="shell-scrim" onClick={closeDrawer} aria-hidden="true" data-testid="drawer-scrim" />
-      <div className="flex min-w-0 flex-1 flex-col bg-background">
+      {/* While the drawer is open the page behind it is inert, so Tab stays in the drawer. */}
+      <div className="flex min-w-0 flex-1 flex-col bg-background" inert={state.drawerOpen || undefined}>
         <PageHeader
           title={meta.title}
           icon={meta.icon}

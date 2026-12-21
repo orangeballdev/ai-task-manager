@@ -103,7 +103,7 @@
   --duet-text: #1c1c1e;
   --duet-text2: #3d3d42;
   --duet-muted: #6e6e74;
-  --duet-faint: #8b8b91;         /* a touch darker than the mockup's #a1a1a7 for AA on white */
+  --duet-faint: #76767c;         /* darker than the mockup's #a1a1a7 so hints pass AA (4.5:1) on white */
   --duet-hover: #efefed;
   --duet-pill: #e8e8e5;          /* selected nav pill */
   --duet-hero: #eeebfd;          /* hero lavender */
