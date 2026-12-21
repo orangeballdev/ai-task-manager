@@ -58,6 +58,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { MarkdownContent } from "@/components/MarkdownContent";
+import { TaskResultPanel, ViewTaskButton } from "./InboxTaskResult";
 
 const POLL_MS = 10_000;
 
@@ -285,6 +286,7 @@ function InboxCard({ item, pending, onAct, onUndo, onToggleRead, selected, now, 
         {item.agent && item.task ? <p className="mt-1 text-[13px] text-muted-foreground">Task: <Link href={item.task.href} className="hover:underline">{item.task.title}</Link></p> : null}
         {item.conversation ? <p className="mt-1 text-[13px] text-muted-foreground">From the chat <Link href={item.conversation.href} className="font-[550] text-[var(--duet-text2)] hover:underline">“{item.conversation.title}” →</Link></p> : null}
         <Preview item={item} />
+        <TaskResultPanel item={item} />
         {pending ? (
           <Resolved pending={pending} onUndo={() => onUndo(item)} />
         ) : (
@@ -321,7 +323,10 @@ function InboxCard({ item, pending, onAct, onUndo, onToggleRead, selected, now, 
                   {secondary.feedback === "optional" && !reply ? (
                     <button type="button" className={`${btnGhost} h-[30px] px-[11px] text-[13px]`} onClick={() => setComposer(secondary)}>{secondary.label} with a reason…</button>
                   ) : null}
-                  <span className="ml-auto"><ReadToggle item={item} onToggle={onToggleRead} /></span>
+                  <span className="ml-auto flex items-center gap-2">
+                    <ViewTaskButton item={item} />
+                    <ReadToggle item={item} onToggle={onToggleRead} />
+                  </span>
                 </>
               )}
             </div>
@@ -389,6 +394,7 @@ function InboxDetail({ item, pending, onAct, onUndo, onToggleRead, now, replyRef
           <MarkdownContent content={item.body} />
         </div>
       ) : null}
+      <TaskResultPanel item={item} large placeholder />
 
       {pending ? (
         <Resolved pending={pending} onUndo={() => onUndo(item)} large />
@@ -397,6 +403,7 @@ function InboxDetail({ item, pending, onAct, onUndo, onToggleRead, now, replyRef
           <div className="mt-6 flex flex-wrap gap-2.5 border-t border-line pt-5">
             <button type="button" className={`${item.destructive ? btnDanger : btnPri} h-10 px-[18px] text-[14.5px]`} onClick={() => run(primary)}>{primary.label}</button>
             <button type="button" className={`${btnSec} h-10 px-[18px] text-[14.5px]`} onClick={() => run(secondary)}>{secondary.label}</button>
+            <span className="ml-auto"><ViewTaskButton item={item} large /></span>
           </div>
           {item.kind === "chat_action" ? (
             <p className="mt-3.5 text-[13px] text-muted-foreground">

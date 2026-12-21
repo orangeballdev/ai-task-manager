@@ -37,6 +37,11 @@ import {
   type InboxTaskRow,
   voiceRuleItem,
   sortInbox,
+  taskResult,
+  withTaskResults,
+  RESULT_FULL_LIMIT,
+  RESULT_PREVIEW_LIMIT,
+  type InboxTaskResult,
   type InboxAgentRef,
   type InboxCounts,
   type InboxDecision,
@@ -55,6 +60,9 @@ import { VOICE_SOFT_LIMIT_CHARS, formatDiff, mergeVoiceRule, sentenceDiff } from
 import { loadPendingChatActions } from "./assistant-store";
 import { userPreferenceKey } from "./user-preferences";
 import { getEnabledPlugins } from "./workload-settings";
+import { RUN_START_WHERE } from "./run-history";
+import { displayChangesSummary } from "./changes-summary";
+import { parsePRUrls } from "./git-urls";
 import { WORKLOAD_PLUGINS, enabledWorkloads } from "@/plugins/registry";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -337,6 +345,46 @@ export async function loadInboxItems(db: Db = prisma, viewer: InboxViewer | null
 }
 
 // ---------------------------------------------------------------------------------------
+// Task results (listInbox: a preview per item; getInboxItem / GET /api/inbox/item: in full)
+// ---------------------------------------------------------------------------------------
+
+/**
+ * Each task's result, as the task page's Result tab has it: the latest run's last agent message
+ * (only lines after that run's start, so an earlier run's answer isn't passed off as this
+ * one's), else the changes / PR summary. Not part of loadInboxItems — the sidebar badge loads
+ * that on every page, and this costs a couple of indexed queries per task.
+ */
+export async function loadTaskResults(db: Db, taskIds: (string | null | undefined)[], limit: number): Promise<Map<string, InboxTaskResult | null>> {
+  const ids = [...new Set(taskIds.filter((x): x is string => !!x))];
+  if (!ids.length) return new Map();
+  const tasks: { id: string; prSummary: string | null; prUrl: string | null; prUrls: string | null }[] = await db.task
+    .findMany({ where: { id: { in: ids } }, select: { id: true, prSummary: true, prUrl: true, prUrls: true } })
+    .catch(() => []);
+  const byId = new Map(tasks.map((t) => [t.id, t]));
+  const entries = await Promise.all(ids.map(async (id): Promise<[string, InboxTaskResult | null]> => {
+    try {
+      const start: { createdAt: Date } | null = await db.taskLog.findFirst({ where: { taskId: id, ...RUN_START_WHERE }, orderBy: { createdAt: "desc" }, select: { createdAt: true } });
+      const last: { content: string } | null = await db.taskLog.findFirst({
+        where: { taskId: id, level: "info", ...(start ? { createdAt: { gte: start.createdAt } } : {}) },
+        orderBy: { createdAt: "desc" },
+        select: { content: true },
+      });
+      const t = byId.get(id);
+      const changes = t ? displayChangesSummary(t.prSummary, !!t.prUrl || Object.keys(parsePRUrls(t.prUrls) ?? {}).length > 0) : null;
+      return [id, taskResult({ agentResult: last?.content ?? null, changesSummary: changes }, limit)];
+    } catch {
+      return [id, null];
+    }
+  }));
+  return new Map(entries);
+}
+
+async function attachResults(db: Db, items: InboxItem[], limit: number): Promise<InboxItem[]> {
+  const results = await loadTaskResults(db, items.map((it) => it.task?.id), limit);
+  return withTaskResults(items, results);
+}
+
+// ---------------------------------------------------------------------------------------
 // Read / unread (InboxRead, per user)
 // ---------------------------------------------------------------------------------------
 
@@ -451,7 +499,8 @@ export async function listInbox(
   return {
     ok: true,
     value: {
-      items: shown.slice(0, limit),
+      // Each task's result as a preview; the full text is one item away (getInboxItem).
+      items: await attachResults(db, shown.slice(0, limit), RESULT_PREVIEW_LIMIT),
       needsYou: counts.all,
       unread: unreadCount(all),
       counts,
@@ -502,10 +551,11 @@ export async function getInboxItem(id: unknown, db: Db = prisma, viewer: InboxVi
     return fail(404, "not_found", `No open Inbox item '${key}' — it may have been decided already.`);
   }
   const feedback = feedbackRequirements(item);
+  const [full] = await attachResults(db, [item], RESULT_FULL_LIMIT);
   return {
     ok: true,
     value: {
-      item,
+      item: full,
       feedbackRequired: Object.values(feedback).includes("required"),
       feedback,
       decisions: (Object.keys(feedback) as InboxDecision[]).filter((d) => feedback[d] !== null),

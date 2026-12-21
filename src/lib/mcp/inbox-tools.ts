@@ -31,7 +31,9 @@ const listInboxTool: Tool = {
     "finished tasks In Review with no decision yet, pending proposals from agents, and your assistant-chat actions waiting " +
     "for Approve / Reject (kind chat_action: summary title and lines, destructive, the conversation it came from). Each item " +
     "has an id (\"<kind>:<task, proposal or action id>\"), kind, type, the source agent and task, workload and repos, a " +
-    "summary, the full body, createdAt, read (whether you've opened it since it last changed) and its actions: primary " +
+    "summary, the full body, createdAt, read (whether you've opened it since it last changed), result (for items about a task: " +
+    "its latest run's last agent message, else its changes / PR summary, as markdown — a preview of at most 1,500 characters " +
+    "with truncated: true when clipped, null when the task has no result yet) and its actions: primary " +
     "(decision \"approve\"), secondary (\"reject\") and reply, each with its label and whether feedback is required. " +
     "Filter by type, agent, task, workload, repo (alias) and unread. needsYou, unread, counts and sources cover every open " +
     "item whatever the filters; workloads and repos list the filter options with counts. Read one in full with " +
@@ -63,7 +65,8 @@ const getInboxItemTool: Tool = {
   description:
     "One open item from list_inbox in full: the complete body (a stage's output, a long draft reply, a proposal's instructions), " +
     "its preview (stage progress, requested packages, PR links), the source agent and task (with its repo/workload context and " +
-    "status), createdAt, read, and its actions with their labels. feedback says, per decision (approve / reject / reply), whether " +
+    "status), its task's result in full (result: the latest run's last agent message, else the changes / PR summary; null = none " +
+    "yet), createdAt, read, and its actions with their labels. feedback says, per decision (approve / reject / reply), whether " +
     "feedback is \"required\", \"optional\" or \"none\" (null = not available for this item); feedbackRequired is true when any " +
     "decision requires it. Read-only — it doesn't mark the item read; decide it with decide_inbox_item.",
   inputSchema: {

@@ -151,6 +151,51 @@ describe("list_inbox and get_inbox_item", () => {
   });
 });
 
+describe("task results", () => {
+  it("list_inbox sends each task's result as a preview, get_inbox_item in full; none for items with no task", async () => {
+    const agent = await newAgent();
+    const review = await reviewTask({ agentId: agent.id });
+    const long = `## Done\n\n${"Wrote the docs for every billing endpoint. ".repeat(80).trim()}`;
+    const t0 = Date.now();
+    await prisma.taskLog.createMany({ data: [
+      { taskId: review.id, level: "system", content: "Starting task: Document billing", createdAt: new Date(t0 - 3000) },
+      { taskId: review.id, level: "info", content: "Looking around…", createdAt: new Date(t0 - 2000) },
+      { taskId: review.id, level: "info", content: long, createdAt: new Date(t0 - 1000) },
+    ] });
+    // A review with only a changes summary: the body shows it already, so no separate result.
+    const plain = await reviewTask({ title: "Plain" });
+    // A follow-up run that hasn't answered yet: the earlier run's answer isn't shown as this one's.
+    const stage = await stageTask();
+    await prisma.taskLog.createMany({ data: [
+      { taskId: stage.id, level: "system", content: "Starting task: Ship", createdAt: new Date(t0 - 5000) },
+      { taskId: stage.id, level: "info", content: "Old answer", createdAt: new Date(t0 - 4000) },
+      { taskId: stage.id, level: "system", content: "Resuming task: Ship", createdAt: new Date(t0 - 3000) },
+    ] });
+    const proposal = await newProposal(agent.id);
+
+    const r = await call("list_inbox", {});
+    assert.equal(r.isError, false, r.text);
+    const byId = new Map(r.data.items.map((i: { id: string }) => [i.id, i]));
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const res = (byId.get(`review:${review.id}`) as any).result;
+    assert.equal(res.source, "agent");
+    assert.equal(res.truncated, true);
+    assert.ok(res.text.length <= 1501 && res.text.startsWith("## Done"));
+    assert.equal(res.length, long.length);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    assert.equal((byId.get(`review:${plain.id}`) as any).result, null);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    assert.equal((byId.get(`team_stage:${stage.id}`) as any).result, null);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    assert.equal("result" in (byId.get(`proposal:${proposal.id}`) as any), false);
+
+    const one = await call("get_inbox_item", { id: `review:${review.id}` });
+    assert.equal(one.isError, false, one.text);
+    assert.equal(one.data.item.result.text, long);
+    assert.equal(one.data.item.result.truncated, false);
+  });
+});
+
 describe("decide_inbox_item", () => {
   it("decides a team stage, requiring feedback for a revision", async () => {
     const stage = await stageTask();
