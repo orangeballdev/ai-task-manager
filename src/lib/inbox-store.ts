@@ -18,6 +18,8 @@ import {
   parseInboxId,
   memoryNoteItem,
   proposalItem,
+  ruleApprovalItem,
+  type InboxTaskRow,
   voiceRuleItem,
   sortInbox,
   type InboxAgentRef,
@@ -27,7 +29,9 @@ import {
   type InboxKind,
   type InboxSource,
 } from "./inbox";
-import { decideTeamApproval, decideToolRequest, reviewTask, sendTaskMessage } from "./task-actions";
+import { decideApprovalRequest, decideTeamApproval, decideToolRequest, reviewTask, sendTaskMessage } from "./task-actions";
+import { loadPendingApprovalRequests } from "./approval-rules-store";
+import { APPROVAL_ACTION_META, isApprovalAction } from "./approval-rules";
 import { acceptProposal, dismissProposal } from "./task-suggestions-store";
 import { approveMemoryNote, discardMemoryNote, loadPendingMemoryNotes } from "./agent-memory-store";
 import { estimateTokens } from "./agent-memory";
@@ -186,11 +190,45 @@ const voiceRuleProvider: InboxProvider = {
   },
 };
 
-// Extension points with no producer yet: agent questions ("Refund outside the policy?") and
-// approval requests from rules ("merge to main", "post publicly", "send a customer reply").
-// Their kinds exist in INBOX_KINDS so ids, filters and the UI already handle them; a provider
-// added here supplies the rows and the decision.
-const PROVIDERS: InboxProvider[] = [taskProvider, proposalProvider, memoryNoteProvider, voiceRuleProvider];
+// Approval requests raised by approval rules (src/lib/approval-rules.ts) while their task waits.
+const ruleApprovalProvider: InboxProvider = {
+  kinds: ["rule_approval"],
+  async load(agentRef, db) {
+    const rows = await loadPendingApprovalRequests(db);
+    return rows.map(({ request: r, task }) => ruleApprovalItem(
+      {
+        id: r.id,
+        action: r.action,
+        actionLabel: isApprovalAction(r.action) ? APPROVAL_ACTION_META[r.action].label : r.action,
+        phase: r.phase,
+        title: r.title,
+        details: r.details,
+        reason: r.reason,
+        onReject: isApprovalAction(r.action) ? APPROVAL_ACTION_META[r.action].onReject : "The task goes back to the agent with your reason.",
+        requestedAt: r.requestedAt,
+      },
+      task as unknown as InboxTaskRow | null,
+      agentRef(r.agentId),
+    ));
+  },
+  async decide(_kind, ref, decision, feedback, ctx) {
+    if (decision === "reply") {
+      const req = await prisma.approvalRequest.findUnique({ where: { id: ref }, select: { taskId: true } });
+      if (!req) return fail(404, "not_found", `No approval request found with id '${ref}'.`);
+      return reply(req.taskId, feedback);
+    }
+    if (decision === "reject" && !feedback) return fail(400, "invalid_request", "Say why you're rejecting it — the agent gets your reason.");
+    return done(await decideApprovalRequest(ref, decision, feedback, { userId: ctx.userId ?? null, via: ctx.via ?? "Inbox" }), (v) =>
+      v.outcome === "cancelled" ? "Rejected — the task is cancelled."
+        : v.outcome === "waiting" ? `${decision === "approve" ? "Approved" : "Rejected"} — the task still waits on another approval.`
+        : decision === "approve" ? "Approved — the task carries on." : "Rejected — the task goes back to the agent with your reason.");
+  },
+};
+
+// Extension point with no producer yet: agent questions ("Refund outside the policy?"). The kind
+// exists in INBOX_KINDS so ids, filters and the UI already handle it; a provider added here
+// supplies the rows and the decision.
+const PROVIDERS: InboxProvider[] = [taskProvider, ruleApprovalProvider, proposalProvider, memoryNoteProvider, voiceRuleProvider];
 
 function providerFor(kind: InboxKind): InboxProvider | null {
   return PROVIDERS.find((p) => p.kinds.includes(kind)) ?? null;

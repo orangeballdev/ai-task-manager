@@ -1,8 +1,8 @@
 // The Inbox: everything that needs the user, in one list — team stage approvals and tool
-// requests (tasks awaiting_approval), finished tasks In Review, agent proposals, memory notes
-// agents want to keep (src/lib/agent-memory.ts), and (extension
-// points, no producer yet) agent questions and approval requests from rules ("merge to main",
-// "post publicly", "send a customer reply").
+// requests (tasks awaiting_approval), approval requests raised by approval rules ("push to
+// main", "post publicly", "send a customer reply" — src/lib/approval-rules.ts), finished tasks
+// In Review, agent proposals, memory notes agents want to keep (src/lib/agent-memory.ts), and
+// (an extension point, no producer yet) agent questions.
 //
 // Pure: item shapes, the builders that turn DB rows into items, filtering / counts / day
 // groups, which decision each button makes, the list ⇄ split view preference and the keyboard
@@ -393,6 +393,51 @@ export function voiceRuleItem(r: InboxVoiceRuleRow): InboxItem {
       reply: null,
     },
     replyPlaceholder: "Optional: reword the rule before saving…",
+  };
+}
+
+/** A pending approval request an approval rule raised (src/lib/approval-rules.ts). */
+export interface InboxRuleApprovalRow {
+  id: string;
+  action: string;
+  /** "Post publicly", "Push to a protected branch", … */
+  actionLabel: string;
+  phase: string;
+  title: string;
+  details: string | null;
+  reason: string;
+  /** What rejecting does (APPROVAL_ACTION_META[action].onReject). */
+  onReject: string;
+  requestedAt: Date;
+}
+
+/** A pending approval request → one item. Reject asks for a reason, which goes back to the agent. */
+export function ruleApprovalItem(r: InboxRuleApprovalRow, task: InboxTaskRow | null, agent: InboxAgentRef | null): InboxItem {
+  const when = r.phase === "before_run" ? "before it starts" : r.phase === "before_push" ? "before pushing" : "before going ahead";
+  return {
+    id: `rule_approval:${r.id}`,
+    kind: "rule_approval",
+    type: "approval",
+    tag: `Rule · ${r.actionLabel}`,
+    title: r.title,
+    summary: clip(`Why: ${r.reason}. ${task ? `“${task.title}” is waiting ${when}.` : ""}`, SUMMARY_LIMIT),
+    body: [
+      r.details ? `What will happen:\n${clip(r.details, BODY_LIMIT)}` : null,
+      `Why you're asked: ${r.reason}.`,
+      `If you reject: ${r.onReject}`,
+    ].filter(Boolean).join("\n\n"),
+    preview: r.details ? { kind: "text", label: "What will happen", text: clip(r.details, 600) } : null,
+    createdAt: new Date(r.requestedAt).toISOString(),
+    tone: "needs",
+    agent,
+    task: task ? taskRef(task) : null,
+    href: task ? `/tasks/${task.id}#approvals` : "/settings/approvals",
+    actions: {
+      primary: { decision: "approve", label: "Approve", feedback: "optional", done: "Approved" },
+      secondary: { decision: "reject", label: "Reject", feedback: "required", done: "Rejected" },
+      reply: task ? { decision: "reply", label: "Reply", feedback: "required", done: "Reply sent" } : null,
+    },
+    replyPlaceholder: "A note for the agent (required to reject)…",
   };
 }
 

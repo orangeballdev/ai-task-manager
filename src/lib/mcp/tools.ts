@@ -90,6 +90,7 @@ import { SUGGESTION_TOOLS } from "./suggestion-tools";
 import { TASK_PROPOSAL_TOOLS } from "./task-proposal-tools";
 import { AGENT_TOOLS as AGENT_MCP_TOOLS } from "./agent-tools";
 import { INBOX_TOOLS } from "./inbox-tools";
+import { APPROVAL_TOOLS } from "./approval-tools";
 import { sumMemoryStats, taskMemoryStats } from "@/lib/repo-memory";
 import { sumPreferenceStats, taskPreferenceStats } from "@/lib/user-preferences";
 import { TEAM_TOOLS } from "./team-tools";
@@ -1699,6 +1700,9 @@ export const MCP_TOOLS: Tool[] = [
   ...AGENT_MCP_TOOLS,
   // The Inbox (everything waiting for a human): list_inbox (read); decide_inbox_item (write).
   ...INBOX_TOOLS,
+  // Approval rules (risky actions wait for the user): list_approval_rules, list_approval_decisions
+  // (read); create_approval_rule, update_approval_rule, delete_approval_rule, decide_approval_request (write).
+  ...APPROVAL_TOOLS,
   // Agent teams: list_teams, get_team (read); create_team, update_team, delete_team, add_team_member,
   // update_team_member, remove_team_member, reorder_team_members (write).
   ...TEAM_TOOLS,

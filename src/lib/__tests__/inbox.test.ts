@@ -24,6 +24,7 @@ import {
   parseInboxId,
   proposalItem,
   readInboxView,
+  ruleApprovalItem,
   reconcileSelection,
   sortInbox,
   writeInboxView,
@@ -57,6 +58,22 @@ const toolRequest = (status: string) => JSON.stringify({
 });
 
 describe("items from rows", () => {
+  it("an approval-rule request becomes an approval saying what will happen and why, reject needing a reason", () => {
+    const it = ruleApprovalItem(
+      { id: "rq1", action: "external_message", actionLabel: "Send an external message", phase: "during_run", title: "Send email to bob@x.com: “Refund”", details: "To: bob@x.com\n\nHi Bob", reason: "Global rule: sending an external message needs approval", onReject: "Nothing is sent.", requestedAt: new Date("2026-12-21T12:00:00Z") },
+      task({ status: "awaiting_approval", reviewStatus: null }),
+      AGENT,
+    );
+    assert.equal(it.id, "rule_approval:rq1");
+    assert.equal(it.type, "approval");
+    assert.equal(it.tag, "Rule · Send an external message");
+    assert.match(it.summary, /^Why: Global rule/);
+    assert.ok(it.body?.includes("Hi Bob") && it.body.includes("If you reject: Nothing is sent."));
+    assert.equal(it.href, "/tasks/t1#approvals");
+    assert.deepEqual([it.actions.primary.label, it.actions.secondary.label, it.actions.secondary.feedback], ["Approve", "Reject", "required"]);
+    assert.equal(parseInboxId(it.id)?.kind, "rule_approval");
+  });
+
   it("a finished task In Review becomes a review item with Mark done / Request changes / Reply", () => {
     const [it] = itemsForTask(task(), AGENT);
     assert.equal(it.id, "review:t1");
