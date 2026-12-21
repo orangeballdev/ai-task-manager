@@ -2,6 +2,11 @@
 // (src/lib/__tests__/assistant-chat.test.ts). The page (src/components/chat/ChatApp.tsx)
 // loads a conversation's transcript with messagesFromTranscript(), then feeds every
 // server-sent AssistantEvent through applyEvent() while a turn streams.
+//
+// Turns run in the background on the server (src/lib/assistant-turns.ts). Opening a
+// conversation whose turn is still running shows the saved history, then resumeTurn() and
+// the turn's events after `activeTurn.after`; a stream that drops is resumed from the last
+// seq seen (turnCursor() / nextTurnCursor() skip anything already applied).
 import type { DisplayMessage, ToolResultView, ActionSummary } from "./assistant";
 import { toolResultView } from "./assistant";
 import { EFFORT_LEVELS, normalizeEffort, type TaskEffort } from "./effort";
@@ -15,6 +20,8 @@ export interface ConversationListItem {
   /** Where it was started ("app", "slack" or "webhook"); older servers leave it out. */
   source?: string;
   pendingActions: number;
+  /** A reply is running in it right now (older servers leave it out). */
+  running?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -66,6 +73,8 @@ export interface ChatMessageView {
   streaming?: boolean;
   /** An error that ended this turn. */
   error?: string;
+  /** The turn failed or was interrupted: the error offers Retry. */
+  retryable?: boolean;
 }
 
 export interface ChatState {
@@ -73,15 +82,45 @@ export interface ChatState {
   actions: ChatAction[];
 }
 
-/** The events of src/lib/assistant-runtime.ts (AssistantEvent), as JSON. */
-export type ChatEvent =
+/** How a turn ended (TurnStatus in src/lib/assistant-turns.ts); "gone" = it no longer exists (cleared). */
+export type ChatTurnStatus = "running" | "completed" | "failed" | "cancelled" | "interrupted" | "gone";
+
+/**
+ * The events of src/lib/assistant-runtime.ts (AssistantEvent) as recorded by a turn, as JSON:
+ * each carries its `seq` within the turn and the `turnId`. A stream starts with `attached`
+ * and ends with `turn_end`; one that ends without `turn_end` was cut off.
+ */
+export type ChatEvent = (
   | { type: "text"; text: string }
   | { type: "tool_call"; id: string; name: string; input: unknown }
   | { type: "tool_result"; id: string; name: string; isError: boolean; result: unknown }
   | { type: "confirmation_required"; action: ChatAction }
   | { type: "action_result"; action: ChatAction }
   | { type: "done"; conversationId: string; stopReason: string | null }
-  | { type: "error"; message: string };
+  | { type: "error"; message: string }
+  | { type: "note"; text: string }
+  | { type: "attached"; turnId: string }
+  | { type: "turn_end"; turnId: string; status: ChatTurnStatus; error: string | null }
+) & { seq?: number; turnId?: string };
+
+/** What GET /api/assistant/conversations/:id says about turns (ConversationTurnInfo on the server). */
+export interface ChatActiveTurn {
+  id: string;
+  kind: string;
+  startedAt: string;
+  /** The seq of the last event the returned history already includes: subscribe after it. */
+  after: number;
+}
+export interface ChatLastTurn {
+  id: string;
+  kind: string;
+  status: Exclude<ChatTurnStatus, "running" | "gone">;
+  error: string | null;
+  finishedAt: string | null;
+}
+
+/** stopReason of the `done` a turn ends with when the user pressed Stop. */
+export const STOPPED_REASON = "stopped";
 
 let keySeq = 0;
 function nextKey(prefix: string): string {
@@ -95,6 +134,7 @@ function nextKey(prefix: string): string {
  * assistant.ts) carries the raw result for the model.
  */
 export function describeSystemNote(text: string): string | null {
+  if (text.startsWith("[The user asked to retry")) return "Retried the interrupted reply";
   const m = /^\[The user (approved|rejected) action \S+ \("(.*?)"\)/.exec(text);
   if (!m) return null;
   return `${m[1] === "approved" ? "Approved" : "Rejected"}: ${m[2]}`;
@@ -190,10 +230,109 @@ export function applyEvent(state: ChatState, event: ChatEvent): ChatState {
       return finishTurn(state);
     case "error":
       return updateLastAssistant(state, (m) => ({ ...m, streaming: false, error: event.message }));
+    case "note":
+      return addNote(state, event.text);
     default:
       return state;
   }
 }
+
+/**
+ * A transcript line from the turn itself ("Approved: …", "Retried the interrupted reply"),
+ * followed by the streaming reply it leads to.
+ */
+function addNote(state: ChatState, text: string): ChatState {
+  const note: ChatMessageView = { key: nextKey("sys"), role: "system", text, parts: [] };
+  const messages = state.messages.slice();
+  const last = messages[messages.length - 1];
+  if (last && last.role === "assistant" && last.streaming && last.parts.length === 0 && !last.error) {
+    messages.splice(messages.length - 1, 0, note);
+    return { ...state, messages };
+  }
+  if (last && last.role === "assistant" && last.streaming) messages[messages.length - 1] = { ...last, streaming: false };
+  messages.push(note, { key: nextKey("asst"), role: "assistant", text: "", parts: [], streaming: true });
+  return { ...state, messages };
+}
+
+/**
+ * Reattaching to a running turn: its reply (the last assistant message, when the saved
+ * history already has part of it) streams again, or an empty one is added to stream into.
+ * A previous error on it is cleared (Retry).
+ */
+export function resumeTurn(state: ChatState): ChatState {
+  const last = state.messages[state.messages.length - 1];
+  if (last && last.role === "assistant") {
+    const messages = state.messages.slice();
+    messages[messages.length - 1] = { ...last, streaming: true, error: undefined, retryable: undefined };
+    return { ...state, messages };
+  }
+  return { ...state, messages: [...state.messages, { key: nextKey("asst"), role: "assistant", text: "", parts: [], streaming: true }] };
+}
+
+/**
+ * The last turn's failure (failed, or interrupted by a server restart) on a conversation
+ * loaded afterwards: shown on the last reply, with Retry.
+ */
+export function withTurnError(state: ChatState, lastTurn: Pick<ChatLastTurn, "status" | "error"> | null | undefined): ChatState {
+  if (!lastTurn || (lastTurn.status !== "failed" && lastTurn.status !== "interrupted")) return state;
+  const error = lastTurn.error || (lastTurn.status === "interrupted" ? "This reply was interrupted before it finished." : "The assistant failed.");
+  const last = state.messages[state.messages.length - 1];
+  if (last && last.role === "assistant") {
+    const messages = state.messages.slice();
+    messages[messages.length - 1] = { ...last, streaming: false, error, retryable: true };
+    return { ...state, messages };
+  }
+  if (!last) return state;
+  return { ...state, messages: [...state.messages, { key: nextKey("asst"), role: "assistant", text: "", parts: [], error, retryable: true }] };
+}
+
+/** Marks the error that ended the current turn retryable (a live turn that failed). */
+export function markRetryable(state: ChatState): ChatState {
+  const last = state.messages[state.messages.length - 1];
+  if (!last || last.role !== "assistant" || !last.error) return state;
+  const messages = state.messages.slice();
+  messages[messages.length - 1] = { ...last, retryable: true };
+  return { ...state, messages };
+}
+
+/** Where a client following a turn is: which turn, the last seq applied, and how it ended. */
+export interface TurnCursor {
+  turnId: string | null;
+  seq: number;
+  end: { status: ChatTurnStatus; error: string | null } | null;
+}
+
+export function turnCursor(turnId: string | null = null, seq = 0): TurnCursor {
+  return { turnId, seq, end: null };
+}
+
+/**
+ * Feeds one streamed event through the cursor: `apply` is false for stream framing
+ * (`attached`, `turn_end`) and for an event already applied (a resumed stream overlapping
+ * the last one), so every event is shown exactly once.
+ */
+export function nextTurnCursor(cursor: TurnCursor, event: ChatEvent): { cursor: TurnCursor; apply: boolean } {
+  if (event.type === "attached") return { cursor: { ...cursor, turnId: event.turnId }, apply: false };
+  if (event.type === "turn_end") return { cursor: { ...cursor, turnId: cursor.turnId ?? event.turnId, end: { status: event.status, error: event.error } }, apply: false };
+  if (typeof event.seq === "number") {
+    if (event.seq <= cursor.seq) return { cursor, apply: false };
+    return { cursor: { ...cursor, seq: event.seq, turnId: cursor.turnId ?? event.turnId ?? null }, apply: true };
+  }
+  return { cursor, apply: true };
+}
+
+/** GET URL that resumes a turn's events after `after`. */
+export function turnEventsUrl(conversationId: string, turnId: string, after: number): string {
+  return `/api/assistant/conversations/${encodeURIComponent(conversationId)}/turns/${encodeURIComponent(turnId)}/events?after=${Math.max(0, after)}`;
+}
+
+/** How long to wait before resuming a dropped stream: 0.5s, 1s, 2s, 4s, then every 5s. */
+export function reconnectDelay(attempt: number): number {
+  return Math.min(5_000, 500 * 2 ** Math.max(0, attempt));
+}
+
+/** Give up resuming a stream after this many failed attempts in a row (about a minute). */
+export const MAX_RECONNECT_ATTEMPTS = 15;
 
 /** Marks the streaming turn finished (also when the stream ends without a `done`). */
 export function finishTurn(state: ChatState, error?: string): ChatState {

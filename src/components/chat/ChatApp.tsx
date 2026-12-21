@@ -9,6 +9,9 @@
 // (src/lib/assistant-chat-clear.ts): resetView() + the stored queue + the server.
 // Actions still waiting for Approve / Reject get a sticky bar above the input
 // (PendingApprovalsBanner, derived from the stored actions by src/lib/assistant-approvals.ts).
+// Replies run on the server whatever this page does (src/lib/assistant-turns.ts): leaving,
+// reloading or switching conversations only stops following one, Stop asks the server to
+// end it, and opening a conversation whose reply is still running reattaches to it.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { assistantMessageFor, homeModelChoice, homePromptFromParams, SHELL_REFRESH_EVENT } from "@/lib/shell";
@@ -27,13 +30,25 @@ import {
   DEFAULT_CHAT_EFFORT,
   finishTurn,
   fitChatEffort,
+  markRetryable,
+  MAX_RECONNECT_ATTEMPTS,
   messagesFromTranscript,
+  nextTurnCursor,
   readEventStream,
+  reconnectDelay,
+  resumeTurn,
   startTurn,
+  STOPPED_REASON,
+  turnCursor,
+  turnEventsUrl,
+  withTurnError,
   type ChatAction,
+  type ChatActiveTurn,
   type ChatAttachment,
+  type ChatLastTurn,
   type ChatState,
   type ConversationListItem,
+  type TurnCursor,
 } from "@/lib/assistant-chat";
 import {
   editQueuedMessage,
@@ -68,6 +83,10 @@ interface ConversationDetail {
   messages: DisplayMessage[];
   actions: ChatAction[];
   attachments: (ChatAttachment & { size: number; sent: boolean })[];
+  /** A reply running now: follow its events after `after` (older servers leave these out). */
+  activeTurn?: ChatActiveTurn | null;
+  /** The last reply, when nothing runs: a failed / interrupted one offers Retry. */
+  lastTurn?: ChatLastTurn | null;
 }
 
 /**
@@ -92,8 +111,31 @@ const EMPTY: ChatState = { messages: [], actions: [] };
 interface TurnOutcome {
   res: Response | null;
   failed: boolean;
+  /** Stopped (or no longer followed). */
   aborted: boolean;
   error?: string;
+  /** Refused because a reply is already running in the conversation (409). */
+  busy?: boolean;
+  /** The turn no longer exists (the conversation was cleared elsewhere). */
+  gone?: boolean;
+}
+
+const isAbortError = (err: unknown) => (err as { name?: string } | null)?.name === "AbortError";
+
+/** Waits `ms`, or rejects with an AbortError when `signal` aborts first. */
+function sleep(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const abort = () => {
+      clearTimeout(timer);
+      reject(new DOMException("Aborted", "AbortError"));
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", abort);
+      resolve();
+    }, ms);
+    if (signal.aborted) abort();
+    else signal.addEventListener("abort", abort, { once: true });
+  });
 }
 
 let localSeq = 0;
@@ -163,7 +205,12 @@ export function ChatApp() {
   const { providerChoice, setProviderChoice, modelChoice, setModelChoice, setEffortChoice, effort, options: modelOptions, pickerProps } = useChatModelChoice(
     !searchParams.get("c") && homePromptFromParams(searchParams) ? homeModelChoice(searchParams) : {},
   );
+  // Following a reply: aborting stops following it (the reply itself carries on server-side).
   const abortRef = useRef<AbortController | null>(null);
+  // The turn being followed (for Stop) — its conversation and, once known, its id.
+  const turnRef = useRef<{ convId: string; turnId: string | null; controller: AbortController } | null>(null);
+  // Re-reading the conversation after a send was refused as busy: the queue waits for it.
+  const [resyncing, setResyncing] = useState(false);
   const creatingRef = useRef<Promise<string> | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const stickToBottomRef = useRef(true);
@@ -178,12 +225,15 @@ export function ChatApp() {
 
   /**
    * Empties everything shown for a conversation — messages, tool calls and results,
-   * Approve / Reject cards, the queue, composer files — and aborts the reply in flight.
+   * Approve / Reject cards, the queue, composer files — and stops following the reply in
+   * flight (it carries on on the server).
    * The one reset for switching conversations, starting a new chat and clearing the
    * history; a new piece of per-conversation chat state should be reset here too.
    */
   const resetView = useCallback((conv: string | null, queueItems: QueuedMessage[] = []) => {
     abortRef.current?.abort();
+    abortRef.current = null;
+    turnRef.current = null;
     epochRef.current.next();
     activeRef.current = conv;
     setChat(EMPTY);
@@ -195,10 +245,11 @@ export function ChatApp() {
     setIgnoredActions(new Set());
     setHighlightedId(null);
     setSentWhilePending(false);
+    setResyncing(false);
     stickToBottomRef.current = true;
   }, []);
 
-  const loadList = useCallback(async () => {
+  const loadList = useCallback(async (): Promise<ConversationListItem[] | null> => {
     try {
       const res = await fetch(API, { cache: "no-store" });
       if (!res.ok) throw new Error(await errorMessage(res, "Couldn't load conversations"));
@@ -215,8 +266,10 @@ export function ChatApp() {
         toast.message(`Auto-deleted ${n} chat${n === 1 ? "" : "s"} not used in ${describeDays(body.autoDeleteDays ?? null)}.`);
         dropDeleted(body.autoDeletedIds); // the open chat may have been one of them
       }
+      return body.conversations;
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Couldn't load conversations");
+      return null;
     } finally {
       setListLoading(false);
     }
@@ -224,12 +277,25 @@ export function ChatApp() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const openConversation = useCallback(async (id: string) => {
+  function openConversation(id: string) {
     resetView(id, readStoredQueue(id));
     setConversationId(id);
     setUrl(id);
     setSidebarOpen(false);
-    setLoadingConversation(true);
+    return syncConversation(id);
+  }
+
+  /**
+   * Loads the conversation as stored and shows it: the history, its cards, and either the
+   * reply still running (reattached: it keeps streaming from where the saved history ends)
+   * or the last reply's failure with Retry. `quiet` re-reads an open conversation in place
+   * (after a refused send, or coming back online) without the loading state or touching
+   * the composer.
+   */
+  async function syncConversation(id: string, opts: { quiet?: boolean } = {}) {
+    if (opts.quiet) setResyncing(true);
+    else setLoadingConversation(true);
+    let follow: ChatActiveTurn | null = null;
     try {
       const res = await fetch(`${API}/${encodeURIComponent(id)}`, { cache: "no-store" });
       if (res.status === 404) {
@@ -245,8 +311,13 @@ export function ChatApp() {
       if (!res.ok) throw new Error(await errorMessage(res, "Couldn't load the conversation"));
       const d = (await res.json()) as ConversationDetail;
       if (activeRef.current !== id) return;
+      // Already following this reply here: nothing to re-read.
+      if (opts.quiet && abortRef.current) return;
       setTitle(d.title);
-      setChat({ messages: messagesFromTranscript(d.messages), actions: d.actions });
+      const loaded: ChatState = { messages: messagesFromTranscript(d.messages), actions: d.actions };
+      setChat(d.activeTurn ? resumeTurn(loaded) : withTurnError(loaded, d.lastTurn));
+      follow = d.activeTurn ?? null;
+      if (opts.quiet) return;
       if (d.messages.length) {
         setProviderChoice(d.providerId ?? "");
         setModelChoice(chatModelChoice(d.model));
@@ -259,11 +330,27 @@ export function ChatApp() {
           .map((a) => ({ localId: localId(), name: a.name, size: a.size, mimeType: a.mimeType, status: "ready" as const, attachmentId: a.id, previewUrl: a.mimeType.startsWith("image/") ? attachmentUrl(id, a.id) : undefined })),
       );
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Couldn't load the conversation");
+      if (!opts.quiet) toast.error(err instanceof Error ? err.message : "Couldn't load the conversation");
     } finally {
-      if (activeRef.current === id) setLoadingConversation(false);
+      if (activeRef.current === id) {
+        if (opts.quiet) setResyncing(false);
+        else setLoadingConversation(false);
+      }
+      // A reply still running: keep following it from where the stored history ends.
+      if (follow && activeRef.current === id && !abortRef.current) void attachTurn(id, follow);
     }
-  }, [resetView]);
+  }
+
+  /** Follows a reply that's already running (opened mid-turn, from another tab or device, or after a reload). */
+  async function attachTurn(convId: string, turn: ChatActiveTurn) {
+    const epoch = epochRef.current.current();
+    const outcome = await streamTurn(
+      convId,
+      (signal) => fetch(turnEventsUrl(convId, turn.id, turn.after), { cache: "no-store", signal }),
+      turnCursor(turn.id, turn.after),
+    );
+    if (activeRef.current === convId && epochRef.current.isCurrent(epoch) && !outcome.gone) setQueuePaused(pauseReason(outcome));
+  }
 
   // The Home hero's hand-off (/chat?q=…&workload=…&repo=…, see assistantHrefFor()): sent once
   // as the first message of a new chat, so the assistant turns it into tasks straight away.
@@ -291,6 +378,39 @@ export function ChatApp() {
     const el = scrollRef.current;
     if (el && stickToBottomRef.current) el.scrollTop = el.scrollHeight;
   }, [chat, queue]);
+
+  // Leaving the page only stops following a reply; it carries on on the server.
+  useEffect(() => () => abortRef.current?.abort(), []);
+
+  // Coming back (tab visible again, back online) while not following anything: when the
+  // open conversation has a reply running (started elsewhere, or this page lost the stream),
+  // re-read it, which reattaches.
+  useEffect(() => {
+    async function onReturn() {
+      if (document.visibilityState === "hidden") return;
+      const id = activeRef.current;
+      if (!id || abortRef.current || sendingRef.current) return;
+      const list = await loadList();
+      if (activeRef.current !== id || abortRef.current || sendingRef.current) return;
+      if (list?.some((c) => c.id === id && c.running)) void syncConversation(id, { quiet: true });
+    }
+    document.addEventListener("visibilitychange", onReturn);
+    window.addEventListener("online", onReturn);
+    return () => {
+      document.removeEventListener("visibilitychange", onReturn);
+      window.removeEventListener("online", onReturn);
+    };
+    // syncConversation() only uses refs and state setters.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // While a reply runs in any listed conversation, keep the list's indicators fresh.
+  const anyRunning = conversations.some((c) => c.running);
+  useEffect(() => {
+    if (!anyRunning) return;
+    const t = setInterval(() => void loadList(), 5_000);
+    return () => clearInterval(t);
+  }, [anyRunning, loadList]);
 
   // Keep the queue with its conversation, so it survives a reload like the history does.
   useEffect(() => {
@@ -443,10 +563,17 @@ export function ChatApp() {
     }
   }
 
-  /** Streams one turn's events into the chat; resolves when the stream ends, with how it went. */
-  async function streamTurn(convId: string, request: (signal: AbortSignal) => Promise<Response>): Promise<TurnOutcome> {
+  /**
+   * Follows one turn's events into the chat; resolves when the turn ends, with how it went.
+   * `request` opens the stream (the POST that starts the turn, or a GET that reattaches from
+   * `start`). The turn runs on the server whatever happens here: a stream that drops is
+   * resumed from the last seq applied (nextTurnCursor() skips anything seen twice), and
+   * aborting — switching away, leaving the page — only stops following it.
+   */
+  async function streamTurn(convId: string, request: (signal: AbortSignal) => Promise<Response>, start: TurnCursor = turnCursor()): Promise<TurnOutcome> {
     const controller = new AbortController();
     abortRef.current = controller;
+    turnRef.current = { convId, turnId: start.turnId, controller };
     setBusy(true);
     stickToBottomRef.current = true;
     const epoch = epochRef.current.current();
@@ -455,35 +582,131 @@ export function ChatApp() {
     const apply = (fn: (s: ChatState) => ChatState) => {
       if (live()) setChat(fn);
     };
+    let cursor = start;
+    let first: Response | null = null;
+    const seen: { error?: string; stopped?: boolean } = {};
+    let attempts = 0;
+    const resume = (signal: AbortSignal) => fetch(turnEventsUrl(convId, cursor.turnId!, cursor.seq), { cache: "no-store", signal });
+    let open = request;
     try {
-      const res = await request(controller.signal);
-      if (!res.ok || !res.body) {
-        const message = await errorMessage(res, "The assistant couldn't answer.");
-        apply((s) => applyEvent(s, { type: "error", message }));
-        return { res, failed: true, aborted: false, error: message };
+      for (;;) {
+        let res: Response | null = null;
+        try {
+          res = await open(controller.signal);
+        } catch (err) {
+          // Never reached the server with a turn to resume: that's the outcome.
+          if (isAbortError(err) || !cursor.turnId) throw err;
+        }
+        if (res && !first) first = res;
+        if (res && (!res.ok || !res.body)) {
+          if (!cursor.turnId) {
+            // Refused before a turn started (busy, no provider, …).
+            const message = await errorMessage(res, "The assistant couldn't answer.");
+            apply((s) => applyEvent(s, { type: "error", message }));
+            return { res, failed: true, aborted: false, error: message, busy: res.status === 409 };
+          }
+          if (res.status === 404) {
+            cursor = { ...cursor, end: { status: "gone", error: null } };
+            break;
+          }
+          res = null; // a server hiccup: try again
+        }
+        if (res?.body) {
+          try {
+            await readEventStream(res.body, (event) => {
+              const step = nextTurnCursor(cursor, event);
+              cursor = step.cursor;
+              if (turnRef.current?.controller === controller && cursor.turnId) turnRef.current.turnId = cursor.turnId;
+              if (!step.apply) return;
+              attempts = 0;
+              if (event.type === "error") seen.error = event.message;
+              if (event.type === "done" && event.stopReason === STOPPED_REASON) seen.stopped = true;
+              apply((s) => applyEvent(s, event));
+            });
+          } catch (err) {
+            if (isAbortError(err)) throw err;
+            // Dropped mid-stream: resume below.
+          }
+          // Ended properly, or an old server's stream (no turn id: its end is the end).
+          if (cursor.end || !cursor.turnId) break;
+        }
+        if (++attempts > MAX_RECONNECT_ATTEMPTS) {
+          const message = "Lost the connection to this reply. It may still be running: reload the page to catch up.";
+          seen.error = message;
+          apply((s) => applyEvent(s, { type: "error", message }));
+          break;
+        }
+        await sleep(reconnectDelay(attempts - 1), controller.signal);
+        open = resume;
       }
-      const seen: { error?: string } = {};
-      await readEventStream(res.body, (event) => {
-        if (event.type === "error") seen.error = event.message;
-        apply((s) => applyEvent(s, event));
-      });
+      const end = cursor.end;
+      if (end?.status === "gone") {
+        // Cleared (or replaced) elsewhere: show what's really stored.
+        if (live()) void syncConversation(convId, { quiet: true });
+        return { res: first, failed: false, aborted: false, gone: true };
+      }
+      if (end && (end.status === "failed" || end.status === "interrupted")) {
+        if (!seen.error) {
+          seen.error = end.error || "The assistant failed.";
+          apply((s) => applyEvent(s, { type: "error", message: seen.error! }));
+        }
+        apply(markRetryable);
+      }
       apply((s) => finishTurn(s));
-      return { res, failed: seen.error !== undefined, aborted: false, error: seen.error };
+      return { res: first, failed: seen.error !== undefined, aborted: !!seen.stopped, error: seen.error };
     } catch (err) {
-      if ((err as { name?: string }).name === "AbortError") {
+      if (isAbortError(err)) {
         apply((s) => finishTurn(s));
-        return { res: null, failed: false, aborted: true };
+        return { res: first, failed: false, aborted: true };
       }
       const message = err instanceof Error ? err.message : "Connection lost.";
       apply((s) => applyEvent(s, { type: "error", message }));
-      return { res: null, failed: true, aborted: false, error: message };
+      return { res: first, failed: true, aborted: false, error: message };
     } finally {
       if (abortRef.current === controller) abortRef.current = null;
+      if (turnRef.current?.controller === controller) turnRef.current = null;
       if (live()) setBusy(false);
       void loadList();
       // The shell's Assistant badge / "needs you" count follow pending approvals.
       if (typeof window !== "undefined") window.dispatchEvent(new Event(SHELL_REFRESH_EVENT));
     }
+  }
+
+  /**
+   * Stop: asks the server to end the running reply (it keeps what was written so far); the
+   * stream then ends by itself. With nothing running there, just stop following.
+   */
+  async function stop() {
+    const id = turnRef.current?.convId ?? conversationId;
+    if (id) {
+      try {
+        const res = await fetch(`${API}/${encodeURIComponent(id)}/stop`, { method: "POST" });
+        if (res.ok && ((await res.json()) as { stopped?: boolean }).stopped) return;
+      } catch {
+        /* fall through */
+      }
+    }
+    abortRef.current?.abort();
+  }
+
+  /** Retry after a reply that failed or was interrupted: the assistant answers the saved history again. */
+  async function retry() {
+    const id = conversationId;
+    if (!id || busy || clearing || sendingRef.current) return;
+    const epoch = epochRef.current.current();
+    setChat((s) => resumeTurn(s));
+    const outcome = await streamTurn(id, (signal) =>
+      fetch(`${API}/${encodeURIComponent(id)}/retry`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ providerId: providerChoice, model: modelChoice, ...(effort ? { effort } : {}) }),
+        signal,
+      }),
+    );
+    if (activeRef.current !== id || !epochRef.current.isCurrent(epoch)) return;
+    if (outcome.busy) void syncConversation(id, { quiet: true });
+    else if (outcome.res && !outcome.res.ok) setChat((s) => markRetryable(s));
+    else if (!outcome.gone) setQueuePaused(pauseReason(outcome));
   }
 
   function updateQueue(fn: (items: QueuedMessage[]) => QueuedMessage[]) {
@@ -570,6 +793,15 @@ export function ChatApp() {
       const live = activeRef.current === id && epochRef.current.isCurrent(epoch);
       // Cleared meanwhile: the message went with the history (it's not requeued).
       if (clearCount(id) !== clears) return { refused, started: true, convId: id };
+      if (outcome.busy) {
+        // A reply is already running here (started in another tab or device): one turn at a
+        // time, so this message waits in the queue, and the running reply is followed here.
+        if (live) setChat((s) => withdrawTurn(s));
+        requeue(id, queued ?? { id: localId(), text, attachments: files });
+        if (!queued) toast.message("The assistant is still replying in this conversation. Your message is queued and is sent when it finishes.");
+        if (live) void syncConversation(id, { quiet: true });
+        return { refused: false, started: true, convId: id };
+      }
       if (refused && queued) {
         // Nothing was stored (busy, no provider, …): back into the queue, not shown twice.
         if (live) setChat((s) => withdrawTurn(s));
@@ -589,12 +821,12 @@ export function ChatApp() {
     () =>
       queueStatus({
         queue,
-        busy: busy || sending || clearing || loadingConversation || decidingId !== null || queueState.conv !== conversationId,
+        busy: busy || sending || clearing || loadingConversation || resyncing || decidingId !== null || queueState.conv !== conversationId,
         paused: queuePaused,
         state: chat,
         ignoredActions,
       }),
-    [queue, busy, sending, clearing, loadingConversation, decidingId, queueState.conv, conversationId, queuePaused, chat, ignoredActions],
+    [queue, busy, sending, clearing, loadingConversation, resyncing, decidingId, queueState.conv, conversationId, queuePaused, chat, ignoredActions],
   );
   useEffect(() => {
     if (status.kind !== "ready" || sendingRef.current || !conversationId) return;
@@ -630,8 +862,9 @@ export function ChatApp() {
     const id = conversationId;
     setDecidingId(action.id);
     const epoch = epochRef.current.current();
+    // The "Approved: …" line arrives as the turn's first event (a `note`), so every tab shows it once.
     setChat((s) => ({
-      ...startTurn(s, { system: `${decision === "approve" ? "Approved" : "Rejected"}: ${action.summary?.title ?? action.toolName}` }),
+      ...s,
       actions: s.actions.map((a) => (a.id === action.id ? { ...a, status: decision === "approve" ? "running" : "rejected" } : a)),
     }));
     try {
@@ -771,6 +1004,8 @@ export function ChatApp() {
   }
 
   const empty = chat.messages.length === 0 && queue.length === 0 && !loadingConversation;
+  // The open conversation shows as running while its reply streams here, before the list catches up.
+  const sidebarConversations = busy && conversationId ? conversations.map((c) => (c.id === conversationId && !c.running ? { ...c, running: true } : c)) : conversations;
   const banner = pendingBanner(chat.actions, { now, decidingId, busy: busy || clearing || sending, loading: loadingConversation });
   const sendHint = pendingSendHint(banner?.count ?? 0, sentWhilePending);
   const composer = (
@@ -781,7 +1016,7 @@ export function ChatApp() {
       onAttachFiles={(files) => void uploadFiles(files)}
       onRemoveAttachment={removeAttachment}
       onSend={() => void send()}
-      onStop={() => abortRef.current?.abort()}
+      onStop={() => void stop()}
       busy={busy}
       autoFocus
       placeholder={empty ? "How can I help you today?" : busy ? "Queue a message — it's sent when the reply finishes…" : "Reply…"}
@@ -794,7 +1029,7 @@ export function ChatApp() {
   return (
     <div className="w-full flex min-h-[320px] flex-1 overflow-hidden rounded-xl border border-border bg-background">
       <ChatSidebar
-        conversations={conversations}
+        conversations={sidebarConversations}
         activeId={conversationId}
         loading={listLoading}
         onSelect={(id) => void openConversation(id)}
@@ -894,6 +1129,7 @@ export function ChatApp() {
                     decidingId={decidingId}
                     busy={busy}
                     highlightedId={highlightedId}
+                    onRetry={() => void retry()}
                   />
                 )}
                 {!loadingConversation && (

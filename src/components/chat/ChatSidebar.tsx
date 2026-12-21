@@ -1,9 +1,10 @@
 "use client";
 // The conversation list: "New chat" and the "Manage history" menu (delete all / older
 // chats, auto-delete), then the caller's conversations grouped by date, each with rename /
-// delete. On small screens it's a drawer over the chat.
+// delete, and a spinner on those with a reply running (it runs on the server, so it keeps
+// going when the chat isn't open). On small screens it's a drawer over the chat.
 import { useState } from "react";
-import { History, MessageSquarePlus, MoreHorizontal, Pencil, Trash2, X } from "lucide-react";
+import { History, Loader2, MessageSquarePlus, MoreHorizontal, Pencil, Trash2, X } from "lucide-react";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -88,6 +89,11 @@ function ConversationRow({
       <button type="button" onClick={onSelect} className="min-w-0 flex-1 truncate px-3 py-2 text-left" aria-current={active ? "page" : undefined}>
         {c.title}
       </button>
+      {c.running && (
+        <span data-testid="conversation-running" className="mr-1 shrink-0 text-muted-foreground" title="The assistant is replying…" aria-label="Replying">
+          <Loader2 className="size-3.5 animate-spin" />
+        </span>
+      )}
       {c.source === "slack" && (
         <span
           data-testid="conversation-source"

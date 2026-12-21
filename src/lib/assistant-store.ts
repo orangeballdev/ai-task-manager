@@ -11,6 +11,8 @@ import { conversationOwnerFilter, transcriptForDisplay, type ActionSummary } fro
 import { publicAttachment } from "./assistant-attachments-store";
 import { actionExpiresAt, chatApprovalsSummary, expiryCutoff, type ChatApprovalsSummary } from "./assistant-approvals";
 import type { AssistantAction, AssistantConversation } from "@/generated/prisma/client";
+import { STALE_MS, isTurnAlive, sweepStaleTurn, type ConversationTurnInfo, type TurnRow, type TurnStore } from "./assistant-turns";
+import { prismaTurnStore } from "./assistant-turns-store";
 
 export type ActionStatus = "pending" | "running" | "executed" | "failed" | "rejected";
 
@@ -73,14 +75,21 @@ export async function listConversations(userId: string | null, limit = 50) {
     where: conversationOwnerFilter(userId),
     orderBy: { updatedAt: "desc" },
     take: limit,
-    select: { id: true, title: true, model: true, source: true, createdAt: true, updatedAt: true, _count: { select: { actions: { where: { status: "pending", createdAt: { gte: expiryCutoff() } } } } } },
+    select: {
+      id: true, title: true, model: true, source: true, createdAt: true, updatedAt: true,
+      _count: { select: { actions: { where: { status: "pending", createdAt: { gte: expiryCutoff() } } } } },
+      // A reply running now (background turns, src/lib/assistant-turns.ts): the list's spinner.
+      turns: { where: { status: "running" }, select: { id: true, conversationId: true, heartbeatAt: true }, take: 1 },
+    },
   });
+  const now = Date.now();
   return rows.map((r: (typeof rows)[number]) => ({
     id: r.id,
     title: r.title,
     model: r.model,
     source: r.source,
     pendingActions: r._count.actions,
+    running: r.turns.some((t: { id: string; conversationId: string; heartbeatAt: Date }) => isTurnAlive(t, now, STALE_MS)),
     createdAt: r.createdAt.toISOString(),
     updatedAt: r.updatedAt.toISOString(),
   }));
@@ -91,8 +100,49 @@ export async function findConversation(id: string, userId: string | null) {
   return prisma.assistantConversation.findFirst({ where: { id, ...conversationOwnerFilter(userId) } });
 }
 
-/** Conversation + display transcript + actions, for GET. */
-export async function conversationDetail(c: AssistantConversation) {
+/**
+ * The conversation's turn state for a client loading it: the running turn and where to
+ * resume its events (after the seq the saved history already includes), or else the last
+ * finished turn. Returns the conversation re-read after the running turn was looked up, so
+ * its history and checkpoint are never older than the turn state (nothing is missed or shown
+ * twice). A stale running turn is marked interrupted on the way.
+ */
+export async function conversationTurnState(
+  c: AssistantConversation,
+  store: TurnStore = prismaTurnStore,
+): Promise<{ conversation: AssistantConversation; turns: ConversationTurnInfo }> {
+  let running: TurnRow | null = await sweepStaleTurn(store, c.id);
+  const fresh: AssistantConversation = (await prisma.assistantConversation.findUnique({ where: { id: c.id } })) ?? c;
+  // A turn that started (and saved) after the first look is the running one.
+  if (fresh.turnId && fresh.turnId !== running?.id) {
+    const t = await store.find(fresh.turnId);
+    if (t?.status === "running") running = t;
+  }
+  if (running) {
+    return {
+      conversation: fresh,
+      turns: {
+        activeTurn: { id: running.id, kind: running.kind, startedAt: running.startedAt.toISOString(), after: fresh.turnId === running.id ? fresh.turnSeq : 0 },
+        lastTurn: null,
+      },
+    };
+  }
+  const last = await store.latest(c.id);
+  return {
+    conversation: fresh,
+    turns: {
+      activeTurn: null,
+      lastTurn:
+        last && last.status !== "running" && last.generation === fresh.generation
+          ? { id: last.id, kind: last.kind, status: last.status, error: last.error, finishedAt: last.finishedAt?.toISOString() ?? null }
+          : null,
+    },
+  };
+}
+
+/** Conversation + display transcript + actions + turn state (conversationTurnState()), for GET. */
+export async function conversationDetail(conversation: AssistantConversation) {
+  const { conversation: c, turns } = await conversationTurnState(conversation);
   const [actions, attachments] = await Promise.all([
     prisma.assistantAction.findMany({ where: { conversationId: c.id, generation: c.generation }, orderBy: { createdAt: "asc" } }),
     prisma.assistantAttachment.findMany({ where: { conversationId: c.id }, orderBy: { createdAt: "asc" } }),
@@ -109,22 +159,28 @@ export async function conversationDetail(c: AssistantConversation) {
     messages: transcriptForDisplay(conversationHistory(c)),
     actions: actions.map(publicAction),
     attachments: attachments.map(publicAttachment),
+    activeTurn: turns.activeTurn,
+    lastTurn: turns.lastTurn,
   };
 }
 
 /**
- * Saves the history of a turn that started in `generation`. Throws
+ * Saves the history of a turn that started in `generation` (with `turn`, the turn's id and
+ * the seq of its last event the history includes). Throws
  * ConversationClearedError (and saves nothing) when the history was cleared since.
  */
 export async function saveConversation(
   id: string,
   generation: number,
   history: Anthropic.MessageParam[],
-  extra: { title?: string; model?: string | null; providerId?: string | null; effort?: string | null } = {},
+  extra: { title?: string; model?: string | null; providerId?: string | null; effort?: string | null; turn?: { id: string; seq: number } } = {},
 ) {
+  const { turn, ...fields } = extra;
+  // The turn's checkpoint goes in the same write as the history, so a client that loads
+  // the conversation mid-turn resumes the event stream exactly where this history ends.
   const saved = await prisma.assistantConversation.updateMany({
     where: { id, generation },
-    data: { messages: JSON.stringify(history), ...extra },
+    data: { messages: JSON.stringify(history), ...fields, ...(turn && { turnId: turn.id, turnSeq: turn.seq }) },
   });
   if (saved.count === 0) throw new ConversationClearedError();
 }
@@ -136,24 +192,30 @@ export async function deleteConversation(id: string) {
   await prisma.$transaction([
     prisma.assistantAction.deleteMany({ where: { conversationId: id } }),
     prisma.assistantAttachment.deleteMany({ where: { conversationId: id } }),
+    prisma.assistantTurnEvent.deleteMany({ where: { turn: { conversationId: id } } }),
+    prisma.assistantTurn.deleteMany({ where: { conversationId: id } }),
     prisma.assistantConversation.deleteMany({ where: { id } }),
   ]);
 }
 
 /**
- * Empties a conversation: its history, every action (pending confirmations included) and
+ * Empties a conversation: its history, every action (pending confirmations included), its
+ * recorded turns and
  * every attachment row (the caller removes the files: deleteConversationFiles()), and
  * bumps the generation so whatever was still in flight can't write to it. The title goes
  * back to the default, so the next first message names it again. Null if it's gone.
  */
 export async function clearConversationHistory(id: string) {
-  const [, , , conversation] = await prisma.$transaction([
+  const [, , , , , conversation] = await prisma.$transaction([
     prisma.assistantConversation.updateMany({
       where: { id },
-      data: { messages: "[]", title: DEFAULT_CONVERSATION_TITLE, generation: { increment: 1 } },
+      data: { messages: "[]", title: DEFAULT_CONVERSATION_TITLE, generation: { increment: 1 }, turnId: null, turnSeq: 0 },
     }),
     prisma.assistantAction.deleteMany({ where: { conversationId: id } }),
     prisma.assistantAttachment.deleteMany({ where: { conversationId: id } }),
+    // The turns and their recorded events go too (a subscriber still attached sees it end).
+    prisma.assistantTurnEvent.deleteMany({ where: { turn: { conversationId: id } } }),
+    prisma.assistantTurn.deleteMany({ where: { conversationId: id } }),
     prisma.assistantConversation.findUnique({ where: { id } }),
   ]);
   return conversation;
@@ -227,4 +289,17 @@ export async function loadChatApprovals(userId: string | null, now: Date = new D
   return chatApprovalsSummary(
     rows.filter((r: (typeof rows)[number]) => r.generation === r.conversation.generation),
   );
+}
+
+/**
+ * The caller's conversations with a reply running right now (heartbeat fresh), for the app
+ * shell: it tells the user when one finishes while they're elsewhere in the app.
+ */
+export async function loadRunningChats(userId: string | null, now: number = Date.now()): Promise<{ id: string; title: string }[]> {
+  const rows: { id: string; conversationId: string; heartbeatAt: Date; conversation: { title: string } }[] = await prisma.assistantTurn.findMany({
+    where: { status: "running", conversation: conversationOwnerFilter(userId) },
+    select: { id: true, conversationId: true, heartbeatAt: true, conversation: { select: { title: true } } },
+    take: 20,
+  });
+  return rows.filter((r) => isTurnAlive(r, now, STALE_MS)).map((r) => ({ id: r.conversationId, title: r.conversation.title }));
 }

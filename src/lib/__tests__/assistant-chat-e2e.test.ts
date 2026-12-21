@@ -149,13 +149,21 @@ interface Event {
   [k: string]: any;
 }
 
+/**
+ * The turn's events from a streamed response (the turn runs in the background; the stream
+ * follows it to the end). The stream framing — `attached` first, `turn_end` last — is
+ * checked and left out.
+ */
 async function events(res: Response): Promise<Event[]> {
   assert.equal(res.headers.get("content-type"), "text/event-stream");
   const text = await res.text();
-  return text
+  const all = text
     .split("\n\n")
     .filter((c) => c.startsWith("data: "))
     .map((c) => JSON.parse(c.slice(6)) as Event);
+  assert.equal(all[0]?.type, "attached");
+  assert.equal(all.at(-1)?.type, "turn_end");
+  return all.filter((e) => e.type !== "attached" && e.type !== "turn_end");
 }
 
 function upload(convId: string, token: string, files: { name: string; type: string; data: Buffer | string }[]) {

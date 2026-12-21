@@ -1228,10 +1228,15 @@ model AssistantConversation {
   // SlackThread) or "webhook" (an assistant-mode webhook delivery, see WebhookEvent). Every
   // source runs the same assistant and is viewable on the Chat page.
   source          String            @default("app")
+  // The turn (AssistantTurn) whose progress `messages` reflects, and the last of its events
+  // already included: a client reattaching mid-turn replays only the events after turnSeq.
+  turnId          String?
+  turnSeq         Int               @default(0)
   createdAt       DateTime          @default(now())
   updatedAt       DateTime          @updatedAt
   actions         AssistantAction[]
   attachments     AssistantAttachment[]
+  turns           AssistantTurn[]
 
   @@index([createdByUserId, updatedAt])
 }
@@ -1261,6 +1266,47 @@ model AssistantAction {
   decidedAt      DateTime?
 
   @@index([conversationId, status])
+}
+
+// One assistant turn (a user message, an approve/reject decision or a retry), run on the
+// server independently of any client (src/lib/assistant-turns.ts). Every event it streams is
+// recorded in AssistantTurnEvent so a client can reattach mid-turn from the last seq it saw.
+model AssistantTurn {
+  id             String                @id @default(cuid())
+  conversationId String
+  conversation   AssistantConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  generation     Int                   @default(0)
+  // "message" | "decision" | "retry"
+  kind           String                @default("message")
+  // "running" | "completed" | "failed" | "cancelled" (Stop / cleared) | "interrupted" (server restart / crash)
+  status         String                @default("running")
+  // The conversation id while running, null once finished: the unique index allows one
+  // running turn per conversation across every process.
+  runningKey     String?               @unique
+  // Why it failed or was interrupted (shown with a Retry button).
+  error          String?
+  lastSeq        Int                   @default(0)
+  // Stop pressed while the turn runs in another process: its heartbeat picks this up.
+  stopRequested  Boolean               @default(false)
+  // Refreshed while it runs; a running turn whose heartbeat goes stale was interrupted.
+  heartbeatAt    DateTime              @default(now())
+  startedAt      DateTime              @default(now())
+  finishedAt     DateTime?
+  events         AssistantTurnEvent[]
+
+  @@index([conversationId, startedAt])
+}
+
+// One streamed event of a turn (AssistantEvent JSON), numbered from 1 within the turn.
+model AssistantTurnEvent {
+  id        String        @id @default(cuid())
+  turnId    String
+  turn      AssistantTurn @relation(fields: [turnId], references: [id], onDelete: Cascade)
+  seq       Int
+  data      String
+  createdAt DateTime      @default(now())
+
+  @@unique([turnId, seq])
 }
 
 // A file the user attached in a chat conversation (src/lib/assistant-attachments.ts). The

@@ -3,7 +3,7 @@
 // markdown replies interleaved with its tool activity, the tasks it created, and the
 // confirmation cards for actions waiting on the user.
 import { useState } from "react";
-import { AlertCircle, Check, ChevronRight, FileText, Image as ImageIcon, Loader2, Wrench, X } from "lucide-react";
+import { AlertCircle, Check, ChevronRight, FileText, Image as ImageIcon, Loader2, RotateCcw, Wrench, X } from "lucide-react";
 import { MarkdownContent } from "@/components/MarkdownContent";
 import { CopyButton } from "@/components/CopyButton";
 import { toolCallLabel, type ChatAction, type ChatAttachment, type ChatMessageView, type ChatToolCall } from "@/lib/assistant-chat";
@@ -184,6 +184,7 @@ function AssistantMessage({
   busy,
   isLast,
   highlightedId,
+  onRetry,
 }: {
   message: ChatMessageView;
   actions: ChatAction[];
@@ -192,6 +193,7 @@ function AssistantMessage({
   busy?: boolean;
   isLast?: boolean;
   highlightedId?: string | null;
+  onRetry?: () => void;
 }) {
   const plainText = message.parts.filter((p) => p.type === "text").map((p) => (p as { text: string }).text).join("\n\n");
   const empty = message.parts.length === 0;
@@ -231,7 +233,19 @@ function AssistantMessage({
       {message.error && (
         <div className="mt-2 flex items-start gap-2 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-300" role="alert">
           <AlertCircle className="mt-0.5 size-4 shrink-0" />
-          <span className="whitespace-pre-wrap">{message.error}</span>
+          <span className="min-w-0 flex-1 whitespace-pre-wrap">{message.error}</span>
+          {message.retryable && isLast && onRetry && (
+            <button
+              type="button"
+              onClick={onRetry}
+              disabled={busy}
+              data-testid="retry-turn"
+              className="inline-flex shrink-0 items-center gap-1 rounded-md border border-red-500/40 px-2 py-0.5 text-xs font-medium hover:bg-red-500/15 disabled:opacity-50"
+            >
+              <RotateCcw className="size-3" />
+              Retry
+            </button>
+          )}
         </div>
       )}
       {!message.streaming && plainText && (
@@ -251,6 +265,7 @@ export function ChatMessageList({
   decidingId,
   busy,
   highlightedId,
+  onRetry,
 }: {
   messages: ChatMessageView[];
   actions: ChatAction[];
@@ -260,6 +275,8 @@ export function ChatMessageList({
   busy?: boolean;
   /** The card the pending-approvals banner just jumped to (briefly highlighted). */
   highlightedId?: string | null;
+  /** Retry after the last reply failed or was interrupted (its error shows the button). */
+  onRetry?: () => void;
 }) {
   // Pending actions no tool row shows (e.g. the transcript was cut short) still get a card.
   const shown = new Set(
@@ -288,6 +305,7 @@ export function ChatMessageList({
             busy={busy}
             isLast={m === lastAssistant}
             highlightedId={highlightedId}
+            onRetry={onRetry}
           />
         ),
       )}

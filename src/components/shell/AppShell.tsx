@@ -6,10 +6,12 @@
 // the sidebar become one drawer opened from the page header; Esc, the scrim or following
 // a link closes it. ⌘K / Ctrl-K opens the command palette. Layout rules: src/lib/shell.ts.
 import { Suspense, useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
-import { usePathname, useSearchParams } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   activeNavKey,
   buildPaletteItems,
+  CHAT_RUNNING_REFRESH_MS,
+  finishedChats,
   pageMetaFor,
   readSidebarCollapsed,
   shellFrame,
@@ -18,6 +20,7 @@ import {
   writeSidebarCollapsed,
   type ShellData,
 } from "@/lib/shell";
+import { toast } from "sonner";
 import { IconRail } from "./IconRail";
 import { Sidebar, type ShellUser } from "./Sidebar";
 import { PageHeader } from "./PageHeader";
@@ -60,6 +63,7 @@ export interface AppShellProps {
 
 export function AppShell({ initialData, user, taskBoardEnabled, pendingProposals, pendingSuggestions, docsUrl, headerRight, banner, footer, children }: AppShellProps) {
   const pathname = usePathname() ?? "/";
+  const router = useRouter();
   const [workload, setWorkload] = useState<string | null>(null);
   const [state, dispatch] = useReducer(shellReducer, { collapsed: false, drawerOpen: false });
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -154,6 +158,24 @@ export function AppShell({ initialData, user, taskBoardEnabled, pendingProposals
       window.removeEventListener(SHELL_REFRESH_EVENT, refresh);
     };
   }, [refresh]);
+  // A chat reply runs on the server while the user is elsewhere: refresh more often while
+  // one does, and say when it has finished (the open conversation says so itself).
+  const chatRunningCount = data.chatRunning?.length ?? 0;
+  useEffect(() => {
+    if (!chatRunningCount) return;
+    const t = setInterval(refresh, CHAT_RUNNING_REFRESH_MS);
+    return () => clearInterval(t);
+  }, [chatRunningCount, refresh]);
+  const lastRunning = useRef(initialData.chatRunning);
+  useEffect(() => {
+    const before = lastRunning.current;
+    lastRunning.current = data.chatRunning;
+    const open = window.location.pathname === "/chat" ? new URLSearchParams(window.location.search).get("c") : null;
+    for (const c of finishedChats(before, data.chatRunning, open)) {
+      const href = `/chat?c=${encodeURIComponent(c.id)}`;
+      toast.success(`The assistant finished replying in “${c.title}”.`, { action: { label: "Open", onClick: () => router.push(href) } });
+    }
+  }, [data.chatRunning, router]);
   const firstPath = useRef(pathname);
   useEffect(() => {
     if (pathname !== firstPath.current) void refresh();

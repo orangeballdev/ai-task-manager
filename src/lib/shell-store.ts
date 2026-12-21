@@ -8,7 +8,7 @@ import { enabledWorkloads } from "../plugins/registry";
 import { getSavedRepos } from "./repos";
 import { loadShellAgents } from "./agents-store";
 import { loadInboxItems } from "./inbox-store";
-import { loadChatApprovals } from "./assistant-store";
+import { loadChatApprovals, loadRunningChats } from "./assistant-store";
 import { NO_CHAT_APPROVALS, needsYouTotal } from "./assistant-approvals";
 import { recentRowContext, recentRowStatus, type ShellData, type ShellTask } from "./shell";
 
@@ -82,7 +82,7 @@ async function monthSpend(): Promise<number> {
  */
 export async function loadShellData(userId: string | null = null): Promise<ShellData> {
   const inbox = await loadInboxItems().catch(() => []);
-  const [recentRows, taskCount, spend, enabled, agents, chatApprovals] = await Promise.all([
+  const [recentRows, taskCount, spend, enabled, agents, chatApprovals, chatRunning] = await Promise.all([
     prisma.task.findMany({
       where: { isRecurringTemplate: false },
       select: SHELL_TASK_SELECT,
@@ -94,12 +94,14 @@ export async function loadShellData(userId: string | null = null): Promise<Shell
     getEnabledPlugins(prisma),
     loadShellAgents(new Date(), undefined, inbox),
     loadChatApprovals(userId).catch(() => NO_CHAT_APPROVALS),
+    loadRunningChats(userId).catch(() => []),
   ]);
   const now = new Date();
   return {
     recent: recentRows.map((r) => toShellTask(r, now)),
     needsYouCount: needsYouTotal(inbox.length, chatApprovals.count),
     chatApprovals,
+    chatRunning,
     taskCount,
     monthSpend: spend,
     workloads: enabledWorkloads(enabled).map((p) => ({ id: p.id, label: p.label, icon: p.icon })),

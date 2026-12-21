@@ -14,11 +14,18 @@ import {
   describeSystemNote,
   finishTurn,
   groupConversations,
+  markRetryable,
   messagesFromTranscript,
+  nextTurnCursor,
   parseSseBuffer,
   readEventStream,
+  reconnectDelay,
+  resumeTurn,
   startTurn,
   toolCallLabel,
+  turnCursor,
+  turnEventsUrl,
+  withTurnError,
   type ChatAction,
   type ChatEvent,
   type ChatState,
@@ -228,4 +235,102 @@ test("chatMessageBody: the composer's picks go with every message; no effort whe
   });
   // "" = automatic provider / the connection's own model (sent, so the server doesn't fall back to the last one used).
   assert.deepEqual(chatMessageBody("Hi", [], { providerId: "", model: "", effort: null }), { content: "Hi", attachmentIds: [], providerId: "", model: "" });
+});
+
+// ---------------------------------------------------------------------------
+// Reattaching to a reply that runs on the server (src/lib/assistant-turns.ts)
+// ---------------------------------------------------------------------------
+
+test("reattaching mid-turn: the saved history plus the events after its checkpoint show the reply once", () => {
+  // Stored so far: the question, and a first round of tool calls (saved at seq 3).
+  const saved = messagesFromTranscript(
+    transcriptForDisplay([
+      { role: "user", content: "What failed today?" },
+      { role: "assistant", content: [{ type: "text", text: "Let me look." }, { type: "tool_use", id: "tu1", name: "list_tasks", input: {} }] },
+      { role: "user", content: [{ type: "tool_result", tool_use_id: "tu1", content: JSON.stringify({ tasks: [] }) }] },
+    ] as Anthropic.MessageParam[]),
+  );
+  let state: ChatState = resumeTurn({ messages: saved, actions: [] });
+  assert.equal(state.messages.at(-1)!.streaming, true);
+  let cursor = turnCursor("turn1", 3);
+  const stream: ChatEvent[] = [
+    { type: "attached", turnId: "turn1" },
+    // A resumed stream may overlap what's already shown: skipped.
+    { type: "text", text: "Let me look.", seq: 1, turnId: "turn1" },
+    { type: "text", text: "Nothing failed", seq: 4, turnId: "turn1" },
+    { type: "text", text: " today.", seq: 5, turnId: "turn1" },
+    { type: "text", text: " today.", seq: 5, turnId: "turn1" }, // the same event again after a reconnect
+    { type: "done", conversationId: "c", stopReason: "end_turn", seq: 6, turnId: "turn1" },
+    { type: "turn_end", turnId: "turn1", status: "completed", error: null },
+  ];
+  for (const event of stream) {
+    const step = nextTurnCursor(cursor, event);
+    cursor = step.cursor;
+    if (step.apply) state = applyEvent(state, event);
+  }
+  assert.equal(cursor.seq, 6);
+  assert.deepEqual(cursor.end, { status: "completed", error: null });
+  assert.equal(state.messages.length, 2);
+  const reply = state.messages[1];
+  assert.equal(reply.streaming, false);
+  assert.deepEqual(
+    reply.parts.map((p) => (p.type === "text" ? p.text : p.call.name)),
+    ["Let me look.", "list_tasks", "Nothing failed today."],
+  );
+});
+
+test("nextTurnCursor learns the turn id from `attached` and applies events without a seq (older servers)", () => {
+  let step = nextTurnCursor(turnCursor(), { type: "attached", turnId: "t9" });
+  assert.equal(step.apply, false);
+  assert.equal(step.cursor.turnId, "t9");
+  step = nextTurnCursor(step.cursor, { type: "text", text: "hi" });
+  assert.equal(step.apply, true);
+  assert.equal(step.cursor.seq, 0);
+});
+
+test("resumeTurn adds a streaming reply after the user's message, and clears an old error on the last reply", () => {
+  const afterUser = resumeTurn({ messages: [{ key: "u", role: "user", text: "hi", parts: [] }], actions: [] });
+  assert.equal(afterUser.messages.length, 2);
+  assert.equal(afterUser.messages[1].streaming, true);
+  const retried = resumeTurn({ messages: [{ key: "a", role: "assistant", text: "", parts: [], error: "Interrupted", retryable: true }], actions: [] });
+  assert.equal(retried.messages[0].streaming, true);
+  assert.equal(retried.messages[0].error, undefined);
+  assert.equal(retried.messages[0].retryable, undefined);
+});
+
+test("withTurnError shows an interrupted or failed last reply with Retry; finished ones are left alone", () => {
+  const base: ChatState = { messages: [{ key: "u", role: "user", text: "hi", parts: [] }], actions: [] };
+  const interrupted = withTurnError(base, { status: "interrupted", error: "It was interrupted." });
+  assert.equal(interrupted.messages.length, 2);
+  assert.equal(interrupted.messages[1].error, "It was interrupted.");
+  assert.equal(interrupted.messages[1].retryable, true);
+  const onReply = withTurnError({ messages: [...base.messages, { key: "a", role: "assistant", text: "", parts: [{ type: "text", text: "Half" }] }], actions: [] }, { status: "failed", error: null });
+  assert.equal(onReply.messages.length, 2);
+  assert.equal(onReply.messages[1].error, "The assistant failed.");
+  assert.equal(withTurnError(base, { status: "completed", error: null }), base);
+  assert.equal(withTurnError(base, { status: "cancelled", error: null }), base);
+  assert.equal(withTurnError(base, null), base);
+  // A live turn's error becomes retryable too.
+  const live = markRetryable(applyEvent(startTurn(EMPTY_STATE, { text: "go" }), { type: "error", message: "Boom" }));
+  assert.equal(live.messages.at(-1)!.retryable, true);
+});
+
+const EMPTY_STATE: ChatState = { messages: [], actions: [] };
+
+test("a turn's note line (Approved: …) goes before the reply it leads to", () => {
+  const prior: ChatState = { messages: [{ key: "a", role: "assistant", text: "", parts: [{ type: "text", text: "Approve?" }] }], actions: [] };
+  let state = applyEvent(prior, { type: "note", text: "Approved: Create 3 tasks" });
+  assert.deepEqual(state.messages.map((m) => [m.role, m.streaming ?? false]), [["assistant", false], ["system", false], ["assistant", true]]);
+  state = applyEvent(state, { type: "text", text: "Created them." });
+  assert.equal(state.messages[1].text, "Approved: Create 3 tasks");
+  assert.deepEqual(state.messages[2].parts, [{ type: "text", text: "Created them." }]);
+  // Retrying: the reply already streaming (empty) gets the note before it, not a second reply.
+  const retrying = applyEvent(resumeTurn({ messages: [{ key: "u", role: "user", text: "hi", parts: [] }], actions: [] }), { type: "note", text: "Retried the interrupted reply" });
+  assert.deepEqual(retrying.messages.map((m) => m.role), ["user", "system", "assistant"]);
+  assert.equal(describeSystemNote("[The user asked to retry: the previous reply was interrupted before it finished. Continue from where it stopped.]"), "Retried the interrupted reply");
+});
+
+test("resuming a dropped stream: the URL carries the last seq, and retries back off to every 5s", () => {
+  assert.equal(turnEventsUrl("c 1", "t1", 12), "/api/assistant/conversations/c%201/turns/t1/events?after=12");
+  assert.deepEqual([0, 1, 2, 3, 4, 10].map(reconnectDelay), [500, 1000, 2000, 4000, 5000, 5000]);
 });

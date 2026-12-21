@@ -143,6 +143,12 @@ export interface ShellData {
    * src/lib/assistant-store.ts) — the Assistant nav badge. Older servers leave it out.
    */
   chatApprovals?: { count: number; href: string };
+  /**
+   * The caller's chat conversations with a reply running right now (loadRunningChats() in
+   * src/lib/assistant-store.ts): the shell says when one finishes while the user is elsewhere.
+   * Older servers leave it out.
+   */
+  chatRunning?: { id: string; title: string }[];
   /** Tasks on the board (excluding recurring templates). */
   taskCount: number;
   /** Estimated spend since the 1st of this month: task runs + gateway + assistant chat. */
@@ -169,6 +175,23 @@ export interface ShellAgent {
   /** The derived status (deriveAgentStatus in src/lib/agents.ts). */
   state?: "working" | "idle" | "needs_you" | "blocked";
 }
+
+/**
+ * Chat replies that were running at the last refresh and aren't any more, for the "finished"
+ * notice — except the one open on the Chat page (`openConversationId`), which shows it itself.
+ */
+export function finishedChats(
+  before: readonly { id: string; title: string }[] | undefined,
+  after: readonly { id: string; title: string }[] | undefined,
+  openConversationId: string | null = null,
+): { id: string; title: string }[] {
+  if (!before?.length || !after) return [];
+  const still = new Set(after.map((c) => c.id));
+  return before.filter((c) => !still.has(c.id) && c.id !== openConversationId);
+}
+
+/** How often the shell refreshes while a chat reply runs (to say when it's finished). */
+export const CHAT_RUNNING_REFRESH_MS = 5_000;
 
 /** Window event a page dispatches to make the sidebar refetch /api/shell at once (badge, agents). */
 export const SHELL_REFRESH_EVENT = "ctm:shell-refresh";

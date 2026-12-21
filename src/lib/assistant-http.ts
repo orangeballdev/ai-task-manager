@@ -1,6 +1,6 @@
 // Shared plumbing for the /api/assistant routes: who's calling, which model answers, and
-// the server-sent-events response the turns stream through.
-import type { NextRequest } from "next/server";
+// starting a turn in the background with the server-sent-events stream clients follow it by.
+import { NextResponse, type NextRequest } from "next/server";
 import { prisma } from "./db";
 import { findSession } from "./auth/session";
 import { SESSION_COOKIE } from "./auth/policy";
@@ -10,7 +10,9 @@ import { getProvider, providerUnavailableMessage } from "./smart-provider";
 import { DEFAULT_ASSISTANT_MODEL } from "./models";
 import { traceChatTurn } from "./chat-usage-runtime";
 import type { ChatTurnKind, ChatTurnTelemetry } from "./chat-telemetry";
-import { anthropicAssistantModel, type AssistantEvent, type AssistantModel } from "./assistant-runtime";
+import { anthropicAssistantModel, type AssistantModel } from "./assistant-runtime";
+import { AssistantBusyError, startTurnInBackground, turnEventsResponse } from "./assistant-turns";
+import { prismaTurnStore } from "./assistant-turns-store";
 import { runAnthropicRequest, type GatewayProvider } from "./llm-gateway/backends";
 import { resolveGatewayModel } from "./llm-gateway/routing";
 import { modelFitsProvider } from "./slack-provider";
@@ -156,33 +158,22 @@ export function traceAssistant<T>(
 }
 
 /**
- * A `text/event-stream` response: each event is one `data: <json>` line. Errors thrown by
- * `run` become an `error` event; the stream always closes.
+ * Starts a chat turn in the background (src/lib/assistant-turns.ts) and answers with its
+ * live event stream from the start. The turn isn't tied to this request: the client closing
+ * the stream (leaving the page, a dropped connection) only ends its subscription; it can
+ * reattach with GET …/turns/:turnId/events?after=<seq>. A turn that can't start answers
+ * with JSON instead: 409 while another turn runs (the chat keeps the message queued), else 500.
  */
-export function sseResponse(run: (emit: (e: AssistantEvent) => void) => Promise<void>, errorStatus?: (err: unknown) => string): Response {
-  const encoder = new TextEncoder();
-  const stream = new ReadableStream({
-    async start(controller) {
-      let open = true;
-      const emit = (e: AssistantEvent) => {
-        if (!open) return;
-        try {
-          controller.enqueue(encoder.encode(`data: ${JSON.stringify(e)}\n\n`));
-        } catch {
-          open = false; // client went away; the turn still finishes and is saved
-        }
-      };
-      try {
-        await run(emit);
-      } catch (err) {
-        emit({ type: "error", message: errorStatus?.(err) ?? (err instanceof Error ? err.message : "The assistant failed.") });
-      } finally {
-        open = false;
-        try { controller.close(); } catch { /* already closed */ }
-      }
-    },
-  });
-  return new Response(stream, {
-    headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-cache, no-transform", Connection: "keep-alive", "X-Accel-Buffering": "no" },
-  });
+export async function backgroundTurnResponse(
+  req: NextRequest,
+  start: (onTurnStarted: (turnId: string) => void) => Promise<void>,
+  errorMessage: (err: unknown) => string = (err) => (err instanceof Error ? err.message : "The assistant failed."),
+): Promise<Response> {
+  let turnId: string;
+  try {
+    turnId = await startTurnInBackground(start);
+  } catch (err) {
+    return NextResponse.json({ error: errorMessage(err) }, { status: err instanceof AssistantBusyError ? 409 : 500 });
+  }
+  return turnEventsResponse(prismaTurnStore, turnId, 0, req.signal);
 }

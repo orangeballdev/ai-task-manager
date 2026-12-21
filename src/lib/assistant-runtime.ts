@@ -30,6 +30,17 @@ import { attachmentIdsInHistory, attachmentMarker, expandAttachments, type Attac
 import { loadAttachments, markAttachmentsSent } from "./assistant-attachments-store";
 import type { AssistantConversation } from "@/generated/prisma/client";
 import { NOOP_CHAT_TELEMETRY, chatToolOutcome, type ChatTurnTelemetry } from "./chat-telemetry";
+import {
+  TurnStoppedError,
+  cancelLocalTurn,
+  isTurnRunningLocally,
+  runRecordedTurn,
+  sweepStaleTurn,
+  type ActiveTurn,
+  type TurnKind,
+  type TurnStore,
+} from "./assistant-turns";
+import { prismaTurnStore } from "./assistant-turns-store";
 
 /** Streamed to the client as server-sent events (one JSON object per `data:` line). */
 export type AssistantEvent =
@@ -103,49 +114,44 @@ function toolResultText(result: unknown): string {
   return text.length > MAX_TOOL_RESULT_CHARS ? `${text.slice(0, MAX_TOOL_RESULT_CHARS)}… [truncated — narrow the query]` : text;
 }
 
-export class AssistantBusyError extends Error {
-  constructor() {
-    super("The assistant is still answering in this conversation. Wait for it to finish.");
-    this.name = "AssistantBusyError";
-  }
-}
-
-// One turn at a time per conversation (per process): two interleaved turns would both
-// append to the same history and break the tool_use/tool_result pairing. Each running
-// turn has an AbortController, so clearing the conversation can cancel it.
-const running = new Map<string, { controller: AbortController; finished: Promise<void> }>();
+export { AssistantBusyError } from "./assistant-turns";
 
 /** Whether a turn is running in this conversation (in this process) right now. */
 export function isAssistantBusy(id: string): boolean {
-  return running.has(id);
-}
-
-async function withConversationLock<T>(id: string, fn: (signal: AbortSignal) => Promise<T>): Promise<T> {
-  if (running.has(id)) throw new AssistantBusyError();
-  const controller = new AbortController();
-  let release!: () => void;
-  running.set(id, { controller, finished: new Promise<void>((resolve) => (release = resolve)) });
-  try {
-    return await fn(controller.signal);
-  } finally {
-    running.delete(id);
-    release();
-  }
+  return isTurnRunningLocally(id);
 }
 
 /**
- * Cancels the turn running in this conversation (if any): the model call is aborted, no
- * further events are emitted and nothing more is saved. Resolves once the turn has let go
- * of the conversation, or after `timeoutMs` (a tool that ignores the abort is left to
- * finish; the cleared generation still keeps its writes out of the history).
+ * Whether the conversation has a turn running anywhere (this process or another one whose
+ * heartbeat is fresh). A stale one is marked interrupted on the way.
+ */
+export async function isConversationBusy(id: string, store: TurnStore = prismaTurnStore): Promise<boolean> {
+  return isTurnRunningLocally(id) || !!(await sweepStaleTurn(store, id));
+}
+
+/**
+ * Cancels the turn running in this conversation (if any) because it's being cleared: the
+ * model call is aborted, no further events are emitted and nothing more is saved. Resolves
+ * once the turn has let go of the conversation, or after `timeoutMs` (a tool that ignores
+ * the abort is left to finish; the cleared generation still keeps its writes out of the
+ * history). Stop (stopTurn() in assistant-turns.ts) is different: it keeps what was produced.
  */
 export async function cancelAssistantTurn(id: string, timeoutMs = 10_000): Promise<void> {
-  const turn = running.get(id);
-  if (!turn) return;
-  turn.controller.abort(new ConversationClearedError());
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  await Promise.race([turn.finished, new Promise<void>((resolve) => (timer = setTimeout(resolve, timeoutMs)))]);
-  clearTimeout(timer);
+  await cancelLocalTurn(id, new ConversationClearedError(), timeoutMs);
+}
+
+/** The cancellation behind an aborted turn signal: cleared (ConversationClearedError) or Stop. */
+function throwIfCancelled(signal: AbortSignal): void {
+  if (!signal.aborted) return;
+  throw signal.reason instanceof TurnStoppedError ? new TurnStoppedError() : new ConversationClearedError();
+}
+
+function wasCleared(signal: AbortSignal): boolean {
+  return signal.aborted && !(signal.reason instanceof TurnStoppedError);
+}
+
+function wasStopped(signal: AbortSignal): boolean {
+  return signal.aborted && signal.reason instanceof TurnStoppedError;
 }
 
 interface LoopOptions {
@@ -159,24 +165,54 @@ interface LoopOptions {
   loadAttachments?: (ids: string[]) => Promise<Map<string, LoadedAttachment>>;
   /** Usage tracking for this turn (traceChatTurn(), src/lib/chat-usage-runtime.ts); none by default. */
   telemetry?: ChatTurnTelemetry;
+  /** Where the turn and its events are recorded (the database by default); tests can swap it. */
+  turnStore?: TurnStore;
+  /** Called with the turn's id once it exists (a background start returns it to the client). */
+  onTurnStarted?: (turnId: string) => void;
 }
+
+/** Recorded-turn options for runRecordedTurn() from a turn's LoopOptions. */
+function recordedTurn(opts: Pick<LoopOptions, "conversation" | "emit" | "turnStore" | "onTurnStarted">, kind: TurnKind) {
+  return {
+    store: opts.turnStore ?? prismaTurnStore,
+    conversationId: opts.conversation.id,
+    generation: opts.conversation.generation,
+    kind,
+    emit: opts.emit,
+    onStarted: opts.onTurnStarted,
+  };
+}
+
+const STOPPED_TOOL_RESULT = "Not run: the user stopped the reply before this tool ran.";
 
 /**
  * Runs the model until it stops calling tools (or MAX_TOOL_ITERATIONS), starting from
- * `history`, which must end with a user message. Saves after every step.
+ * `history`, which must end with a user message. Saves after every step, with the seq of
+ * the turn's last recorded event, so a client reattaching resumes exactly after it.
+ *
+ * Stop (turn.signal aborted with TurnStoppedError) ends it keeping what was produced: the
+ * text streamed so far becomes the assistant's message, and tool calls not run yet get a
+ * "not run" result, so the history stays valid for the next message. Clearing ends it
+ * without saving anything more.
  */
 async function runLoop(
   history: Anthropic.MessageParam[],
-  opts: LoopOptions & { cancel: AbortSignal },
+  opts: LoopOptions & { turn: ActiveTurn },
   extra: { title?: string } = {},
 ): Promise<void> {
-  const { conversation, model, ctx, cancel } = opts;
+  const { conversation, model, ctx, turn } = opts;
+  const cancel = turn.signal;
   const telemetry = opts.telemetry ?? NOOP_CHAT_TELEMETRY;
-  // The client's signal (if any) and the conversation's own (cancelAssistantTurn()).
+  // The caller's signal (if any) and the turn's own (Stop, or cancelAssistantTurn() on clear).
+  // The HTTP request is deliberately not one of them: a client going away never stops a turn.
   const signal = opts.signal ? AbortSignal.any([opts.signal, cancel]) : cancel;
-  // Once cancelled (the history was cleared), nothing more reaches the client.
+  // Once cancelled, nothing more is streamed or recorded (runRecordedTurn() adds the ending).
   const emit: Emit = (event) => {
-    if (!cancel.aborted) opts.emit(event);
+    if (!cancel.aborted) turn.emit(event);
+  };
+  // For what has to be recorded even after a Stop (it happened), but never after a clear.
+  const emitUnlessCleared: Emit = (event) => {
+    if (!wasCleared(cancel)) turn.emit(event);
   };
   const tools = assistantToolDefinitions(ctx.enabledPlugins);
   // The user's reply-style preferences (summary, tone, always/never; ≤ the preference budget)
@@ -186,14 +222,16 @@ async function runLoop(
     { type: "text", text: ASSISTANT_SYSTEM_PROMPT, cache_control: { type: "ephemeral" } },
     ...(replyPrefs ? [{ type: "text" as const, text: replyPrefs }] : []),
   ];
-  const save = (h: Anthropic.MessageParam[]) => {
-    if (cancel.aborted) throw new ConversationClearedError();
+  const save = async (h: Anthropic.MessageParam[]) => {
+    if (wasCleared(cancel)) throw new ConversationClearedError();
     telemetry.setMessageCount(h.length);
+    const checkpoint = await turn.checkpoint();
     return saveConversation(conversation.id, conversation.generation, repairHistory(h), {
       model: model.model,
       providerId: opts.providerId ?? null,
       effort: model.effort ?? null,
       ...extra,
+      turn: checkpoint,
     });
   };
 
@@ -204,14 +242,29 @@ async function runLoop(
     ? await (opts.loadAttachments ?? ((ids: string[]) => loadAttachments(conversation.id, ids)))(attachmentIds)
     : new Map<string, LoadedAttachment>();
   let stopReason: string | null = null;
+  // The reply streaming right now (kept if Stop interrupts it), and the tool calls of the
+  // last reply while they run (the rest get a "not run" result on Stop).
+  let partial = "";
+  let inFlight: { calls: Anthropic.ToolUseBlock[]; results: Anthropic.ToolResultBlockParam[] } | null = null;
   try {
     for (let i = 0; i < MAX_TOOL_ITERATIONS; i++) {
       const messages = attachmentIds.length ? expandAttachments(history, loaded) : history;
+      partial = "";
       const message = await telemetry.modelCall(messages.length, (onFirstToken) =>
-        model.respond({ system, tools, messages }, (text) => { onFirstToken(); emit({ type: "text", text }); }, signal, onFirstToken),
+        model.respond(
+          { system, tools, messages },
+          (text) => {
+            onFirstToken();
+            partial += text;
+            emit({ type: "text", text });
+          },
+          signal,
+          onFirstToken,
+        ),
       );
-      // A model that doesn't honour the signal still mustn't act after a clear.
-      if (cancel.aborted) throw new ConversationClearedError();
+      // A model that doesn't honour the signal still mustn't act after a clear or a Stop.
+      throwIfCancelled(cancel);
+      partial = "";
       stopReason = message.stop_reason;
       if (message.stop_reason === "refusal") throw new ModelRefusalError();
 
@@ -225,8 +278,9 @@ async function runLoop(
       }
 
       const results: Anthropic.ToolResultBlockParam[] = [];
+      inFlight = { calls, results };
       for (const call of calls) {
-        if (cancel.aborted) throw new ConversationClearedError();
+        throwIfCancelled(cancel);
         emit({ type: "tool_call", id: call.id, name: call.name, input: call.input });
         const prepared = await telemetry.toolCall(
           { id: call.id, name: call.name, input: call.input },
@@ -243,25 +297,49 @@ async function runLoop(
             message: "Not executed yet: the user has been asked to approve or reject this. Tell them what you prepared.",
           };
           results.push({ type: "tool_result", tool_use_id: call.id, content: toolResultText(result) });
-          emit({ type: "tool_result", id: call.id, name: call.name, isError: false, result });
-          emit({ type: "confirmation_required", action: publicAction(action) });
+          // Recorded even when Stop came while it ran: the card exists and can be decided.
+          emitUnlessCleared({ type: "tool_result", id: call.id, name: call.name, isError: false, result });
+          emitUnlessCleared({ type: "confirmation_required", action: publicAction(action) });
         } else {
           results.push({ type: "tool_result", tool_use_id: call.id, content: toolResultText(prepared.result), ...(prepared.isError && { is_error: true }) });
-          emit({ type: "tool_result", id: call.id, name: call.name, isError: prepared.isError, result: prepared.result });
+          emitUnlessCleared({ type: "tool_result", id: call.id, name: call.name, isError: prepared.isError, result: prepared.result });
         }
       }
       // All results of one assistant message go back in a single user message.
       history = appendUserContent(history, results);
+      inFlight = null;
       await save(history);
     }
     telemetry.markError("max_iterations");
     emit({ type: "error", message: `Stopped after ${MAX_TOOL_ITERATIONS} rounds of tool calls. Ask me to continue if there's more to do.` });
     emit({ type: "done", conversationId: conversation.id, stopReason });
   } catch (err) {
-    if (cancel.aborted) throw new ConversationClearedError(); // nothing more to save: it was cleared
+    if (wasCleared(cancel)) throw new ConversationClearedError(); // nothing more to save: it was cleared
+    if (wasStopped(cancel) || err instanceof TurnStoppedError) {
+      await save(stoppedHistory(history, partial, inFlight)).catch(() => {});
+      throw new TurnStoppedError();
+    }
     await save(history).catch(() => {});
     throw err;
   }
+}
+
+/** The history to keep when Stop interrupts a turn (see runLoop()). */
+function stoppedHistory(
+  history: Anthropic.MessageParam[],
+  partial: string,
+  inFlight: { calls: Anthropic.ToolUseBlock[]; results: Anthropic.ToolResultBlockParam[] } | null,
+): Anthropic.MessageParam[] {
+  if (inFlight) {
+    const done = new Set(inFlight.results.map((r) => r.tool_use_id));
+    const notRun: Anthropic.ToolResultBlockParam[] = inFlight.calls
+      .filter((c) => !done.has(c.id))
+      .map((c) => ({ type: "tool_result", tool_use_id: c.id, content: STOPPED_TOOL_RESULT, is_error: true }));
+    return appendUserContent(history, [...inFlight.results, ...notRun]);
+  }
+  const last = history[history.length - 1];
+  if (partial.trim() && last?.role === "user") return [...history, { role: "assistant", content: [{ type: "text", text: partial }] }];
+  return history;
 }
 
 /**
@@ -274,16 +352,44 @@ export async function runAssistantTurn(
 ): Promise<void> {
   const { conversation, text } = opts;
   const attachments = opts.attachments ?? [];
-  return withConversationLock(conversation.id, async (cancel) => {
-    const blocks: Anthropic.TextBlockParam[] = [
-      ...attachments.map((a) => ({ type: "text" as const, text: attachmentMarker(a) })),
-      ...(text ? [{ type: "text" as const, text }] : []),
-    ];
-    if (!blocks.length) throw new Error("A message needs text or an attached file.");
+  const blocks: Anthropic.TextBlockParam[] = [
+    ...attachments.map((a) => ({ type: "text" as const, text: attachmentMarker(a) })),
+    ...(text ? [{ type: "text" as const, text }] : []),
+  ];
+  if (!blocks.length) throw new Error("A message needs text or an attached file.");
+  return runRecordedTurn(recordedTurn(opts, "message"), async (turn) => {
     await markAttachmentsSent(attachments.map((a) => a.id));
     const history = appendUserContent(repairHistory(conversationHistory(conversation)), blocks);
     const isFirst = conversationHistory(conversation).length === 0 && conversation.title === DEFAULT_CONVERSATION_TITLE;
-    await runLoop(history, { ...opts, cancel }, isFirst ? { title: titleFromMessage(text || attachments.map((a) => a.name).join(", ")) } : {});
+    await runLoop(history, { ...opts, turn }, isFirst ? { title: titleFromMessage(text || attachments.map((a) => a.name).join(", ")) } : {});
+  });
+}
+
+/** The note a retry adds when the history doesn't already end with something to answer. */
+export const RETRY_NOTE = "[The user asked to retry: the previous reply was interrupted before it finished. Continue from where it stopped.]";
+
+export class NothingToRetryError extends Error {
+  constructor() {
+    super("There's nothing to retry in this conversation.");
+    this.name = "NothingToRetryError";
+  }
+}
+
+/**
+ * Retries after a turn that failed or was interrupted: the model answers the saved history
+ * again (a half-finished tool round is dropped by repairHistory()). When the history already
+ * ends with the assistant's words, a note asks it to continue.
+ */
+export async function retryAssistantTurn(opts: LoopOptions): Promise<void> {
+  const { conversation } = opts;
+  let history = repairHistory(conversationHistory(conversation));
+  if (!history.length) throw new NothingToRetryError();
+  return runRecordedTurn(recordedTurn(opts, "retry"), async (turn) => {
+    if (history[history.length - 1].role !== "user") {
+      history = appendUserContent(history, [{ type: "text", text: RETRY_NOTE }]);
+      turn.record({ type: "note", text: "Retried the interrupted reply" });
+    }
+    await runLoop(history, { ...opts, turn });
   });
 }
 
@@ -302,12 +408,15 @@ export class ActionNotPendingError extends Error {
 export async function decideAssistantAction(
   opts: Omit<LoopOptions, "model"> & { model: AssistantModel | null; actionId: string; decision: "approve" | "reject" },
 ): Promise<void> {
-  const { conversation, actionId, decision, ctx, emit } = opts;
+  const { conversation, actionId, decision, ctx } = opts;
   const telemetry = opts.telemetry ?? NOOP_CHAT_TELEMETRY;
-  return withConversationLock(conversation.id, async (cancel) => {
+  return runRecordedTurn(recordedTurn(opts, "decision"), async (turn) => {
+    const cancel = turn.signal;
     const action = await claimAction(conversation.id, conversation.generation, actionId);
     if (!action) throw new ActionNotPendingError();
     const summary = JSON.parse(action.summary) as ActionSummary;
+    // The transcript's "Approved: …" line, for a client that reattaches before it's saved.
+    turn.record({ type: "note", text: `${decision === "approve" ? "Approved" : "Rejected"}: ${summary.title}` });
 
     let result: unknown;
     let status: "executed" | "failed" | "rejected" = "rejected";
@@ -331,19 +440,23 @@ export async function decideAssistantAction(
     }
     // Cleared while it executed: the action ran (it can't be undone), but its row went with
     // the history and the cleared conversation hears nothing more about it.
-    if (cancel.aborted) throw new ConversationClearedError();
+    if (wasCleared(cancel)) throw new ConversationClearedError();
     const finished = await finishAction(action.id, status, status === "rejected" ? undefined : result);
-    emit({ type: "action_result", action: publicAction(finished) });
 
     const history = appendUserContent(repairHistory(conversationHistory(conversation)), [
       { type: "text", text: decisionNote(action.id, summary, decision, result) },
     ]);
+    // The note is saved before its outcome is streamed, so a client reattaching in between
+    // sees each once.
+    telemetry.setMessageCount(history.length);
+    await saveConversation(conversation.id, conversation.generation, history, { turn: await turn.checkpoint() });
+    turn.emit({ type: "action_result", action: publicAction(finished) });
+    // Stopped while the action ran: it's recorded, but there's no follow-up reply.
+    if (wasStopped(cancel)) throw new TurnStoppedError();
     if (!opts.model) {
-      telemetry.setMessageCount(history.length);
-      await saveConversation(conversation.id, conversation.generation, history);
-      emit({ type: "done", conversationId: conversation.id, stopReason: null });
+      turn.emit({ type: "done", conversationId: conversation.id, stopReason: null });
       return;
     }
-    await runLoop(history, { ...opts, model: opts.model, cancel });
+    await runLoop(history, { ...opts, model: opts.model, turn });
   });
 }

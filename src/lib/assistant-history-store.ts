@@ -32,6 +32,8 @@ export async function deleteConversations(userId: string | null, scope: BulkDele
   await prisma.$transaction([
     prisma.assistantAction.deleteMany({ where: { conversationId: { in: ids } } }),
     prisma.assistantAttachment.deleteMany({ where: { conversationId: { in: ids } } }),
+    prisma.assistantTurnEvent.deleteMany({ where: { turn: { conversationId: { in: ids } } } }),
+    prisma.assistantTurn.deleteMany({ where: { conversationId: { in: ids } } }),
     prisma.assistantConversation.deleteMany({ where: { id: { in: ids }, ...conversationOwnerFilter(userId) } }),
   ]);
   await Promise.all(ids.map((id) => deleteConversationFiles(id)));

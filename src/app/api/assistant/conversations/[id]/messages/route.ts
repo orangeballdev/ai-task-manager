@@ -1,13 +1,15 @@
-// Send a message to the assistant. The reply streams back as server-sent events
-// (AssistantEvent in src/lib/assistant-runtime.ts): text deltas, tool calls and results,
-// confirmation_required for bulk/destructive actions, then done. `attachmentIds` sends
-// files uploaded to this conversation along with the message. The conversation is
-// saved after every step, so a dropped connection loses nothing — GET the conversation.
+// Send a message to the assistant. The turn runs in the background on the server
+// (src/lib/assistant-turns.ts): leaving the page, closing the tab or a dropped connection
+// doesn't stop it — only POST …/stop does. The response follows it as server-sent events
+// (AssistantEvent in src/lib/assistant-runtime.ts, each with its `seq`): text, tool calls and
+// results, confirmation_required for bulk/destructive actions, then done, and a final
+// `turn_end`. A client that loses the stream reattaches with GET …/turns/:turnId/events.
+// `attachmentIds` sends files uploaded to this conversation along with the message.
 // DELETE clears the conversation's history (see clearConversationHistory()).
 import { NextRequest, NextResponse } from "next/server";
-import { assistantToolContext, callerUserId, resolveAssistantModel, sseResponse, traceAssistant } from "@/lib/assistant-http";
+import { assistantToolContext, backgroundTurnResponse, callerUserId, resolveAssistantModel, traceAssistant } from "@/lib/assistant-http";
 import { clearConversationHistory, conversationDetail, findConversation } from "@/lib/assistant-store";
-import { AssistantBusyError, cancelAssistantTurn, isAssistantBusy, runAssistantTurn } from "@/lib/assistant-runtime";
+import { AssistantBusyError, cancelAssistantTurn, isConversationBusy, runAssistantTurn } from "@/lib/assistant-runtime";
 import { claimAttachmentsForMessage, deleteConversationFiles, listAttachments } from "@/lib/assistant-attachments-store";
 import { unsupportedAttachmentsMessage, type AttachmentKind } from "@/lib/assistant-attachments";
 
@@ -22,8 +24,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   if (!conversation) return NextResponse.json({ error: "Conversation not found" }, { status: 404 });
 
   // Refused up front (nothing stored, no files claimed) so the chat can keep the message
-  // queued and retry; the lock in runAssistantTurn() still guards the race.
-  if (isAssistantBusy(id)) return NextResponse.json({ error: new AssistantBusyError().message }, { status: 409 });
+  // queued and retry; runAssistantTurn() still guards the race (in any process).
+  if (await isConversationBusy(id)) return NextResponse.json({ error: new AssistantBusyError().message }, { status: 409 });
 
   const body = (await req.json().catch(() => ({}))) as { content?: unknown; providerId?: unknown; model?: unknown; effort?: unknown; attachmentIds?: unknown };
   const text = typeof body.content === "string" ? body.content.trim() : "";
@@ -51,11 +53,21 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   }
   const ctx = await assistantToolContext(req, userId);
 
-  return sseResponse((emit) =>
+  // Usage is traced around the background turn, so it's counted whether or not anyone watches.
+  return backgroundTurnResponse(req, (onTurnStarted) =>
     traceAssistant({ resolved: resolved.value, conversationId: id, userId, kind: "message" }, (telemetry) =>
-      runAssistantTurn({ conversation, text, attachments: claimed.attachments, model: resolved.value.model, ctx, emit, providerId: resolved.value.provider.id, telemetry }),
+      runAssistantTurn({
+        conversation,
+        text,
+        attachments: claimed.attachments,
+        model: resolved.value.model,
+        ctx,
+        emit: () => {},
+        providerId: resolved.value.provider.id,
+        telemetry,
+        onTurnStarted,
+      }),
     ),
-    (err) => (err instanceof AssistantBusyError ? err.message : err instanceof Error ? err.message : "The assistant failed."),
   );
 }
 

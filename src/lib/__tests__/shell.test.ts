@@ -11,6 +11,7 @@ import {
   assistantMessageFor,
   buildPaletteItems,
   filterPalette,
+  finishedChats,
   formatSpend,
   homeModelChoice,
   homePromptFromParams,
@@ -279,4 +280,18 @@ test("relative time, spend and initials", () => {
   assert.equal(initialsOf("Joe Cobain"), "JC");
   assert.equal(initialsOf(null, "joe@example.com"), "JE");
   assert.equal(initialsOf(""), "?");
+});
+
+// --- Chat replies finishing while the user is elsewhere ---------------------------------
+
+test("finishedChats: replies that were running and aren't any more, except the one open on /chat", () => {
+  const a = { id: "a", title: "Plan the release" };
+  const b = { id: "b", title: "Rename files" };
+  assert.deepEqual(finishedChats([a, b], [b]), [a]);
+  assert.deepEqual(finishedChats([a, b], []), [a, b]);
+  assert.deepEqual(finishedChats([a, b], [], "a"), [b]);
+  assert.deepEqual(finishedChats([], [a]), []);
+  assert.deepEqual(finishedChats(undefined, []), []);
+  // An older server that doesn't say: nothing is announced.
+  assert.deepEqual(finishedChats([a], undefined), []);
 });

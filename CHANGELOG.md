@@ -9,6 +9,15 @@ user-noticeable fixes. Each entry is a `## YYYY-MM-DD · Title` heading, a one-p
 summary (shown on the homepage and in the feed), then optional detail. Link docs pages
 as root paths, e.g. `/docs/teams`.
 
+## 2026-12-21 · Assistant replies keep going when you leave the chat
+
+The assistant now finishes its reply on the server even if you navigate away, close the tab or lose your connection. Come back to the conversation, from any tab or device, and you'll see the finished reply, or the reply still streaming live from where it is.
+
+- Conversations with a reply in progress show a spinner in the chat list, and you get a notice when one finishes while you're elsewhere in the app.
+- Approve / Reject cards prepared while you were away are waiting for you.
+- Only Stop cancels a reply. Messages you send while one is running are queued and go out when it finishes.
+- If the server restarts mid-reply, the conversation says it was interrupted and offers Retry.
+
 ## 2026-12-21 · Dark mode
 
 The app now has a dark theme. Choose Light, Dark or System (follows your device) in Settings → General → Appearance; Home, the assistant chat and every other page follow it.
