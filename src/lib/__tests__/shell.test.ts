@@ -232,6 +232,7 @@ test("the palette lists pages, workloads, recent tasks and actions, and filters 
   assert.equal(items.find((i) => i.id === "inbox")?.hint, "3 need you");
   assert.equal(items.find((i) => i.id === "wl:video")?.href, "/tasks/kanban?workload=video");
   assert.equal(items.find((i) => i.id === "recent:t1")?.href, "/tasks/t1");
+  assert.equal(items.find((i) => i.id === "agents")?.href, "/agents");
   assert.ok(items.some((i) => i.group === "Actions" && i.href === "/tasks/new"));
   assert.ok(!items.some((i) => i.id === "suggestions"), "suggested rules only appear when some are pending");
 

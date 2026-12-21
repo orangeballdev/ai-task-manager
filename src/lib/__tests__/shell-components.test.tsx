@@ -152,6 +152,8 @@ test("the sidebar: Inbox badge, Tasks count, Recent rows, Show all, and the foot
   assert.match(html, /href="\/suggestions"/);
   assert.doesNotMatch(html, /href="\/suggested-tasks"/);
   assert.match(html, /data-testid="agents-empty"/);
+  // The Agents section links to the Agents page and its create form.
+  assert.match(html, /href="\/agents\?new=1"/);
 });
 
 test("without a board, Tasks links to the list; without sign-in the footer still names the user", () => {

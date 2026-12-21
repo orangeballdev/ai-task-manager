@@ -1,0 +1,186 @@
+"use client";
+import { use, useCallback, useEffect, useState } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { toast } from "sonner";
+import { Pause, Play, Trash2, Zap } from "lucide-react";
+import { fetchJson } from "@/lib/fetch-json";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { AGENT_TRIGGER_LABELS, type PublicCycle } from "@/lib/agents";
+import type { AgentDetails } from "@/lib/agents-store";
+import { AgentStatusWord, CycleStatusWord, formatUsd, formatWhen } from "../agent-ui";
+
+type Detail = AgentDetails & { recentCycles: PublicCycle[]; openTasks: { id: string; title: string; status: string; reviewStatus: string | null }[] };
+
+const BUDGET_ROWS: [string, "perCycleUsd" | "perWeekUsd" | "perGoalUsd", "perCycleTokens" | "perWeekTokens" | "perGoalTokens"][] = [
+  ["Per cycle", "perCycleUsd", "perCycleTokens"],
+  ["Per week", "perWeekUsd", "perWeekTokens"],
+  ["For the goal", "perGoalUsd", "perGoalTokens"],
+];
+
+export default function AgentPage({ params }: { params: Promise<{ id: string }> }) {
+  const { id } = use(params);
+  const router = useRouter();
+  const [agent, setAgent] = useState<Detail | null>(null);
+  const [cycles, setCycles] = useState<PublicCycle[]>([]);
+  const [missing, setMissing] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(async () => {
+    try {
+      const [a, c] = await Promise.all([
+        fetchJson<Detail>(`/api/agents/${id}`),
+        fetchJson<PublicCycle[]>(`/api/agents/${id}/cycles`).catch(() => null),
+      ]);
+      setAgent(a);
+      setCycles(c ?? a.recentCycles);
+    } catch {
+      setMissing(true);
+    }
+  }, [id]);
+
+  useEffect(() => {
+    void load();
+    const t = setInterval(() => void load(), 10_000); // cycles move on in the worker
+    return () => clearInterval(t);
+  }, [load]);
+
+  async function act(fn: () => Promise<Response>, ok: string) {
+    setBusy(true);
+    try {
+      const res = await fn();
+      const out = await res.json().catch(() => ({}));
+      if (!res.ok) toast.error(out.error ?? "That didn't work");
+      else toast.success(ok);
+      void load();
+      router.refresh();
+      return res.ok;
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const patch = (body: Record<string, unknown>) => fetch(`/api/agents/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+
+  if (missing) return <div className="w-full"><p className="text-sm text-muted-foreground">No such agent. <Link href="/agents" className="underline">All agents</Link></p></div>;
+  if (!agent) return <div className="w-full"><p className="text-sm text-muted-foreground">Loading…</p></div>;
+
+  return (
+    <div className="w-full flex flex-col gap-6">
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div className="min-w-0">
+          <Link href="/agents" className="text-sm text-muted-foreground hover:underline">Agents</Link>
+          <h1 className="text-2xl font-semibold">{agent.name}</h1>
+          <div className="text-sm"><AgentStatusWord status={agent.status} reason={agent.statusReason} /></div>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <Button onClick={() => act(() => fetch(`/api/agents/${id}/wake`, { method: "POST" }), "Cycle queued — it runs within about 30 seconds")} disabled={busy || agent.status === "completed"}>
+            <Zap className="size-4" /> Wake now
+          </Button>
+          {agent.status === "active" ? (
+            <Button variant="outline" onClick={() => act(() => patch({ status: "paused" }), "Paused")} disabled={busy}><Pause className="size-4" /> Pause</Button>
+          ) : (
+            <Button variant="outline" onClick={() => act(() => patch({ status: "active" }), "Resumed")} disabled={busy}><Play className="size-4" /> Resume</Button>
+          )}
+          <Button
+            variant="outline"
+            disabled={busy}
+            onClick={async () => {
+              if (!window.confirm(`Delete ${agent.name}? Its tasks and proposals are kept.`)) return;
+              if (await act(() => fetch(`/api/agents/${id}`, { method: "DELETE" }), "Deleted")) router.push("/agents");
+            }}
+          >
+            <Trash2 className="size-4" /> Delete
+          </Button>
+        </div>
+      </div>
+
+      <div className="grid gap-4 lg:grid-cols-3">
+        <Card className="lg:col-span-2">
+          <CardHeader><CardTitle>Goal</CardTitle></CardHeader>
+          <CardContent className="flex flex-col gap-3 text-sm">
+            <p className="whitespace-pre-wrap">{agent.goal}</p>
+            {(agent.successMetric || agent.metricTarget !== null) && (
+              <p><span className="text-muted-foreground">Success metric: </span>{agent.successMetric}{agent.metricCurrent !== null || agent.metricTarget !== null ? ` (${agent.metricCurrent ?? "—"} / ${agent.metricTarget ?? "—"})` : ""}</p>
+            )}
+            {agent.instructions && <div><p className="text-muted-foreground">Role & instructions</p><p className="whitespace-pre-wrap">{agent.instructions}</p></div>}
+            <div><p className="text-muted-foreground">Memory</p><p className="whitespace-pre-wrap">{agent.memory || "Empty — the agent fills it in as it works."}</p></div>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardHeader><CardTitle>Settings</CardTitle></CardHeader>
+          <CardContent className="flex flex-col gap-2 text-sm">
+            <p><span className="text-muted-foreground">Schedule: </span>{agent.schedule ?? "none"}{agent.nextWakeAt ? ` · next ${formatWhen(agent.nextWakeAt)}` : ""}</p>
+            <p><span className="text-muted-foreground">Also wakes when: </span>{agent.triggers.length ? agent.triggers.map((t) => AGENT_TRIGGER_LABELS[t].toLowerCase()).join("; ") : "—"}</p>
+            <p><span className="text-muted-foreground">Repositories: </span>{agent.repos.length ? agent.repos.map((r) => r.alias).join(", ") : "none"}</p>
+            {agent.team && <p><span className="text-muted-foreground">Team: </span>{agent.team.name}</p>}
+            <p><span className="text-muted-foreground">Max new tasks per cycle: </span>{agent.maxNewTasksPerCycle}</p>
+            <p><span className="text-muted-foreground">Triage on the fast model: </span>{agent.triageEnabled ? "on" : "off"}</p>
+            <table className="mt-2 w-full text-left">
+              <thead><tr className="text-muted-foreground"><th className="font-normal">Budget</th><th className="font-normal">Limit</th><th className="font-normal">Spent</th></tr></thead>
+              <tbody>
+                {BUDGET_ROWS.map(([label, usdKey, tokKey]) => {
+                  const spent = usdKey === "perWeekUsd" ? agent.spend.week : usdKey === "perGoalUsd" ? agent.spend.goal : null;
+                  const limit = [agent.budgets[usdKey] !== null ? formatUsd(agent.budgets[usdKey]) : null, agent.budgets[tokKey] !== null ? `${agent.budgets[tokKey]!.toLocaleString()} tok` : null].filter(Boolean).join(" · ");
+                  return <tr key={label}><td>{label}</td><td>{limit || "no limit"}</td><td>{spent ? formatUsd(spent.usd) : "—"}</td></tr>;
+                })}
+              </tbody>
+            </table>
+          </CardContent>
+        </Card>
+      </div>
+
+      <Card>
+        <CardHeader><CardTitle>Open tasks ({agent.openTasks.length})</CardTitle></CardHeader>
+        <CardContent className="text-sm">
+          {agent.openTasks.length === 0 ? <p className="text-muted-foreground">None.</p> : (
+            <ul className="flex flex-col gap-1">
+              {agent.openTasks.map((t) => (
+                <li key={t.id}><Link href={`/tasks/${t.id}`} className="hover:underline">{t.title}</Link> <span className="text-muted-foreground">· {t.reviewStatus === "in_review" ? "in review" : t.status}</span></li>
+              ))}
+            </ul>
+          )}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader><CardTitle>Cycles</CardTitle></CardHeader>
+        <CardContent className="flex flex-col gap-3 text-sm">
+          {cycles.length === 0 ? <p className="text-muted-foreground">No cycles yet. Wake the agent to run one.</p> : cycles.map((c) => (
+            <details key={c.id} className="rounded-lg border border-line2 p-3">
+              <summary className="flex cursor-pointer flex-wrap items-center gap-x-3 gap-y-1">
+                <CycleStatusWord status={c.status} />
+                <span className="text-muted-foreground">{formatWhen(c.createdAt)} · {c.trigger}{c.tier ? ` · ${c.tier} tier` : ""} · {formatUsd(c.estimatedCost)}</span>
+                <span className="min-w-0 flex-1 truncate">{c.summary ?? c.error ?? c.triage?.reason ?? ""}</span>
+              </summary>
+              <div className="mt-3 flex flex-col gap-2">
+                {c.triggerDetail && <p><span className="text-muted-foreground">Woken by: </span>{c.triggerDetail}</p>}
+                {c.triage && <p><span className="text-muted-foreground">Triage ({c.triage.model ?? "fast model"}, {formatUsd(c.triage.cost)}): </span>{c.triage.result}{c.triage.reason ? ` — ${c.triage.reason}` : ""}</p>}
+                {c.taskId && <p><span className="text-muted-foreground">Planning run: </span><Link href={`/tasks/${c.taskId}`} className="underline">open task</Link></p>}
+                {c.error && <p className="text-status-bad">{c.error}</p>}
+                {c.actions.length > 0 && (
+                  <ul className="list-disc pl-5">
+                    {c.actions.map((x, i) => (
+                      <li key={i}>
+                        {x.type === "task" && x.id ? <>Task: <Link href={`/tasks/${x.id}`} className="underline">{x.title}</Link></> :
+                          x.type === "proposal" ? <>Proposal: <Link href="/suggested-tasks" className="underline">{x.title}</Link></> :
+                            <span className={x.type === "warning" ? "text-muted-foreground" : ""}>{[x.title, x.detail].filter(Boolean).join(": ")}</span>}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                {c.inputSummary && (
+                  <details>
+                    <summary className="cursor-pointer text-muted-foreground">Inputs summary</summary>
+                    <pre className="mt-2 max-h-96 overflow-auto whitespace-pre-wrap rounded bg-soft p-2 text-xs">{c.inputSummary}</pre>
+                  </details>
+                )}
+              </div>
+            </details>
+          ))}
+        </CardContent>
+      </Card>
+    </div>
+  );
+}

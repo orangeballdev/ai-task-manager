@@ -145,7 +145,7 @@ export function Sidebar({ data, active, activeTaskId, user, taskBoardEnabled, pe
           )}
         </nav>
 
-        <AgentsSection agents={data.agents} onNavigate={onNavigate} />
+        <AgentsSection agents={data.agents} listHref="/agents" createHref="/agents?new=1" onNavigate={onNavigate} />
 
         <section aria-labelledby="shell-recent-heading" className="mb-4">
           <div className="flex items-center justify-between py-1.5 pl-2.5 pr-1.5 text-[13px] font-[550] text-muted-foreground">

@@ -1,7 +1,7 @@
-// The sidebar's Agents section. Agents don't exist yet, so this renders an empty state.
-// Extension point: when the Agent feature lands, it fills ShellData.agents
-// (src/lib/shell-store.ts) and passes `onSearch` / `onCreate` / `onFilter` / `listHref`;
-// the rows below already render name, avatar, status word + detail and the needs-you dot.
+// The sidebar's Agents section: one row per agent (ShellData.agents, filled by loadShellAgents()
+// in src/lib/agents-store.ts) with name, avatar, status word + detail and the needs-you dot, or
+// an empty state. `listHref` links the heading to the Agents page; `createHref` (a link) or
+// `onCreate` (a callback) enables "New agent".
 import Link from "next/link";
 import { Filter, Plus, Search } from "lucide-react";
 import type { ShellAgent } from "@/lib/shell";
@@ -14,6 +14,8 @@ export interface AgentsSectionProps {
   listHref?: string;
   onSearch?: () => void;
   onCreate?: () => void;
+  /** Where "New agent" goes (a link); takes precedence over onCreate. */
+  createHref?: string;
   onFilter?: () => void;
   onNavigate?: () => void;
 }
@@ -35,7 +37,7 @@ function SectionIcon({ label, onClick, children }: { label: string; onClick?: ()
   );
 }
 
-export function AgentsSection({ agents, listHref, onSearch, onCreate, onFilter, onNavigate }: AgentsSectionProps) {
+export function AgentsSection({ agents, listHref, onSearch, onCreate, createHref, onFilter, onNavigate }: AgentsSectionProps) {
   return (
     <section className="mb-4" aria-labelledby="shell-agents-heading" data-testid="agents-section">
       <div className="flex items-center justify-between py-1.5 pl-2.5 pr-1.5 text-[13px] font-[550] text-muted-foreground">
@@ -79,19 +81,32 @@ export function AgentsSection({ agents, listHref, onSearch, onCreate, onFilter, 
           </Link>
         ))
       )}
-      <button
-        type="button"
-        onClick={onCreate}
-        aria-disabled={onCreate ? undefined : true}
-        title={onCreate ? "New agent" : COMING_SOON}
-        className={`flex w-full items-center gap-[11px] rounded-pill px-2.5 py-[7px] text-left text-sm text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring ${onCreate ? "hover:bg-hover hover:text-foreground" : "cursor-default"}`}
-      >
-        <span className="grid size-7 place-items-center rounded-lg border border-dashed border-line2" aria-hidden="true">
-          <Plus className="size-[15px]" />
-        </span>
-        New agent
-        {!onCreate && <span className="ml-auto rounded-md bg-soft px-1.5 py-0.5 text-[11px] font-medium">Soon</span>}
-      </button>
+      {createHref ? (
+        <Link
+          href={createHref}
+          onClick={onNavigate}
+          className="flex w-full items-center gap-[11px] rounded-pill px-2.5 py-[7px] text-left text-sm text-muted-foreground outline-none hover:bg-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <span className="grid size-7 place-items-center rounded-lg border border-dashed border-line2" aria-hidden="true">
+            <Plus className="size-[15px]" />
+          </span>
+          New agent
+        </Link>
+      ) : (
+        <button
+          type="button"
+          onClick={onCreate}
+          aria-disabled={onCreate ? undefined : true}
+          title={onCreate ? "New agent" : COMING_SOON}
+          className={`flex w-full items-center gap-[11px] rounded-pill px-2.5 py-[7px] text-left text-sm text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring ${onCreate ? "hover:bg-hover hover:text-foreground" : "cursor-default"}`}
+        >
+          <span className="grid size-7 place-items-center rounded-lg border border-dashed border-line2" aria-hidden="true">
+            <Plus className="size-[15px]" />
+          </span>
+          New agent
+          {!onCreate && <span className="ml-auto rounded-md bg-soft px-1.5 py-0.5 text-[11px] font-medium">Soon</span>}
+        </button>
+      )}
     </section>
   );
 }

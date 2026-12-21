@@ -432,6 +432,7 @@ export function buildPaletteItems(opts: {
     { id: "connectors", group: "Jump to", label: "Connectors & Vault", href: "/settings/connectors", icon: "connectors" },
     { id: "settings", group: "Jump to", label: "Settings", href: "/settings", icon: "settings" },
     { id: "analytics", group: "Jump to", label: "Analytics", href: "/analytics", icon: "analytics", keywords: "cost spend" },
+    { id: "agents", group: "Jump to", label: "Agents", href: "/agents", icon: "agents", keywords: "goal" },
     { id: "teams", group: "Jump to", label: "Teams", href: "/teams", icon: "teams" },
     { id: "webhooks", group: "Jump to", label: "Webhooks", href: "/webhooks", icon: "webhooks" },
     ...(opts.pendingProposals ? [{ id: "suggested-tasks", group: "Jump to" as const, label: "Suggested tasks", href: "/suggested-tasks", icon: "suggestions" as const, hint: String(opts.pendingProposals) }] : []),

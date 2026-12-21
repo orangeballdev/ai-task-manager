@@ -9,6 +9,17 @@ user-noticeable fixes. Each entry is a `## YYYY-MM-DD · Title` heading, a one-p
 summary (shown on the homepage and in the feed), then optional detail. Link docs pages
 as root paths, e.g. `/docs/teams`.
 
+## 2026-12-21 · Agents that work toward a goal
+
+You can now create agents: long-lived team members with a goal, a way to measure success and a budget, that plan and queue their own tasks. Each time an agent wakes, on a schedule, when one of its tasks finishes or fails, or when you press "Wake now", it takes a quick look at its goal, its notes and how its recent tasks went, and decides the next one to three things to do.
+
+- A cheap first check on a fast model decides whether there's anything to do; the stronger model only plans when there is.
+- An agent queues tasks it owns, or proposes riskier ones for you to accept in the Suggested inbox. Its tasks use its repositories, connectors and, optionally, a team.
+- Budgets per cycle, per week and for the whole goal are hard limits: when one runs out the agent stops and shows as blocked until you raise it.
+- Every cycle is recorded with what the agent saw, what it did and what it cost. Agents can be managed from the Agents page, the REST API and the MCP server.
+
+See [the MCP server](/docs/mcp) and [the REST API](/docs/api) docs for the agent tools and endpoints.
+
 ## 2026-12-21 · A new look: left-hand navigation and a Home page
 
 The app has a calmer, lighter design with navigation on the left: an icon rail for jumping between workloads, Files, Skills, Repositories and Settings, and a sidebar with your Inbox, Tasks and the tasks you worked on most recently. A new Home page asks "What should your agents work on?": describe a goal, pick the workload and repository, and the assistant turns it into tasks.
