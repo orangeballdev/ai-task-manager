@@ -64,7 +64,7 @@ export async function loadEnabledMcpServers(): Promise<{ servers: McpServerConfi
  * server, src/lib/connectors/mcp-host-runtime.ts). They're attached alongside the
  * user's servers but listed in the prompt by their own section, not this one.
  */
-export async function prepareMcpServers(taskId: string, providerType: string, extraServers: McpServerConfig[] = []): Promise<PreparedMcpServers> {
+export async function prepareMcpServers(taskId: string, providerType: string, extraServers: McpServerConfig[] = [], excludeNames: string[] = []): Promise<PreparedMcpServers> {
   const empty = { mcp: undefined, promptSection: "", serverNames: [], summary: "", cleanup: NOOP };
   if (!providerSupportsMcp(providerType)) {
     const names = (await prisma.mcpServer.findMany({ where: { enabled: true }, orderBy: { name: "asc" }, select: { name: true } }))
@@ -79,9 +79,12 @@ export async function prepareMcpServers(taskId: string, providerType: string, ex
   const loaded = await loadEnabledMcpServers();
   // A user server that happens to use the same name as one of ours is left out.
   const extraNames = new Set(extraServers.map((s) => s.name));
-  const userServers = loaded.servers.filter((s) => !extraNames.has(s.name));
+  // Servers whose credentials the user refused this task (approval rules, use_secret).
+  const excluded = new Set(excludeNames);
+  const userServers = loaded.servers.filter((s) => !extraNames.has(s.name) && !excluded.has(s.name));
   const unavailable = [
     ...loaded.unavailable,
+    ...loaded.servers.filter((s) => excluded.has(s.name)).map((s) => ({ name: s.name, reason: "its credentials weren't approved for this task" })),
     ...loaded.servers.filter((s) => extraNames.has(s.name)).map((s) => ({ name: s.name, reason: "name is reserved for a built-in server" })),
   ];
   const unavailableNote = unavailable.length > 0

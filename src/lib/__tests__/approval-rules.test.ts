@@ -64,7 +64,9 @@ describe("validateRuleInput", () => {
     const created = validateRuleInput({ action: "cost_over", config: { usd: 3 } });
     assert.ok(created.ok);
     const updated = validateRuleInput({ enabled: false }, created.value);
-    assert.ok(updated.ok && updated.value.enabled === false && updated.value.config.usd === 3);
+    assert.ok(updated.ok);
+    assert.equal(updated.value.enabled, false);
+    assert.equal(updated.value.config.usd, 3);
   });
   it("rejects unknown actions", () => {
     assert.equal(validateRuleInput({ action: "launch_missiles" }).ok, false);

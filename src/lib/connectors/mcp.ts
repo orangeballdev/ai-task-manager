@@ -121,6 +121,11 @@ export interface ConnectorRunDeps {
   readWorkspaceFile?: ConnectorToolContext["readWorkspaceFile"];
   /** Called after a successful call (e.g. to stamp lastUsedAt). */
   onUsed?(connector: RunConnector): void | Promise<void>;
+  /**
+   * Approval rules (src/lib/approval-gates-runtime.ts): a call that is an action under a rule
+   * (e.g. sending an email) passes only with an approval for exactly these arguments.
+   */
+  gate?(tool: string, args: Record<string, unknown>): Promise<{ allowed: true; onSuccess?: () => Promise<void> } | { allowed: false; message: string }>;
   now?: () => Date;
 }
 
@@ -148,10 +153,16 @@ export function buildConnectorMcpServer(connectors: RunConnector[], deps: Connec
       throw new ConnectorToolBlockedError(access.reason);
     }
     const connector = current!;
+    const approval = deps.gate ? await deps.gate(tool.name, args) : { allowed: true as const };
+    if (!approval.allowed) {
+      await deps.audit({ connector: label, action: tool.action, write: Boolean(tool.capability), outcome: "blocked", summary: "needs approval" });
+      throw new ConnectorToolBlockedError(approval.message);
+    }
     try {
       const out = await tool.handler(args, { api: deps.apiFor(connector), readWorkspaceFile: deps.readWorkspaceFile, now: deps.now });
       await deps.audit({ connector: label, action: tool.action, write: Boolean(tool.capability), outcome: "ok", summary: out.summary });
       await deps.onUsed?.(connector);
+      if ("onSuccess" in approval && approval.onSuccess) await approval.onSuccess();
       return capResult(out.result);
     } catch (err) {
       const msg = redactSecrets(err instanceof Error ? err.message : String(err));

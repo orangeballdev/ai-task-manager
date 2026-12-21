@@ -86,8 +86,8 @@ export const APPROVAL_REQUESTS_FILE = ".approval-requests.json";
 export const APPROVAL_REQUESTS_PROCESSED_FILE = ".approval-requests.processed.json";
 
 /** Connector tools that are an action under a rule: blocked until an approval grants the exact call. */
-export const CONNECTOR_TOOL_ACTIONS: Record<string, ApprovalAction> = {
-  gmail_send_message: "external_message",
+export const CONNECTOR_TOOL_ACTIONS: Record<string, { action: "public_post" | "external_message"; connector: string }> = {
+  gmail_send_message: { action: "external_message", connector: "gmail" },
 };
 
 /** Actions an agent may ask for itself in .approval-requests.json. */

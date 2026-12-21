@@ -95,6 +95,17 @@ import {
 } from "./components";
 import { buildInstalledToolsPrompt } from "../lib/plugin-components";
 import { advanceToolRequests, collectToolRequest, toolRequestPromptSections } from "./tool-requests";
+import {
+  approvalPromptSections,
+  collectAgentApprovalRequests,
+  connectorApprovalGate,
+  deniedSecretOverrides,
+  preRunApprovalGate,
+  pushApprovalGate,
+  pushOnlyApproval,
+  type GateTask,
+} from "../lib/approval-gates-runtime";
+import { latestRunStart } from "../lib/run-history-runtime";
 import { buildLibraryPrompt, buildLibrarySaveSection, libraryFilesForWorkload, LIBRARY_SAVE_FILE, LIBRARY_SAVE_PROCESSED_FILE, parseLibrarySaveRequests } from "../lib/library";
 import { getLibraryDir, libraryFilePath, listLibraryFiles, presentOnDisk, saveLibraryFileFromPath } from "../lib/library-store";
 import { HEARTBEAT_INTERVAL_MS, HEARTBEAT_PING_MS, HEARTBEAT_STALE_MS, runnableWorkloads } from "../lib/capabilities";
@@ -736,6 +747,22 @@ async function settleUndeliveredMessages(taskId: string, result: ExecutionResult
  */
 const pendingOutputPublish = new Map<string, () => Promise<void>>();
 
+/** What a push to a protected branch would carry, for the approval request: commits and a diffstat. */
+async function describePendingPush(git: import("simple-git").SimpleGit, alias: string, branch: string, baseSha: string | undefined): Promise<string> {
+  const range = baseSha && baseSha !== EMPTY_REPO_BASELINE ? `${baseSha}..HEAD` : "HEAD";
+  const commits = (await git.raw(["log", "--oneline", "-n", "20", range]).catch(() => "")).trim();
+  const stat = baseSha && baseSha !== EMPTY_REPO_BASELINE
+    ? (await git.raw(["diff", "--stat", baseSha, "HEAD"]).catch(() => "")).trim().split("\n").slice(-15).join("\n")
+    : "";
+  return [
+    `Repository: ${alias}`,
+    `Branch: ${branch} (pushed directly, no pull request)`,
+    commits ? `\nCommits:\n${commits}` : "",
+    stat ? `\nChanges:\n${stat}` : "",
+    "\nApproving pushes this work as-is; rejecting sends the task back to the agent with your reason.",
+  ].filter(Boolean).join("\n");
+}
+
 async function runTask(taskId: string) {
   try {
     await runTaskOnce(taskId);
@@ -854,6 +881,38 @@ async function runTaskOnce(taskId: string) {
 
   const isResume = shouldResumeTask(task);
 
+  // Approval rules (src/lib/approval-rules.ts). A push the user approved after the last run makes
+  // this run push-only: the agent's work is already committed in the workspace. Otherwise the
+  // cost and secret gates run before the task is claimed, parking it awaiting_approval when a
+  // rule needs a decision. A failure to check fails the task rather than running unchecked.
+  const gateTask: GateTask = {
+    id: task.id,
+    title: task.title,
+    workload: task.workload,
+    agentId: task.agentId,
+    costBudget: task.costBudget,
+    connectors: task.connectors,
+    toolAccess: task.toolAccess,
+    repos: task.repos.map((r: { url: string; alias: string }) => ({ url: r.url, alias: r.alias })),
+  };
+  let approvedPush: Awaited<ReturnType<typeof pushOnlyApproval>> = null;
+  let deniedSecrets = new Set<string>();
+  try {
+    approvedPush = isResume ? await pushOnlyApproval(prisma, taskId) : null;
+    if (!approvedPush) {
+      const gate = await preRunApprovalGate(prisma, gateTask, {
+        providerType: preflightProvider.type,
+        log: (m, level) => log(taskId, m, level ?? "system"),
+      });
+      if (gate.parked) return;
+      deniedSecrets = gate.deniedSecrets;
+    }
+  } catch (err) {
+    await prisma.task.updateMany({ where: { id: taskId, status: { in: ["pending", "paused", "throttled"] } }, data: { status: "failed" } });
+    await log(taskId, `Couldn't check the approval rules, so the task wasn't started: ${err instanceof Error ? err.message : String(err)}`, "error");
+    return;
+  }
+
   // Atomic claim: a conditional pending → running update. When several workers share the
   // database (e.g. a base worker plus a media worker), only the one whose update matched
   // gets to run the task; the others see count 0 and walk away without touching it.
@@ -867,8 +926,14 @@ async function runTaskOnce(taskId: string) {
   }
   // Earlier runs' lines stay in the log (retries and follow-ups keep it, see
   // src/lib/run-history.ts), so "this run's" result / test plan is read from here on.
-  const runStartedAt = new Date(Date.now() - 1);
-  await log(taskId, isResume ? `Resuming task: ${task.title}` : `Starting task: ${task.title}`, "system");
+  let runStartedAt = new Date(Date.now() - 1);
+  if (approvedPush) {
+    // Not a new run in the history: it finishes the previous one, whose result it reports.
+    runStartedAt = (await latestRunStart(prisma, taskId).catch(() => null)) ?? runStartedAt;
+    await log(taskId, `Push approved — pushing the finished work to ${approvedPush.title.replace(/^Push “.*” to /, "")} without running the agent again.`, "system");
+  } else {
+    await log(taskId, isResume ? `Resuming task: ${task.title}` : `Starting task: ${task.title}`, "system");
+  }
   const workloadPlugin = workloadPluginOrDefault(task.workload);
   if (workloadPlugin.id !== "coding") await log(taskId, `Workload: ${workloadPlugin.label}`, "system");
 
@@ -1445,7 +1510,7 @@ async function runTaskOnce(taskId: string) {
   // the agent with access nobody granted.
   let agentTools: PreparedAgentTools;
   try {
-    agentTools = await prepareAgentTools(taskId, task.toolAccess);
+    agentTools = await prepareAgentTools(taskId, deniedSecretOverrides(gateTask, deniedSecrets).toolAccess);
   } catch (err) {
     const msg = `Failed to prepare agent tool access: ${err instanceof Error ? err.message : String(err)}`;
     await log(taskId, msg, "error");
@@ -1478,10 +1543,11 @@ async function runTaskOnce(taskId: string) {
   try {
     connectors = await prepareConnectors({
       taskId,
-      selection: task.connectors,
+      selection: deniedSecretOverrides(gateTask, deniedSecrets).connectors,
       providerType: providerMode,
       workspaceRoot: getWorkspacePath(taskId),
       log: (line) => log(taskId, line, "system"),
+      gate: connectorApprovalGate(prisma, gateTask),
     });
   } catch (err) {
     await log(taskId, `Failed to prepare connectors, continuing without them: ${err instanceof Error ? err.message : String(err)}`, "error");
@@ -1491,7 +1557,7 @@ async function runTaskOnce(taskId: string) {
 
   let mcpServers: PreparedMcpServers = { mcp: undefined, promptSection: "", serverNames: [], summary: "", cleanup: async () => {} };
   try {
-    mcpServers = await prepareMcpServers(taskId, providerMode, connectors.server ? [connectors.server] : []);
+    mcpServers = await prepareMcpServers(taskId, providerMode, connectors.server ? [connectors.server] : [], deniedSecretOverrides(gateTask, deniedSecrets).mcpExclude);
   } catch (err) {
     await log(taskId, `Failed to prepare MCP servers, continuing without them: ${err instanceof Error ? err.message : String(err)}`, "error");
   }
@@ -1553,7 +1619,17 @@ async function runTaskOnce(taskId: string) {
   // Where output/ ends up, and how to keep something for later tasks (.library-save.json,
   // saved after the run by saveRequestedLibraryFiles()).
   const librarySavePrompt = isRebaseOnly || isReviewPr ? "" : buildLibrarySaveSection();
-  for (const section of [toolsPrompt, libraryPrompt, skillsPrompt, voicePrompt, fileRequestsPrompt, librarySavePrompt, ...toolRequestSections, LONG_RUNNING_COMMANDS_GUIDANCE]) {
+  // Approval rules: which actions this task must ask the user for (and how), and — once — what
+  // the user decided about what it asked. See src/lib/approval-gates-runtime.ts.
+  let approvalSections: string[] = [];
+  try {
+    approvalSections = await approvalPromptSections(prisma, gateTask, getWorkspacePath(taskId), {
+      pushBranch: workOnExistingBranch && !isReadOnly ? branch : null,
+    });
+  } catch (err) {
+    await log(taskId, `Couldn't prepare the approval-rule instructions, continuing without them: ${err instanceof Error ? err.message : String(err)}`, "error");
+  }
+  for (const section of [toolsPrompt, libraryPrompt, skillsPrompt, voicePrompt, fileRequestsPrompt, librarySavePrompt, ...toolRequestSections, ...approvalSections, LONG_RUNNING_COMMANDS_GUIDANCE]) {
     if (section) prompt.system = `${prompt.system}\n\n${section}`;
   }
 
@@ -1784,7 +1860,10 @@ async function runTaskOnce(taskId: string) {
   const stopFileRequestWatcher = fileRequestsPrompt
     ? startFileRequestWatcher({ prisma, workspacePath: getWorkspacePath(taskId), log: (m, level) => log(taskId, m, level ?? "system") })
     : () => {};
-  const result: ExecutionResult & { awaitingApproval?: boolean } = await (teamForPipeline
+  const result: ExecutionResult & { awaitingApproval?: boolean } = await (approvedPush
+    // An approved push: the agent finished last run; only the commit/push below is left.
+    ? Promise.resolve<ExecutionResult>({ success: true, shouldRetry: false, inputTokens: 0, outputTokens: 0 })
+    : teamForPipeline
     ? withTaskSpan(taskId, `invoke_agent ${taskAgentName.slice(0, 120)}`, {
         "gen_ai.operation.name": "invoke_agent",
         "gen_ai.agent.name": taskAgentName,
@@ -1943,7 +2022,10 @@ async function runTaskOnce(taskId: string) {
   // is handled below as usual; the file stays and is picked up after that run.
   const wasKilled = (await prisma.task.findUnique({ where: { id: taskId }, select: { status: true } }))?.status === "killed";
   if (!wasKilled && !result.authFailed && !result.retryAfter) {
-    const parked = await collectToolRequest(prisma, taskId, getWorkspacePath(taskId), (m, level) => log(taskId, m, level ?? "system"));
+    const parked = await collectToolRequest(prisma, taskId, getWorkspacePath(taskId), (m, level) => log(taskId, m, level ?? "system"))
+      // Approval rules: public posts / external messages the agent prepared and connector calls
+      // the gate blocked this run park the task the same way (src/lib/approval-gates-runtime.ts).
+      || await collectAgentApprovalRequests(prisma, gateTask, getWorkspacePath(taskId), (m, level) => log(taskId, m, level ?? "system"));
     if (parked) {
       authFailedProvidersByTask.delete(taskId);
       if (resolvedAIProvider.throttledUntil) {
@@ -2098,6 +2180,7 @@ async function runTaskOnce(taskId: string) {
       });
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const prTestPlan = extractTestPlan(infoLogsForPR.map((l: any) => l.content).join("\n"));
+      let pushApproved = false;
       for (const repo of task.repos) {
         try {
           const { simpleGit } = await import("simple-git");
@@ -2152,6 +2235,15 @@ async function runTaskOnce(taskId: string) {
             commitShaMap[repo.alias] = headAfterCommit;
           }
           if (hadChanges) anyRepoHadChanges = true;
+          // Approval rules: pushing straight to a protected branch waits for the user. The work
+          // stays committed in the workspace; an approval makes the next run push-only. Asked
+          // once per run (every repo pushes to the same branch).
+          if (workOnExistingBranch && hadChanges && !pushApproved) {
+            const details = await describePendingPush(git, repo.alias, branch, baseSha);
+            const gate = await pushApprovalGate(prisma, gateTask, { branch, details, log: (m, level) => log(taskId, m, level ?? "system") });
+            if (gate === "parked") return;
+            pushApproved = true;
+          }
           const pushTarget = branch; // already resolved above (targetBranch / main / agent branch)
           await pushBranch(repoDest, pushTarget, gitCreds, workOnExistingBranch);
           // Don't take the push's word for it — confirm origin actually has this HEAD.

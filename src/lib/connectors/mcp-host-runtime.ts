@@ -29,6 +29,7 @@ import {
   formatAuditLine,
   toolsForRun,
   type ConnectorMcpServer,
+  type ConnectorRunDeps,
   type RunConnector,
 } from "./mcp";
 import { getConnectorType, normalizeConnectorSelection, type ConnectorRow } from "./registry";
@@ -166,6 +167,8 @@ export async function prepareConnectors(opts: {
   providerType: string;
   workspaceRoot: string | null;
   log: (line: string) => Promise<void>;
+  /** Approval rules' gate for actions such as sending email (connectorApprovalGate()). */
+  gate?: ConnectorRunDeps["gate"];
 }): Promise<PreparedConnectors> {
   const selected = normalizeConnectorSelection(opts.selection);
   if (selected.length === 0) return NONE;
@@ -211,6 +214,7 @@ export async function prepareConnectors(opts: {
     readWorkspaceFile: opts.workspaceRoot
       ? (rel, max) => readWorkspaceFileSafely(opts.workspaceRoot!, rel, max)
       : undefined,
+    gate: opts.gate,
   });
   const reg = await registerConnectorRun(opts.taskId, server);
   const describe = connectors.map((c) => {

@@ -38,6 +38,8 @@ import { validateWorkloadTask, type ValidatedWorkloadTask } from "@/lib/workload
 import { loadWorkloadContext } from "@/lib/workload-settings";
 import { parseToolRequestState, type ToolRequestState } from "@/lib/agent-packages";
 import { approveToolRequest } from "@/lib/tool-request-approval";
+import { decisionWord, outcomeAfterDecision } from "@/lib/approval-rules";
+import { toPublicRequest, type ApprovalRequestRow, type PublicApprovalRequest } from "@/lib/approval-rules-store";
 import { SMART_CHOICE } from "@/lib/effort";
 import { changedFollowUpSettings, describeFollowUpSettings, followUpSettingsData, type FollowUpSettings, type FollowUpSettingsData } from "@/lib/follow-up-settings";
 import { modelFitsProvider } from "@/lib/slack-provider";
@@ -373,6 +375,8 @@ export async function killTask(id: string, reason = "Task killed by user."): Pro
   await prisma.$transaction([
     prisma.task.update({ where: { id }, data: { status: "killed" } }),
     prisma.taskLog.create({ data: { taskId: id, content: reason, level: "system" } }),
+    // Approval requests waiting on this task have nothing left to decide.
+    prisma.approvalRequest.updateMany({ where: { taskId: id, status: "pending" }, data: { status: "cancelled", decidedAt: new Date(), decidedVia: "Task cancelled" } }),
   ]);
   return { ok: true, value: null };
 }
@@ -817,6 +821,72 @@ export async function decideToolRequest(
   if (!approved.ok) return fail(409, "invalid_state", approved.message);
   await prisma.taskLog.create({ data: { taskId: id, content: `Approved the tool request — downloading now; the task carries on once everything is installed.${text ? `\n\nNote: ${text}` : ""}`, level: "user" } });
   return { ok: true, value: { status: "installing" } };
+}
+
+export type ApprovalDecision = "approve" | "reject";
+
+export interface ApprovalDecisionContext {
+  userId?: string | null;
+  /** Where it was decided, for the audit log ("Inbox", "Task page", "API · key", "MCP · token"). */
+  via?: string;
+}
+
+/**
+ * Decide one approval request a rule raised (src/lib/approval-rules.ts): the Inbox's
+ * rule_approval items, the task page, POST /api/v1/approval-requests/{id}/decide and MCP
+ * decide_approval_request. The decision is recorded on the request (the audit log). Once the
+ * task has nothing else pending it re-queues — the next run is told the outcome (and an
+ * approved push only pushes) — except that a rejected cost gate cancels the task.
+ */
+export async function decideApprovalRequest(
+  id: string,
+  decision: ApprovalDecision,
+  note?: string | null,
+  ctx: ApprovalDecisionContext = {},
+): Promise<ActionResult<{ request: PublicApprovalRequest; outcome: "waiting" | "queued" | "cancelled" | "recorded" }>> {
+  if (decision !== "approve" && decision !== "reject") return fail(400, "invalid_request", "decision must be \"approve\" or \"reject\"");
+  const existing = await prisma.approvalRequest.findUnique({ where: { id } });
+  if (!existing) return fail(404, "not_found", `No approval request found with id '${id}'.`);
+  if (existing.status !== "pending") return fail(409, "invalid_state", `This request was already ${existing.status}.`);
+  const text = note?.trim().slice(0, 4000) || null;
+  const status = decision === "approve" ? "approved" : "rejected";
+  const now = new Date();
+  const updated = await prisma.approvalRequest.updateMany({
+    where: { id, status: "pending" },
+    data: { status, decisionNote: text, decidedAt: now, decidedByUserId: ctx.userId ?? null, decidedVia: ctx.via ?? null },
+  });
+  if (updated.count === 0) return fail(409, "invalid_state", "This request was decided meanwhile.");
+  const row = (await prisma.approvalRequest.findUnique({ where: { id } })) as ApprovalRequestRow;
+
+  const task = await prisma.task.findUnique({ where: { id: row.taskId }, select: { id: true, status: true } });
+  if (task) {
+    await prisma.taskLog.create({
+      data: { taskId: task.id, content: `${decisionWord(status)}: ${row.title}${ctx.via ? ` (${ctx.via})` : ""}${text ? `\n\nNote: ${text}` : ""}`, level: "user" },
+    });
+  }
+  if (!task || task.status !== AWAITING_APPROVAL_STATUS) {
+    return { ok: true, value: { request: toPublicRequest(row), outcome: "recorded" } };
+  }
+
+  const pending = await prisma.approvalRequest.findMany({ where: { taskId: task.id, status: "pending" } });
+  const outcome = outcomeAfterDecision([row, ...pending]);
+  if (outcome.kind === "wait") return { ok: true, value: { request: toPublicRequest(row), outcome: "waiting" } };
+  if (outcome.kind === "cancel") {
+    await prisma.$transaction([
+      prisma.task.updateMany({ where: { id: task.id, status: AWAITING_APPROVAL_STATUS }, data: { status: "killed" } }),
+      prisma.approvalRequest.updateMany({ where: { taskId: task.id, status: "pending" }, data: { status: "cancelled", decidedAt: now, decidedVia: "Task cancelled" } }),
+      prisma.taskLog.create({ data: { taskId: task.id, content: outcome.reason, level: "system" } }),
+    ]);
+    return { ok: true, value: { request: toPublicRequest(row), outcome: "cancelled" } };
+  }
+  const requeued = await prisma.task.updateMany({
+    where: { id: task.id, status: AWAITING_APPROVAL_STATUS },
+    data: { status: "pending", isEnabled: true, nextRetryAt: null, ...(outcome.bumpRetry ? { retryCount: { increment: 1 } } : {}) },
+  });
+  if (requeued.count > 0) {
+    await prisma.taskLog.create({ data: { taskId: task.id, content: "Every approval is decided — the task is queued to carry on.", level: "system" } });
+  }
+  return { ok: true, value: { request: toPublicRequest(row), outcome: requeued.count > 0 ? "queued" : "recorded" } };
 }
 
 export interface UpdateTaskInput {
