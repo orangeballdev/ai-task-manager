@@ -129,6 +129,62 @@ export function parseStoredStringList(raw: string | null | undefined): string[] 
 }
 
 // ---------------------------------------------------------------------------------------
+// MCP servers attached to an agent (the MCP tools call them `connectors`)
+// ---------------------------------------------------------------------------------------
+
+/** How a caller changes an agent's MCP servers: the whole list, or add / remove some. */
+export type McpServerSelection = { set: string[] } | { add: string[]; remove: string[] };
+
+const refList = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === "string" && x.trim() !== "");
+
+/**
+ * Accepts a list of MCP server ids or names (replaces the attached list; null or [] detaches
+ * all), or `{ add?: [...], remove?: [...] }` to attach / detach some and keep the rest.
+ */
+export function parseMcpServerSelection(input: unknown, field = "connectors"): ParseResult<McpServerSelection> {
+  const shape = `'${field}' must be a list of MCP server ids or names (null or [] detaches all), or { add: [...], remove: [...] }.`;
+  if (input === null) return { ok: true, value: { set: [] } };
+  if (Array.isArray(input)) return refList(input) ? { ok: true, value: { set: input.map((v) => v.trim()) } } : { ok: false, message: shape };
+  if (typeof input === "object") {
+    const o = input as Record<string, unknown>;
+    const extra = Object.keys(o).filter((k) => k !== "add" && k !== "remove");
+    if (extra.length) return { ok: false, message: shape };
+    const add = o.add ?? [];
+    const remove = o.remove ?? [];
+    if (!refList(add) || !refList(remove)) return { ok: false, message: shape };
+    if (add.length === 0 && remove.length === 0) return { ok: false, message: `'${field}': give at least one server to add or remove.` };
+    return { ok: true, value: { add: add.map((v) => v.trim()), remove: remove.map((v) => v.trim()) } };
+  }
+  return { ok: false, message: shape };
+}
+
+/**
+ * Resolves a selection against the configured servers (by id, else by name, case-insensitive)
+ * into the new list of ids. Every server named must exist — removing one that isn't attached is
+ * fine. Ids in `current` whose server was deleted are dropped.
+ */
+export function resolveMcpServerSelection(
+  selection: McpServerSelection,
+  current: string[],
+  servers: { id: string; name: string }[],
+  field = "connectors",
+): ParseResult<string[]> {
+  const find = (ref: string) => servers.find((s) => s.id === ref) ?? servers.find((s) => s.name.toLowerCase() === ref.toLowerCase());
+  const refs = "set" in selection ? selection.set : [...selection.add, ...selection.remove];
+  const unknown = refs.filter((r) => !find(r));
+  if (unknown.length) {
+    const known = servers.length ? servers.map((s) => s.name).join(", ") : "none — add one in Settings → MCP Servers";
+    return { ok: false, message: `'${field}': no MCP server ${unknown.map((u) => `'${u}'`).join(", ")}. Configured: ${known}. Use list_mcp_servers to see them.` };
+  }
+  const ids = (list: string[]) => list.map((r) => find(r)!.id);
+  const existing = new Set(servers.map((s) => s.id));
+  if ("set" in selection) return { ok: true, value: [...new Set(ids(selection.set))] };
+  const removed = new Set(ids(selection.remove));
+  const next = [...current.filter((id) => existing.has(id)), ...ids(selection.add)].filter((id) => !removed.has(id));
+  return { ok: true, value: [...new Set(next)] };
+}
+
+// ---------------------------------------------------------------------------------------
 // Input validation (REST + MCP share it)
 // ---------------------------------------------------------------------------------------
 
@@ -144,6 +200,7 @@ export interface AgentColumns {
   instructions?: string;
   repos?: string | null;
   connectors?: string | null;
+  mcpServers?: string | null;
   teamId?: string | null;
   schedule?: string | null;
   triggers?: string | null;
@@ -277,6 +334,14 @@ export function parseAgentInput(body: unknown, mode: "create" | "update", opts: 
     const c = parseConnectorsInput(b.connectors);
     if (!c.ok) return c;
     out.connectors = c.value.length ? JSON.stringify(c.value) : null;
+  }
+  if (has(b, "mcpServers")) {
+    // The service layer resolves names (and add/remove) to ids first — resolveMcpServerSelection().
+    if (b.mcpServers !== null && (!Array.isArray(b.mcpServers) || !b.mcpServers.every((v) => typeof v === "string" && v.trim()))) {
+      return { ok: false, message: "'mcpServers' must be a list of MCP server ids or names, or null." };
+    }
+    const ids = [...new Set(((b.mcpServers ?? []) as string[]).map((v) => v.trim()))];
+    out.mcpServers = ids.length ? JSON.stringify(ids) : null;
   }
   if (has(b, "teamId")) {
     if (b.teamId !== null && typeof b.teamId !== "string") return { ok: false, message: "'teamId' must be a team id or null." };
@@ -797,6 +862,8 @@ export interface PublicAgent {
   instructions: string;
   repos: AgentRepo[];
   connectors: ConnectorTypeId[];
+  /** Ids of the MCP servers (Settings → MCP Servers) attached to the agent. */
+  mcpServerIds: string[];
   teamId: string | null;
   schedule: string | null;
   triggers: AgentTrigger[];
@@ -828,6 +895,7 @@ export function serializeAgent(a: any): PublicAgent {
     instructions: a.instructions ?? "",
     repos: parseStoredRepos(a.repos),
     connectors: activeConnectors(a.connectors),
+    mcpServerIds: parseStoredStringList(a.mcpServers),
     teamId: a.teamId ?? null,
     schedule: a.schedule ?? null,
     triggers: parseStoredTriggers(a.triggers),
@@ -1083,6 +1151,19 @@ export function selfModificationRefusal(caller: AgentRunCaller | null | undefine
 }
 
 /** The refusal for an agent run trying to change approval rules or decide approval requests. */
+/**
+ * The refusal for an agent run changing what agents may reach — attaching or detaching MCP
+ * servers (connectors) or granting / revoking Vault secrets, on its own agent or any other —
+ * or null when it's allowed. Like approval rules, these are permissions only the user changes.
+ */
+export function agentRunPermissionsRefusal(caller: AgentRunCaller | null | undefined, tool: string, what = "attach MCP servers (connectors) or grant Vault secrets"): string | null {
+  if (!isAgentRun(caller)) return null;
+  return (
+    `${tool} refused: this MCP session belongs to task ${caller.taskId}, which is run by an agent. Agent runs can't ` +
+    `${what} to agents — ask the user to do it.`
+  );
+}
+
 export function agentRunRulesRefusal(caller: AgentRunCaller | null | undefined, tool: string): string | null {
   if (!isAgentRun(caller)) return null;
   return (

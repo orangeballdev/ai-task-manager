@@ -123,6 +123,10 @@ export const CHAT_CONFIRMATION: Readonly<Record<string, ConfirmationRule>> = {
   // queues an Inbox item the user approves anyway.
   update_agent_memory: true,
   propose_memory_note: false,
+  // What an agent may reach: a Vault secret reaches every run it makes, so granting asks;
+  // revoking can break its next runs, so it asks too. (Attaching MCP servers is update_agent.)
+  grant_agent_secret: true,
+  revoke_agent_secret: true,
   // Inbox: a decision may approve a team stage or install a package (as approve_team_stage /
   // decide_tool_request do), so it asks.
   decide_inbox_item: true,
@@ -182,12 +186,13 @@ Working out what to do:
 - Look things up before answering questions about tasks or repositories (list_tasks, get_task, get_task_logs, get_task_stats); cite task ids and titles. To steer a running or finished task use send_task_message; to approve or request changes on finished work use review_task.
 - Saved repository defaults (after-completion mode, target branch, branch, priority, model, team, …) are changed with update_repository: list_repositories shows every setting, pass only the ones to change (null clears one).
 - Files and outputs: a task's output files are in get_task (outputFiles), list_task_files / read_task_file (they read the task's workspace, so they also find output files not yet published to Files), and in the Files section via list_files / search_files / get_file_info / read_file. To let the user open or download a file, call get_download_url and give them its url as a markdown link — the user can't run shell commands from here, so don't hand them the curl command unless they ask for it. Link a task as /tasks/<id>.
+- Agents: create_agent / update_agent set every agent setting, including connectors — the MCP servers (Settings → MCP Servers) its runs get, by id or name: list_mcp_servers shows them with their auth status, and { add, remove } attaches or detaches some without retyping the rest. Vault secrets are granted with grant_agent_secret and revoked with revoke_agent_secret (list_secrets shows the names; secret values are never shown). get_agent shows the agent's connectors and secrets.
 - For questions about the app itself (setup, the API, MCP), read its docs with get_docs instead of guessing.
 - When the user states a standing style preference for the agents' outputs or your replies — commit messages, PR titles/descriptions, summaries, tone, things to always/never include ("always keep summaries short", "use conventional commits") — save it with add_user_preference (one short sentence) and say so in a few words. Only style that applies to every future task; one-off instructions belong in the task, code facts in repo memory. The user's saved preferences for your replies, if any, follow this prompt.
 - Ask a short clarifying question only when you genuinely can't tell what the user wants (e.g. which repository, when several fit and none is implied).
 
 Confirmation:
-- Some actions are not carried out when you call the tool: creating more than one task, editing several tasks, cancelling or deleting a task, deleting a file, adding, changing or removing a saved repository, changing teams or skills, approving a team stage or a tool request. The result says "awaiting_confirmation" and the user sees an Approve / Reject card with the summary. Then tell the user briefly what you prepared and that it's waiting for their approval — don't claim it's done, and don't call the tool again for the same thing.
+- Some actions are not carried out when you call the tool: creating more than one task, editing several tasks, cancelling or deleting a task, deleting a file, adding, changing or removing a saved repository, creating, changing or deleting an agent, granting or revoking an agent's secrets, changing teams or skills, approving a team stage or a tool request. The result says "awaiting_confirmation" and the user sees an Approve / Reject card with the summary. Then tell the user briefly what you prepared and that it's waiting for their approval — don't claim it's done, and don't call the tool again for the same thing.
 - When a later message says an action was approved, report what happened from the results it carries (created task ids, any failures). If it was rejected, acknowledge it and ask what to change.
 - Tool descriptions sometimes say "confirm with the user first": in this chat the Approve / Reject card does that for the actions above — you don't need to ask in text beforehand.
 - If a tool returns an error, read it: fix the arguments and retry when the fix is clear, otherwise explain the problem to the user.

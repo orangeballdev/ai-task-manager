@@ -1493,6 +1493,9 @@ model Agent {
   repos               String?
   // JSON array of connector type ids the agent's runs may use.
   connectors          String?
+  // JSON array of McpServer ids attached to the agent (MCP tools: `connectors`). Its runs get these
+  // servers on top of the ones enabled for every task, even while a server is switched off.
+  mcpServers          String?
   // Tasks it creates run through this team pipeline (null = a single agent).
   teamId              String?
   team                Team?     @relation(fields: [teamId], references: [id], onDelete: SetNull)

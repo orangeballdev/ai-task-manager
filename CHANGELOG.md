@@ -9,6 +9,14 @@ user-noticeable fixes. Each entry is a `## YYYY-MM-DD · Title` heading, a one-p
 summary (shown on the homepage and in the feed), then optional detail. Link docs pages
 as root paths, e.g. `/docs/teams`.
 
+## 2026-12-21 · Give agents MCP servers and secrets from the assistant
+
+The assistant and the MCP server can now attach MCP servers to an agent and grant it Vault secrets, so you no longer have to set these up by hand. An agent's runs get the servers attached to it, even one you've switched off for every other task.
+
+- Ask for it in plain words, e.g. "attach the analytics MCP server to the growth agent and give it the stripe-api-key secret". The assistant asks you to approve first.
+- Agents never see secret values or server credentials, and an agent's own runs can't change these settings.
+- See the [MCP server guide](/docs/mcp) for the tools.
+
 ## 2026-12-21 · A home for scheduled tasks
 
 Tasks now has Board, List and Scheduled tabs, so you can see what's due to run in one place.

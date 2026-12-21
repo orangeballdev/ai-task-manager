@@ -3,7 +3,10 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
+  agentRunPermissionsRefusal,
   agentRunRulesRefusal,
+  parseMcpServerSelection,
+  resolveMcpServerSelection,
   isAgentRun,
   selfModificationRefusal,
   selfApprovalRefusal,
@@ -360,5 +363,58 @@ describe("self-modification guard", () => {
     assert.match(selfApprovalRefusal({ taskId: "c1", ownerAgentIds: [], isCycleRun: true, cycleAgentIds: ["a1"] }, subject(null, [], ["a1"]), "decide_inbox_item") ?? "", /agent a1/);
     assert.equal(selfApprovalRefusal({ ...own, taskChain: ["t1"] }, subject("t9", ["t9"], ["a2"]), "approve_team_stage"), null);
     assert.equal(selfApprovalRefusal(null, subject("t1", ["t1"], []), "review_task"), null);
+  });
+});
+
+describe("MCP servers attached to an agent (connectors)", () => {
+  const servers = [{ id: "s1", name: "obi" }, { id: "s2", name: "social-media-manager" }, { id: "s3", name: "Notion" }];
+
+  it("parses a list, null, or { add, remove } and rejects anything else", () => {
+    assert.deepEqual(parseMcpServerSelection(["obi", " s2 "]), { ok: true, value: { set: ["obi", "s2"] } });
+    assert.deepEqual(parseMcpServerSelection(null), { ok: true, value: { set: [] } });
+    assert.deepEqual(parseMcpServerSelection([]), { ok: true, value: { set: [] } });
+    assert.deepEqual(parseMcpServerSelection({ add: ["obi"] }), { ok: true, value: { add: ["obi"], remove: [] } });
+    for (const bad of ["obi", 3, [1], [""], { add: "obi" }, { add: [], remove: [] }, { attach: ["obi"] }]) {
+      const r = parseMcpServerSelection(bad);
+      assert.equal(r.ok, false, JSON.stringify(bad));
+      assert.match((r as { message: string }).message, /'connectors'/);
+    }
+  });
+
+  it("resolves ids and names (case-insensitive), replacing or editing the list", () => {
+    assert.deepEqual(resolveMcpServerSelection({ set: ["OBI", "s3", "obi"] }, ["s2"], servers), { ok: true, value: ["s1", "s3"] });
+    assert.deepEqual(resolveMcpServerSelection({ set: [] }, ["s2"], servers), { ok: true, value: [] });
+    assert.deepEqual(resolveMcpServerSelection({ add: ["notion", "s2"], remove: [] }, ["s2", "gone"], servers), { ok: true, value: ["s2", "s3"] });
+    assert.deepEqual(resolveMcpServerSelection({ add: [], remove: ["social-media-manager"] }, ["s1", "s2"], servers), { ok: true, value: ["s1"] });
+    // Removing one that isn't attached is fine.
+    assert.deepEqual(resolveMcpServerSelection({ add: [], remove: ["obi"] }, ["s2"], servers), { ok: true, value: ["s2"] });
+  });
+
+  it("refuses a server that doesn't exist and names the configured ones", () => {
+    const r = resolveMcpServerSelection({ set: ["obi", "nope"] }, [], servers);
+    assert.equal(r.ok, false);
+    assert.match((r as { message: string }).message, /no MCP server 'nope'.*Configured: obi, social-media-manager, Notion/);
+    const empty = resolveMcpServerSelection({ add: ["x"], remove: [] }, [], []);
+    assert.match((empty as { message: string }).message, /Settings → MCP Servers/);
+    assert.equal(resolveMcpServerSelection({ add: [], remove: ["ghost"] }, [], servers).ok, false);
+  });
+
+  it("parseAgentInput stores resolved ids as JSON, and null for none", () => {
+    const r = parseAgentInput({ mcpServers: ["s1", "s2", "s1"] }, "update", opts);
+    assert.ok(r.ok);
+    assert.equal(r.value.mcpServers, JSON.stringify(["s1", "s2"]));
+    const none = parseAgentInput({ mcpServers: null }, "update", opts);
+    assert.ok(none.ok);
+    assert.equal(none.value.mcpServers, null);
+    assert.equal(parseAgentInput({ mcpServers: "s1" }, "update", opts).ok, false);
+    assert.deepEqual(serializeAgent({ id: "a", name: "n", goal: "g", status: "active", mcpServers: JSON.stringify(["s1"]), createdAt: new Date(), updatedAt: new Date() }).mcpServerIds, ["s1"]);
+  });
+
+  it("refuses permission changes from any agent run, not from users or plain tasks", () => {
+    const own = { taskId: "t1", ownerAgentIds: ["a1"], isCycleRun: false };
+    assert.match(agentRunPermissionsRefusal(own, "update_agent") ?? "", /^update_agent refused: .*task t1.*attach MCP servers/);
+    assert.match(agentRunPermissionsRefusal({ taskId: "c1", ownerAgentIds: [], isCycleRun: true }, "grant_agent_secret", "grant or revoke Vault secrets") ?? "", /grant or revoke Vault secrets/);
+    assert.equal(agentRunPermissionsRefusal({ taskId: "p1", ownerAgentIds: [], isCycleRun: false }, "update_agent"), null);
+    assert.equal(agentRunPermissionsRefusal(null, "update_agent"), null);
   });
 });

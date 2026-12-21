@@ -7,6 +7,8 @@ import {
   BUDGET_FIELDS,
   MAX_NEW_TASKS_PER_CYCLE_LIMIT,
   SETTABLE_AGENT_STATUSES,
+  agentRunPermissionsRefusal,
+  parseStoredStringList,
   selfModificationRefusal,
 } from "@/lib/agents";
 import {
@@ -21,8 +23,12 @@ import {
 } from "@/lib/agent-memory";
 import { getAgentMemory, proposeMemoryNote, updateAgentMemory, type MemoryServiceResult } from "@/lib/agent-memory-store";
 import { CONNECTORS_ENABLED, CONNECTOR_TYPE_IDS } from "@/lib/connectors/registry";
+import { prisma } from "@/lib/db";
+import { toMcpServerSummary, type McpServerRow } from "@/lib/mcp-servers";
+import { addVaultGrant, getVaultSecret, listVaultSecrets, removeVaultGrant } from "@/lib/vault/store";
 import {
   agentRunCaller,
+  agentSecretGrants,
   createAgent,
   deleteAgent,
   getAgent,
@@ -34,11 +40,12 @@ import {
   setAgentMetric,
   updateAgent,
   wakeAgent,
+  type AgentDetails,
   type AgentServiceResult,
 } from "@/lib/agents-store";
 
-/** createdByUserId: the assistant's signed-in user. callerTaskId: the task run calling (per-run token). */
-type Ctx = { createdByUserId?: string | null; callerTaskId?: string | null };
+/** createdByUserId: the assistant's signed-in user. callerTaskId: the task run calling (per-run token). via: who's calling, for the Vault log. */
+type Ctx = { createdByUserId?: string | null; callerTaskId?: string | null; via?: string };
 type Tool = McpToolDefinition<unknown>;
 
 function unwrap<T>(result: AgentServiceResult<T> | MemoryServiceResult<T>): T {
@@ -47,6 +54,47 @@ function unwrap<T>(result: AgentServiceResult<T> | MemoryServiceResult<T>): T {
 }
 
 const userOf = (ctx: unknown): string | null => ((ctx ?? {}) as Ctx).createdByUserId ?? null;
+const vaultActorOf = (ctx: unknown) => ({ userId: userOf(ctx), via: ((ctx ?? {}) as Ctx).via ?? "MCP" });
+
+/**
+ * Permissions guard: attaching MCP servers (connectors) to an agent or granting / revoking its
+ * Vault secrets is refused for every agent run — its own agent or any other — like approval rules.
+ */
+async function assertNotAgentRunPermissions(ctx: unknown, tool: string, what?: string): Promise<void> {
+  const taskId = ((ctx ?? {}) as Ctx).callerTaskId;
+  if (!taskId) return;
+  const refusal = agentRunPermissionsRefusal(await agentRunCaller(taskId), tool, what);
+  if (refusal) throw new McpToolError(refusal);
+}
+
+/**
+ * The MCP tools call an agent's attached MCP servers `connectors` (in their arguments and their
+ * results); the service layer and REST API call them `mcpServers`. While the older OAuth
+ * connector types are switched on, those are `connectorTypes` here.
+ */
+function toAgentBody(args: Record<string, unknown>): Record<string, unknown> {
+  const { connectors, connectorTypes, ...rest } = args;
+  return {
+    ...rest,
+    ...(connectors !== undefined && { mcpServers: connectors }),
+    ...(CONNECTORS_ENABLED && connectorTypes !== undefined && { connectors: connectorTypes }),
+  };
+}
+
+/** An agent as the MCP tools return it: `connectors` = its attached MCP servers (see toAgentBody). */
+function forMcp<T extends AgentDetails>(agent: T) {
+  const { connectors: types, mcpServers, mcpServerIds: _ids, ...rest } = agent;
+  void _ids;
+  return { ...rest, connectors: mcpServers, ...(CONNECTORS_ENABLED && { connectorTypes: types }) };
+}
+
+/** unwrap() for create/update: the service names the field mcpServers; MCP callers sent connectors. */
+function unwrapAgent<T>(result: AgentServiceResult<T>): T {
+  if (!result.ok) throw new McpToolError(`${result.message.replace(/'mcpServers'/g, "'connectors'")}${result.code === "not_found" ? " Use list_agents to see the ids." : ""}`);
+  return result.value;
+}
+
+const changesConnectors = (args: Record<string, unknown>) => args.connectors !== undefined || (CONNECTORS_ENABLED && args.connectorTypes !== undefined);
 
 /**
  * Self-modification guard. Agent runs connect to this app's own MCP server; the worker hands
@@ -76,7 +124,23 @@ const AGENT_FIELDS = {
     items: { anyOf: [{ type: "string" }, { type: "object", properties: { url: { type: "string" }, alias: { type: "string" } }, required: ["url"] }] },
     description: "Limit the agent to these repositories: names of saved or recently used ones, URLs, or { url, alias }. Usually leave it out (or null): the agent then works out the repositories from its goal and instructions, choosing among the saved and recently used ones.",
   },
-  ...(CONNECTORS_ENABLED && { connectors: { type: ["array", "null"], items: { type: "string", enum: [...CONNECTOR_TYPE_IDS] }, description: "Connectors its runs may use." } }),
+  connectors: {
+    anyOf: [
+      { type: "array", items: { type: "string" } },
+      { type: "null" },
+      {
+        type: "object",
+        properties: { add: { type: "array", items: { type: "string" } }, remove: { type: "array", items: { type: "string" } } },
+        additionalProperties: false,
+      },
+    ],
+    description:
+      "MCP servers (Settings → MCP Servers) attached to the agent, by id or name (list_mcp_servers). A list replaces the " +
+      "attached ones (null or [] detaches all); { add: [...], remove: [...] } attaches or detaches some and keeps the rest. " +
+      "Every server named must exist. Its runs (cycles and the tasks it owns) get these servers on top of the ones enabled " +
+      "for every task — even a server that is switched off for everyone else. Refused when called from any agent's run.",
+  },
+  ...(CONNECTORS_ENABLED && { connectorTypes: { type: ["array", "null"], items: { type: "string", enum: [...CONNECTOR_TYPE_IDS] }, description: "Account connectors (Settings → Connectors) its runs may use." } }),
   teamId: { type: ["string", "null"], description: "Team pipeline the tasks it creates run through (list_teams); null = a single agent." },
   schedule: { type: ["string", "null"], description: "Cron expression for scheduled wakes, e.g. \"0 9 * * 1-5\"; null = triggers / wake_agent only." },
   triggers: { type: ["array", "null"], items: { type: "string", enum: [...AGENT_TRIGGERS] }, description: "Events that wake it: one of its tasks finished or failed, or one of its proposals was decided." },
@@ -112,14 +176,16 @@ const listAgentsTool: Tool = {
     "tier that creates up to maxNewTasksPerCycle tasks (owned by the agent) or proposals (in the Suggested inbox). Returns every " +
     "agent with its status, budgets, spend this week and toward the goal, open task count, next scheduled wake and last cycle, plus " +
     "liveStatus (the derived live status — state working, idle, needs_you or blocked, its label and detail, e.g. \"Weekly budget " +
-    "reached\" or \"next run in 3h\") and inboxCount (its open Inbox items — list_inbox with agent: <id> lists them).",
+    "reached\" or \"next run in 3h\"), inboxCount (its open Inbox items — list_inbox with agent: <id> lists them), connectors " +
+    "(the MCP servers attached to it: id, name, transport, url, enabled, authStatus) and secrets (the Vault secrets granted to it: " +
+    "names and env vars, never values).",
   inputSchema: {
     type: "object",
     properties: { status: { type: "string", enum: [...AGENT_STATUSES], description: "Only agents in this status." } },
     additionalProperties: false,
   },
   async handler(args) {
-    return { agents: unwrap(await listAgents(args as Record<string, unknown>)) };
+    return { agents: unwrap(await listAgents(args as Record<string, unknown>)).map(forMcp) };
   },
 };
 
@@ -132,7 +198,7 @@ const getAgentTool: Tool = {
     "One agent in full (goal, metric, instructions, memory counts, budgets, spend) with its open tasks and last 5 cycles. With " +
     "cycles: true, returns its cycle history instead — each with the trigger, the inputs summary it was given, the triage verdict, " +
     "the actions it took (tasks/proposals created, memory/metric updates) and its cost. Like list_agents, the agent carries its " +
-    "derived liveStatus and inboxCount (open Inbox items).",
+    "derived liveStatus, inboxCount (open Inbox items), connectors (attached MCP servers) and secrets (granted Vault secret names).",
   inputSchema: {
     type: "object",
     properties: {
@@ -145,7 +211,7 @@ const getAgentTool: Tool = {
   },
   async handler(args) {
     if (args.cycles === true) return { cycles: unwrap(await listCycles(args.id, { limit: args.limit })) };
-    return unwrap(await getAgent(args.id));
+    return forMcp(unwrap(await getAgent(args.id)));
   },
 };
 
@@ -156,10 +222,13 @@ const createAgentTool: Tool = {
   annotations: { destructiveHint: false, idempotentHint: false },
   description:
     "Creates a goal-driven agent. name and goal are required. Give it a schedule (cron) and/or triggers so it wakes on its " +
-    "own, or wake it with wake_agent. Set budgets — they're enforced hard. The tasks it creates use its repos" + (CONNECTORS_ENABLED ? ", connectors" : "") + " and team.",
+    "own, or wake it with wake_agent. Set budgets — they're enforced hard. The tasks it creates use its repos and team, and " +
+    "its runs get the MCP servers in connectors. Grant it Vault secrets with grant_agent_secret. Setting connectors is " +
+    "refused when called from an agent's run.",
   inputSchema: { type: "object", properties: { ...AGENT_FIELDS }, required: ["name", "goal"], additionalProperties: false },
   async handler(args, ctx) {
-    return { created: true, agent: unwrap(await createAgent(args, userOf(ctx))) };
+    if (changesConnectors(args)) await assertNotAgentRunPermissions(ctx, "create_agent");
+    return { created: true, agent: forMcp(unwrapAgent(await createAgent(toAgentBody(args), userOf(ctx)))) };
   },
 };
 
@@ -171,7 +240,9 @@ const updateAgentTool: Tool = {
   description:
     `Changes any of an agent's fields (only those given). status: ${SETTABLE_AGENT_STATUSES.join(" | ")} — paused stops ` +
     "scheduled and triggered wakes (wake_agent still works); set active to resume a blocked agent after raising its budget. " +
-    "Prefer pause_agent / resume_agent / set_agent_metric for those changes. Refused when called from a run of this agent.",
+    "Prefer pause_agent / resume_agent / set_agent_metric for those changes. connectors attaches / detaches MCP servers " +
+    "(a list replaces them, { add, remove } edits them). Refused when called from a run of this agent; changing connectors " +
+    "is refused from any agent's run.",
   inputSchema: {
     type: "object",
     properties: {
@@ -184,8 +255,9 @@ const updateAgentTool: Tool = {
   },
   async handler(args, ctx) {
     await assertNotSelfModifying(ctx, args.id, "update_agent");
+    if (changesConnectors(args)) await assertNotAgentRunPermissions(ctx, "update_agent");
     const { id, ...body } = args;
-    return { updated: true, agent: unwrap(await updateAgent(id, body)) };
+    return { updated: true, agent: forMcp(unwrapAgent(await updateAgent(id, toAgentBody(body)))) };
   },
 };
 
@@ -242,7 +314,7 @@ const pauseAgentTool: Tool = {
     additionalProperties: false,
   },
   async handler(args) {
-    return { paused: true, agent: unwrap(await pauseAgent(args.id, { reason: args.reason })) };
+    return { paused: true, agent: forMcp(unwrap(await pauseAgent(args.id, { reason: args.reason }))) };
   },
 };
 
@@ -259,7 +331,7 @@ const resumeAgentTool: Tool = {
   inputSchema: ID_ONLY,
   async handler(args, ctx) {
     await assertNotSelfModifying(ctx, args.id, "resume_agent");
-    return { resumed: true, agent: unwrap(await resumeAgent(args.id)) };
+    return { resumed: true, agent: forMcp(unwrap(await resumeAgent(args.id))) };
   },
 };
 
@@ -399,6 +471,158 @@ const proposeMemoryNoteTool: Tool = {
   },
 };
 
+// ---------------------------------------------------------------------------------------
+// What an agent may reach: MCP servers (connectors) and Vault secrets
+// ---------------------------------------------------------------------------------------
+
+const listMcpServersTool: Tool = {
+  name: "list_mcp_servers",
+  title: "List the configured MCP servers (connectors)",
+  access: "read",
+  annotations: { readOnlyHint: true },
+  description:
+    "The MCP servers configured in Settings → MCP Servers — the connectors an agent can be given with create_agent / " +
+    "update_agent connectors. Each has its id, name, description, transport, url (remote) or command (local, without its " +
+    "arguments), enabled (enabled servers go to every task run), authType, authStatus (none | signed_in | sign_in_required | " +
+    "expired | auth_required), the last connection test and attachedAgents (the agents it is attached to). Never returns " +
+    "credentials: no headers, env, arguments or tokens.",
+  inputSchema: {
+    type: "object",
+    properties: { agentId: { type: "string", description: "Only the servers attached to this agent." } },
+    additionalProperties: false,
+  },
+  async handler(args) {
+    const [rows, agents] = await Promise.all([
+      prisma.mcpServer.findMany({ orderBy: { name: "asc" } }) as Promise<McpServerRow[]>,
+      prisma.agent.findMany({ select: { id: true, name: true, mcpServers: true }, orderBy: { createdAt: "asc" } }) as Promise<{ id: string; name: string; mcpServers: string | null }[]>,
+    ]);
+    const agentId = typeof args.agentId === "string" ? args.agentId.trim() : "";
+    if (agentId && !agents.some((a) => a.id === agentId)) throw new McpToolError(`No agent with id '${agentId}'. Use list_agents to see the ids.`);
+    const now = new Date();
+    const servers = rows
+      .map((row) => ({
+        ...toMcpServerSummary(row, now),
+        attachedAgents: agents.filter((a) => parseStoredStringList(a.mcpServers).includes(row.id)).map((a) => ({ id: a.id, name: a.name })),
+      }))
+      .filter((s) => !agentId || s.attachedAgents.some((a) => a.id === agentId));
+    return { servers, total: servers.length };
+  },
+};
+
+const listSecretsTool: Tool = {
+  name: "list_secrets",
+  title: "List Vault secrets (names only)",
+  access: "read",
+  annotations: { readOnlyHint: true },
+  description:
+    "The secrets in the Vault (Settings → Vault), by name — never their values or any part of them. Each has its name, " +
+    "kind (api_key | generic | login), description, envVar (the env var runs get it as), requireApproval, hasValue, and " +
+    "grants (who may use it: scope task | agent, the task or agent id and its title / name, an env var override). " +
+    "grant_agent_secret and revoke_agent_secret change an agent's grants. With agentId: only the secrets granted to that agent.",
+  inputSchema: {
+    type: "object",
+    properties: { agentId: { type: "string", description: "Only the secrets granted to this agent." } },
+    additionalProperties: false,
+  },
+  async handler(args) {
+    const agentId = typeof args.agentId === "string" ? args.agentId.trim() : "";
+    const secrets = (await listVaultSecrets())
+      .filter((s) => !agentId || s.grants.some((g) => g.scope === "agent" && g.agentId === agentId))
+      .map((s) => ({
+        id: s.id,
+        name: s.name,
+        kind: s.kind,
+        description: s.description,
+        envVar: s.envVar,
+        requireApproval: s.requireApproval,
+        hasValue: s.hasValue,
+        lastUsedAt: s.lastUsedAt,
+        grants: s.grants.map((g) => ({ id: g.id, scope: g.scope, taskId: g.taskId, agentId: g.agentId, label: g.label, envVar: g.envVar })),
+      }));
+    return { secrets, total: secrets.length };
+  },
+};
+
+/** The secret an argument names — by id or name — or a tool error. */
+async function findSecret(ref: unknown) {
+  const id = typeof ref === "string" ? ref.trim() : "";
+  if (!id) throw new McpToolError("'secret' is required: a Vault secret's name or id (list_secrets).");
+  const found = await getVaultSecret(id);
+  const r = found.ok ? found : await getVaultSecret(id.toLowerCase());
+  if (!r.ok) throw new McpToolError(`No Vault secret '${id}'. Use list_secrets to see the names.`);
+  return r.value;
+}
+
+async function agentName(id: unknown): Promise<{ id: string; name: string }> {
+  const agentId = typeof id === "string" ? id.trim() : "";
+  const a = agentId ? await prisma.agent.findUnique({ where: { id: agentId }, select: { id: true, name: true } }) : null;
+  if (!a) throw new McpToolError(`No agent with id '${agentId}'. Use list_agents to see the ids.`);
+  return a;
+}
+
+const vaultUnwrap = <T>(r: { ok: true; value: T } | { ok: false; message: string }): T => {
+  if (!r.ok) throw new McpToolError(r.message);
+  return r.value;
+};
+
+const grantAgentSecretTool: Tool = {
+  name: "grant_agent_secret",
+  title: "Grant a Vault secret to an agent",
+  access: "write",
+  annotations: { destructiveHint: false, idempotentHint: true },
+  description:
+    "Lets an agent's runs (its cycles and the tasks it owns) use a Vault secret: it's injected as an env var (envVar " +
+    "overrides the secret's default; a login is offered to the browser tools instead). Takes effect from the next run. " +
+    "Granting it again only updates the env var. Returns the secrets now granted to the agent — names only, never values. " +
+    "Confirm with the user first. Refused when called from any agent's run.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      id: { type: "string", description: "Agent id (list_agents)." },
+      secret: { type: "string", description: "The secret's name or id (list_secrets)." },
+      envVar: { type: "string", description: "Optional env var to inject it as for this agent, e.g. STRIPE_API_KEY." },
+    },
+    required: ["id", "secret"],
+    additionalProperties: false,
+  },
+  async handler(args, ctx) {
+    await assertNotAgentRunPermissions(ctx, "grant_agent_secret", "grant or revoke Vault secrets");
+    const agent = await agentName(args.id);
+    const secret = await findSecret(args.secret);
+    vaultUnwrap(await addVaultGrant(secret.id, { scope: "agent", agentId: agent.id, envVar: args.envVar }, vaultActorOf(ctx)));
+    return { granted: true, secret: secret.name, agent, secrets: await agentSecretGrants(agent.id) };
+  },
+};
+
+const revokeAgentSecretTool: Tool = {
+  name: "revoke_agent_secret",
+  title: "Revoke a Vault secret from an agent",
+  access: "write",
+  annotations: { destructiveHint: true, idempotentHint: true },
+  description:
+    "Removes an agent's grant to a Vault secret: from its next run, its runs no longer get it (a task granted the secret " +
+    "directly keeps that grant). Refused when the agent has no grant for it. Returns the secrets still granted — names " +
+    "only. Refused when called from any agent's run.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      id: { type: "string", description: "Agent id (list_agents)." },
+      secret: { type: "string", description: "The secret's name or id (list_secrets, or get_agent's secrets)." },
+    },
+    required: ["id", "secret"],
+    additionalProperties: false,
+  },
+  async handler(args, ctx) {
+    await assertNotAgentRunPermissions(ctx, "revoke_agent_secret", "grant or revoke Vault secrets");
+    const agent = await agentName(args.id);
+    const secret = await findSecret(args.secret);
+    const grant = secret.grants.find((g) => g.scope === "agent" && g.agentId === agent.id);
+    if (!grant) throw new McpToolError(`${agent.name} has no grant for '${secret.name}'.`);
+    vaultUnwrap(await removeVaultGrant(secret.id, grant.id, vaultActorOf(ctx)));
+    return { revoked: true, secret: secret.name, agent, secrets: await agentSecretGrants(agent.id) };
+  },
+};
+
 export const AGENT_TOOLS: Tool[] = [
   listAgentsTool,
   getAgentTool,
@@ -413,4 +637,8 @@ export const AGENT_TOOLS: Tool[] = [
   getAgentMemoryTool,
   updateAgentMemoryTool,
   proposeMemoryNoteTool,
+  listMcpServersTool,
+  listSecretsTool,
+  grantAgentSecretTool,
+  revokeAgentSecretTool,
 ];

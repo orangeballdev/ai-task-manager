@@ -195,6 +195,7 @@ const INBOX_ITEM_EXAMPLE = {
   workload: "coding",
   repos: ["api"],
   read: false,
+  result: { source: "agent", text: "Documented all four billing endpoints in docs/api.md, with request and response examples.", truncated: false, length: 87 },
   href: "/tasks/clt9task0001",
   actions: {
     primary: { decision: "approve", label: "Mark done", feedback: "optional", done: "Marked done" },

@@ -100,6 +100,18 @@ export type InboxPreview =
   | { kind: "media"; items: { src: string; caption: string }[] }
   | { kind: "links"; items: { label: string; href: string }[] };
 
+/** What an item's task ended with — shown under the item, markdown. */
+export interface InboxTaskResult {
+  /** "agent": the latest run's last agent message; "changes": the changes / PR summary. */
+  source: "agent" | "changes";
+  /** Markdown; clipped to the preview length in the list. */
+  text: string;
+  /** Whether `text` was clipped (the full text comes from GET /api/inbox/item). */
+  truncated: boolean;
+  /** Characters of the full result. */
+  length: number;
+}
+
 export interface InboxActionSpec {
   decision: InboxDecision;
   label: string;
@@ -139,6 +151,12 @@ export interface InboxItem {
   destructive?: boolean;
   /** Whether the caller has opened it since it last changed (set by the store per user; absent = unread). */
   read?: boolean;
+  /**
+   * Its task's result (the latest run's last agent message, else the changes / PR summary).
+   * Set by listInbox (a preview, `truncated` when clipped) and getInboxItem (in full); null =
+   * the task has no result yet; absent = not loaded (no task, or the badge / agent status).
+   */
+  result?: InboxTaskResult | null;
   /** Where "Open" goes: the task page, the agent page or the Suggested page. */
   href: string;
   actions: { primary: InboxActionSpec; secondary: InboxActionSpec; reply: InboxActionSpec | null };
@@ -313,6 +331,75 @@ export function reviewItem(row: InboxTaskRow, agent: InboxAgentRef | null): Inbo
     },
     replyPlaceholder: agent ? replyTo(agent, "") : "Ask for a follow-up…",
   };
+}
+
+// ---------------------------------------------------------------------------------------
+// Task results (the agent's final message / the changes summary)
+// ---------------------------------------------------------------------------------------
+
+/** The result preview listInbox sends per item (the page polls the list every 10 s). */
+export const RESULT_PREVIEW_LIMIT = 1_500;
+/** The most getInboxItem / GET /api/inbox/item sends. */
+export const RESULT_FULL_LIMIT = BODY_LIMIT;
+
+/** Clips markdown to `n` characters, at a line or word break when there's one near the end. */
+export function clipMarkdown(md: string, n: number): string {
+  const t = md.trim();
+  if (t.length <= n) return t;
+  const cut = t.slice(0, n);
+  const br = Math.max(cut.lastIndexOf("\n"), cut.lastIndexOf(" "));
+  let out = (br > n * 0.6 ? cut.slice(0, br) : cut).trimEnd();
+  // An unclosed code fence would swallow the rest of the item.
+  if ((out.match(/^```/gm) ?? []).length % 2 === 1) out += "\n```";
+  return `${out}…`;
+}
+
+/**
+ * A task's result for the Inbox: its latest run's last agent message, else its changes / PR
+ * summary. Null when it has neither. `limit` clips the text (the list sends a preview).
+ */
+export function taskResult(src: { agentResult?: string | null; changesSummary?: string | null }, limit: number = RESULT_FULL_LIMIT): InboxTaskResult | null {
+  const agent = src.agentResult?.trim();
+  const changes = src.changesSummary?.trim();
+  const full = agent || changes;
+  if (!full) return null;
+  const text = clipMarkdown(full, limit);
+  return { source: agent ? "agent" : "changes", text, truncated: text !== full, length: full.length };
+}
+
+/** Whether a (possibly clipped) result is the start of an item's body. */
+function sameText(body: string, result: string): boolean {
+  const norm = (t: string) => t.replace(/\s+/g, " ").trim();
+  const head = norm(result.replace(/(\n```)?…$/, ""));
+  return head.length > 0 && norm(body).startsWith(head);
+}
+
+/** Results longer than this (or than RESULT_COLLAPSE_LINES lines) start collapsed. */
+export const RESULT_COLLAPSE_CHARS = 600;
+export const RESULT_COLLAPSE_LINES = 10;
+
+/** Whether a result starts collapsed with "Show more" (long, or only a preview of it was sent). */
+export function resultIsLong(r: Pick<InboxTaskResult, "text" | "truncated">): boolean {
+  return r.truncated || r.text.length > RESULT_COLLAPSE_CHARS || r.text.split("\n").length > RESULT_COLLAPSE_LINES;
+}
+
+/** The heading over a result: what the agent said, or the changes summary. */
+export function resultLabel(r: Pick<InboxTaskResult, "source">): string {
+  return r.source === "agent" ? "Task result" : "Changes summary";
+}
+
+/**
+ * Sets each task-linked item's `result` from the results by task id (missing = none yet). An
+ * item whose body already is that text (a review's changes summary, a team stage's output) gets
+ * null, so the same text isn't shown twice. Items with no task are left as they are.
+ */
+export function withTaskResults(items: InboxItem[], results: ReadonlyMap<string, InboxTaskResult | null>): InboxItem[] {
+  return items.map((it) => {
+    if (!it.task) return it;
+    const r = results.get(it.task.id) ?? null;
+    const dup = !!r && !!it.body && sameText(it.body, r.text);
+    return { ...it, result: dup ? null : r };
+  });
 }
 
 /** A pending proposal from an agent's cycle → one item. */

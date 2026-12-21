@@ -46,6 +46,12 @@ import {
   unreadCount,
   KIND_TYPE,
   READ_DWELL_MS,
+  RESULT_PREVIEW_LIMIT,
+  clipMarkdown,
+  resultIsLong,
+  resultLabel,
+  taskResult,
+  withTaskResults,
   type InboxAgentRef,
   type InboxChatActionRow,
   type InboxItem,
@@ -466,5 +472,62 @@ describe("read / unread", () => {
     assert.deepEqual(inboxKeyAction({ key: "u" }), { type: "toggle_read" });
     assert.equal(inboxKeyAction({ key: "u", targetIsEditable: true }), null);
     assert.ok(READ_DWELL_MS >= 1000 && READ_DWELL_MS <= 3000);
+  });
+});
+
+describe("task results", () => {
+  it("prefers the agent's last message, else the changes summary, else none", () => {
+    assert.deepEqual(taskResult({ agentResult: "Done: **3 files**.", changesSummary: "# PR" }), { source: "agent", text: "Done: **3 files**.", truncated: false, length: 18 });
+    assert.equal(taskResult({ agentResult: "  ", changesSummary: "# PR: x" })?.source, "changes");
+    assert.equal(taskResult({ agentResult: null, changesSummary: null }), null);
+    assert.equal(taskResult({}), null);
+  });
+
+  it("clips a long result to the preview limit and says so", () => {
+    const long = "word ".repeat(1000);
+    const r = taskResult({ agentResult: long }, RESULT_PREVIEW_LIMIT)!;
+    assert.ok(r.truncated);
+    assert.ok(r.text.length <= RESULT_PREVIEW_LIMIT + 1);
+    assert.ok(r.text.endsWith("…"));
+    assert.equal(r.length, long.trim().length);
+    assert.equal(taskResult({ agentResult: long })!.truncated, false);
+  });
+
+  it("closes a code fence the clip cut through", () => {
+    const md = `Intro\n\n\`\`\`ts\n${"const a = 1;\n".repeat(50)}\`\`\``;
+    const out = clipMarkdown(md, 100);
+    assert.equal((out.match(/^\`\`\`/gm) ?? []).length, 2);
+  });
+
+  it("collapses long or clipped results", () => {
+    assert.equal(resultIsLong({ text: "short", truncated: false }), false);
+    assert.equal(resultIsLong({ text: "short", truncated: true }), true);
+    assert.equal(resultIsLong({ text: "x".repeat(601), truncated: false }), true);
+    assert.equal(resultIsLong({ text: "a\n".repeat(12), truncated: false }), true);
+    assert.equal(resultLabel({ source: "agent" }), "Task result");
+    assert.equal(resultLabel({ source: "changes" }), "Changes summary");
+  });
+
+  it("sets results on task-linked items only, null when the task has none, and skips a copy of the body", () => {
+    const review = itemsForTask(task({ id: "t1" }), null)[0];
+    const stage = itemsForTask(task({ id: "t2", status: "awaiting_approval", teamProgress: progress }), null)[0];
+    const other = itemsForTask(task({ id: "t3" }), null)[0];
+    const prop = proposalItem({ id: "p1", title: "P", description: "d", rationale: "r", size: "S", category: "c", repoAlias: "api", repoUrl: "", agentId: null, createdAt: NOW }, null);
+    const results = new Map([
+      ["t1", taskResult({ agentResult: "All done — see the PR." })],
+      // The stage's own output: the body shows it already.
+      ["t2", taskResult({ agentResult: "Plan: three steps.\n\nDetails…" })],
+    ]);
+    const [r, s2, o, p] = withTaskResults([review, stage, other, prop], results);
+    assert.equal(r.result?.text, "All done — see the PR.");
+    assert.equal(s2.result, null);
+    assert.equal(o.result, null);
+    assert.equal("result" in p, false);
+  });
+
+  it("drops a changes summary the review body already shows", () => {
+    const review = itemsForTask(task(), null)[0];
+    const [r] = withTaskResults([review], new Map([["t1", taskResult({ changesSummary: task().prSummary })]]));
+    assert.equal(r.result, null);
   });
 });

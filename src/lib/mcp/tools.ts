@@ -1714,8 +1714,10 @@ export const MCP_TOOLS: Tool[] = [
   // Suggested tasks (to-dos agents propose): list_task_proposals (read);
   // accept_task_proposal, dismiss_task_proposal (write).
   ...TASK_PROPOSAL_TOOLS,
-  // Agents (long-lived, goal-driven owners of tasks): list_agents, get_agent (read); create_agent,
-  // update_agent, wake_agent, delete_agent (write).
+  // Agents (long-lived, goal-driven owners of tasks): list_agents, get_agent, list_agent_cycles,
+  // get_agent_memory, list_mcp_servers, list_secrets (read); create_agent, update_agent, wake_agent,
+  // pause_agent, resume_agent, set_agent_metric, delete_agent, update_agent_memory,
+  // propose_memory_note, grant_agent_secret, revoke_agent_secret (write).
   ...AGENT_MCP_TOOLS,
   // The Inbox (everything waiting for a human): list_inbox, get_inbox_item (read); decide_inbox_item (write).
   ...INBOX_TOOLS,
@@ -1850,8 +1852,8 @@ export const MCP_INSTRUCTIONS = [
   "Agents can propose to-do tasks instead of creating them (suggested tasks). list_task_proposals reads them; " +
     "accept_task_proposal turns one into a task (backlog by default, start: true to run it) and dismiss_task_proposal " +
     "declines it with an optional reason. Repositories have no suggested-task scans, default connectors or approval " +
-    "rules of their own: proposing work" + (CONNECTORS_ENABLED ? ", connectors" : "") + " and guardrails are set on agents (create_agent, update_agent, " +
-    "create_approval_rule with scope agent).",
+    "rules of their own: proposing work, connectors (MCP servers, list_mcp_servers) and guardrails are set on agents (create_agent, update_agent, " +
+    "create_approval_rule with scope agent), and Vault secrets are granted to them with grant_agent_secret / revoke_agent_secret.",
   "Agent teams are ordered pipelines of agents (e.g. Planner → Coder → Tester) a task can run through (teamId): " +
     "list_teams/get_team read them, and create_team (optionally with its members, in order), update_team, " +
     "delete_team, add_team_member, update_team_member, remove_team_member and reorder_team_members create and edit " +

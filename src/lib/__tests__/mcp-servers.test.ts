@@ -18,6 +18,8 @@ import {
   describeTestSuccess,
   isAuthErrorMessage,
   isMcpTestStatus,
+  mcpServerAuthStatus,
+  toMcpServerSummary,
   buildCodexMcpArgs,
   buildMcpServersPrompt,
   formatKeyValueLines,
@@ -262,5 +264,42 @@ describe("connection test helpers", () => {
     assert.equal(connectionChanged(conn, { ...conn, transport: "http" }), false);
     assert.equal(connectionChanged(conn, { ...conn, transport: "http", headers: '{"A":"b"}' }), true);
     assert.equal(connectionChanged(conn, { ...conn, transport: "http", authType: "oauth" }), true);
+  });
+});
+
+describe("mcpServerAuthStatus / toMcpServerSummary", () => {
+  const base: McpServerRow = {
+    id: "s1", name: "notion", description: null, transport: "http", command: null, args: "[\"--token\", \"tm_mcp_secret\"]",
+    env: "{\"API_KEY\":\"sk-live-123\"}", url: "https://mcp.example.com/mcp", headers: "{\"Authorization\":\"Bearer abc\"}",
+    enabled: true, authType: "oauth", oauthAccessToken: "at-1", oauthRefreshToken: "rt-1", oauthClientSecret: "cs-1",
+    createdAt: new Date(0), updatedAt: new Date(0),
+  };
+  const now = new Date("2026-12-21T12:00:00Z");
+
+  it("derives the OAuth state without exposing it", () => {
+    assert.equal(mcpServerAuthStatus(base, now), "signed_in");
+    assert.equal(mcpServerAuthStatus({ ...base, oauthAccessToken: null }, now), "sign_in_required");
+    assert.equal(mcpServerAuthStatus({ ...base, oauthRefreshToken: null, oauthExpiresAt: new Date("2026-12-21T11:00:00Z") }, now), "expired");
+    assert.equal(mcpServerAuthStatus({ ...base, oauthExpiresAt: new Date("2026-12-21T11:00:00Z") }, now), "signed_in", "a refresh token renews it");
+    assert.equal(mcpServerAuthStatus({ ...base, authType: "none" }, now), "none");
+    assert.equal(mcpServerAuthStatus({ ...base, authType: "none", lastTestStatus: "auth_required" }, now), "auth_required");
+    // stdio servers never use OAuth.
+    assert.equal(mcpServerAuthStatus({ ...base, transport: "stdio" }, now), "none");
+  });
+
+  it("returns no credentials: no args, env, headers, tokens or client secret", () => {
+    const remote = toMcpServerSummary({ ...base, lastTestStatus: "connected", lastTestMessage: "ok", lastTestedAt: now }, now);
+    assert.equal(remote.url, "https://mcp.example.com/mcp");
+    assert.equal(remote.command, null);
+    assert.equal(remote.authStatus, "signed_in");
+    assert.deepEqual(remote.lastTest, { status: "connected", message: "ok", testedAt: now.toISOString() });
+    const local = toMcpServerSummary({ ...base, transport: "stdio", command: "npx", url: null, authType: "none" }, now);
+    assert.equal(local.command, "npx");
+    assert.equal(local.url, null);
+    for (const s of [remote, local]) {
+      const text = JSON.stringify(s);
+      for (const secret of ["tm_mcp_secret", "sk-live-123", "Bearer abc", "at-1", "rt-1", "cs-1"]) assert.ok(!text.includes(secret), secret);
+      assert.deepEqual(Object.keys(s).sort(), ["authStatus", "authType", "command", "description", "enabled", "id", "lastTest", "name", "transport", "url"]);
+    }
   });
 });

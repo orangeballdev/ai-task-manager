@@ -173,7 +173,7 @@ test("the chat policy only names real decisions", () => {
   assert.equal(isChatTool("list_files"), true);
   for (const reason of Object.values(CHAT_EXCLUDED_TOOLS)) assert.ok(reason.length > 20);
   // Every destructive tool the chat knows of asks first.
-  for (const name of ["cancel_task", "delete_task", "delete_file", "remove_repository", "delete_team", "remove_team_member", "delete_skill"]) {
+  for (const name of ["cancel_task", "delete_task", "delete_file", "remove_repository", "delete_team", "remove_team_member", "delete_skill", "grant_agent_secret", "revoke_agent_secret", "create_agent", "update_agent"]) {
     assert.equal(CHAT_CONFIRMATION[name], true, name);
   }
 });

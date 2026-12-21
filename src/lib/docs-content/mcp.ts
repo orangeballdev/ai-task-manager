@@ -1,7 +1,6 @@
 // Content of the /docs/mcp page, shared with the MCP get_docs tool. The tools and prompts
 // reference is generated from the live definitions, which are passed in (rather than imported)
 // because src/lib/mcp/tools.ts imports this module for get_docs.
-import { CONNECTORS_ENABLED } from "../connectors/registry";
 import { mcpClientSnippets, mcpEndpoint, mcpOAuthClientSnippets } from "@/lib/mcp/client-config";
 import type { McpPromptDefinition, McpToolDefinition, ToolInputSchema } from "@/lib/mcp/protocol";
 import { absoluteLinks, mdCode, mdDoc, mdList, mdTable } from "./markdown";
@@ -17,10 +16,12 @@ interface SchemaProp {
   type?: string | string[];
   enum?: unknown[];
   items?: { type?: string; enum?: unknown[] };
+  anyOf?: SchemaProp[];
   description?: string;
 }
 
 function schemaType(p: SchemaProp): string {
+  if (p.anyOf && !p.type) return p.anyOf.map(schemaType).join(" | ");
   if (p.enum) return p.enum.filter((v) => v !== "").map((v) => JSON.stringify(v)).join(" | ");
   if (p.type === "array") {
     if (p.items?.enum) return `(${p.items.enum.map((v) => JSON.stringify(v)).join(" | ")})[]`;
@@ -226,7 +227,8 @@ export const MCP_USE_CASES: { id: string; title: string; intro: string; prompts:
       "An agent is a long-lived team member with a goal (and an optional numeric success metric) that owns its own tasks. " +
       "You don't have to list repositories: the agent works out which of your saved and recently used ones it needs from its goal, " +
       "or you can limit it to some by name or URL. " +
-      "create_agent sets its goal, instructions, " + (CONNECTORS_ENABLED ? "connectors, " : "") + "an optional team for the tasks it creates, a cron " +
+      "create_agent sets its goal, instructions, connectors (the MCP servers from Settings → MCP Servers its runs get, by id or name — " +
+      "even one switched off for other tasks), an optional team for the tasks it creates, a cron " +
       "schedule and/or triggers (one of its tasks finished or failed, one of its proposals was decided), optional token limits per " +
       "cycle, per week and per goal (agents have no money limits), and how many tasks one cycle may create (3 by default). It never runs " +
       "continuously: each wake is one short cycle. A cheap triage call on the fast model reads a compact summary — goal, memory, " +
@@ -236,9 +238,14 @@ export const MCP_USE_CASES: { id: string; title: string; intro: string; prompts:
       "wake_agent runs a cycle now; pause_agent stops its wakes and resume_agent starts them again (a blocked agent only once its " +
       "limits allow it); set_agent_metric records the metric's current value with a note; list_agent_cycles pages through its " +
       "cycles with the cost of each, and get_agent with cycles: true shows what each cycle saw and did. list_tasks and create_task " +
-      "take an agentId to see or assign the tasks an agent owns. Agent runs connect to this same MCP server with a per-run token " +
+      "take an agentId to see or assign the tasks an agent owns. update_agent changes any of these settings; its connectors takes a " +
+      "new list or { add, remove } to attach or detach some. list_mcp_servers lists the configured servers with their ids, URLs, " +
+      "auth status and the agents they're attached to, never their credentials. grant_agent_secret and revoke_agent_secret give " +
+      "an agent's runs a Vault secret (as an env var) or take it away; list_secrets and get_agent show secret names only, never " +
+      "values. Agent runs connect to this same MCP server with a per-run token " +
       "tied to their task, so a run can't update, resume, wake or delete its own agent, edit its memory, change approval rules " +
-      "or decide approvals — those calls are refused. Memory is kept small: " +
+      "or decide approvals, and no agent run can attach MCP servers or grant or revoke secrets for any agent — those calls are " +
+      "refused. Memory is kept small: " +
       "pinned facts you write (update_agent_memory) and learned notes the agent proposes (propose_memory_note) that only count " +
       "once you approve them in the Inbox, capped in total size and forgotten after a number of cycles unused. get_agent_memory " +
       "shows both, the size against the cap and the exact block each cycle starts with.",
@@ -249,6 +256,7 @@ export const MCP_USE_CASES: { id: string; title: string; intro: string; prompts:
       "Pause the docs agent until Monday, and tell me what its last five cycles cost.",
       "The docs agent's metric is now 33 — record it with a note that I counted it by hand.",
       "Pin a fact on the billing agent: use the Stripe connector for anything about payments.",
+      "Attach the social-media-manager MCP server to the growth agent and give it the stripe-api-key secret.",
     ],
   },
   {
