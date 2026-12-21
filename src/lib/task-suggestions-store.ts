@@ -68,6 +68,8 @@ export interface PublicProposal {
   dismissReason: string | null;
   taskId: string | null;
   scanId: string | null;
+  /** Set when an agent's cycle proposed it (instead of a repo scan). */
+  agentId: string | null;
   createdAt: string;
   decidedAt: string | null;
 }
@@ -87,6 +89,7 @@ function serializeProposal(p: any): PublicProposal {
     dismissReason: p.dismissReason ?? null,
     taskId: p.taskId ?? null,
     scanId: p.scanId ?? null,
+    agentId: p.agentId ?? null,
     createdAt: new Date(p.createdAt).toISOString(),
     decidedAt: p.decidedAt ? new Date(p.decidedAt).toISOString() : null,
   };
@@ -264,7 +267,11 @@ export async function acceptProposal(
     title: text.title,
     description: text.description,
     context: acceptedTaskContext(p) ?? undefined,
-    repos: [{ url: p.repoUrl, alias: p.repoAlias }],
+    // An agent's proposal may have no repo: it then runs as a read-only "result" task.
+    repos: p.repoUrl ? [{ url: p.repoUrl, alias: p.repoAlias }] : [],
+    ...(p.repoUrl ? {} : { outputType: "result" }),
+    // Proposals from an agent's cycle become the agent's tasks (its budgets, its triggers).
+    agentId: p.agentId ?? null,
     autoStart: body.start === true,
   });
   if (!created.ok) {

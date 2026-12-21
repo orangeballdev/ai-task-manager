@@ -875,3 +875,63 @@ export function serializeCycle(c: any, opts: { includeInput?: boolean } = {}): P
     finishedAt: c.finishedAt ? new Date(c.finishedAt).toISOString() : null,
   };
 }
+
+// ---------------------------------------------------------------------------------------
+// Sidebar row (ShellData.agents)
+// ---------------------------------------------------------------------------------------
+
+const AVATAR_COLOURS: [string, string][] = [
+  ["#e7efff", "#2f4fb3"],
+  ["#e6f6ee", "#1f7a4d"],
+  ["#fdf0e1", "#9a5a12"],
+  ["#f3e8fd", "#6b3fa0"],
+  ["#fde8ec", "#a3324a"],
+  ["#e5f5f7", "#1d6f7a"],
+];
+
+export function agentInitials(name: string): string {
+  const words = name.trim().split(/\s+/).filter(Boolean);
+  const letters = words.length >= 2 ? words[0][0] + words[1][0] : (words[0] ?? "?").slice(0, 2);
+  return letters.toUpperCase();
+}
+
+function hashOf(s: string): number {
+  let h = 0;
+  for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
+  return h;
+}
+
+export interface AgentShellInput {
+  id: string;
+  name: string;
+  status: string;
+  statusReason?: string | null;
+  /** A cycle is in flight or one of its tasks is running. */
+  working: boolean;
+  /** Its tasks waiting in review / approval. */
+  needsReview: number;
+  nextWakeAt: Date | null;
+}
+
+function untilText(d: Date, now: Date): string {
+  const m = Math.max(0, Math.round((d.getTime() - now.getTime()) / 60_000));
+  if (m < 60) return `next run in ${m} min`;
+  const h = Math.round(m / 60);
+  return h < 48 ? `next run in ${h}h` : `next run in ${Math.round(h / 24)}d`;
+}
+
+/** The sidebar's row for an agent: status word + tone, a short detail, the needs-you dot. */
+export function agentShellRow(a: AgentShellInput, now: Date = new Date()): {
+  id: string; name: string; href: string; initials: string; avatarBg: string; avatarFg: string;
+  statusLabel: string; tone: "running" | "needs" | "blocked" | "review" | "scheduled" | "idle" | "muted"; detail?: string; needsYou: boolean;
+} {
+  const [avatarBg, avatarFg] = AVATAR_COLOURS[hashOf(a.id) % AVATAR_COLOURS.length];
+  const base = { id: a.id, name: a.name, href: `/agents/${a.id}`, initials: agentInitials(a.name), avatarBg, avatarFg };
+  const reviewDetail = a.needsReview > 0 ? `${a.needsReview} to review` : undefined;
+  if (a.status === "blocked") return { ...base, statusLabel: "Blocked", tone: "blocked", detail: a.statusReason ? a.statusReason.split(":")[0] : undefined, needsYou: true };
+  if (a.status === "completed") return { ...base, statusLabel: "Goal reached", tone: "muted", detail: reviewDetail, needsYou: a.needsReview > 0 };
+  if (a.status === "paused") return { ...base, statusLabel: "Paused", tone: "muted", detail: reviewDetail, needsYou: a.needsReview > 0 };
+  if (a.working) return { ...base, statusLabel: "Working", tone: "running", detail: reviewDetail, needsYou: a.needsReview > 0 };
+  if (a.needsReview > 0) return { ...base, statusLabel: "Needs review", tone: "review", detail: reviewDetail, needsYou: true };
+  return { ...base, statusLabel: "Idle", tone: a.nextWakeAt ? "scheduled" : "idle", detail: a.nextWakeAt ? untilText(a.nextWakeAt, now) : undefined, needsYou: false };
+}

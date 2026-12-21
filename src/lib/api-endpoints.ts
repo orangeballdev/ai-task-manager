@@ -122,6 +122,77 @@ const MEMBER_PARAMS: ApiParam[] = [
 const TEAM_ERRORS =
   "Errors: 400 `invalid_request` for invalid values, 404 `team_not_found` / `member_not_found` for an unknown id.";
 
+const AGENT_EXAMPLE = {
+  id: "cmagent0001",
+  name: "Docs keeper",
+  goal: "Every public endpoint of acme/api is documented in docs/api.md.",
+  successMetric: "documented endpoints",
+  metricTarget: 40,
+  metricCurrent: 31,
+  instructions: "Small PRs, one endpoint each. Match the existing docs style.",
+  repos: [{ url: "https://github.com/acme/api.git", alias: "api" }],
+  connectors: [],
+  teamId: null,
+  schedule: "0 9 * * 1-5",
+  triggers: ["task_failed"],
+  budgets: { perCycleUsd: 0.5, perCycleTokens: null, perWeekUsd: 5, perWeekTokens: null, perGoalUsd: 50, perGoalTokens: null },
+  maxNewTasksPerCycle: 3,
+  triageEnabled: true,
+  status: "active",
+  statusReason: null,
+  memory: "Endpoints under /users and /orders are done; /billing needs the finance team's review.",
+  lastWokeAt: "2026-12-21T09:00:00.000Z",
+  createdAt: "2026-12-14T10:00:00.000Z",
+  updatedAt: "2026-12-21T09:04:12.000Z",
+  team: null,
+  spend: { week: { usd: 1.82, tokens: 612000 }, goal: { usd: 7.4, tokens: 2480000 } },
+  openTaskCount: 2,
+  nextWakeAt: "2026-12-22T09:00:00.000Z",
+};
+
+const CYCLE_EXAMPLE = {
+  id: "cmcycle0001",
+  agentId: "cmagent0001",
+  trigger: "schedule",
+  triggerDetail: "0 9 * * 1-5",
+  status: "completed",
+  inputSummary: "# Agent: Docs keeper\nWoken by: schedule — 0 9 * * 1-5\n\n## Goal\n…",
+  triage: { result: "work", reason: "No open to-dos and 9 endpoints still undocumented.", model: "claude-haiku-4-5", inputTokens: 820, outputTokens: 24, cost: 0.0009 },
+  taskId: "clt9cycle001",
+  tier: "strong",
+  actions: [
+    { type: "task", id: "clt9task0101", title: "Document GET /items" },
+    { type: "proposal", id: "cmprop0007", title: "Split docs/api.md per resource" },
+    { type: "memory", detail: "Memory updated." },
+  ],
+  summary: "Queued the next endpoint and proposed splitting the docs file.",
+  inputTokens: 96000,
+  outputTokens: 2100,
+  estimatedCost: 0.21,
+  error: null,
+  createdAt: "2026-12-21T09:00:05.000Z",
+  finishedAt: "2026-12-21T09:04:12.000Z",
+};
+
+const AGENT_ID_PARAM: ApiParam = { name: "id", type: "string", required: true, description: "Agent id (from GET /api/v1/agents).", example: "cmagent0001" };
+const AGENT_FIELD_PARAMS: ApiParam[] = [
+  { name: "name", type: "string", description: "Short name. Required on create." },
+  { name: "goal", type: "string", description: "What the agent works toward. Required on create." },
+  { name: "successMetric", type: "string", description: "How success is measured, in words." },
+  { name: "metricTarget", type: "number | null", description: "Optional numeric target." },
+  { name: "metricCurrent", type: "number | null", description: "Latest measured value (cycles update it too)." },
+  { name: "instructions", type: "string", description: "Role and standing instructions for every cycle." },
+  { name: "repos", type: "(string | { url, alias? })[] | null", description: "Repositories it may work in. Cycles read them (read-only); its tasks run in them." },
+  { name: "connectors", type: "string[] | null", description: "Connectors its runs may use (gmail, google-calendar, google-drive, notion)." },
+  { name: "teamId", type: "string | null", description: "Team pipeline the tasks it creates run through." },
+  { name: "schedule", type: "string | null", description: "Cron expression for scheduled wakes; null = triggers and wake only." },
+  { name: "triggers", type: "string[] | null", description: "Events that wake it: `task_completed`, `task_failed` (one of its tasks), `proposal_decided` (one of its proposals). At most one event wake per 5 minutes." },
+  { name: "budgets", type: "object | null", description: "Hard limits, null = none: `perCycleUsd`/`perCycleTokens` (one wake's triage + planning run), `perWeekUsd`/`perWeekTokens` (rolling 7 days), `perGoalUsd`/`perGoalTokens` (all-time). Spend counts every task the agent owns plus triage calls. When one is reached the agent stops, its queued tasks are parked and its status becomes `blocked`. On PATCH only the keys given change; `null` clears them all." },
+  { name: "maxNewTasksPerCycle", type: "number", description: "Tasks + proposals one cycle may create, 1–10 (default 3)." },
+  { name: "triageEnabled", type: "boolean", description: "Cheap triage call on the fast model first; the strong-tier planning run only starts when it finds work. Default true." },
+  { name: "memory", type: "string", description: "The agent's notes between cycles (planning runs may rewrite them; ≤ 4000 chars)." },
+];
+
 export const API_BASE_PATH = "/api/v1";
 
 const UPLOAD_SCRIPT_EXAMPLE = uploadCurlScript({
@@ -1067,6 +1138,95 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     bodyExample: JSON.stringify({ repoUrl: "https://github.com/acme/api.git" }, null, 2),
     successStatus: 201,
     responseExample: JSON.stringify({ data: { scan: { ...SCAN_EXAMPLE, trigger: "manual", status: "running", proposalCount: 0, duplicateCount: 0, inputTokens: null, outputTokens: null, estimatedCost: null, finishedAt: null }, task: { id: "clt9scan0000", title: "Suggest tasks: api" } } }, null, 2),
+  },
+  {
+    id: "list-agents",
+    method: "GET",
+    path: "/api/v1/agents",
+    summary: "List agents",
+    description:
+      "Agents are long-lived, goal-driven team members that own tasks. Each wake — the cron `schedule`, an event trigger or " +
+      "`POST …/wake` — is one short cycle, never a loop: a cheap triage call on the fast model reads a compact summary (goal, " +
+      "memory, open to-dos, recent outcomes) and only when there's work does one read-only planning run on the strong tier " +
+      "(a task labelled `agent-cycle`) decide the next actions — tasks the agent owns (`agentId`), or proposals in the " +
+      "suggested-tasks inbox. Each agent comes with its spend (this week and toward the goal), open task count, next scheduled " +
+      "wake and last cycle.",
+    queryParams: [{ name: "status", type: "string", description: "active, paused, blocked or completed." }],
+    successStatus: 200,
+    responseExample: JSON.stringify({ data: [{ ...AGENT_EXAMPLE, lastCycle: { ...CYCLE_EXAMPLE, inputSummary: null } }] }, null, 2),
+  },
+  {
+    id: "create-agent",
+    method: "POST",
+    path: "/api/v1/agents",
+    summary: "Create an agent",
+    description: "Creates an agent owned by the API key's account (its tasks clone with that account's SSH keys). `name` and `goal` are required. Errors: 400 `invalid_request` (e.g. an invalid cron), 404 `not_found` for an unknown team.",
+    bodyParams: AGENT_FIELD_PARAMS,
+    bodyExample: JSON.stringify({ name: "Docs keeper", goal: AGENT_EXAMPLE.goal, repos: ["https://github.com/acme/api.git"], schedule: "0 9 * * 1-5", triggers: ["task_failed"], budgets: { perCycleUsd: 0.5, perWeekUsd: 5, perGoalUsd: 50 } }, null, 2),
+    successStatus: 201,
+    responseExample: JSON.stringify({ data: { ...AGENT_EXAMPLE, lastCycle: null, lastWokeAt: null, spend: { week: { usd: 0, tokens: 0 }, goal: { usd: 0, tokens: 0 } }, openTaskCount: 0 } }, null, 2),
+  },
+  {
+    id: "get-agent",
+    method: "GET",
+    path: "/api/v1/agents/{id}",
+    summary: "Get an agent",
+    description: "One agent with its spend, open tasks (still running or waiting for review) and its last 5 cycles.",
+    pathParams: [AGENT_ID_PARAM],
+    successStatus: 200,
+    responseExample: JSON.stringify({ data: { ...AGENT_EXAMPLE, lastCycle: { ...CYCLE_EXAMPLE, inputSummary: null }, recentCycles: [{ ...CYCLE_EXAMPLE, inputSummary: null }], openTasks: [{ id: "clt9task0101", title: "Document GET /items", status: "running", reviewStatus: null }] } }, null, 2),
+  },
+  {
+    id: "update-agent",
+    method: "PATCH",
+    path: "/api/v1/agents/{id}",
+    summary: "Update an agent",
+    description:
+      "Changes only the fields given. `status`: `active`, `paused` (no scheduled or triggered wakes; a manual wake still works) or " +
+      "`completed`. A blocked agent resumes once you raise the budget that stopped it and set `status: \"active\"`. A changed schedule counts from now.",
+    pathParams: [AGENT_ID_PARAM],
+    bodyParams: [...AGENT_FIELD_PARAMS, { name: "status", type: "string", description: "active, paused or completed." }],
+    bodyExample: JSON.stringify({ budgets: { perWeekUsd: 10 }, status: "active" }, null, 2),
+    successStatus: 200,
+    responseExample: JSON.stringify({ data: { ...AGENT_EXAMPLE, budgets: { ...AGENT_EXAMPLE.budgets, perWeekUsd: 10 }, lastCycle: null } }, null, 2),
+  },
+  {
+    id: "delete-agent",
+    method: "DELETE",
+    path: "/api/v1/agents/{id}",
+    summary: "Delete an agent",
+    description: "Deletes the agent and its cycle history. The tasks and proposals it created are kept.",
+    pathParams: [AGENT_ID_PARAM],
+    successStatus: 200,
+    responseExample: JSON.stringify({ data: { id: "cmagent0001", deleted: true } }, null, 2),
+  },
+  {
+    id: "wake-agent",
+    method: "POST",
+    path: "/api/v1/agents/{id}/wake",
+    summary: "Wake an agent now",
+    description:
+      "Queues one cycle; the worker runs it within about 30 seconds. Works on a paused agent, and on a blocked one whose budget " +
+      "has since been raised. 409 `cycle_in_flight` while a cycle is running, `agent_completed` once its goal is reached, and " +
+      "`budget_exceeded` when a budget is used up (the agent is set blocked and a blocked cycle is recorded).",
+    pathParams: [AGENT_ID_PARAM],
+    successStatus: 202,
+    responseExample: JSON.stringify({ data: { ...CYCLE_EXAMPLE, trigger: "manual", triggerDetail: null, status: "queued", inputSummary: null, triage: null, taskId: null, tier: null, actions: [], summary: null, inputTokens: null, outputTokens: null, estimatedCost: null, finishedAt: null } }, null, 2),
+  },
+  {
+    id: "list-agent-cycles",
+    method: "GET",
+    path: "/api/v1/agents/{id}/cycles",
+    summary: "List an agent's cycles",
+    description:
+      "The agent's cycles, newest first: what woke it, the inputs summary it was given, the triage verdict and its cost, the " +
+      "planning run (`taskId`, `tier`), the actions taken (tasks/proposals created, memory/metric updates, warnings) and the " +
+      "total tokens and cost. Status: `queued`, `triaging`, `planning`, `processing`, `completed`, `idle` (triage found nothing " +
+      "to do), `blocked` (a budget ran out) or `failed`.",
+    pathParams: [AGENT_ID_PARAM],
+    queryParams: [{ name: "limit", type: "number", description: "At most this many (1–100, default 20)." }],
+    successStatus: 200,
+    responseExample: JSON.stringify({ data: [CYCLE_EXAMPLE] }, null, 2),
   },
   {
     id: "list-teams",

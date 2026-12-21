@@ -90,6 +90,7 @@ import { MEMORY_TOOLS } from "./memory-tools";
 import { PREFERENCE_TOOLS } from "./preference-tools";
 import { SUGGESTION_TOOLS } from "./suggestion-tools";
 import { TASK_PROPOSAL_TOOLS } from "./task-proposal-tools";
+import { AGENT_TOOLS } from "./agent-tools";
 import { sumMemoryStats, taskMemoryStats } from "@/lib/repo-memory";
 import { sumPreferenceStats, taskPreferenceStats } from "@/lib/user-preferences";
 import { TEAM_TOOLS } from "./team-tools";
@@ -1714,6 +1715,9 @@ export const MCP_TOOLS: Tool[] = [
   // Suggested tasks (scheduled read-only repo scans → proposed to-dos): list_task_proposals (read);
   // accept_task_proposal, dismiss_task_proposal, scan_repository_for_tasks (write).
   ...TASK_PROPOSAL_TOOLS,
+  // Agents (long-lived, goal-driven owners of tasks): list_agents, get_agent (read); create_agent,
+  // update_agent, wake_agent, delete_agent (write).
+  ...AGENT_TOOLS,
   // Agent teams: list_teams, get_team (read); create_team, update_team, delete_team, add_team_member,
   // update_team_member, remove_team_member, reorder_team_members (write).
   ...TEAM_TOOLS,

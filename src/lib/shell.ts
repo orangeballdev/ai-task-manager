@@ -139,11 +139,7 @@ export interface ShellData {
   /** Estimated spend since the 1st of this month: task runs + gateway + assistant chat. */
   monthSpend: number;
   workloads: ShellWorkload[];
-  /**
-   * Agents for the sidebar's Agents section. Extension point: the Agent feature fills this
-   * (and AgentsSection renders it); until then it's always empty and the section shows
-   * its empty state.
-   */
+  /** Agents for the sidebar's Agents section (loadShellAgents() in src/lib/agents-store.ts). */
   agents: ShellAgent[];
 }
 

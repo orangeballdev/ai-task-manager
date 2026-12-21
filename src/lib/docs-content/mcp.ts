@@ -204,6 +204,25 @@ export const MCP_USE_CASES: { id: string; title: string; intro: string; prompts:
     ],
   },
   {
+    id: "agents",
+    title: "Goal-driven agents",
+    intro:
+      "An agent is a long-lived team member with a goal (and an optional numeric success metric) that owns its own tasks. " +
+      "create_agent sets its goal, instructions, repositories, connectors, an optional team for the tasks it creates, a cron " +
+      "schedule and/or triggers (one of its tasks finished or failed, one of its proposals was decided), budgets per cycle, per " +
+      "week and per goal in dollars or tokens, and how many tasks one cycle may create (3 by default). It never runs " +
+      "continuously: each wake is one short cycle. A cheap triage call on the fast model reads a compact summary — goal, memory, " +
+      "open to-dos, recent outcomes — and only when there is work does a read-only planning run on the strong model decide the " +
+      "next actions: tasks it queues itself, or proposals for you in the Suggested inbox. Budgets are hard limits: once one is " +
+      "reached the agent stops, its queued tasks are parked and it shows as blocked until you raise the budget and set it active. " +
+      "wake_agent runs a cycle now; get_agent with cycles: true shows what each cycle saw, did and cost.",
+    prompts: [
+      "Create an agent that keeps acme/api's docs complete: wake weekdays at 9, at most $5 a week, and wake it when one of its tasks fails.",
+      "Wake the docs agent now and tell me what it decided.",
+      "Why is the growth agent blocked? Raise its weekly budget to $10 and resume it.",
+    ],
+  },
+  {
     id: "teams",
     title: "Manage agent teams",
     intro:

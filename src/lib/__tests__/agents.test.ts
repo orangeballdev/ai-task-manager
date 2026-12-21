@@ -17,6 +17,7 @@ import {
   parseTriageReply,
   pickEventTrigger,
   remainingBudget,
+  agentShellRow,
   serializeAgent,
   taskEventKind,
   tokensOf,
@@ -285,5 +286,18 @@ describe("buildCycleDescription / serializeAgent", () => {
     assert.equal(a.budgets.perWeekUsd, 5);
     assert.equal(a.budgets.perCycleUsd, null);
     assert.equal(a.maxNewTasksPerCycle, 3);
+  });
+});
+
+describe("agentShellRow", () => {
+  const row = (p: Record<string, unknown> = {}) => agentShellRow({ id: "a1", name: "Docs bot", status: "active", working: false, needsReview: 0, nextWakeAt: null, ...p }, T0);
+  it("shows blocked first, then working, review and idle with the next run", () => {
+    assert.equal(row().initials, "DB");
+    assert.equal(row().href, "/agents/a1");
+    assert.deepEqual([row({ status: "blocked", statusReason: "Weekly budget reached: $5" }).statusLabel, row({ status: "blocked" }).needsYou], ["Blocked", true]);
+    assert.equal(row({ working: true }).statusLabel, "Working");
+    assert.deepEqual([row({ needsReview: 2 }).statusLabel, row({ needsReview: 2 }).detail], ["Needs review", "2 to review"]);
+    assert.deepEqual([row({ nextWakeAt: new Date(T0.getTime() + 3 * 3_600_000) }).detail, row({ nextWakeAt: new Date(T0.getTime() + 3_600_000) }).tone], ["next run in 3h", "scheduled"]);
+    assert.equal(row({ status: "paused" }).statusLabel, "Paused");
   });
 });

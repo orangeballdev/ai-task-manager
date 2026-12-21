@@ -6,6 +6,7 @@ import { prisma } from "./db";
 import { getEnabledPlugins } from "./workload-settings";
 import { enabledWorkloads } from "../plugins/registry";
 import { getSavedRepos } from "./repos";
+import { loadShellAgents } from "./agents-store";
 import { needsUser, recentRowContext, recentRowStatus, type ShellData, type ShellTask } from "./shell";
 
 export type { ShellAgent, ShellData, ShellTask, ShellWorkload } from "./shell";
@@ -92,7 +93,7 @@ async function monthSpend(): Promise<number> {
 }
 
 export async function loadShellData(): Promise<ShellData> {
-  const [recentRows, needsYou, taskCount, spend, enabled] = await Promise.all([
+  const [recentRows, needsYou, taskCount, spend, enabled, agents] = await Promise.all([
     prisma.task.findMany({
       where: { isRecurringTemplate: false },
       select: SHELL_TASK_SELECT,
@@ -103,6 +104,7 @@ export async function loadShellData(): Promise<ShellData> {
     prisma.task.count({ where: { isRecurringTemplate: false } }),
     monthSpend().catch(() => 0),
     getEnabledPlugins(prisma),
+    loadShellAgents(),
   ]);
   const now = new Date();
   return {
@@ -111,7 +113,7 @@ export async function loadShellData(): Promise<ShellData> {
     taskCount,
     monthSpend: spend,
     workloads: enabledWorkloads(enabled).map((p) => ({ id: p.id, label: p.label, icon: p.icon })),
-    agents: [],
+    agents,
   };
 }
 

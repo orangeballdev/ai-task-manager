@@ -109,6 +109,12 @@ export const CHAT_CONFIRMATION: Readonly<Record<string, ConfirmationRule>> = {
   accept_task_proposal: (args) => isBulk("ids")(args) || args.start === true,
   dismiss_task_proposal: isBulk("ids"),
   scan_repository_for_tasks: false,
+  // Agents: creating or reconfiguring one sets up work that spends on its own schedule, so it
+  // asks; waking one runs a single budget-capped cycle at once; deleting asks.
+  create_agent: true,
+  update_agent: true,
+  wake_agent: false,
+  delete_agent: true,
   // Teams and skills: shared configuration.
   create_team: true,
   update_team: true,

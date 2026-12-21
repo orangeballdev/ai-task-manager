@@ -47,6 +47,7 @@ import { comparePriorityThenPosition } from "../lib/priority";
 import { hasReachedRunLimit } from "../lib/max-runs";
 import { getSavedRepos } from "../lib/repos";
 import { runSuggestionScanCycle } from "../lib/task-suggestions-store";
+import { runAgentCycleTick } from "../lib/agents-store";
 import {
   buildRepoConcurrencyLimits,
   countTasksPerRepo,
@@ -3278,6 +3279,11 @@ async function main() {
   let suggestionCycleRunning = false;
   let lastSuggestionCycleAt = 0;
   const SUGGESTION_CYCLE_INTERVAL_MS = 30 * 1000;
+  // Agents: queue due/triggered wakes, run queued cycles up to their planning task, finish cycles
+  // whose planning run ended, enforce budgets. One pass at a time (src/lib/agents-store.ts).
+  let agentTickRunning = false;
+  let lastAgentTickAt = 0;
+  const AGENT_TICK_INTERVAL_MS = 30 * 1000;
 
   while (true) {
     // Shutting down: stop heart-beating and picking up work until the process exits.
@@ -3324,6 +3330,19 @@ async function main() {
         })
         .catch((err) => console.error("Suggested tasks scan cycle failed:", err))
         .finally(() => { suggestionCycleRunning = false; });
+    }
+
+    if (!agentTickRunning && Date.now() - lastAgentTickAt >= AGENT_TICK_INTERVAL_MS) {
+      lastAgentTickAt = Date.now();
+      agentTickRunning = true;
+      runAgentCycleTick()
+        .then(({ queued, processed, finalized, blocked }) => {
+          if (queued.length > 0) console.log(`Agents: woke ${queued.join(", ")}.`);
+          if (processed > 0 || finalized > 0) console.log(`Agents: ran ${processed} cycle(s), finished ${finalized}.`);
+          if (blocked.length > 0) console.log(`Agents: blocked on budget: ${blocked.join(", ")}.`);
+        })
+        .catch((err) => console.error("Agent cycle tick failed:", err))
+        .finally(() => { agentTickRunning = false; });
     }
 
     if (Date.now() - lastOrphanSweepAt >= ORPHAN_SWEEP_INTERVAL_MS) {

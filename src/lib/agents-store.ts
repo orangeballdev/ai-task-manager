@@ -1,0 +1,694 @@
+/**
+ * Agents — the DB side, the service layer shared by /api/v1/agents*, the in-app /api/agents*
+ * routes and the MCP agent tools (src/lib/mcp/agent-tools.ts), and the worker's cycle runner.
+ * Pure rules live in src/lib/agents.ts.
+ *
+ * A cycle never loops. Its steps, each one claimed atomically on AgentCycle.status so several
+ * workers can't double-run it:
+ *
+ *   queued      ← wakeAgent() (manual "wake now", a due cron schedule or an event trigger)
+ *   triaging    ← the worker: budget check, compact summary, optional triage call on the fast model
+ *   idle        ← triage said there's nothing to do (the cycle ends here, cheaply)
+ *   planning    ← one read-only Task (label agent-cycle, agentId set) on the strong tier
+ *   processing  ← its task ended: read `.agent-actions.json`, create tasks / proposals
+ *   completed | blocked | failed
+ *
+ * The planning run reuses the suggested-task scan pattern: an ordinary outputType "result"
+ * Task created through createTaskFromInput(), so the provider, budget enforcement, logs and stats
+ * all come for free; tasks it asks for are created through createTaskFromInput() too (same shape
+ * and parser as agent-created subtasks), with the agent's team, connectors and repos.
+ *
+ * Budgets are hard: before every wake, after every cycle and on every tick the agent's spend
+ * (its tasks' cost — cycle runs included — plus triage calls) is checked; once a limit is reached
+ * the agent is set "blocked" and its queued, not-yet-started tasks are parked (isEnabled false).
+ * Every run it starts is also capped (costBudget/tokenBudget) by the remaining headroom.
+ */
+import fs from "fs";
+import path from "path";
+import { prisma } from "./db";
+import { normalizeScope } from "./git-urls";
+import { getWorkspacePath } from "./workspace";
+import { createTaskFromInput } from "./task-actions";
+import { cronExpressionError, nextCronAfter } from "./task-suggestions-schedule";
+import {
+  ACTIONS_FILE,
+  AGENT_TASK_LABEL,
+  CYCLE_TASK_LABEL,
+  IN_FLIGHT_CYCLE_STATUSES,
+  TRIAGE_SYSTEM_PROMPT,
+  WEEK_MS,
+  ZERO_SPEND,
+  addSpend,
+  agentShellRow,
+  budgetBlockReason,
+  budgetsOf,
+  buildAgentTaskContext,
+  buildCycleDescription,
+  buildCycleSummary,
+  capBudget,
+  isAgentStatus,
+  isScheduleDue,
+  nextScheduledWake,
+  parseAgentActions,
+  parseAgentInput,
+  parseStoredRepos,
+  parseStoredStringList,
+  parseStoredTriggers,
+  parseTriageReply,
+  pickEventTrigger,
+  remainingBudget,
+  serializeAgent,
+  serializeCycle,
+  taskEventKind,
+  tokensOf,
+  type AgentEvent,
+  type CycleAction,
+  type CycleTrigger,
+  type PublicAgent,
+  type PublicCycle,
+  type Spend,
+  type SummaryTask,
+} from "./agents";
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Db = any;
+
+export type AgentServiceResult<T> =
+  | { ok: true; value: T }
+  | { ok: false; status: number; code: string; message: string };
+
+function fail(status: number, code: string, message: string): AgentServiceResult<never> {
+  return { ok: false, status, code, message };
+}
+
+const ACTIVE_TASK_STATUSES = ["pending", "running", "paused", "throttled", "awaiting_approval"];
+const FINISHED_TASK_STATUSES = new Set(["completed", "no_changes", "failed", "killed", "timedout"]);
+const OUTCOME_LOOKBACK_MS = 14 * 86_400_000;
+/** A cycle left triaging/processing this long was interrupted (worker restart) and is failed. */
+const STALE_CYCLE_MS = 15 * 60_000;
+
+/** The triage call; injectable for tests. Returns null when no model is usable. */
+export type TriageCall = (summary: string) => Promise<{ text: string; model: string; inputTokens: number; outputTokens: number; cost: number | null } | null>;
+/** Picks the provider + model for a planning run's tier; injectable for tests. */
+export type TierResolver = (tier: "fast" | "strong") => Promise<{ aiProviderId?: string; model?: string } | null>;
+
+export interface CycleDeps {
+  triage?: TriageCall;
+  resolveTier?: TierResolver;
+  readActions?: (taskId: string) => string | null;
+}
+
+async function defaultTriage(summary: string): ReturnType<TriageCall> {
+  // Lazy import: the model clients are only needed in the worker.
+  const { callFastModel } = await import("./repo-memory-runtime");
+  const r = await callFastModel(summary, null, false, { system: TRIAGE_SYSTEM_PROMPT, feature: "agent_triage", maxOutputTokens: 150 });
+  if (!r) return null;
+  const u = r.usage as { inputTokens?: number; outputTokens?: number; cacheReadTokens?: number; cacheCreationTokens?: number };
+  return { text: r.text, model: r.model, inputTokens: (u.inputTokens ?? 0) + (u.cacheReadTokens ?? 0) + (u.cacheCreationTokens ?? 0), outputTokens: u.outputTokens ?? 0, cost: r.cost };
+}
+
+/**
+ * The default connection's model for a tier (its saved tier mapping, else the built-in one for a
+ * stock connection — the same rule team stages use). Null = leave the connection's default model.
+ */
+async function defaultResolveTier(tier: "fast" | "strong"): ReturnType<TierResolver> {
+  const [{ getProvider }, { effectiveTierModels }] = await Promise.all([import("./smart-provider"), import("./model-tiers")]);
+  const { provider } = await getProvider({});
+  if (!provider) return null;
+  const model = effectiveTierModels(provider).map[tier];
+  return model ? { aiProviderId: provider.id, model } : null;
+}
+
+export function readActionsFile(taskId: string): string | null {
+  try {
+    return fs.readFileSync(path.join(getWorkspacePath(taskId), ACTIONS_FILE), "utf8");
+  } catch {
+    return null;
+  }
+}
+
+// ---------------------------------------------------------------------------------------
+// Spend
+// ---------------------------------------------------------------------------------------
+
+/**
+ * What the agent has spent: every task it owns (cycle runs and the tasks they created) plus its
+ * triage calls — over the last 7 days and all time.
+ */
+export async function agentSpend(agentId: string, now: Date = new Date(), db: Db = prisma): Promise<{ week: Spend; goal: Spend }> {
+  const since = new Date(now.getTime() - WEEK_MS);
+  const sumTasks = async (where: Record<string, unknown>): Promise<Spend> => {
+    const a = await db.task.aggregate({
+      where: { agentId, ...where },
+      _sum: { estimatedCost: true, inputTokens: true, outputTokens: true, cacheReadTokens: true, cacheCreationTokens: true },
+    });
+    return { usd: a._sum.estimatedCost ?? 0, tokens: tokensOf(a._sum) };
+  };
+  const sumTriage = async (where: Record<string, unknown>): Promise<Spend> => {
+    const a = await db.agentCycle.aggregate({ where: { agentId, ...where }, _sum: { triageCost: true, triageInputTokens: true, triageOutputTokens: true } });
+    return { usd: a._sum.triageCost ?? 0, tokens: (a._sum.triageInputTokens ?? 0) + (a._sum.triageOutputTokens ?? 0) };
+  };
+  const [wt, wc, gt, gc] = await Promise.all([
+    sumTasks({ createdAt: { gte: since } }),
+    sumTriage({ createdAt: { gte: since } }),
+    sumTasks({}),
+    sumTriage({}),
+  ]);
+  return { week: addSpend(wt, wc), goal: addSpend(gt, gc) };
+}
+
+/**
+ * Stop the agent: status blocked with the reason, and park its queued tasks that haven't started
+ * (running ones are already capped by their own budget). Logged on each parked task.
+ */
+export async function blockAgent(agentId: string, reason: string, db: Db = prisma): Promise<number> {
+  await db.agent.update({ where: { id: agentId }, data: { status: "blocked", statusReason: reason } });
+  const queued: { id: string }[] = await db.task.findMany({ where: { agentId, status: "pending", isEnabled: true, isRecurringTemplate: false }, select: { id: true } });
+  if (queued.length === 0) return 0;
+  const ids = queued.map((t) => t.id);
+  await db.task.updateMany({ where: { id: { in: ids }, status: "pending" }, data: { isEnabled: false } });
+  // A planning run parked before it started ends its cycle (it would otherwise wait forever).
+  await db.agentCycle.updateMany({ where: { agentId, status: "planning", taskId: { in: ids } }, data: { status: "blocked", error: reason, finishedAt: new Date() } });
+  for (const t of queued) {
+    await db.taskLog.create({ data: { taskId: t.id, level: "system", content: `Parked: the owning agent is blocked — ${reason} Raise the agent's budget and set it active, then start this task.` } }).catch(() => {});
+  }
+  return queued.length;
+}
+
+// ---------------------------------------------------------------------------------------
+// Reads
+// ---------------------------------------------------------------------------------------
+
+async function inFlightCycle(agentId: string, db: Db) {
+  return db.agentCycle.findFirst({ where: { agentId, status: { in: [...IN_FLIGHT_CYCLE_STATUSES] } }, orderBy: { createdAt: "desc" } });
+}
+
+async function cycleTaskIds(agentId: string, db: Db): Promise<string[]> {
+  const rows: { taskId: string | null }[] = await db.agentCycle.findMany({ where: { agentId, taskId: { not: null } }, select: { taskId: true } });
+  return rows.map((r) => r.taskId!).filter(Boolean);
+}
+
+export interface AgentDetails extends PublicAgent {
+  team: { id: string; name: string } | null;
+  spend: { week: Spend; goal: Spend };
+  openTaskCount: number;
+  nextWakeAt: string | null;
+  lastCycle: PublicCycle | null;
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function details(a: any, now: Date, db: Db): Promise<AgentDetails> {
+  const [spend, openTaskCount, last, inFlight, team] = await Promise.all([
+    agentSpend(a.id, now, db),
+    db.task.count({ where: { agentId: a.id, status: { in: ACTIVE_TASK_STATUSES }, isRecurringTemplate: false } }),
+    db.agentCycle.findFirst({ where: { agentId: a.id }, orderBy: { createdAt: "desc" } }),
+    inFlightCycle(a.id, db),
+    a.teamId ? db.team.findUnique({ where: { id: a.teamId }, select: { id: true, name: true } }) : null,
+  ]);
+  const next = nextScheduledWake({ status: a.status, schedule: a.schedule, createdAt: a.createdAt, lastWokeAt: a.lastWokeAt, inFlight: !!inFlight }, now, nextCronAfter);
+  return {
+    ...serializeAgent(a),
+    team: team ?? null,
+    spend,
+    openTaskCount,
+    nextWakeAt: next ? next.toISOString() : null,
+    lastCycle: last ? serializeCycle(last, { includeInput: false }) : null,
+  };
+}
+
+export async function listAgents(input: { status?: unknown } = {}, db: Db = prisma): Promise<AgentServiceResult<AgentDetails[]>> {
+  const where: Record<string, unknown> = {};
+  if (input.status !== undefined && input.status !== null && input.status !== "") {
+    if (!isAgentStatus(input.status)) return fail(400, "invalid_request", "'status' must be one of: active, paused, blocked, completed.");
+    where.status = input.status;
+  }
+  const rows = await db.agent.findMany({ where, orderBy: { createdAt: "asc" } });
+  const now = new Date();
+  const out: AgentDetails[] = [];
+  for (const r of rows) out.push(await details(r, now, db));
+  return { ok: true, value: out };
+}
+
+async function loadAgent(id: unknown, db: Db) {
+  if (typeof id !== "string" || !id.trim()) return fail(400, "invalid_request", "'id' is required.");
+  const row = await db.agent.findUnique({ where: { id: id.trim() } });
+  if (!row) return fail(404, "not_found", `No agent with id '${id}'.`);
+  return { ok: true as const, value: row };
+}
+
+export async function getAgent(
+  id: unknown,
+  db: Db = prisma,
+): Promise<AgentServiceResult<AgentDetails & { recentCycles: PublicCycle[]; openTasks: { id: string; title: string; status: string; reviewStatus: string | null }[] }>> {
+  const loaded = await loadAgent(id, db);
+  if (!loaded.ok) return loaded;
+  const a = loaded.value;
+  const [d, cycles, open] = await Promise.all([
+    details(a, new Date(), db),
+    db.agentCycle.findMany({ where: { agentId: a.id }, orderBy: { createdAt: "desc" }, take: 5 }),
+    db.task.findMany({
+      where: { agentId: a.id, isRecurringTemplate: false, OR: [{ status: { in: ACTIVE_TASK_STATUSES } }, { reviewStatus: "in_review" }] },
+      select: { id: true, title: true, status: true, reviewStatus: true },
+      orderBy: { createdAt: "desc" },
+      take: 50,
+    }),
+  ]);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  return { ok: true, value: { ...d, recentCycles: cycles.map((c: any) => serializeCycle(c, { includeInput: false })), openTasks: open } };
+}
+
+export async function listCycles(agentId: unknown, input: { limit?: unknown } = {}, db: Db = prisma): Promise<AgentServiceResult<PublicCycle[]>> {
+  const loaded = await loadAgent(agentId, db);
+  if (!loaded.ok) return loaded;
+  const limit = input.limit === undefined || input.limit === null || input.limit === "" ? 20 : Number(input.limit);
+  if (!Number.isFinite(limit) || limit < 1) return fail(400, "invalid_request", "'limit' must be a positive number.");
+  const rows = await db.agentCycle.findMany({ where: { agentId: loaded.value.id }, orderBy: { createdAt: "desc" }, take: Math.min(100, Math.floor(limit)) });
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  return { ok: true, value: rows.map((c: any) => serializeCycle(c)) };
+}
+
+// ---------------------------------------------------------------------------------------
+// Writes
+// ---------------------------------------------------------------------------------------
+
+async function checkTeam(teamId: string | null | undefined, db: Db): Promise<AgentServiceResult<null> | null> {
+  if (!teamId) return null;
+  const team = await db.team.findUnique({ where: { id: teamId }, select: { id: true } });
+  return team ? null : fail(404, "not_found", `No team found with id '${teamId}'.`);
+}
+
+export async function createAgent(body: unknown, createdByUserId: string | null = null, db: Db = prisma): Promise<AgentServiceResult<AgentDetails>> {
+  const parsed = parseAgentInput(body, "create", { cronError: cronExpressionError });
+  if (!parsed.ok) return fail(400, "invalid_request", parsed.message);
+  const teamErr = await checkTeam(parsed.value.teamId, db);
+  if (teamErr) return teamErr as AgentServiceResult<never>;
+  const row = await db.agent.create({ data: { ...parsed.value, createdByUserId } });
+  return { ok: true, value: await details(row, new Date(), db) };
+}
+
+export async function updateAgent(id: unknown, body: unknown, db: Db = prisma): Promise<AgentServiceResult<AgentDetails>> {
+  const loaded = await loadAgent(id, db);
+  if (!loaded.ok) return loaded;
+  const parsed = parseAgentInput(body, "update", { cronError: cronExpressionError });
+  if (!parsed.ok) return fail(400, "invalid_request", parsed.message);
+  if (Object.keys(parsed.value).length === 0) return fail(400, "invalid_request", "Nothing to update.");
+  const teamErr = await checkTeam(parsed.value.teamId, db);
+  if (teamErr) return teamErr as AgentServiceResult<never>;
+  const data: Record<string, unknown> = { ...parsed.value };
+  // A changed schedule counts from now, so editing it never fires a burst of missed slots.
+  if (data.schedule !== undefined && data.schedule !== loaded.value.schedule) data.lastWokeAt = loaded.value.lastWokeAt ?? new Date();
+  const row = await db.agent.update({ where: { id: loaded.value.id }, data });
+  return { ok: true, value: await details(row, new Date(), db) };
+}
+
+/** Deletes the agent and its cycle history. Its tasks stay (agentId cleared); proposals stay. */
+export async function deleteAgent(id: unknown, db: Db = prisma): Promise<AgentServiceResult<{ id: string; deleted: true }>> {
+  const loaded = await loadAgent(id, db);
+  if (!loaded.ok) return loaded;
+  await db.agent.delete({ where: { id: loaded.value.id } });
+  return { ok: true, value: { id: loaded.value.id, deleted: true } };
+}
+
+/**
+ * Wake an agent: queue one cycle (the worker runs it within ~30 s). Refused (409) while a cycle
+ * is in flight, once the goal is reached, or while a budget is used up — that also sets the agent
+ * blocked. A manual wake works on a paused agent, and on a blocked one whose budget was raised
+ * (it becomes active again). Schedules and event triggers only wake active agents.
+ */
+export async function wakeAgent(
+  id: unknown,
+  opts: { trigger?: CycleTrigger; detail?: string | null; now?: Date } = {},
+  db: Db = prisma,
+): Promise<AgentServiceResult<PublicCycle>> {
+  const loaded = await loadAgent(id, db);
+  if (!loaded.ok) return loaded;
+  const a = loaded.value;
+  const trigger = opts.trigger ?? "manual";
+  const now = opts.now ?? new Date();
+  if (a.status === "completed") return fail(409, "agent_completed", `${a.name} has reached its goal. Set its status to active to wake it again.`);
+  if (trigger !== "manual" && a.status !== "active") return fail(409, "agent_inactive", `${a.name} is ${a.status}.`);
+  if (await inFlightCycle(a.id, db)) return fail(409, "cycle_in_flight", `${a.name} is already in a cycle — wait for it to finish.`);
+
+  const reason = budgetBlockReason(budgetsOf(a), await agentSpend(a.id, now, db));
+  if (reason) {
+    if (a.status !== "blocked") await blockAgent(a.id, reason, db);
+    await db.agentCycle.create({ data: { agentId: a.id, trigger, triggerDetail: opts.detail ?? null, status: "blocked", error: reason, finishedAt: now, createdAt: now } });
+    return fail(409, "budget_exceeded", `${a.name} is blocked: ${reason} Raise the budget to continue.`);
+  }
+
+  // Claim the wake on lastWokeAt so two workers (or a click and the schedule) can't both queue one.
+  const claim = await db.agent.updateMany({
+    where: { id: a.id, lastWokeAt: a.lastWokeAt ?? null },
+    data: { lastWokeAt: now, ...(a.status === "blocked" ? { status: "active", statusReason: null } : {}) },
+  });
+  if (claim.count !== 1) return fail(409, "cycle_in_flight", `${a.name} was just woken.`);
+  const cycle = await db.agentCycle.create({ data: { agentId: a.id, trigger, triggerDetail: opts.detail ?? null, status: "queued", createdAt: now } });
+  return { ok: true, value: serializeCycle(cycle) };
+}
+
+// ---------------------------------------------------------------------------------------
+// The cycle runner
+// ---------------------------------------------------------------------------------------
+
+async function lastResultLine(taskId: string, db: Db): Promise<string | null> {
+  const row = await db.taskLog.findFirst({ where: { taskId, level: "info" }, orderBy: { createdAt: "desc" }, select: { content: true } });
+  return row?.content ? String(row.content).replace(/## Test Plan[\s\S]*/i, "").trim() || null : null;
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function buildSummaryFor(a: any, cycle: any, spend: { week: Spend; goal: Spend }, now: Date, db: Db): Promise<string> {
+  const exclude = await cycleTaskIds(a.id, db);
+  const taskSelect = { id: true, title: true, status: true, reviewStatus: true, prUrl: true, updatedAt: true };
+  const [open, ended, pending, decided, cycles] = await Promise.all([
+    db.task.findMany({ where: { agentId: a.id, id: { notIn: exclude }, isRecurringTemplate: false, status: { in: ACTIVE_TASK_STATUSES } }, select: taskSelect, orderBy: { createdAt: "asc" }, take: 30 }),
+    db.task.findMany({
+      where: { agentId: a.id, id: { notIn: exclude }, isRecurringTemplate: false, status: { in: [...FINISHED_TASK_STATUSES] }, updatedAt: { gte: new Date(now.getTime() - OUTCOME_LOOKBACK_MS) } },
+      select: taskSelect, orderBy: { updatedAt: "desc" }, take: 30,
+    }),
+    db.taskProposal.findMany({ where: { agentId: a.id, status: "pending" }, select: { id: true, title: true }, orderBy: { createdAt: "desc" }, take: 30 }),
+    db.taskProposal.findMany({
+      where: { agentId: a.id, status: { in: ["accepted", "dismissed"] }, decidedAt: { gte: new Date(now.getTime() - OUTCOME_LOOKBACK_MS) } },
+      select: { title: true, status: true, dismissReason: true }, orderBy: { decidedAt: "desc" }, take: 12,
+    }),
+    db.agentCycle.findMany({ where: { agentId: a.id, id: { not: cycle.id }, status: { in: ["completed", "idle", "failed", "blocked"] } }, orderBy: { createdAt: "desc" }, take: 3, select: { createdAt: true, status: true, summary: true, triageReason: true, error: true } }),
+  ]);
+  const outcomes: SummaryTask[] = [];
+  for (const t of ended.slice(0, 12)) outcomes.push({ ...t, result: await lastResultLine(t.id, db) });
+  return buildCycleSummary({
+    agent: {
+      name: a.name, goal: a.goal, successMetric: a.successMetric, metricTarget: a.metricTarget, metricCurrent: a.metricCurrent,
+      instructions: a.instructions, memory: a.memory, repos: parseStoredRepos(a.repos), maxNewTasksPerCycle: a.maxNewTasksPerCycle,
+    },
+    trigger: cycle.trigger,
+    triggerDetail: cycle.triggerDetail,
+    openTodos: open,
+    recentOutcomes: [...outcomes, ...ended.slice(12)],
+    pendingProposals: pending,
+    recentDecisions: decided.map((d: { title: string; status: string; dismissReason: string | null }) => ({ title: d.title, status: d.status, reason: d.dismissReason })),
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    recentCycles: cycles.map((c: any) => ({ createdAt: c.createdAt, status: c.status, summary: c.summary ?? c.triageReason ?? c.error ?? null })),
+    spend,
+    budgets: budgetsOf(a),
+    now,
+  });
+}
+
+/**
+ * Run a queued cycle up to its planning task: budget check, summary, triage (fast model), then —
+ * only when there's work — create the planning run on the strong tier. Returns the cycle.
+ */
+export async function processQueuedCycle(cycleId: string, deps: CycleDeps = {}, now: Date = new Date(), db: Db = prisma): Promise<PublicCycle | null> {
+  const claim = await db.agentCycle.updateMany({ where: { id: cycleId, status: "queued" }, data: { status: "triaging" } });
+  if (claim.count !== 1) return null;
+  const cycle = await db.agentCycle.findUnique({ where: { id: cycleId } });
+  const finish = async (data: Record<string, unknown>) => serializeCycle(await db.agentCycle.update({ where: { id: cycleId }, data: { finishedAt: now, ...data } }));
+  try {
+    const a = await db.agent.findUnique({ where: { id: cycle.agentId } });
+    if (!a) return finish({ status: "failed", error: "The agent was deleted." });
+    const budgets = budgetsOf(a);
+    const spend = await agentSpend(a.id, now, db);
+    const before = budgetBlockReason(budgets, spend);
+    if (before) {
+      await blockAgent(a.id, before, db);
+      return finish({ status: "blocked", error: before });
+    }
+    const summary = await buildSummaryFor(a, cycle, spend, now, db);
+    await db.agentCycle.update({ where: { id: cycleId }, data: { inputSummary: summary } });
+
+    // Triage: one cheap call on the fast model. No usable model or an unreadable reply → escalate.
+    let cycleSpend: Spend = ZERO_SPEND;
+    let triageNote: string | null = null;
+    if (a.triageEnabled) {
+      let verdict: { work: boolean | null; reason: string } = { work: null, reason: "" };
+      try {
+        const r = await (deps.triage ?? defaultTriage)(summary);
+        if (r) {
+          verdict = parseTriageReply(r.text);
+          cycleSpend = { usd: r.cost ?? 0, tokens: r.inputTokens + r.outputTokens };
+          await db.agentCycle.update({
+            where: { id: cycleId },
+            data: {
+              triageResult: verdict.work === null ? "unclear" : verdict.work ? "work" : "no_work",
+              triageReason: verdict.reason || null, triageModel: r.model,
+              triageInputTokens: r.inputTokens, triageOutputTokens: r.outputTokens, triageCost: r.cost,
+            },
+          });
+        } else {
+          triageNote = "No fast model was available for triage; went straight to planning.";
+          await db.agentCycle.update({ where: { id: cycleId }, data: { triageResult: "skipped", triageReason: triageNote } });
+        }
+      } catch (err) {
+        triageNote = `Triage failed (${err instanceof Error ? err.message : String(err)}); went straight to planning.`;
+        await db.agentCycle.update({ where: { id: cycleId }, data: { triageResult: "skipped", triageReason: triageNote.slice(0, 500) } });
+      }
+      const totals = { inputTokens: cycleSpend.tokens || null, estimatedCost: cycleSpend.usd || null };
+      if (verdict.work === false) {
+        return finish({ status: "idle", summary: verdict.reason || "Nothing to do.", ...totals, outputTokens: null });
+      }
+      const after = budgetBlockReason(budgets, { week: addSpend(spend.week, cycleSpend), goal: addSpend(spend.goal, cycleSpend), cycle: cycleSpend });
+      if (after) {
+        await blockAgent(a.id, after, db);
+        return finish({ status: "blocked", error: after, ...totals });
+      }
+    }
+
+    // Planning: ONE read-only run on the strong tier, capped by the remaining headroom.
+    const tier = "strong" as const;
+    const pick = await (deps.resolveTier ?? defaultResolveTier)(tier).catch(() => null);
+    const headroom = remainingBudget(budgets, { week: addSpend(spend.week, cycleSpend), goal: addSpend(spend.goal, cycleSpend), cycle: cycleSpend });
+    const repos = parseStoredRepos(a.repos);
+    const created = await createTaskFromInput({
+      createdByUserId: a.createdByUserId ?? null,
+      agentId: a.id,
+      title: `Agent cycle: ${a.name}`,
+      description: buildCycleDescription({ name: a.name, maxActions: a.maxNewTasksPerCycle, repoAliases: repos.map((r) => r.alias), hasTeam: !!a.teamId }),
+      context: triageNote ? `${summary}\n\n(${triageNote})` : summary,
+      repos: repos.map((r) => ({ url: r.url, alias: r.alias })),
+      workload: "coding",
+      outputType: "result",
+      teamId: null,
+      allowSubtasks: false,
+      createValidationTask: false,
+      connectors: parseStoredStringList(a.connectors),
+      pushToMain: false,
+      createPR: false,
+      labels: [CYCLE_TASK_LABEL],
+      autoStart: true,
+      ...(pick?.aiProviderId ? { aiProviderId: pick.aiProviderId } : {}),
+      ...(pick?.model ? { model: pick.model } : {}),
+      ...(headroom.usd !== null ? { costBudget: headroom.usd } : {}),
+      ...(headroom.tokens !== null ? { tokenBudget: Math.floor(headroom.tokens) } : {}),
+    });
+    if (!created.ok) return finish({ status: "failed", error: `Couldn't start the planning run: ${created.message}`, estimatedCost: cycleSpend.usd || null });
+    return serializeCycle(await db.agentCycle.update({ where: { id: cycleId }, data: { status: "planning", taskId: created.value.id, tier } }));
+  } catch (err) {
+    return finish({ status: "failed", error: `The cycle failed: ${err instanceof Error ? err.message : String(err)}` });
+  }
+}
+
+/**
+ * Finish a cycle whose planning run ended: read its actions, create the tasks (owned by the agent,
+ * its team/connectors/repos, capped by the budget headroom) and proposals, update memory/metric,
+ * record everything on the cycle, then re-check the budgets. Claimed atomically.
+ */
+export async function finalizeCycle(cycleId: string, deps: CycleDeps = {}, now: Date = new Date(), db: Db = prisma): Promise<PublicCycle | null> {
+  const cycle = await db.agentCycle.findUnique({ where: { id: cycleId } });
+  if (!cycle || cycle.status !== "planning") return null;
+  const task = cycle.taskId ? await db.task.findUnique({ where: { id: cycle.taskId } }) : null;
+  if (task && !FINISHED_TASK_STATUSES.has(task.status)) return null;
+  const claim = await db.agentCycle.updateMany({ where: { id: cycleId, status: "planning" }, data: { status: "processing" } });
+  if (claim.count !== 1) return null;
+
+  const triage: Spend = { usd: cycle.triageCost ?? 0, tokens: (cycle.triageInputTokens ?? 0) + (cycle.triageOutputTokens ?? 0) };
+  const run: Spend = task ? { usd: task.estimatedCost ?? 0, tokens: tokensOf(task) } : ZERO_SPEND;
+  const totals = {
+    inputTokens: (cycle.triageInputTokens ?? 0) + (task ? tokensOf(task) - (task.outputTokens ?? 0) : 0) || null,
+    outputTokens: (cycle.triageOutputTokens ?? 0) + (task?.outputTokens ?? 0) || null,
+    estimatedCost: triage.usd + run.usd || null,
+  };
+  const finish = async (data: Record<string, unknown>) => serializeCycle(await db.agentCycle.update({ where: { id: cycleId }, data: { ...totals, finishedAt: now, ...data } }));
+
+  try {
+    const a = await db.agent.findUnique({ where: { id: cycle.agentId } });
+    if (!a) return finish({ status: "failed", error: "The agent was deleted." });
+    if (!task || (task.status !== "completed" && task.status !== "no_changes")) {
+      return finish({ status: "failed", error: task ? `The planning run ended as ${task.status}.` : "The planning run was deleted." });
+    }
+    // The planning run isn't work to review.
+    await db.task.update({ where: { id: task.id }, data: { reviewStatus: "done" } });
+    const repos = parseStoredRepos(a.repos);
+    const raw = (deps.readActions ?? readActionsFile)(task.id);
+    const parsed = raw === null ? null : parseAgentActions(raw, { repoAliases: repos.map((r) => r.alias), maxActions: a.maxNewTasksPerCycle });
+    if (!parsed) return finish({ status: "failed", error: raw === null ? `The planning run didn't write ${ACTIONS_FILE}.` : `${ACTIONS_FILE} wasn't a JSON object.` });
+
+    const actions: CycleAction[] = parsed.warnings.map((w) => ({ type: "warning", detail: w }));
+    const budgets = budgetsOf(a);
+    const spend = await agentSpend(a.id, now, db);
+    const block = budgetBlockReason(budgets, { ...spend, cycle: addSpend(triage, run) });
+    const agentUpdate: Record<string, unknown> = {};
+    if (parsed.memory !== null && parsed.memory !== a.memory) {
+      agentUpdate.memory = parsed.memory;
+      actions.push({ type: "memory", detail: "Memory updated." });
+    }
+    if (parsed.metricCurrent !== null) {
+      agentUpdate.metricCurrent = parsed.metricCurrent;
+      actions.push({ type: "metric", detail: `Metric now ${parsed.metricCurrent}${a.metricTarget !== null ? ` (target ${a.metricTarget})` : ""}.` });
+    }
+
+    if (block) {
+      if (parsed.tasks.length + parsed.proposals.length > 0) {
+        actions.push({ type: "warning", detail: `${parsed.tasks.length + parsed.proposals.length} action(s) not taken: ${block}` });
+      }
+    } else {
+      const headroom = remainingBudget(budgets, spend);
+      const share = (v: number | null) => (v === null || parsed.tasks.length === 0 ? null : v / parsed.tasks.length);
+      let prevId: string | null = null;
+      for (const t of parsed.tasks) {
+        const taskRepos = t.repos ? repos.filter((r) => t.repos!.includes(r.alias)) : repos;
+        const costBudget = capBudget(undefined, share(headroom.usd));
+        const tokenBudget = capBudget(undefined, share(headroom.tokens));
+        const created = await createTaskFromInput({
+          createdByUserId: a.createdByUserId ?? null,
+          agentId: a.id,
+          title: t.title,
+          description: t.description,
+          context: buildAgentTaskContext(a, t.context),
+          repos: taskRepos.map((r) => ({ url: r.url, alias: r.alias })),
+          ...(taskRepos.length === 0 ? { outputType: "result" } : {}),
+          ...(a.teamId ? { teamId: a.teamId } : {}),
+          connectors: parseStoredStringList(a.connectors),
+          labels: [AGENT_TASK_LABEL],
+          allowSubtasks: false,
+          autoStart: true,
+          ...(t.dependsOnPrevious && prevId ? { dependsOnTaskId: prevId } : {}),
+          ...(costBudget !== null ? { costBudget } : {}),
+          ...(tokenBudget !== null ? { tokenBudget: Math.max(1, Math.floor(tokenBudget)) } : {}),
+        });
+        if (created.ok) {
+          prevId = created.value.id;
+          actions.push({ type: "task", id: created.value.id, title: t.title });
+        } else {
+          actions.push({ type: "warning", title: t.title, detail: `Task not created: ${created.message}` });
+        }
+      }
+      for (const p of parsed.proposals) {
+        const repo = (p.repo ? repos.find((r) => r.alias === p.repo) : repos[0]) ?? null;
+        const row = await db.taskProposal.create({
+          data: {
+            agentId: a.id,
+            repoUrl: repo?.url ?? "",
+            repoKey: repo ? normalizeScope(repo.url) : "",
+            repoAlias: repo?.alias ?? "",
+            title: p.title,
+            description: p.description,
+            rationale: p.rationale,
+          },
+        });
+        actions.push({ type: "proposal", id: row.id, title: p.title });
+      }
+      if (parsed.goalReached) {
+        agentUpdate.status = "completed";
+        agentUpdate.statusReason = parsed.summary || "The agent reported its goal reached.";
+        actions.push({ type: "goal", detail: "Goal reached — the agent stops waking on its schedule." });
+      }
+    }
+    if (Object.keys(agentUpdate).length) await db.agent.update({ where: { id: a.id }, data: agentUpdate });
+    const created = actions.filter((x) => x.type === "task").length;
+    const proposed = actions.filter((x) => x.type === "proposal").length;
+    await db.taskLog.create({
+      data: { taskId: task.id, level: "system", content: `Agent cycle: ${created} task(s) created, ${proposed} proposal(s) added${block ? ` — blocked: ${block}` : ""}.` },
+    }).catch(() => {});
+    if (block) {
+      await blockAgent(a.id, block, db);
+      return finish({ status: "blocked", error: block, summary: parsed.summary || null, actions: JSON.stringify(actions) });
+    }
+    return finish({ status: "completed", summary: parsed.summary || null, actions: JSON.stringify(actions) });
+  } catch (err) {
+    return finish({ status: "failed", error: `Processing the actions failed: ${err instanceof Error ? err.message : String(err)}` });
+  }
+}
+
+/** Ended tasks / decided proposals of the agent since `since` — the event triggers' input. */
+async function agentEvents(agentId: string, since: Date, db: Db): Promise<AgentEvent[]> {
+  const exclude = await cycleTaskIds(agentId, db);
+  const [tasks, proposals] = await Promise.all([
+    db.task.findMany({
+      where: { agentId, id: { notIn: exclude }, status: { in: [...FINISHED_TASK_STATUSES] }, updatedAt: { gt: since } },
+      select: { id: true, title: true, status: true, updatedAt: true }, take: 50,
+    }),
+    db.taskProposal.findMany({ where: { agentId, decidedAt: { gt: since } }, select: { id: true, title: true, decidedAt: true }, take: 50 }),
+  ]);
+  const out: AgentEvent[] = [];
+  for (const t of tasks) {
+    const kind = taskEventKind(t.status);
+    if (kind) out.push({ kind, at: t.updatedAt, id: t.id, title: t.title });
+  }
+  for (const p of proposals) out.push({ kind: "proposal_decided", at: p.decidedAt, id: p.id, title: p.title });
+  return out;
+}
+
+/**
+ * The worker's agent tick (every 30 s, one pass at a time): fail interrupted cycles, run queued
+ * ones up to their planning task, finish cycles whose planning run ended, enforce budgets on
+ * agents with open work, then queue a cycle for every active agent whose schedule is due or whose
+ * event trigger fired.
+ */
+export async function runAgentCycleTick(now: Date = new Date(), deps: CycleDeps = {}, db: Db = prisma): Promise<{ queued: string[]; processed: number; finalized: number; blocked: string[] }> {
+  const result = { queued: [] as string[], processed: 0, finalized: 0, blocked: [] as string[] };
+  await db.agentCycle.updateMany({
+    where: { status: { in: ["triaging", "processing"] }, createdAt: { lt: new Date(now.getTime() - STALE_CYCLE_MS) } },
+    data: { status: "failed", error: "The cycle was interrupted (worker restart).", finishedAt: now },
+  });
+
+  const agents = await db.agent.findMany({ where: { status: { in: ["active", "paused", "blocked"] } } });
+  for (const a of agents) {
+    if (a.status === "blocked") continue;
+    const reason = budgetBlockReason(budgetsOf(a), await agentSpend(a.id, now, db));
+    if (reason) {
+      await blockAgent(a.id, reason, db);
+      result.blocked.push(a.name);
+      continue;
+    }
+    if (a.status !== "active" || (await inFlightCycle(a.id, db))) continue;
+    const state = { status: a.status, schedule: a.schedule, createdAt: a.createdAt, lastWokeAt: a.lastWokeAt, inFlight: false };
+    let wake: { trigger: CycleTrigger; detail: string | null } | null = isScheduleDue(state, now, nextCronAfter) ? { trigger: "schedule", detail: a.schedule } : null;
+    const triggers = parseStoredTriggers(a.triggers);
+    if (!wake && triggers.length) wake = pickEventTrigger({ ...state, triggers }, await agentEvents(a.id, a.lastWokeAt ?? a.createdAt, db), now);
+    if (!wake) continue;
+    const r = await wakeAgent(a.id, { trigger: wake.trigger, detail: wake.detail, now }, db);
+    if (r.ok) result.queued.push(a.name);
+    else if (r.code === "budget_exceeded") result.blocked.push(a.name);
+  }
+
+  for (const c of await db.agentCycle.findMany({ where: { status: "queued" }, select: { id: true }, orderBy: { createdAt: "asc" } })) {
+    if (await processQueuedCycle(c.id, deps, now, db)) result.processed++;
+  }
+  for (const c of await db.agentCycle.findMany({ where: { status: "planning" }, select: { id: true } })) {
+    if (await finalizeCycle(c.id, deps, now, db)) result.finalized++;
+  }
+  return result;
+}
+
+// ---------------------------------------------------------------------------------------
+// Sidebar
+// ---------------------------------------------------------------------------------------
+
+/** ShellData.agents: one row per agent, never throwing (the table may predate the migration). */
+export async function loadShellAgents(now: Date = new Date(), db: Db = prisma): Promise<ReturnType<typeof agentShellRow>[]> {
+  try {
+    const agents = await db.agent.findMany({ orderBy: { createdAt: "asc" }, take: 20 });
+    const out: ReturnType<typeof agentShellRow>[] = [];
+    for (const a of agents) {
+      const [inFlight, running, needsReview] = await Promise.all([
+        inFlightCycle(a.id, db),
+        db.task.count({ where: { agentId: a.id, status: "running" } }),
+        db.task.count({ where: { agentId: a.id, OR: [{ reviewStatus: "in_review" }, { status: "awaiting_approval" }] } }),
+      ]);
+      const next = nextScheduledWake({ status: a.status, schedule: a.schedule, createdAt: a.createdAt, lastWokeAt: a.lastWokeAt, inFlight: !!inFlight }, now, nextCronAfter);
+      out.push(agentShellRow({ id: a.id, name: a.name, status: a.status, statusReason: a.statusReason, working: !!inFlight || running > 0, needsReview, nextWakeAt: next }, now));
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}

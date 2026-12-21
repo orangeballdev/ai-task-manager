@@ -168,6 +168,8 @@ export interface CreateTaskInput extends WorkloadFieldsInput {
   reviewMetadata?: unknown;
   /** Private notes (not shown to an agent). */
   notes?: string;
+  /** The Agent that owns the task (its cycle runs and the tasks they create). Internal. */
+  agentId?: string | null;
 }
 
 /**
@@ -255,6 +257,7 @@ export async function createTaskFromInput(input: CreateTaskInput): Promise<Actio
   const task = await prisma.task.create({
     data: {
       createdByUserId: input.createdByUserId ?? null,
+      agentId: input.agentId ?? null,
       title: (title?.trim() || description.trim().slice(0, 80)),
       description: description.trim(),
       context: context?.trim() || null,
