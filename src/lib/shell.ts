@@ -4,6 +4,7 @@
 // hand-off and the command palette's filtering. No I/O — unit-tested in
 // src/lib/__tests__/shell.test.ts; the DB half is src/lib/shell-store.ts.
 import { columnFor } from "./kanban-column";
+import { parseFileReviews } from "./file-review";
 import type { Task } from "./types";
 
 // ---------------------------------------------------------------------------------------
@@ -28,11 +29,16 @@ export const STATUS_TONE_CLASS: Record<StatusTone, string> = {
 };
 
 /** The fields of a task the shell needs (a subset of Task, so lean queries suffice). */
-export type ShellTaskInput = Pick<Task, "status" | "reviewStatus" | "prUrl" | "prUrls"> & {
+export interface ShellTaskInput {
+  /** A TaskStatus; typed as string so raw DB rows fit. */
+  status: string;
+  reviewStatus: string | null;
+  prUrl: string | null;
+  prUrls: string | null;
   scheduledFor?: Date | string | null;
   isEnabled?: boolean;
   fileReviews?: string | null;
-};
+}
 
 /** True when the task can't move without the user: awaiting a decision, or finished and unreviewed. */
 export function needsUser(task: ShellTaskInput): boolean {
@@ -46,18 +52,8 @@ export function needsUser(task: ShellTaskInput): boolean {
  * user has looked at it. Dragging to Done (reviewStatus "done") leaves the column.
  */
 export function isUnreviewedInReview(task: ShellTaskInput): boolean {
-  if (columnFor(task as Task) !== "in_review") return false;
-  return !hasFileReviewDecision(task.fileReviews);
-}
-
-function hasFileReviewDecision(raw: string | null | undefined): boolean {
-  if (!raw) return false;
-  try {
-    const parsed = JSON.parse(raw) as Record<string, { decision?: string }>;
-    return Object.values(parsed ?? {}).some((e) => e && typeof e === "object" && !!e.decision);
-  } catch {
-    return false;
-  }
+  if (columnFor(task as unknown as Task) !== "in_review") return false;
+  return Object.keys(parseFileReviews(task.fileReviews)).length === 0;
 }
 
 function formatScheduled(when: Date, now: Date): string {
@@ -97,7 +93,7 @@ export function recentRowStatus(task: ShellTaskInput, now: Date = new Date()): {
       return { label: "Queued", tone: "idle", needsYou };
     }
   }
-  const col = columnFor(task as Task);
+  const col = columnFor(task as unknown as Task);
   if (col === "in_review") return { label: "In review", tone: "review", needsYou };
   if (col === "done") return { label: "Done", tone: "muted", needsYou };
   return { label: "Idle", tone: "idle", needsYou };

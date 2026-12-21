@@ -1634,7 +1634,7 @@ export function KanbanBoard({ tasks: initialTasks, initialWorkload, workloads: e
   }, []);
 
   // Following another workload icon in the rail re-renders this page with a new ?workload.
-  const firstWorkload = useRef(initialWorkload);
+  const firstWorkload = useRef<string | null | undefined>(initialWorkload);
   useEffect(() => {
     if (initialWorkload === firstWorkload.current) return;
     firstWorkload.current = initialWorkload;

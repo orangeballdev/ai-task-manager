@@ -70,7 +70,8 @@ export async function loadNeedsYouTasks(): Promise<ShellTask[]> {
       isRecurringTemplate: false,
       OR: [
         { status: "awaiting_approval" },
-        { status: { in: ["completed", "no_changes"] }, NOT: { reviewStatus: "done" } },
+        // `not: "done"` alone would drop NULL rows (SQL NULL semantics), so NULL is listed explicitly.
+        { status: { in: ["completed", "no_changes"] }, OR: [{ reviewStatus: null }, { reviewStatus: { not: "done" } }] },
       ],
     },
     select: SHELL_TASK_SELECT,

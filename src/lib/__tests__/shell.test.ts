@@ -49,7 +49,7 @@ test("finished and unreviewed work is 'In review' in violet with the dot", () =>
 });
 
 test("In Review with a per-file review decision no longer needs the user", () => {
-  const reviewed = t({ status: "completed", reviewStatus: "in_review", fileReviews: JSON.stringify({ "a.html": { decision: "approved" } }) });
+  const reviewed = t({ status: "completed", reviewStatus: "in_review", fileReviews: JSON.stringify({ "a.html": { decision: "approved", at: "2026-12-21T10:00:00Z" } }) });
   assert.equal(recentRowStatus(reviewed, NOW).label, "In review");
   assert.equal(needsUser(reviewed), false);
 });
@@ -60,7 +60,7 @@ test("Done (dragged or no changes to review) is grey with no dot", () => {
 });
 
 test("failures are red, never with the needs-you dot", () => {
-  for (const status of ["failed", "timedout"]) {
+  for (const status of ["failed", "timedout"] as const) {
     assert.deepEqual(recentRowStatus(t({ status }), NOW), { label: "Failed", tone: "blocked", needsYou: false });
   }
 });
