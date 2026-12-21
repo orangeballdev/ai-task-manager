@@ -25,13 +25,13 @@ export function renderInline(text: string): ReactNode {
   });
 }
 
-export function Prose({ text, className = "text-sm text-muted-foreground max-w-2xl" }: { text: string; className?: string }) {
+export function Prose({ text, className = "text-sm text-muted-foreground" }: { text: string; className?: string }) {
   return <p className={className}>{renderInline(text)}</p>;
 }
 
 export function ProseList({ items }: { items: string[] }) {
   return (
-    <ul className="text-sm text-muted-foreground list-disc pl-5 flex flex-col gap-1.5 max-w-2xl">
+    <ul className="text-sm text-muted-foreground list-disc pl-5 flex flex-col gap-1.5">
       {items.map((item) => <li key={item}>{renderInline(item)}</li>)}
     </ul>
   );

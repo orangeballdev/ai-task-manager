@@ -152,26 +152,18 @@ export function ToolCallRow({ call }: { call: ChatToolCall }) {
   );
 }
 
-/**
- * Keeps running text (paragraphs, lists, quotes, headings) at a readable line
- * length now that the chat column is wider. Code blocks, tables, tool rows and
- * confirmation cards aren't matched, so they still use the full column width.
- */
-const PROSE_MEASURE_CLASS =
-  "[&_p]:max-w-[75ch] [&_ul]:max-w-[75ch] [&_ol]:max-w-[75ch] [&_blockquote]:max-w-[75ch] [&_h1]:max-w-[75ch] [&_h2]:max-w-[75ch] [&_h3]:max-w-[75ch] [&_h4]:max-w-[75ch]";
-
 function UserMessage({ message, conversationId }: { message: ChatMessageView; conversationId: string | null }) {
   return (
     <div data-testid="message-user" className="flex flex-col items-end gap-2">
       {message.attachments && message.attachments.length > 0 && (
-        <div className="flex flex-wrap justify-end gap-2 max-w-[min(85%,48rem)]">
+        <div className="flex flex-wrap justify-end gap-2 max-w-[85%]">
           {message.attachments.map((a) => (
             <AttachmentChip key={a.id} attachment={a} href={conversationId ? attachmentUrl(conversationId, a.id) : undefined} />
           ))}
         </div>
       )}
       {message.text && (
-        <div className="max-w-[min(85%,48rem)] rounded-2xl bg-muted px-4 py-2.5 text-[15px] leading-relaxed text-foreground whitespace-pre-wrap break-words">
+        <div className="max-w-[85%] rounded-2xl bg-muted px-4 py-2.5 text-[15px] leading-relaxed text-foreground whitespace-pre-wrap break-words">
           {message.text}
         </div>
       )}
@@ -248,7 +240,7 @@ function AssistantMessage({
       {message.parts.map((part, i) => {
         if (part.type === "text") {
           return (
-            <div key={i} className={`text-[15px] leading-relaxed text-foreground ${PROSE_MEASURE_CLASS}`}>
+            <div key={i} className="text-[15px] leading-relaxed text-foreground">
               <MarkdownContent content={part.text} />
             </div>
           );

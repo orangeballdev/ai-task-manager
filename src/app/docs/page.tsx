@@ -8,7 +8,7 @@ export default function DocsIndexPage() {
     <div className="flex flex-col gap-6">
       <div className="flex flex-col gap-2">
         <h1 className="text-3xl font-bold">Documentation</h1>
-        <p className="text-muted-foreground max-w-2xl">
+        <p className="text-muted-foreground">
           Everything you need to drive the Task Manager from outside the UI — create tasks,
           kick them off, and pull results back into your own tools — either from code with the
           REST API, or by chatting with an AI assistant through the MCP server.

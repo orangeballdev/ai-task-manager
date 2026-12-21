@@ -31,14 +31,14 @@ function QueuedItem({
   return (
     <div data-testid="message-queued" className="flex flex-col items-end gap-2">
       {message.attachments.length > 0 && (
-        <div className="flex max-w-[min(85%,48rem)] flex-wrap justify-end gap-2 opacity-60">
+        <div className="flex max-w-[85%] flex-wrap justify-end gap-2 opacity-60">
           {message.attachments.map((a) => (
             <AttachmentChip key={a.id} attachment={{ name: a.name, mimeType: a.mimeType, size: a.size ?? 0 }} />
           ))}
         </div>
       )}
       {editing ? (
-        <div className="w-full max-w-[min(85%,48rem)] rounded-2xl border border-border bg-muted/40 p-2">
+        <div className="w-full max-w-[85%] rounded-2xl border border-border bg-muted/40 p-2">
           <textarea
             value={draft}
             autoFocus
@@ -79,7 +79,7 @@ function QueuedItem({
         </div>
       ) : (
         message.text && (
-          <div className="max-w-[min(85%,48rem)] rounded-2xl border border-dashed border-border bg-muted/40 px-4 py-2.5 text-[15px] leading-relaxed text-foreground/60 whitespace-pre-wrap break-words">
+          <div className="max-w-[85%] rounded-2xl border border-dashed border-border bg-muted/40 px-4 py-2.5 text-[15px] leading-relaxed text-foreground/60 whitespace-pre-wrap break-words">
             {message.text}
           </div>
         )

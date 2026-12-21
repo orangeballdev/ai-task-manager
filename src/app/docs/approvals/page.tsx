@@ -12,7 +12,7 @@ export default function ApprovalsDocsPage() {
     <div className="flex flex-col gap-14 pb-24">
       <section id="overview" className="scroll-mt-6 flex flex-col gap-4">
         <h1 className="text-3xl font-bold">{d.title}</h1>
-        <Prose text={d.intro} className="text-muted-foreground max-w-2xl" />
+        <Prose text={d.intro} className="text-muted-foreground" />
         <p className="text-sm text-muted-foreground">
           Manage global rules in{" "}
           <Link href="/settings/approvals" className="text-primary hover:underline">Settings → Rules &amp; Permissions</Link>.

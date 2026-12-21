@@ -90,14 +90,11 @@ interface ConversationDetail {
 }
 
 /**
- * Shared width of the conversation column. The message list, composer and
- * disclaimer all use it so they stay aligned. 768px on phones/tablets, 1024px
- * from the `lg` breakpoint (1024px viewport) and 1088px from `2xl` (1536px),
- * so laptop and wide screens use more of the empty space either side.
- * Long-form prose inside messages keeps its own readable measure (see
- * ChatMessages); code blocks, tables and cards use the full column.
+ * Shared width of the conversation column: the full width available, like every
+ * other page. The message list, composer and disclaimer all use it so they stay
+ * aligned.
  */
-const CHAT_COLUMN_CLASS = "mx-auto w-full max-w-3xl lg:max-w-[64rem] 2xl:max-w-[68rem]";
+const CHAT_COLUMN_CLASS = "w-full";
 
 const SUGGESTIONS = [
   "What failed in the last day, and why?",
@@ -1125,8 +1122,8 @@ export function ChatApp() {
               <ClaudeSpark className="size-7 sm:size-8" />
               What should we get done?
             </h2>
-            <div className="w-full max-w-2xl lg:max-w-3xl">{composer}</div>
-            <div className="mt-4 flex w-full max-w-2xl lg:max-w-3xl flex-wrap justify-center gap-2">
+            <div className="w-full">{composer}</div>
+            <div className="mt-4 flex w-full flex-wrap justify-center gap-2">
               {SUGGESTIONS.map((s) => (
                 <button
                   key={s}

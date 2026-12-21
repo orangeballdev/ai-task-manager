@@ -23,7 +23,7 @@ export default function ApiDocsPage() {
     <div className="flex flex-col gap-14 pb-24">
       <section id="overview" className="scroll-mt-6 flex flex-col gap-4">
         <h1 className="text-3xl font-bold">{API_DOC.title}</h1>
-        <Prose text={API_DOC.intro} className="text-muted-foreground max-w-2xl" />
+        <Prose text={API_DOC.intro} className="text-muted-foreground" />
 
         <div className="flex flex-col gap-3 rounded-lg border border-border bg-muted/30 p-4">
           <h2 className="text-sm font-semibold">Authentication</h2>
@@ -54,7 +54,7 @@ export default function ApiDocsPage() {
               <code className="text-sm font-mono text-muted-foreground">{endpoint.path}</code>
             </div>
             <h2 className="text-xl font-semibold">{endpoint.summary}</h2>
-            <p className="text-sm text-muted-foreground max-w-2xl whitespace-pre-line">{endpoint.description}</p>
+            <p className="text-sm text-muted-foreground whitespace-pre-line">{endpoint.description}</p>
             {endpoint.codeExample && (
               <div className="flex flex-col gap-1.5 mt-2">
                 <h3 className="text-sm font-semibold">{endpoint.codeExample.title}</h3>

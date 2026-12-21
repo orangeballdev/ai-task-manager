@@ -20,7 +20,7 @@ export default function McpDocsPage() {
       {/* ---------------------------------------------------------------- Overview */}
       <section id="overview" className="scroll-mt-6 flex flex-col gap-4">
         <h1 className="text-3xl font-bold">{d.title}</h1>
-        <Prose text={d.intro} className="text-muted-foreground max-w-2xl" />
+        <Prose text={d.intro} className="text-muted-foreground" />
 
         <div className="grid sm:grid-cols-3 gap-3">
           <div className="rounded-lg border border-border p-4 flex flex-col gap-1">
@@ -50,7 +50,7 @@ export default function McpDocsPage() {
           <Prose text={d.oauthIntro} />
           <McpSetupSnippets oauth />
           <ProseList items={d.oauthNotes} />
-          <div className="max-w-2xl">
+          <div>
             <ProseTable rows={d.oauthEndpoints} />
           </div>
         </div>
@@ -60,7 +60,7 @@ export default function McpDocsPage() {
           <Prose text={d.tokenSectionIntro} />
           <h4 className="font-medium text-sm mt-2">Create an access token</h4>
           <Prose text={d.tokenIntro} />
-          <div className="max-w-2xl">
+          <div>
             <ProseTable rows={d.tokenAccess} />
           </div>
           <Prose text={d.tokenNote} />
@@ -154,7 +154,7 @@ export default function McpDocsPage() {
                   <code className="text-sm font-mono">{tool.name}</code>
                   <span className="text-sm text-muted-foreground">— {tool.title}</span>
                 </div>
-                <p className="text-sm text-muted-foreground max-w-2xl">{tool.description}</p>
+                <p className="text-sm text-muted-foreground">{tool.description}</p>
                 <ParamsTable title="Arguments" params={schemaParams(tool.inputSchema)} />
               </div>
             ))}
