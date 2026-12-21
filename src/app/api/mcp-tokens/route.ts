@@ -18,7 +18,8 @@ const SELECT = {
 } as const;
 
 export async function GET() {
-  const tokens = await prisma.mcpToken.findMany({ orderBy: { createdAt: "desc" }, select: SELECT });
+  // Per-run tokens the worker mints for task runs (taskId set) are internal and short-lived.
+  const tokens = await prisma.mcpToken.findMany({ where: { taskId: null }, orderBy: { createdAt: "desc" }, select: SELECT });
   return NextResponse.json(tokens);
 }
 

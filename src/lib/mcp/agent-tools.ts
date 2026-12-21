@@ -1,7 +1,14 @@
 // MCP tools for Agents — long-lived, goal-driven team members that own tasks (src/lib/agents.ts).
 // Same service layer (src/lib/agents-store.ts) as /api/v1/agents* and the Agents page.
 import { McpToolError, type McpToolDefinition } from "./protocol";
-import { AGENT_STATUSES, AGENT_TRIGGERS, BUDGET_FIELDS, MAX_NEW_TASKS_PER_CYCLE_LIMIT, SETTABLE_AGENT_STATUSES } from "@/lib/agents";
+import {
+  AGENT_STATUSES,
+  AGENT_TRIGGERS,
+  BUDGET_FIELDS,
+  MAX_NEW_TASKS_PER_CYCLE_LIMIT,
+  SETTABLE_AGENT_STATUSES,
+  selfModificationRefusal,
+} from "@/lib/agents";
 import {
   DEFAULT_MEMORY_CAP_TOKENS,
   DEFAULT_MEMORY_EXPIRY_CYCLES,
@@ -15,17 +22,23 @@ import {
 import { getAgentMemory, proposeMemoryNote, updateAgentMemory, type MemoryServiceResult } from "@/lib/agent-memory-store";
 import { CONNECTOR_TYPE_IDS } from "@/lib/connectors/registry";
 import {
+  agentRunCaller,
   createAgent,
   deleteAgent,
   getAgent,
   listAgents,
   listCycles,
+  listCyclesPage,
+  pauseAgent,
+  resumeAgent,
+  setAgentMetric,
   updateAgent,
   wakeAgent,
   type AgentServiceResult,
 } from "@/lib/agents-store";
 
-type Ctx = { createdByUserId?: string | null };
+/** createdByUserId: the assistant's signed-in user. callerTaskId: the task run calling (per-run token). */
+type Ctx = { createdByUserId?: string | null; callerTaskId?: string | null };
 type Tool = McpToolDefinition<unknown>;
 
 function unwrap<T>(result: AgentServiceResult<T> | MemoryServiceResult<T>): T {
@@ -34,6 +47,21 @@ function unwrap<T>(result: AgentServiceResult<T> | MemoryServiceResult<T>): T {
 }
 
 const userOf = (ctx: unknown): string | null => ((ctx ?? {}) as Ctx).createdByUserId ?? null;
+
+/**
+ * Self-modification guard. Agent runs connect to this app's own MCP server; the worker hands
+ * each run a per-run MCP token tied to its task (src/lib/mcp/run-tokens.ts), which /api/mcp
+ * passes on as ctx.callerTaskId. A call from a task owned by the target agent (directly or via
+ * a parent task), or from any agent's cycle run, may not change that agent's budgets, status,
+ * rules, memory or permissions — those tools throw instead.
+ */
+export async function assertNotSelfModifying(ctx: unknown, agentId: unknown, tool: string): Promise<void> {
+  const taskId = ((ctx ?? {}) as Ctx).callerTaskId;
+  if (!taskId) return;
+  const target = typeof agentId === "string" ? agentId.trim() : "";
+  const refusal = selfModificationRefusal(await agentRunCaller(taskId), target, tool);
+  if (refusal) throw new McpToolError(refusal);
+}
 
 /** The editable fields, shared by create_agent and update_agent. */
 const AGENT_FIELDS = {
@@ -139,7 +167,8 @@ const updateAgentTool: Tool = {
   annotations: { destructiveHint: false, idempotentHint: true },
   description:
     `Changes any of an agent's fields (only those given). status: ${SETTABLE_AGENT_STATUSES.join(" | ")} — paused stops ` +
-    "scheduled and triggered wakes (wake_agent still works); set active to resume a blocked agent after raising its budget.",
+    "scheduled and triggered wakes (wake_agent still works); set active to resume a blocked agent after raising its budget. " +
+    "Prefer pause_agent / resume_agent / set_agent_metric for those changes. Refused when called from a run of this agent.",
   inputSchema: {
     type: "object",
     properties: {
@@ -150,7 +179,8 @@ const updateAgentTool: Tool = {
     required: ["id"],
     additionalProperties: false,
   },
-  async handler(args) {
+  async handler(args, ctx) {
+    await assertNotSelfModifying(ctx, args.id, "update_agent");
     const { id, ...body } = args;
     return { updated: true, agent: unwrap(await updateAgent(id, body)) };
   },
@@ -164,9 +194,11 @@ const wakeAgentTool: Tool = {
   description:
     "Queues one cycle now (the worker runs it within about 30 s): triage, then a planning run if there's work. Works on paused " +
     "agents too. Refused while a cycle is in flight, once the goal is reached, or while a budget is used up (the agent is then " +
-    "blocked). Follow it with get_agent (cycles: true) to see what it did.",
+    "blocked). Follow it with list_agent_cycles or get_agent (cycles: true) to see what it did. Refused when called from a run of this agent.",
   inputSchema: { type: "object", properties: { id: { type: "string", description: "Agent id." } }, required: ["id"], additionalProperties: false },
-  async handler(args) {
+  async handler(args, ctx) {
+    // Waking can also lift a block (status → active), and a run waking its own agent would loop.
+    await assertNotSelfModifying(ctx, args.id, "wake_agent");
     return { woken: true, cycle: unwrap(await wakeAgent(args.id, { trigger: "manual" })) };
   },
 };
@@ -176,10 +208,108 @@ const deleteAgentTool: Tool = {
   title: "Delete an agent",
   access: "write",
   annotations: { destructiveHint: true, idempotentHint: true },
-  description: "Deletes an agent and its cycle history. The tasks and proposals it created are kept (no longer owned by an agent).",
+  description:
+    "Deletes an agent and its cycle history. The tasks and proposals it created are kept (no longer owned by an agent). " +
+    "Confirm with the user first. Refused when called from a run of this agent.",
   inputSchema: { type: "object", properties: { id: { type: "string", description: "Agent id." } }, required: ["id"], additionalProperties: false },
-  async handler(args) {
+  async handler(args, ctx) {
+    await assertNotSelfModifying(ctx, args.id, "delete_agent");
     return unwrap(await deleteAgent(args.id));
+  },
+};
+
+
+const ID_ONLY = { type: "object", properties: { id: { type: "string", description: "Agent id (list_agents)." } }, required: ["id"], additionalProperties: false } as const;
+
+const pauseAgentTool: Tool = {
+  name: "pause_agent",
+  title: "Pause an agent",
+  access: "write",
+  annotations: { destructiveHint: false, idempotentHint: true },
+  description:
+    "Pauses an agent: no scheduled or event-triggered wakes until resume_agent (a cycle already running finishes; wake_agent " +
+    "still works). Its tasks keep running. Works from any status; pausing a paused agent changes nothing.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      id: { type: "string", description: "Agent id (list_agents)." },
+      reason: { type: "string", description: "Why — shown as the agent's status reason." },
+    },
+    required: ["id"],
+    additionalProperties: false,
+  },
+  async handler(args) {
+    return { paused: true, agent: unwrap(await pauseAgent(args.id, { reason: args.reason })) };
+  },
+};
+
+const resumeAgentTool: Tool = {
+  name: "resume_agent",
+  title: "Resume an agent",
+  access: "write",
+  annotations: { destructiveHint: false, idempotentHint: true },
+  description:
+    "Sets a paused or blocked agent active again so its schedule and triggers wake it. A blocked agent is only resumed when its " +
+    "budgets now allow it — raise the budget with update_agent first (or wait for the weekly window); otherwise it's refused " +
+    "and stays blocked. A completed agent is refused (set status active with update_agent). Confirm with the user first. " +
+    "Refused when called from a run of this agent.",
+  inputSchema: ID_ONLY,
+  async handler(args, ctx) {
+    await assertNotSelfModifying(ctx, args.id, "resume_agent");
+    return { resumed: true, agent: unwrap(await resumeAgent(args.id)) };
+  },
+};
+
+const setAgentMetricTool: Tool = {
+  name: "set_agent_metric",
+  title: "Set an agent's metric value",
+  access: "write",
+  annotations: { destructiveHint: false, idempotentHint: true },
+  description:
+    "Records the latest measured value of an agent's success metric (metricCurrent; null clears it), with an optional note kept " +
+    "on the agent (metricNote, e.g. where the number came from) and the time it was set. The next cycle sees the new value.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      id: { type: "string", description: "Agent id (list_agents)." },
+      value: { type: ["number", "null"], description: "The current value; null clears it." },
+      note: { type: "string", maxLength: 1000, description: "Optional note recorded with the value." },
+    },
+    required: ["id", "value"],
+    additionalProperties: false,
+  },
+  async handler(args) {
+    const agent = unwrap(await setAgentMetric(args.id, { value: args.value, note: args.note }));
+    return {
+      updated: true,
+      agent: { id: agent.id, name: agent.name, successMetric: agent.successMetric, metricTarget: agent.metricTarget, metricCurrent: agent.metricCurrent, metricNote: agent.metricNote, metricUpdatedAt: agent.metricUpdatedAt },
+    };
+  },
+};
+
+const listAgentCyclesTool: Tool = {
+  name: "list_agent_cycles",
+  title: "List an agent's cycles with their cost",
+  access: "read",
+  annotations: { readOnlyHint: true },
+  description:
+    "An agent's cycles (each wake), newest first, paged: id, trigger, status, triage verdict, model tier, planning task id, " +
+    "number of actions, summary, error, and the cost of each (costUsd = triage call + planning run; triageCostUsd; tokens). " +
+    "Also the total matching and their total cost. Page with offset → nextOffset. get_agent (cycles: true) returns full " +
+    "cycles with their inputs and actions.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      id: { type: "string", description: "Agent id (list_agents)." },
+      status: { type: "string", description: "Only cycles in this status (queued, triaging, idle, planning, processing, completed, blocked, failed)." },
+      limit: { type: "integer", minimum: 1, maximum: 100, description: "Default 20." },
+      offset: { type: "integer", minimum: 0, description: "For paging. Default 0." },
+    },
+    required: ["id"],
+    additionalProperties: false,
+  },
+  async handler(args) {
+    return unwrap(await listCyclesPage(args.id, { limit: args.limit, offset: args.offset, status: args.status }));
   },
 };
 
@@ -235,7 +365,8 @@ const updateAgentMemoryTool: Tool = {
     required: ["id"],
     additionalProperties: false,
   },
-  async handler(args) {
+  async handler(args, ctx) {
+    await assertNotSelfModifying(ctx, args.id, "update_agent_memory");
     const { id, ...body } = args;
     return { updated: true, memory: unwrap(await updateAgentMemory(id, body)) };
   },
@@ -271,6 +402,10 @@ export const AGENT_TOOLS: Tool[] = [
   createAgentTool,
   updateAgentTool,
   wakeAgentTool,
+  pauseAgentTool,
+  resumeAgentTool,
+  setAgentMetricTool,
+  listAgentCyclesTool,
   deleteAgentTool,
   getAgentMemoryTool,
   updateAgentMemoryTool,

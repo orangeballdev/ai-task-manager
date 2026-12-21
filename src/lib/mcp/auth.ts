@@ -8,6 +8,12 @@ export interface AuthedMcpToken {
   id: string;
   name: string;
   access: McpAccess;
+  /**
+   * Set only for a per-run token the worker minted for a task run (McpToken.taskId,
+   * src/lib/mcp-servers-runtime.ts): the task whose run is calling. Used by the agent
+   * self-modification guard (src/lib/mcp/agent-tools.ts).
+   */
+  taskId?: string | null;
 }
 
 export type McpAuthResult =
@@ -42,5 +48,5 @@ export async function authenticateMcpRequest(authorization: string | null): Prom
   // Best-effort — auth must not fail because this write hiccups.
   prisma.mcpToken.update({ where: { id: row.id }, data: { lastUsedAt: new Date() } }).catch(() => {});
 
-  return { ok: true, token: { id: row.id, name: row.name, access: normalizeMcpAccess(row.access) } };
+  return { ok: true, token: { id: row.id, name: row.name, access: normalizeMcpAccess(row.access), taskId: row.taskId ?? null } };
 }

@@ -492,6 +492,12 @@ model McpToken {
   oauthClient      OAuthClient? @relation(fields: [oauthClientId], references: [id], onDelete: Cascade)
   refreshTokenHash String?      @unique
   refreshExpiresAt DateTime?
+  /// Per-run tokens only: the task whose run this token was minted for (src/lib/mcp-servers-runtime.ts).
+  /// The worker swaps the user's token for one of these when a run connects to this app's own
+  /// MCP server, so /api/mcp knows which task is calling (see docs/architecture/agents.md).
+  taskId           String?
+
+  @@index([taskId])
 }
 
 /// An MCP client registered through OAuth dynamic client registration (POST /api/oauth/register),
@@ -1429,6 +1435,9 @@ model Agent {
   successMetric       String    @default("")
   metricTarget        Float?
   metricCurrent       Float?
+  // Note recorded with the latest metric value (set_agent_metric / POST …/metric) and when it was set.
+  metricNote          String?
+  metricUpdatedAt     DateTime?
   // Role / standing instructions for every cycle.
   instructions        String    @default("")
   // JSON [{ url, alias }] — the repos the agent may work in (cycles read them, tasks run in them).

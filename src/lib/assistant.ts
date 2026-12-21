@@ -115,6 +115,11 @@ export const CHAT_CONFIRMATION: Readonly<Record<string, ConfirmationRule>> = {
   update_agent: true,
   wake_agent: false,
   delete_agent: true,
+  // Pausing only stops wakes and recording a metric value is bookkeeping, so neither asks;
+  // resuming lets the agent spend on its own schedule again (and can lift a budget block), so it asks.
+  pause_agent: false,
+  resume_agent: true,
+  set_agent_metric: false,
   // Agent memory: pinned facts steer every later cycle, so edits ask; a proposed note only
   // queues an Inbox item the user approves anyway.
   update_agent_memory: true,

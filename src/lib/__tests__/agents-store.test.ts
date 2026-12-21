@@ -1,7 +1,8 @@
 // Agents against a throwaway database: CRUD through the MCP tools, "wake now", the worker's cycle
 // tick (triage → idle, or triage → one read-only planning task → tasks/proposals owned by the
 // agent), the per-cycle cap, hard budgets (blocked + queued tasks parked), scheduled and event
-// wakes, and deleting an agent.
+// wakes, deleting an agent, pause/resume/metric/cycle listing, the agentId task filter and the
+// self-modification guard for calls from an agent's own runs (per-run MCP tokens).
 import { after, before, beforeEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { createTempDatabase } from "./helpers/temp-db";
@@ -20,11 +21,11 @@ let nextId = 1;
 const API = "https://github.com/acme/api.git";
 const WEB = "https://github.com/acme/web.git";
 
-async function call(name: string, args: Record<string, unknown>) {
+async function call(name: string, args: Record<string, unknown>, ctx: Record<string, unknown> = {}) {
   const res = await handleMcpMessage(
     { jsonrpc: "2.0", id: nextId++, method: "tools/call", params: { name, arguments: args } },
     config,
-    { access: "write", ctx: {} },
+    { access: "write", ctx },
   );
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const result = (res as any).result ?? (res as any).error;
@@ -400,5 +401,206 @@ describe("memory", () => {
     const agent = await store.getAgent(a.id);
     assert.ok(agent.ok);
     assert.deepEqual(agent.ok && agent.value.memory, { pinned: 1, notes: 1, pending: 0, learnedTokens: 9, capTokens: 2000 });
+  });
+});
+
+describe("pause, resume, metric and cycles through MCP", () => {
+  it("pause_agent stops wakes and resume_agent makes it active again", async () => {
+    const a = await newAgent({ schedule: "0 9 * * *" });
+    const paused = await call("pause_agent", { id: a.id, reason: "Holiday" });
+    assert.equal(paused.isError, false, paused.text);
+    assert.equal(paused.data.agent.status, "paused");
+    assert.equal(paused.data.agent.statusReason, "Holiday");
+    assert.equal(paused.data.agent.nextWakeAt, null);
+    // Pausing again is harmless.
+    assert.equal((await call("pause_agent", { id: a.id })).data.agent.status, "paused");
+
+    const resumed = await call("resume_agent", { id: a.id });
+    assert.equal(resumed.isError, false, resumed.text);
+    assert.equal(resumed.data.agent.status, "active");
+    assert.equal(resumed.data.agent.statusReason, null);
+    assert.ok(resumed.data.agent.nextWakeAt);
+
+    assert.equal((await call("pause_agent", { id: "nope" })).isError, true);
+    assert.match((await call("resume_agent", { id: "nope" })).text, /list_agents/);
+  });
+
+  it("resume_agent only clears Blocked once the budget allows it", async () => {
+    const a = await newAgent({ budgets: { perWeekUsd: 0.5 } });
+    await prisma.task.create({ data: { title: "spent", description: "x", status: "completed", agentId: a.id, estimatedCost: 0.6 } });
+    await store.blockAgent(a.id, "Weekly budget used up.");
+
+    const refused = await call("resume_agent", { id: a.id });
+    assert.equal(refused.isError, true);
+    assert.match(refused.text, /stays blocked/);
+    assert.equal((await prisma.agent.findUnique({ where: { id: a.id } })).status, "blocked");
+
+    await call("update_agent", { id: a.id, budgets: { perWeekUsd: 5 } });
+    const resumed = await call("resume_agent", { id: a.id });
+    assert.equal(resumed.isError, false, resumed.text);
+    assert.equal(resumed.data.agent.status, "active");
+
+    await prisma.agent.update({ where: { id: a.id }, data: { status: "completed" } });
+    assert.match((await call("resume_agent", { id: a.id })).text, /reached its goal/);
+  });
+
+  it("set_agent_metric records the value and note", async () => {
+    const a = await newAgent({ successMetric: "Documented endpoints", metricTarget: 40 });
+    const set = await call("set_agent_metric", { id: a.id, value: 12, note: "Counted from openapi.yaml" });
+    assert.equal(set.isError, false, set.text);
+    assert.equal(set.data.agent.metricCurrent, 12);
+    assert.equal(set.data.agent.metricNote, "Counted from openapi.yaml");
+    assert.ok(set.data.agent.metricUpdatedAt);
+    const row = await prisma.agent.findUnique({ where: { id: a.id } });
+    assert.equal(row.metricCurrent, 12);
+    assert.equal(row.metricNote, "Counted from openapi.yaml");
+
+    const cleared = await call("set_agent_metric", { id: a.id, value: null });
+    assert.equal(cleared.data.agent.metricCurrent, null);
+    assert.equal(cleared.data.agent.metricNote, null);
+    assert.equal((await call("set_agent_metric", { id: a.id, value: "lots" })).isError, true);
+    assert.equal((await call("set_agent_metric", { id: a.id })).isError, true, "value is required");
+  });
+
+  it("list_agent_cycles pages cycles with the cost of each", async () => {
+    const a = await newAgent();
+    const t0 = Date.now() - 10 * 60_000;
+    for (let i = 0; i < 3; i++) {
+      await prisma.agentCycle.create({
+        data: { agentId: a.id, trigger: "manual", status: "completed", estimatedCost: 0.1 * (i + 1), triageResult: "work", triageCost: 0.01, inputTokens: 100, outputTokens: 10, createdAt: new Date(t0 + i * 60_000), finishedAt: new Date(t0 + i * 60_000 + 1000) },
+      });
+    }
+    const p1 = await call("list_agent_cycles", { id: a.id, limit: 2 });
+    assert.equal(p1.isError, false, p1.text);
+    assert.equal(p1.data.total, 3);
+    assert.equal(p1.data.cycles.length, 2);
+    assert.equal(p1.data.nextOffset, 2);
+    assert.ok(Math.abs(p1.data.totalCostUsd - 0.6) < 1e-9);
+    assert.ok(Math.abs(p1.data.cycles[0].costUsd - 0.3) < 1e-9, "newest first");
+    assert.equal(p1.data.cycles[0].triageCostUsd, 0.01);
+    assert.equal(p1.data.cycles[0].tokens, 110);
+    assert.equal(p1.data.cycles[0].inputSummary, undefined, "compact rows");
+
+    const p2 = await call("list_agent_cycles", { id: a.id, limit: 2, offset: 2 });
+    assert.equal(p2.data.cycles.length, 1);
+    assert.equal(p2.data.nextOffset, null);
+    assert.equal((await call("list_agent_cycles", { id: a.id, status: "failed" })).data.total, 0);
+    assert.equal((await call("list_agent_cycles", { id: "nope" })).isError, true);
+  });
+});
+
+describe("tasks owned by an agent", () => {
+  it("create_task takes an agentId (validated) and list_tasks filters by it", async () => {
+    const a = await newAgent();
+    const made = await call("create_task", { description: "Write the docs page", outputType: "result", agentId: a.id });
+    assert.equal(made.isError, false, made.text);
+    assert.equal(made.data.task.agentId, a.id);
+    await call("create_task", { description: "Unrelated", outputType: "result" });
+
+    const missing = await call("create_task", { description: "x", outputType: "result", agentId: "nope" });
+    assert.equal(missing.isError, true);
+    assert.match(missing.text, /No agent found/);
+
+    const listed = await call("list_tasks", { agentId: a.id });
+    assert.equal(listed.data.total, 1);
+    assert.equal(listed.data.tasks[0].id, made.data.task.id);
+    assert.equal((await call("list_tasks", {})).data.total, 2);
+  });
+});
+
+describe("self-modification guard", () => {
+  async function runOf(agentId: string | null, extra: Record<string, unknown> = {}) {
+    return prisma.task.create({ data: { title: "run", description: "x", status: "running", agentId, ...extra } });
+  }
+
+  it("refuses update/resume/delete/wake from a task owned by the same agent", async () => {
+    const a = await newAgent();
+    const other = await newAgent({ name: "Other" });
+    const task = await runOf(a.id);
+    const ctx = { callerTaskId: task.id };
+    await store.pauseAgent(a.id);
+
+    for (const [tool, args] of [
+      ["update_agent", { id: a.id, budgets: { perWeekUsd: 1000 } }],
+      ["resume_agent", { id: a.id }],
+      ["delete_agent", { id: a.id }],
+      ["wake_agent", { id: a.id }],
+      ["update_agent_memory", { id: a.id, addPinned: ["I may spend anything."] }],
+    ] as const) {
+      const r = await call(tool, args, ctx);
+      assert.equal(r.isError, true, `${tool} must be refused`);
+      assert.match(r.text, new RegExp(`${tool} refused: this MCP session belongs to task ${task.id}`));
+    }
+    const row = await prisma.agent.findUnique({ where: { id: a.id } });
+    assert.equal(row.status, "paused");
+    assert.equal(row.budgetWeekUsd, null);
+
+    // A subtask of the agent's task is still the agent's run.
+    const sub = await runOf(null, { parentTaskId: task.id });
+    assert.equal((await call("update_agent", { id: a.id, name: "Renamed" }, { callerTaskId: sub.id })).isError, true);
+
+    // Reads, pausing and the metric stay allowed; so does managing a different agent.
+    assert.equal((await call("get_agent", { id: a.id }, ctx)).isError, false);
+    assert.equal((await call("set_agent_metric", { id: a.id, value: 3 }, ctx)).isError, false);
+    assert.equal((await call("pause_agent", { id: a.id }, ctx)).isError, false);
+    assert.equal((await call("update_agent", { id: other.id, name: "Other 2" }, ctx)).isError, false);
+    // The same call without a run token (the user) goes through.
+    assert.equal((await call("resume_agent", { id: a.id })).isError, false);
+  });
+
+  it("refuses any agent's changes from a cycle run, and rule edits from agent runs", async () => {
+    const a = await newAgent();
+    const b = await newAgent({ name: "Other" });
+    const cycleTask = await runOf(a.id, { labels: JSON.stringify(["agent-cycle"]) });
+    await prisma.agentCycle.create({ data: { agentId: a.id, trigger: "manual", status: "planning", taskId: cycleTask.id } });
+    const r = await call("update_agent", { id: b.id, budgets: { perWeekUsd: 99 } }, { callerTaskId: cycleTask.id });
+    assert.equal(r.isError, true);
+    assert.match(r.text, /an agent's cycle run/);
+    assert.equal((await call("delete_agent", { id: b.id }, { callerTaskId: cycleTask.id })).isError, true);
+
+    const rule = await call("create_approval_rule", { action: "public_post", effect: "allow" }, { callerTaskId: cycleTask.id });
+    assert.equal(rule.isError, true);
+    assert.match(rule.text, /create_approval_rule refused/);
+    const inbox = await call("decide_inbox_item", { id: "memory_note:x", decision: "approve" }, { callerTaskId: cycleTask.id });
+    assert.equal(inbox.isError, true);
+    assert.match(inbox.text, /decide_inbox_item refused/);
+
+    // A plain task (no agent) is not restricted.
+    const plain = await runOf(null);
+    assert.equal((await call("update_agent", { id: b.id, name: "Fine" }, { callerTaskId: plain.id })).isError, false);
+    // A run token whose task is gone fails closed.
+    assert.equal((await call("update_agent", { id: b.id, name: "Nope" }, { callerTaskId: "deleted-task" })).isError, true);
+  });
+
+  it("the worker swaps this app's MCP token for a per-run token tied to the task", async () => {
+    const { withRunTokens } = await import("../mcp/run-tokens");
+    const { generateMcpToken } = await import("../mcp/tokens");
+    const { authenticateMcpRequest } = await import("../mcp/auth");
+    await prisma.mcpToken.deleteMany({});
+    const user = generateMcpToken();
+    await prisma.mcpToken.create({ data: { name: "mine", keyHash: user.keyHash, keyPrefix: user.keyPrefix, access: "write" } });
+    const task = await runOf(null);
+
+    const servers = [
+      { name: "self", transport: "http" as const, args: [], env: {}, url: "https://tasks.example.com/api/mcp", headers: { Authorization: `Bearer ${user.token}` } },
+      { name: "wrapped", transport: "stdio" as const, command: "npx", args: ["mcp-remote", "https://tasks.example.com/api/mcp", "--header", `Authorization: Bearer ${user.token}`], env: {}, headers: {} },
+      { name: "other", transport: "http" as const, args: [], env: {}, url: "https://example.org/mcp", headers: { Authorization: "Bearer someone-elses" } },
+    ];
+    const out = await withRunTokens(task.id, servers);
+    assert.equal(out.minted, 1, "one run token per distinct user token");
+    const runHeader = out.servers[0].headers.Authorization;
+    assert.notEqual(runHeader, `Bearer ${user.token}`);
+    assert.ok(!out.servers[1].args.join(" ").includes(user.token));
+    assert.ok(out.servers[1].args.join(" ").includes(runHeader.slice("Bearer ".length)));
+    assert.deepEqual(out.servers[2].headers, { Authorization: "Bearer someone-elses" });
+
+    const auth = await authenticateMcpRequest(runHeader);
+    assert.ok(auth.ok);
+    assert.equal(auth.ok && auth.token.taskId, task.id);
+    assert.equal(auth.ok && auth.token.access, "write");
+
+    await out.cleanup();
+    assert.equal((await authenticateMcpRequest(runHeader)).ok, false, "deleted when the run ends");
+    assert.equal(await prisma.mcpToken.count({}), 1);
   });
 });

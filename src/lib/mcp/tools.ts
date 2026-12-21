@@ -113,6 +113,13 @@ export interface McpToolContext {
   createdByUserId?: string | null;
   /** How log lines name the caller, e.g. "the assistant". Default: "MCP (<token name>)". */
   via?: string;
+  /**
+   * The task whose run is calling, when the request authenticated with a per-run MCP token
+   * (McpToken.taskId — the worker swaps the user's token for one when a run connects to this
+   * app's own server; src/lib/mcp-servers-runtime.ts). Unset for user tokens and the assistant.
+   * Drives the agent self-modification guard (src/lib/mcp/agent-tools.ts).
+   */
+  callerTaskId?: string | null;
 }
 
 type Tool = McpToolDefinition<McpToolContext>;
@@ -260,6 +267,7 @@ export function summarizeTask(task: Task & { repos?: TaskRepo[] }) {
     estimatedCost: task.estimatedCost,
     retryCount: task.retryCount,
     parentTaskId: task.parentTaskId,
+    agentId: task.agentId ?? null,
     ...(task.isRecurringTemplate
       ? { recurring: { cronExpression: task.cronExpression, maxRuns: task.maxRuns, runCount: task.runCount } }
       : { recurringTemplateId: task.recurringTemplateId }),
@@ -303,6 +311,7 @@ const listTasks: Tool = {
       repo: { type: "string", description: "Only tasks touching a repo whose URL or alias contains this text." },
       reviewStatus: { type: "string", enum: ["in_review", "done"], description: "Filter by review status." },
       parentTaskId: { type: "string", description: "Only subtasks of this task." },
+      agentId: { type: "string", description: "Only tasks owned by this agent (list_agents) — its cycle runs and the tasks they created." },
       reviewOnly: { type: "boolean", description: "true = only review-only tickets (never run, created In Review); false = only agent tasks." },
       workload: { type: "string", description: "Only tasks of this workload (coding, general, design, video, …)." },
       recurringTemplates: {
@@ -331,6 +340,7 @@ const listTasks: Tool = {
     const repo = argString(args, "repo");
     const reviewStatus = argEnum(args, "reviewStatus", ["in_review", "done"] as const);
     const parentTaskId = argString(args, "parentTaskId");
+    const agentIdFilter = argString(args, "agentId");
     const reviewOnly = argBoolean(args, "reviewOnly");
     const workloadFilter = argString(args, "workload");
     const templatesOnly = argBoolean(args, "recurringTemplates") ?? false;
@@ -367,6 +377,7 @@ const listTasks: Tool = {
     if (repo) and.push({ repos: { some: { OR: [{ url: { contains: repo } }, { alias: { contains: repo } }] } } });
     if (reviewStatus) and.push({ reviewStatus });
     if (parentTaskId) and.push({ parentTaskId });
+    if (agentIdFilter) and.push({ agentId: agentIdFilter });
     if (enabled !== undefined) and.push({ isEnabled: enabled });
     if (createdAfter) and.push({ createdAt: { gte: createdAfter } });
     if (createdBefore) and.push({ createdAt: { lte: createdBefore } });
@@ -1080,6 +1091,7 @@ const createTask: Tool = {
       },
       reviewMetadata: REVIEW_METADATA_SCHEMA,
       notes: { type: "string", description: "Private notes on the task (not shown to an agent)." },
+      agentId: { type: "string", description: "Make an agent (list_agents) own the task: its cost counts toward the agent's budgets and its outcome can wake the agent. Must exist." },
     },
     required: ["description"],
     additionalProperties: false,
@@ -1172,6 +1184,7 @@ const createTask: Tool = {
       maxRuns,
       notes: argString(args, "notes"),
       reviewMetadata: args.reviewMetadata,
+      agentId: argString(args, "agentId"),
     }));
 
     if (task.isRecurringTemplate) {

@@ -27,6 +27,7 @@ import {
 } from "@/lib/mcp-servers";
 import { MCP_OAUTH_RUN_REFRESH_MARGIN_MS } from "@/lib/mcp-server-oauth";
 import { configWithAuth } from "@/lib/mcp-server-oauth-runtime";
+import { withRunTokens } from "@/lib/mcp/run-tokens";
 
 export interface PreparedMcpServers {
   mcp: AgentMcpConfig | undefined;
@@ -81,7 +82,11 @@ export async function prepareMcpServers(taskId: string, providerType: string, ex
   const extraNames = new Set(extraServers.map((s) => s.name));
   // Servers whose credentials the user refused this task (approval rules, use_secret).
   const excluded = new Set(excludeNames);
-  const userServers = loaded.servers.filter((s) => !extraNames.has(s.name) && !excluded.has(s.name));
+  const allowedUserServers = loaded.servers.filter((s) => !extraNames.has(s.name) && !excluded.has(s.name));
+  // This app's own tokens are swapped for per-run tokens tied to this task, so /api/mcp knows
+  // which run is calling (agent self-modification guard) — src/lib/mcp/run-tokens.ts.
+  const runTokens = await withRunTokens(taskId, allowedUserServers);
+  const userServers = runTokens.servers;
   const unavailable = [
     ...loaded.unavailable,
     ...loaded.servers.filter((s) => excluded.has(s.name)).map((s) => ({ name: s.name, reason: "its credentials weren't approved for this task" })),
@@ -91,7 +96,10 @@ export async function prepareMcpServers(taskId: string, providerType: string, ex
     ? `not attached: ${unavailable.map((u) => `${u.name} — ${u.reason}`).join("; ")}`
     : "";
   const servers = [...userServers, ...extraServers];
-  if (servers.length === 0) return { ...empty, summary: unavailableNote };
+  if (servers.length === 0) {
+    await runTokens.cleanup();
+    return { ...empty, summary: unavailableNote };
+  }
   const names = userServers.map((s) => s.name).join(", ");
 
   if (providerType === "codex-cli") {
@@ -107,7 +115,7 @@ export async function prepareMcpServers(taskId: string, providerType: string, ex
         skipped.length > 0 ? `skipped (Codex doesn't support SSE servers): ${skipped.join(", ")}` : "",
         unavailableNote,
       ].filter(Boolean).join(" | "),
-      cleanup: NOOP,
+      cleanup: runTokens.cleanup,
     };
   }
 
@@ -121,6 +129,7 @@ export async function prepareMcpServers(taskId: string, providerType: string, ex
     summary: [names ? `MCP servers: ${names}` : "", unavailableNote].filter(Boolean).join(" | "),
     cleanup: async () => {
       await fs.rm(root, { recursive: true, force: true }).catch(() => {});
+      await runTokens.cleanup();
     },
   };
 }

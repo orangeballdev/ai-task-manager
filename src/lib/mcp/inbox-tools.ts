@@ -3,8 +3,10 @@
 import { McpToolError, type McpToolDefinition } from "./protocol";
 import { INBOX_DECISIONS, INBOX_TYPES } from "@/lib/inbox";
 import { decideInboxItem, listInbox, type InboxResult } from "@/lib/inbox-store";
+import { agentRunRulesRefusal } from "@/lib/agents";
+import { agentRunCaller } from "@/lib/agents-store";
 
-type Ctx = { createdByUserId?: string | null; tokenName?: string; via?: string };
+type Ctx = { createdByUserId?: string | null; tokenName?: string; via?: string; callerTaskId?: string | null };
 type Tool = McpToolDefinition<unknown>;
 
 function unwrap<T>(result: InboxResult<T>): T {
@@ -60,6 +62,10 @@ const decideInboxItemTool: Tool = {
     additionalProperties: false,
   },
   async handler(args, ctx) {
+    // An agent's run can't approve its own memory notes, proposals or approval requests (src/lib/mcp/run-tokens.ts).
+    const callerTaskId = ((ctx ?? {}) as Ctx).callerTaskId;
+    const refusal = callerTaskId ? agentRunRulesRefusal(await agentRunCaller(callerTaskId), "decide_inbox_item") : null;
+    if (refusal) throw new McpToolError(refusal);
     const c = (ctx ?? {}) as Ctx;
     return { ok: true, ...unwrap(await decideInboxItem(args as Record<string, unknown>, { userId: c.createdByUserId ?? null, via: c.via ?? (c.tokenName ? `MCP · ${c.tokenName}` : "MCP") })) };
   },

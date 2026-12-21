@@ -69,6 +69,7 @@ import {
   taskEventKind,
   tokensOf,
   type AgentEvent,
+  type AgentRunCaller,
   type CycleAction,
   type CycleTrigger,
   type PublicAgent,
@@ -362,6 +363,7 @@ export async function updateAgent(id: unknown, body: unknown, db: Db = prisma): 
     }
   }
   const data: Record<string, unknown> = { ...parsed.value };
+  if (data.metricCurrent !== undefined) Object.assign(data, { metricNote: null, metricUpdatedAt: new Date() });
   // A changed schedule counts from now, so editing it never fires a burst of missed slots.
   if (data.schedule !== undefined && data.schedule !== loaded.value.schedule) data.lastWokeAt = loaded.value.lastWokeAt ?? new Date();
   const row = await db.agent.update({ where: { id: loaded.value.id }, data });
@@ -374,6 +376,164 @@ export async function deleteAgent(id: unknown, db: Db = prisma): Promise<AgentSe
   if (!loaded.ok) return loaded;
   await db.agent.delete({ where: { id: loaded.value.id } });
   return { ok: true, value: { id: loaded.value.id, deleted: true } };
+}
+
+/**
+ * Pause: no scheduled or triggered wakes until resumed (wake_agent still works). An in-flight
+ * cycle finishes. Pausing a paused agent is a no-op; a blocked or completed one becomes paused.
+ */
+export async function pauseAgent(id: unknown, input: { reason?: unknown } = {}, db: Db = prisma): Promise<AgentServiceResult<AgentDetails>> {
+  const loaded = await loadAgent(id, db);
+  if (!loaded.ok) return loaded;
+  if (input.reason !== undefined && input.reason !== null && typeof input.reason !== "string") return fail(400, "invalid_request", "'reason' must be a string.");
+  const reason = typeof input.reason === "string" && input.reason.trim() ? input.reason.trim().slice(0, 500) : null;
+  const row = loaded.value.status === "paused" && !reason
+    ? loaded.value
+    : await db.agent.update({ where: { id: loaded.value.id }, data: { status: "paused", statusReason: reason } });
+  return { ok: true, value: await details(row, new Date(), db) };
+}
+
+/**
+ * Resume: paused → active. A blocked agent becomes active only if its budgets now allow it
+ * (raise the budget first, or wait for the weekly window to roll); otherwise 409
+ * budget_exceeded and it stays blocked. A completed agent is refused — set its status with
+ * update_agent to start working toward the goal again. Resuming an active agent is a no-op.
+ */
+export async function resumeAgent(id: unknown, db: Db = prisma): Promise<AgentServiceResult<AgentDetails>> {
+  const loaded = await loadAgent(id, db);
+  if (!loaded.ok) return loaded;
+  const a = loaded.value;
+  const now = new Date();
+  if (a.status === "completed") return fail(409, "agent_completed", `${a.name} has reached its goal. Set its status to active with update_agent to work on it again.`);
+  if (a.status === "active") return { ok: true, value: await details(a, now, db) };
+  if (a.status === "blocked") {
+    const reason = budgetBlockReason(budgetsOf(a), await agentSpend(a.id, now, db));
+    if (reason) return fail(409, "budget_exceeded", `${a.name} stays blocked: ${reason} Raise the budget first.`);
+  }
+  const row = await db.agent.update({ where: { id: a.id }, data: { status: "active", statusReason: null } });
+  return { ok: true, value: await details(row, now, db) };
+}
+
+/** Sets the success metric's current value (null clears it), with an optional note kept on the agent. */
+export async function setAgentMetric(id: unknown, input: { value?: unknown; note?: unknown }, db: Db = prisma): Promise<AgentServiceResult<AgentDetails>> {
+  const loaded = await loadAgent(id, db);
+  if (!loaded.ok) return loaded;
+  if (input.value === undefined) return fail(400, "invalid_request", "'value' is required (a number, or null to clear it).");
+  if (input.value !== null && (typeof input.value !== "number" || !Number.isFinite(input.value))) {
+    return fail(400, "invalid_request", "'value' must be a finite number or null.");
+  }
+  if (input.note !== undefined && input.note !== null && typeof input.note !== "string") return fail(400, "invalid_request", "'note' must be a string.");
+  const note = typeof input.note === "string" && input.note.trim() ? input.note.trim() : null;
+  if (note && note.length > 1000) return fail(400, "invalid_request", "'note' must be at most 1000 characters.");
+  const row = await db.agent.update({
+    where: { id: loaded.value.id },
+    data: { metricCurrent: input.value as number | null, metricNote: note, metricUpdatedAt: new Date() },
+  });
+  return { ok: true, value: await details(row, new Date(), db) };
+}
+
+export interface CycleCostRow {
+  id: string;
+  trigger: string;
+  triggerDetail: string | null;
+  status: string;
+  triage: string | null;
+  tier: string | null;
+  taskId: string | null;
+  actions: number;
+  summary: string | null;
+  error: string | null;
+  /** Triage call + planning run, in USD (null = nothing spent). */
+  costUsd: number | null;
+  triageCostUsd: number | null;
+  tokens: number;
+  createdAt: string;
+  finishedAt: string | null;
+}
+
+/** A page of the agent's cycles, newest first, compact with the cost of each — list_agent_cycles. */
+export async function listCyclesPage(
+  agentId: unknown,
+  input: { limit?: unknown; offset?: unknown; status?: unknown } = {},
+  db: Db = prisma,
+): Promise<AgentServiceResult<{ agentId: string; total: number; offset: number; nextOffset: number | null; totalCostUsd: number; cycles: CycleCostRow[] }>> {
+  const loaded = await loadAgent(agentId, db);
+  if (!loaded.ok) return loaded;
+  const num = (v: unknown, dflt: number) => (v === undefined || v === null || v === "" ? dflt : Number(v));
+  const limit = num(input.limit, 20);
+  const offset = num(input.offset, 0);
+  if (!Number.isInteger(limit) || limit < 1 || limit > 100) return fail(400, "invalid_request", "'limit' must be an integer from 1 to 100.");
+  if (!Number.isInteger(offset) || offset < 0) return fail(400, "invalid_request", "'offset' must be a non-negative integer.");
+  const where: Record<string, unknown> = { agentId: loaded.value.id };
+  if (input.status !== undefined && input.status !== null && input.status !== "") {
+    if (typeof input.status !== "string") return fail(400, "invalid_request", "'status' must be a string.");
+    where.status = input.status;
+  }
+  const [total, rows, sum] = await Promise.all([
+    db.agentCycle.count({ where }),
+    db.agentCycle.findMany({ where, orderBy: { createdAt: "desc" }, skip: offset, take: limit }),
+    db.agentCycle.aggregate({ where, _sum: { estimatedCost: true } }),
+  ]);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const cycles: CycleCostRow[] = rows.map((r: any) => {
+    const c = serializeCycle(r, { includeInput: false });
+    return {
+      id: c.id,
+      trigger: c.trigger,
+      triggerDetail: c.triggerDetail,
+      status: c.status,
+      triage: c.triage?.result ?? null,
+      tier: c.tier,
+      taskId: c.taskId,
+      actions: c.actions.length,
+      summary: c.summary,
+      error: c.error,
+      costUsd: c.estimatedCost,
+      triageCostUsd: c.triage?.cost ?? null,
+      tokens: (c.inputTokens ?? 0) + (c.outputTokens ?? 0),
+      createdAt: c.createdAt,
+      finishedAt: c.finishedAt,
+    };
+  });
+  return {
+    ok: true,
+    value: {
+      agentId: loaded.value.id,
+      total,
+      offset,
+      nextOffset: offset + cycles.length < total ? offset + cycles.length : null,
+      totalCostUsd: sum._sum.estimatedCost ?? 0,
+      cycles,
+    },
+  };
+}
+
+/**
+ * Who a per-run MCP token's task is, for the self-modification guard: the agents owning the
+ * task or any ancestor (parentTaskId chain, bounded), and whether it is an agent's cycle run
+ * (AgentCycle.taskId, or the agent-cycle label). null when there's no calling task. A calling
+ * task that no longer exists is treated as a cycle run of every agent (fail closed).
+ */
+export async function agentRunCaller(taskId: string | null | undefined, db: Db = prisma): Promise<AgentRunCaller | null> {
+  if (!taskId) return null;
+  const owners = new Set<string>();
+  let isCycleRun = false;
+  let cursor: string | null = taskId;
+  const seen = new Set<string>();
+  for (let depth = 0; cursor && depth < 20 && !seen.has(cursor); depth++) {
+    seen.add(cursor);
+    const t: { id: string; agentId: string | null; parentTaskId: string | null; labels: string | null } | null =
+      await db.task.findUnique({ where: { id: cursor }, select: { id: true, agentId: true, parentTaskId: true, labels: true } });
+    if (!t) {
+      if (depth === 0) return { taskId, ownerAgentIds: [], isCycleRun: true };
+      break;
+    }
+    if (t.agentId) owners.add(t.agentId);
+    if (parseStoredStringList(t.labels).includes(CYCLE_TASK_LABEL)) isCycleRun = true;
+    cursor = t.parentTaskId;
+  }
+  if (!isCycleRun && (await db.agentCycle.findFirst({ where: { taskId: { in: [...seen] } }, select: { id: true } }))) isCycleRun = true;
+  return { taskId, ownerAgentIds: [...owners], isCycleRun };
 }
 
 /**
@@ -606,6 +766,8 @@ export async function finalizeCycle(cycleId: string, deps: CycleDeps = {}, now: 
     }
     if (parsed.metricCurrent !== null) {
       agentUpdate.metricCurrent = parsed.metricCurrent;
+      agentUpdate.metricNote = null;
+      agentUpdate.metricUpdatedAt = now;
       actions.push({ type: "metric", detail: `Metric now ${parsed.metricCurrent}${a.metricTarget !== null ? ` (target ${a.metricTarget})` : ""}.` });
     }
 

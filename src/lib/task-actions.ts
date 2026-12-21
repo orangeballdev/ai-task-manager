@@ -172,7 +172,11 @@ export interface CreateTaskInput extends WorkloadFieldsInput {
   reviewMetadata?: unknown;
   /** Private notes (not shown to an agent). */
   notes?: string;
-  /** The Agent that owns the task (its cycle runs and the tasks they create). Internal. */
+  /**
+   * The Agent that owns the task (its cycle runs and the tasks they create, or a task assigned
+   * to it through create_task / POST /api/v1/tasks). Must exist. Its spend counts toward the
+   * agent's budgets and its outcome can wake the agent.
+   */
   agentId?: string | null;
 }
 
@@ -230,6 +234,10 @@ export async function createTaskFromInput(input: CreateTaskInput): Promise<Actio
   if (teamId) {
     const team = await prisma.team.findUnique({ where: { id: teamId }, select: { id: true } });
     if (!team) return fail(404, "not_found", `No team found with id '${teamId}'.`);
+  }
+  if (input.agentId) {
+    const agent = await prisma.agent.findUnique({ where: { id: input.agentId }, select: { id: true } });
+    if (!agent) return fail(404, "not_found", `No agent found with id '${input.agentId}' (agentId).`);
   }
   if (aiProviderId) {
     const providerError = await checkProviderUsable(aiProviderId);

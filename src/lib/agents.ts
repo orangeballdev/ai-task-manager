@@ -804,6 +804,9 @@ export interface PublicAgent {
   successMetric: string;
   metricTarget: number | null;
   metricCurrent: number | null;
+  /** Note recorded with the latest metric value (set_agent_metric), and when the value was last set. */
+  metricNote: string | null;
+  metricUpdatedAt: string | null;
   instructions: string;
   repos: AgentRepo[];
   connectors: ConnectorTypeId[];
@@ -833,6 +836,8 @@ export function serializeAgent(a: any): PublicAgent {
     successMetric: a.successMetric ?? "",
     metricTarget: a.metricTarget ?? null,
     metricCurrent: a.metricCurrent ?? null,
+    metricNote: a.metricNote ?? null,
+    metricUpdatedAt: iso(a.metricUpdatedAt),
     instructions: a.instructions ?? "",
     repos: parseStoredRepos(a.repos),
     connectors: parseStoredStringList(a.connectors) as ConnectorTypeId[],
@@ -1017,4 +1022,53 @@ export function agentShellRowFrom(a: { id: string; name: string }, s: AgentLiveS
 /** The sidebar's row for an agent: its derived status (deriveAgentStatus) + the needs-you dot. */
 export function agentShellRow(a: AgentShellInput, now: Date = new Date()): AgentShellRow {
   return agentShellRowFrom(a, deriveAgentStatus(a, now), a.openInboxItems);
+}
+
+// ---------------------------------------------------------------------------------------
+// Self-modification guard
+// ---------------------------------------------------------------------------------------
+
+/**
+ * Who is calling the MCP server, when the call comes from a task run: the worker hands each run
+ * a per-run MCP token (McpToken.taskId) in place of the user's token for this app's own server,
+ * so /api/mcp knows the task. `ownerAgentIds` are the agents owning that task or any of its
+ * ancestors (parentTaskId chain); `isCycleRun` = the task is an agent's planning run.
+ */
+export interface AgentRunCaller {
+  taskId: string;
+  ownerAgentIds: string[];
+  isCycleRun: boolean;
+}
+
+/** MCP tools a run may never call on its own agent (any agent, from a cycle run). */
+export const SELF_GUARDED_AGENT_TOOLS = ["update_agent", "resume_agent", "delete_agent", "wake_agent", "update_agent_memory"] as const;
+
+/** Whether the caller is a run of an agent (owned by one, or a cycle's planning run). */
+export function isAgentRun(caller: AgentRunCaller | null | undefined): caller is AgentRunCaller {
+  return !!caller && (caller.isCycleRun || caller.ownerAgentIds.length > 0);
+}
+
+/**
+ * The refusal for a run trying to change its own agent's budgets, status, rules or permissions,
+ * or null when the call is allowed. Refused when the calling task is owned by `targetAgentId`
+ * (directly or through a parent task), or is any agent's cycle run.
+ */
+export function selfModificationRefusal(caller: AgentRunCaller | null | undefined, targetAgentId: string, tool: string): string | null {
+  if (!caller) return null;
+  const own = caller.ownerAgentIds.includes(targetAgentId);
+  if (!own && !caller.isCycleRun) return null;
+  const who = caller.isCycleRun && !own ? "an agent's cycle run" : "a task owned by this agent";
+  return (
+    `${tool} refused: this MCP session belongs to task ${caller.taskId}, ${who}. An agent's runs can't change its ` +
+    "budgets, status, rules, memory or permissions — ask the user to do it (Agents page, or MCP outside a task run)."
+  );
+}
+
+/** The refusal for an agent run trying to change approval rules or decide approval requests. */
+export function agentRunRulesRefusal(caller: AgentRunCaller | null | undefined, tool: string): string | null {
+  if (!isAgentRun(caller)) return null;
+  return (
+    `${tool} refused: this MCP session belongs to task ${caller.taskId}, which is run by an agent. Agent runs can't ` +
+    "change approval rules or decide approval requests and Inbox items — ask the user to do it."
+  );
 }

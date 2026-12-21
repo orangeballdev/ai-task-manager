@@ -25,12 +25,14 @@ export async function GET(req: NextRequest) {
   const q = searchParams.get("q")?.trim();
   const reviewOnlyParam = searchParams.get("reviewOnly");
   const workload = searchParams.get("workload")?.trim();
+  const agentId = searchParams.get("agentId")?.trim();
 
   const tasks = await prisma.task.findMany({
     where: {
       isRecurringTemplate: false,
       ...(status ? { status } : {}),
       ...(workload ? { workload } : {}),
+      ...(agentId ? { agentId } : {}),
       ...(reviewOnlyParam === "true" ? { reviewOnly: true } : reviewOnlyParam === "false" ? { reviewOnly: false } : {}),
       ...(q ? {
         OR: [
@@ -62,8 +64,9 @@ export async function POST(req: NextRequest) {
   const {
     title, description, context, repos, outputType, priority, effort, model, labels,
     pushToMain, createPR, targetBranch, tokenBudget, costBudget, autoStart, toolAccess, connectors, allowSubtasks,
-    reviewOnly, reviewMetadata, notes, workload, workloadOptions, storageInputs, storageOutput,
+    reviewOnly, reviewMetadata, notes, workload, workloadOptions, storageInputs, storageOutput, agentId,
   } = body as CreateTaskInput;
+  if (agentId !== undefined && agentId !== null && typeof agentId !== "string") return apiError(400, "'agentId' must be a string.", "invalid_request");
 
   const result = await createTaskFromInput({
     title, description, context, repos, outputType, priority, effort, model, labels,
@@ -71,6 +74,7 @@ export async function POST(req: NextRequest) {
     reviewOnly: reviewOnly === true, reviewMetadata, notes: typeof notes === "string" ? notes : undefined,
     // Omitted workload = today's behaviour (inferred from outputType + repos).
     workload, workloadOptions, storageInputs, storageOutput,
+    agentId: agentId?.trim() || null,
     createdByUserId: auth.apiKey.createdByUserId,
   });
   if (!result.ok) return apiError(result.status, result.message, result.code);

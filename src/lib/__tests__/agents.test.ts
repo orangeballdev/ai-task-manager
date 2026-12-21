@@ -3,6 +3,9 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
+  agentRunRulesRefusal,
+  isAgentRun,
+  selfModificationRefusal,
   DEFAULT_MAX_NEW_TASKS_PER_CYCLE,
   EVENT_WAKE_MIN_INTERVAL_MS,
   budgetBlockReason,
@@ -321,3 +324,25 @@ describe("agentShellRow / deriveAgentStatus", () => {
   });
 });
 
+
+describe("self-modification guard", () => {
+  const own = { taskId: "t1", ownerAgentIds: ["a1"], isCycleRun: false };
+  const cycle = { taskId: "t2", ownerAgentIds: ["a1"], isCycleRun: true };
+  const plain = { taskId: "t3", ownerAgentIds: [], isCycleRun: false };
+
+  it("refuses a run of the target agent and any cycle run", () => {
+    assert.match(selfModificationRefusal(own, "a1", "update_agent") ?? "", /^update_agent refused: .*task t1, a task owned by this agent/);
+    assert.equal(selfModificationRefusal(own, "a2", "update_agent"), null);
+    assert.match(selfModificationRefusal(cycle, "a2", "resume_agent") ?? "", /an agent's cycle run/);
+    assert.equal(selfModificationRefusal(plain, "a1", "delete_agent"), null);
+    assert.equal(selfModificationRefusal(null, "a1", "delete_agent"), null);
+  });
+
+  it("keeps agent runs away from approval rules", () => {
+    assert.equal(isAgentRun(plain), false);
+    assert.equal(isAgentRun(own), true);
+    assert.match(agentRunRulesRefusal(own, "create_approval_rule") ?? "", /create_approval_rule refused/);
+    assert.equal(agentRunRulesRefusal(plain, "create_approval_rule"), null);
+    assert.equal(agentRunRulesRefusal(undefined, "create_approval_rule"), null);
+  });
+});

@@ -13,8 +13,18 @@ import {
   type ApprovalResult,
 } from "@/lib/approval-rules-store";
 import { decideApprovalRequest } from "@/lib/task-actions";
+import { agentRunRulesRefusal } from "@/lib/agents";
+import { agentRunCaller } from "@/lib/agents-store";
 
-type Ctx = { createdByUserId?: string | null; tokenName?: string; via?: string };
+type Ctx = { createdByUserId?: string | null; tokenName?: string; via?: string; callerTaskId?: string | null };
+
+/** Agent runs (per-run MCP token, see src/lib/mcp/run-tokens.ts) may not touch the rules that govern them. */
+async function assertNotAgentRun(ctx: unknown, tool: string): Promise<void> {
+  const taskId = ((ctx ?? {}) as Ctx).callerTaskId;
+  if (!taskId) return;
+  const refusal = agentRunRulesRefusal(await agentRunCaller(taskId), tool);
+  if (refusal) throw new McpToolError(refusal);
+}
 type Tool = McpToolDefinition<unknown>;
 
 function unwrap<T>(result: ApprovalResult<T>): T {
@@ -90,6 +100,7 @@ const createRule: Tool = {
     additionalProperties: false,
   },
   async handler(args, ctx) {
+    await assertNotAgentRun(ctx, "create_approval_rule");
     return unwrap(await createApprovalRule(args as Record<string, unknown>, ((ctx ?? {}) as Ctx).createdByUserId ?? null));
   },
 };
@@ -112,7 +123,8 @@ const updateRule: Tool = {
     required: ["id"],
     additionalProperties: false,
   },
-  async handler(args) {
+  async handler(args, ctx) {
+    await assertNotAgentRun(ctx, "update_approval_rule");
     const { id, ...rest } = args as Record<string, unknown>;
     if (typeof id !== "string") throw new McpToolError("'id' is required.");
     return unwrap(await updateApprovalRule(id, rest));
@@ -126,7 +138,8 @@ const deleteRule: Tool = {
   annotations: { destructiveHint: true, idempotentHint: true },
   description: "Removes an approval rule. Requests it already raised stay in the decisions log. Confirm with the user first.",
   inputSchema: { type: "object", properties: { id: { type: "string" } }, required: ["id"], additionalProperties: false },
-  async handler(args) {
+  async handler(args, ctx) {
+    await assertNotAgentRun(ctx, "delete_approval_rule");
     const id = (args as { id?: unknown }).id;
     if (typeof id !== "string") throw new McpToolError("'id' is required.");
     return { ok: true, ...unwrap(await deleteApprovalRule(id)) };
@@ -180,6 +193,7 @@ const decideRequest: Tool = {
     additionalProperties: false,
   },
   async handler(args, ctx) {
+    await assertNotAgentRun(ctx, "decide_approval_request");
     const a = args as { id?: unknown; decision?: unknown; note?: unknown };
     if (typeof a.id !== "string") throw new McpToolError("'id' is required.");
     const note = typeof a.note === "string" ? a.note : null;

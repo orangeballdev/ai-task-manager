@@ -43,6 +43,8 @@ export interface PublicTask {
   allowSubtasks: boolean;
   /** Set on tasks that were created as a subtask of another task. */
   parentTaskId: string | null;
+  /** The agent that owns the task (GET /api/v1/agents), or null. */
+  agentId: string | null;
   repos: PublicTaskRepo[];
   branchName: string | null;
   commitSha: string | null;
@@ -102,6 +104,7 @@ export function serializeTask(task: Task & { repos?: TaskRepo[] }): PublicTask {
     connectors: normalizeConnectorSelection(task.connectors),
     allowSubtasks: task.allowSubtasks,
     parentTaskId: task.parentTaskId,
+    agentId: task.agentId ?? null,
     repos: (task.repos ?? []).map((r) => ({ alias: r.alias, url: r.url, branch: r.branch ?? null })),
     branchName: task.branchName,
     commitSha: task.commitSha,
