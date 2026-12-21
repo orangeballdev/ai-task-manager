@@ -1,0 +1,289 @@
+// Agents — input validation, budgets, wake rules (schedule + event triggers), the compact cycle
+// summary, triage parsing and the planning run's actions file.
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import {
+  DEFAULT_MAX_NEW_TASKS_PER_CYCLE,
+  EVENT_WAKE_MIN_INTERVAL_MS,
+  budgetBlockReason,
+  budgetsOf,
+  buildCycleDescription,
+  buildCycleSummary,
+  capBudget,
+  isScheduleDue,
+  nextScheduledWake,
+  parseAgentActions,
+  parseAgentInput,
+  parseTriageReply,
+  pickEventTrigger,
+  remainingBudget,
+  serializeAgent,
+  taskEventKind,
+  tokensOf,
+  type AgentBudgets,
+  type SummaryInput,
+} from "../agents";
+
+const opts = { cronError: (e: string) => (e.split(/\s+/).length === 5 ? null : "needs 5 fields") };
+
+describe("parseAgentInput", () => {
+  it("requires a name and a goal on create, and defaults max new tasks to 3", () => {
+    assert.equal(parseAgentInput({ goal: "x" }, "create", opts).ok, false);
+    assert.equal(parseAgentInput({ name: "x" }, "create", opts).ok, false);
+    assert.equal(parseAgentInput({ name: " ", goal: "g" }, "create", opts).ok, false);
+    const r = parseAgentInput({ name: " Growth ", goal: " More signups " }, "create", opts);
+    assert.ok(r.ok);
+    assert.equal(r.value.name, "Growth");
+    assert.equal(r.value.goal, "More signups");
+    assert.equal(r.value.maxNewTasksPerCycle, DEFAULT_MAX_NEW_TASKS_PER_CYCLE);
+  });
+
+  it("only returns the keys given on update", () => {
+    const r = parseAgentInput({ instructions: "Be terse" }, "update", opts);
+    assert.ok(r.ok);
+    assert.deepEqual(r.value, { instructions: "Be terse" });
+  });
+
+  it("validates repos, triggers, connectors and the cron schedule", () => {
+    const ok = parseAgentInput(
+      { name: "a", goal: "g", repos: ["https://github.com/acme/api.git", { url: "git@github.com:acme/web.git", alias: "front" }], triggers: ["task_failed", "task_completed"], connectors: ["gmail"], schedule: "0 9 * * 1-5" },
+      "create",
+      opts,
+    );
+    assert.ok(ok.ok);
+    assert.deepEqual(JSON.parse(ok.value.repos!), [{ url: "https://github.com/acme/api.git", alias: "api" }, { url: "git@github.com:acme/web.git", alias: "front" }]);
+    assert.deepEqual(JSON.parse(ok.value.triggers!), ["task_completed", "task_failed"]); // canonical order
+    assert.deepEqual(JSON.parse(ok.value.connectors!), ["gmail"]);
+    assert.equal(ok.value.schedule, "0 9 * * 1-5");
+
+    assert.match((parseAgentInput({ triggers: ["on_push"] }, "update", opts) as { message: string }).message, /Unknown trigger/);
+    assert.match((parseAgentInput({ schedule: "every day" }, "update", opts) as { message: string }).message, /cron/);
+    assert.match((parseAgentInput({ connectors: ["slack"] }, "update", opts) as { message: string }).message, /unknown connector/);
+    assert.match((parseAgentInput({ repos: ["https://x/a.git", "https://y/a.git"] }, "update", opts) as { message: string }).message, /alias/);
+    const cleared = parseAgentInput({ schedule: "", repos: null, triggers: [] }, "update", opts);
+    assert.ok(cleared.ok);
+    assert.deepEqual(cleared.value, { schedule: null, repos: null, triggers: null });
+  });
+
+  it("maps budgets to columns, rejects unknown keys and non-positive limits, and null clears them all", () => {
+    const r = parseAgentInput({ budgets: { perCycleUsd: 0.5, perWeekTokens: 200000 } }, "update", opts);
+    assert.ok(r.ok);
+    assert.deepEqual(r.value, { budgetCycleUsd: 0.5, budgetWeekTokens: 200000 });
+    assert.equal(parseAgentInput({ budgets: { perDayUsd: 1 } }, "update", opts).ok, false);
+    assert.equal(parseAgentInput({ budgets: { perWeekUsd: 0 } }, "update", opts).ok, false);
+    assert.equal(parseAgentInput({ budgets: { perWeekTokens: 1.5 } }, "update", opts).ok, false);
+    const cleared = parseAgentInput({ budgets: null }, "update", opts);
+    assert.ok(cleared.ok);
+    assert.equal(Object.keys(cleared.value).length, 6);
+    assert.ok(Object.values(cleared.value).every((v) => v === null));
+  });
+
+  it("bounds maxNewTasksPerCycle and only lets callers set active/paused/completed", () => {
+    assert.equal(parseAgentInput({ maxNewTasksPerCycle: 0 }, "update", opts).ok, false);
+    assert.equal(parseAgentInput({ maxNewTasksPerCycle: 11 }, "update", opts).ok, false);
+    assert.equal(parseAgentInput({ status: "blocked" }, "update", opts).ok, false);
+    const r = parseAgentInput({ status: "active" }, "update", opts);
+    assert.ok(r.ok);
+    assert.deepEqual(r.value, { status: "active", statusReason: null });
+  });
+});
+
+const B = (p: Partial<AgentBudgets> = {}): AgentBudgets => ({ ...budgetsOf({}), ...p });
+const S = (usd: number, tokens = 0) => ({ usd, tokens });
+
+describe("budgets", () => {
+  it("blocks when a week, goal or cycle limit is reached — in dollars or tokens", () => {
+    assert.equal(budgetBlockReason(B(), { week: S(100, 1e9), goal: S(100, 1e9) }), null);
+    assert.match(budgetBlockReason(B({ weekUsd: 5 }), { week: S(5), goal: S(5) })!, /Weekly budget reached/);
+    assert.match(budgetBlockReason(B({ goalTokens: 1000 }), { week: S(0, 10), goal: S(0, 1000) })!, /Per-goal budget reached.*tokens/);
+    assert.equal(budgetBlockReason(B({ cycleUsd: 1 }), { week: S(9), goal: S(9) }), null); // no cycle spend given
+    assert.match(budgetBlockReason(B({ cycleUsd: 1 }), { week: S(9), goal: S(9), cycle: S(1.2) })!, /Per-cycle/);
+  });
+
+  it("remaining headroom is the tightest limit per unit, never negative, null when unlimited", () => {
+    const b = B({ weekUsd: 10, goalUsd: 50, cycleUsd: 2, weekTokens: 1000 });
+    assert.deepEqual(remainingBudget(b, { week: S(9, 100), goal: S(20, 100) }), { usd: 1, tokens: 900 });
+    assert.deepEqual(remainingBudget(b, { week: S(2, 0), goal: S(2, 0), cycle: S(0.5) }), { usd: 1.5, tokens: 1000 });
+    assert.deepEqual(remainingBudget(b, { week: S(12), goal: S(12) }), { usd: 0, tokens: 1000 });
+    assert.deepEqual(remainingBudget(B(), { week: S(1), goal: S(1) }), { usd: null, tokens: null });
+  });
+
+  it("capBudget keeps the smaller of a task's own budget and the agent's headroom", () => {
+    assert.equal(capBudget(5, 2), 2);
+    assert.equal(capBudget(1, 2), 1);
+    assert.equal(capBudget(null, 2), 2);
+    assert.equal(capBudget(undefined, null), null);
+  });
+
+  it("counts every token, cache included", () => {
+    assert.equal(tokensOf({ inputTokens: 1, outputTokens: 2, cacheReadTokens: 3, cacheCreationTokens: 4 }), 10);
+    assert.equal(tokensOf({}), 0);
+  });
+});
+
+// A fake cron: "hourly" fires on the next whole hour.
+const hourly = (_e: string, after: Date) => new Date(Math.floor(after.getTime() / 3_600_000) * 3_600_000 + 3_600_000);
+const T0 = new Date("2026-12-21T10:30:00Z");
+const wake = (p: Record<string, unknown> = {}) => ({ status: "active", schedule: "hourly", createdAt: T0, lastWokeAt: null, inFlight: false, ...p });
+
+describe("isScheduleDue / nextScheduledWake", () => {
+  it("fires at the first slot after creation or the last wake, once", () => {
+    assert.equal(isScheduleDue(wake(), new Date("2026-12-21T10:59:00Z"), hourly), false);
+    assert.equal(isScheduleDue(wake(), new Date("2026-12-21T11:00:00Z"), hourly), true);
+    // Woke at 11:00 → next slot 12:00, even after a long outage only one wake is due.
+    assert.equal(isScheduleDue(wake({ lastWokeAt: new Date("2026-12-21T11:00:00Z") }), new Date("2026-12-21T11:30:00Z"), hourly), false);
+    assert.equal(isScheduleDue(wake({ lastWokeAt: new Date("2026-12-21T11:00:00Z") }), new Date("2026-12-22T09:00:00Z"), hourly), true);
+  });
+
+  it("never fires while paused/blocked, in flight or without a schedule", () => {
+    const late = new Date("2026-12-22T00:00:00Z");
+    for (const p of [{ status: "paused" }, { status: "blocked" }, { status: "completed" }, { inFlight: true }, { schedule: null }]) {
+      assert.equal(isScheduleDue(wake(p), late, hourly), false, JSON.stringify(p));
+    }
+    assert.equal(nextScheduledWake(wake({ status: "paused" }), late, hourly), null);
+    assert.equal(nextScheduledWake(wake(), T0, hourly)!.toISOString(), "2026-12-21T11:00:00.000Z");
+    assert.equal(nextScheduledWake(wake(), late, hourly)!.toISOString(), late.toISOString()); // overdue = now
+  });
+});
+
+describe("pickEventTrigger", () => {
+  const ev = (kind: "task_completed" | "task_failed" | "proposal_decided", at: string, id = "t1") => ({ kind, at: new Date(at), id, title: `Task ${id}` });
+  const base = { ...wake({ lastWokeAt: new Date("2026-12-21T09:00:00Z") }), triggers: ["task_failed" as const] };
+  const now = new Date("2026-12-21T10:00:00Z");
+
+  it("wakes on a subscribed event after the last wake, oldest first, mentioning the rest", () => {
+    const r = pickEventTrigger(base, [ev("task_failed", "2026-12-21T09:40:00Z", "b"), ev("task_failed", "2026-12-21T09:30:00Z", "a"), ev("task_completed", "2026-12-21T09:35:00Z")], now);
+    assert.equal(r!.trigger, "task_failed");
+    assert.match(r!.detail, /"Task a" \(a\) \(\+1 more\)/);
+  });
+
+  it("ignores unsubscribed or old events, inactive agents, in-flight cycles, and debounces", () => {
+    assert.equal(pickEventTrigger(base, [ev("task_completed", "2026-12-21T09:30:00Z")], now), null);
+    assert.equal(pickEventTrigger(base, [ev("task_failed", "2026-12-21T08:30:00Z")], now), null);
+    assert.equal(pickEventTrigger({ ...base, status: "paused" }, [ev("task_failed", "2026-12-21T09:30:00Z")], now), null);
+    assert.equal(pickEventTrigger({ ...base, inFlight: true }, [ev("task_failed", "2026-12-21T09:30:00Z")], now), null);
+    const justWoke = { ...base, lastWokeAt: new Date(now.getTime() - EVENT_WAKE_MIN_INTERVAL_MS + 1000) };
+    assert.equal(pickEventTrigger(justWoke, [ev("task_failed", now.toISOString())], new Date(now.getTime() + 500)), null);
+  });
+
+  it("maps task statuses to trigger kinds", () => {
+    assert.equal(taskEventKind("completed"), "task_completed");
+    assert.equal(taskEventKind("no_changes"), "task_completed");
+    assert.equal(taskEventKind("timedout"), "task_failed");
+    assert.equal(taskEventKind("running"), null);
+  });
+});
+
+function summaryInput(p: Partial<SummaryInput> = {}): SummaryInput {
+  return {
+    agent: { name: "Docs bot", goal: "Every public API documented", successMetric: "documented endpoints", metricTarget: 40, metricCurrent: 31, instructions: "Prefer small PRs.", memory: "", repos: [{ url: "https://github.com/acme/api.git", alias: "api" }], maxNewTasksPerCycle: 3 },
+    trigger: "schedule",
+    openTodos: [],
+    recentOutcomes: [],
+    pendingProposals: [],
+    recentDecisions: [],
+    recentCycles: [],
+    spend: { week: S(1.5, 1000), goal: S(3, 5000) },
+    budgets: B({ weekUsd: 5 }),
+    now: T0,
+    ...p,
+  };
+}
+
+describe("buildCycleSummary", () => {
+  it("carries goal, metric, memory placeholder, budget and the action cap", () => {
+    const s = buildCycleSummary(summaryInput());
+    assert.match(s, /## Goal\nEvery public API documented/);
+    assert.match(s, /documented endpoints \(current 31, target 40\)/);
+    assert.match(s, /first cycle/);
+    assert.match(s, /This week: \$1\.50 of \$5\.00/);
+    assert.match(s, /at most 3 new/);
+  });
+
+  it("caps long lists and clips long lines so the input stays small", () => {
+    const many = Array.from({ length: 30 }, (_, i) => ({ id: `t${i}`, title: "x".repeat(500), status: "pending", updatedAt: T0 }));
+    const s = buildCycleSummary(summaryInput({ openTodos: many, recentOutcomes: many }));
+    assert.match(s, /…and 18 more/);
+    assert.ok(s.length < 8000, `summary is ${s.length} chars`);
+  });
+});
+
+describe("parseTriageReply", () => {
+  it("reads the JSON verdict, tolerating prose around it", () => {
+    assert.deepEqual(parseTriageReply('Sure: {"work": false, "reason": "All queued."}'), { work: false, reason: "All queued." });
+    assert.equal(parseTriageReply('{"hasWork": "true"}').work, true);
+    assert.equal(parseTriageReply("Yes — a task failed").work, true);
+    assert.equal(parseTriageReply("no.").work, false);
+  });
+  it("returns null (escalate) for an unreadable reply", () => {
+    assert.equal(parseTriageReply("hmm").work, null);
+    assert.equal(parseTriageReply("{broken").work, null);
+  });
+});
+
+describe("parseAgentActions", () => {
+  const o = { repoAliases: ["api", "web"], maxActions: 3 };
+  it("parses tasks (subtask shape), proposals, memory, metric and goal", () => {
+    const raw = JSON.stringify({
+      summary: "Docs are behind.",
+      memory: "Docs for /users done.",
+      metricCurrent: 33,
+      goalReached: false,
+      tasks: [{ title: "Doc /orders", description: "Write docs", repos: ["api", "nope"] }, { title: "Doc /items", dependsOnPrevious: true }],
+      proposals: [{ title: "Rewrite docs site", description: "Move to Astro", rationale: "Faster", repo: "web" }, { title: "bad" }],
+    });
+    const r = parseAgentActions(raw, o)!;
+    assert.equal(r.summary, "Docs are behind.");
+    assert.equal(r.memory, "Docs for /users done.");
+    assert.equal(r.metricCurrent, 33);
+    assert.equal(r.tasks.length, 2);
+    assert.deepEqual(r.tasks[0].repos, ["api"]);
+    assert.equal(r.tasks[1].description, "Doc /items");
+    assert.equal(r.tasks[1].dependsOnPrevious, true);
+    assert.deepEqual(r.proposals, [{ title: "Rewrite docs site", description: "Move to Astro", rationale: "Faster", repo: "web" }]);
+    assert.ok(r.warnings.some((w) => /nope/.test(w)));
+    assert.ok(r.warnings.some((w) => /Proposal #2/.test(w)));
+  });
+
+  it("caps tasks + proposals together at maxActions, tasks first", () => {
+    const raw = JSON.stringify({
+      tasks: [1, 2, 3, 4].map((i) => ({ title: `t${i}` })),
+      proposals: [{ title: "p", description: "d" }],
+    });
+    const r = parseAgentActions(raw, o)!;
+    assert.equal(r.tasks.length, 3);
+    assert.equal(r.proposals.length, 0);
+    assert.ok(r.warnings.some((w) => /2 action\(s\) over the limit/.test(w)));
+    const r2 = parseAgentActions(JSON.stringify({ tasks: [{ title: "a" }], proposals: [{ title: "p", description: "d" }, { title: "q", description: "d" }, { title: "r", description: "d" }] }), o)!;
+    assert.equal(r2.tasks.length + r2.proposals.length, 3);
+  });
+
+  it("keeps memory unchanged when omitted and rejects non-objects", () => {
+    assert.equal(parseAgentActions("{}", o)!.memory, null);
+    assert.equal(parseAgentActions("[]", o), null);
+    assert.equal(parseAgentActions("nope", o), null);
+  });
+});
+
+describe("buildCycleDescription / serializeAgent", () => {
+  it("tells the planning run where to write and how many actions it may take", () => {
+    const d = buildCycleDescription({ name: "Docs bot", maxActions: 2, repoAliases: ["api"], hasTeam: true });
+    assert.match(d, /\.agent-actions\.json/);
+    assert.match(d, /1–2/);
+    assert.match(d, /never commits or pushes/);
+    assert.match(d, /team pipeline/);
+  });
+
+  it("exposes stored JSON columns as lists and budgets by their API names", () => {
+    const a = serializeAgent({
+      id: "a1", name: "n", goal: "g", repos: JSON.stringify([{ url: "https://github.com/acme/api.git" }]), connectors: '["gmail"]',
+      triggers: '["task_failed","bogus"]', budgetWeekUsd: 5, status: "active", createdAt: T0, updatedAt: T0,
+    });
+    assert.deepEqual(a.repos, [{ url: "https://github.com/acme/api.git", alias: "api" }]);
+    assert.deepEqual(a.connectors, ["gmail"]);
+    assert.deepEqual(a.triggers, ["task_failed"]);
+    assert.equal(a.budgets.perWeekUsd, 5);
+    assert.equal(a.budgets.perCycleUsd, null);
+    assert.equal(a.maxNewTasksPerCycle, 3);
+  });
+});

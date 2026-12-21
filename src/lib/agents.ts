@@ -1,0 +1,877 @@
+/**
+ * Agents — long-lived, goal-driven team members that own tasks.
+ *
+ * An Agent has a goal, a success metric, standing instructions, the repos and connectors it may
+ * use, an optional team for the tasks it creates, a cron schedule and/or event triggers, hard
+ * budgets and a cap on new tasks per cycle. It never runs continuously: each wake is ONE short
+ * cycle (src/lib/agents-store.ts):
+ *
+ *   wake (schedule | trigger | manual) → budget check → compact summary (goal, memory, open
+ *   to-dos, recent outcomes) → optional triage call on the fast model ("is there work?") →
+ *   only if there is: one read-only planning Task on the strong tier that writes the next
+ *   1–N actions to `.agent-actions.json` → the worker turns them into tasks (agentId set) or
+ *   proposals and records the cycle (inputs summary, actions, cost).
+ *
+ * Everything in this file is pure (no DB, no fs, no npm imports) and unit-tested in
+ * src/lib/__tests__/agents.test.ts.
+ */
+import { parseConnectorsInput, type ConnectorTypeId } from "./connectors/registry";
+import { parseSubtaskRequests, type SubtaskRequest } from "./subtasks";
+
+// ---------------------------------------------------------------------------------------
+// Vocabulary
+// ---------------------------------------------------------------------------------------
+
+/** active = wakes on schedule/triggers · paused = only "wake now" · blocked = a budget ran out · completed = goal reached. */
+export const AGENT_STATUSES = ["active", "paused", "blocked", "completed"] as const;
+export type AgentStatus = (typeof AGENT_STATUSES)[number];
+/** Statuses a caller may set directly (blocked is set by budget enforcement, cleared by setting active). */
+export const SETTABLE_AGENT_STATUSES = ["active", "paused", "completed"] as const;
+
+/** Event triggers an agent can subscribe to (besides its cron schedule). */
+export const AGENT_TRIGGERS = ["task_completed", "task_failed", "proposal_decided"] as const;
+export type AgentTrigger = (typeof AGENT_TRIGGERS)[number];
+export type CycleTrigger = "schedule" | "manual" | AgentTrigger;
+
+export const AGENT_TRIGGER_LABELS: Record<AgentTrigger, string> = {
+  task_completed: "One of its tasks finished",
+  task_failed: "One of its tasks failed",
+  proposal_decided: "One of its proposals was accepted or dismissed",
+};
+
+/** queued → triaging → (idle | planning → processing → completed) · blocked · failed */
+export const CYCLE_STATUSES = ["queued", "triaging", "planning", "processing", "completed", "idle", "blocked", "failed"] as const;
+export type CycleStatus = (typeof CYCLE_STATUSES)[number];
+/** A cycle in one of these is still in flight — the agent can't wake again until it ends. */
+export const IN_FLIGHT_CYCLE_STATUSES: readonly CycleStatus[] = ["queued", "triaging", "planning", "processing"];
+
+/** Label on every planning run (read-only Task). */
+export const CYCLE_TASK_LABEL = "agent-cycle";
+/** Label on the tasks an agent's cycles create. */
+export const AGENT_TASK_LABEL = "agent";
+/** Workspace-root file the planning run writes its decisions to. */
+export const ACTIONS_FILE = ".agent-actions.json";
+
+export const DEFAULT_MAX_NEW_TASKS_PER_CYCLE = 3;
+export const MAX_NEW_TASKS_PER_CYCLE_LIMIT = 10;
+export const MAX_AGENT_MEMORY_CHARS = 4000;
+export const MAX_AGENT_REPOS = 20;
+/** Event triggers never wake an agent more often than this. */
+export const EVENT_WAKE_MIN_INTERVAL_MS = 5 * 60_000;
+/** The rolling window of the weekly budget. */
+export const WEEK_MS = 7 * 86_400_000;
+
+const NAME_MAX = 120;
+const GOAL_MAX = 4000;
+const METRIC_MAX = 1000;
+const INSTRUCTIONS_MAX = 20_000;
+
+export function isAgentStatus(v: unknown): v is AgentStatus {
+  return typeof v === "string" && (AGENT_STATUSES as readonly string[]).includes(v);
+}
+
+export function isAgentTrigger(v: unknown): v is AgentTrigger {
+  return typeof v === "string" && (AGENT_TRIGGERS as readonly string[]).includes(v);
+}
+
+// ---------------------------------------------------------------------------------------
+// Stored JSON columns
+// ---------------------------------------------------------------------------------------
+
+export interface AgentRepo {
+  url: string;
+  alias: string;
+}
+
+function parseJson(raw: string | null | undefined): unknown {
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
+}
+
+/** Alias for a repo URL: its last path segment without `.git`. */
+export function repoAliasFromUrl(url: string): string {
+  return url.trim().replace(/\/+$/, "").split(/[/:]/).pop()?.replace(/\.git$/, "") || "repo";
+}
+
+export function parseStoredRepos(raw: string | null | undefined): AgentRepo[] {
+  const data = parseJson(raw);
+  if (!Array.isArray(data)) return [];
+  return data
+    .filter((r): r is { url: string; alias?: unknown } => !!r && typeof r === "object" && typeof (r as { url?: unknown }).url === "string")
+    .map((r) => ({ url: r.url, alias: typeof r.alias === "string" && r.alias.trim() ? r.alias.trim() : repoAliasFromUrl(r.url) }));
+}
+
+export function parseStoredTriggers(raw: string | null | undefined): AgentTrigger[] {
+  const data = parseJson(raw);
+  if (!Array.isArray(data)) return [];
+  return AGENT_TRIGGERS.filter((t) => data.includes(t));
+}
+
+export function parseStoredStringList(raw: string | null | undefined): string[] {
+  const data = parseJson(raw);
+  return Array.isArray(data) ? data.filter((v): v is string => typeof v === "string") : [];
+}
+
+// ---------------------------------------------------------------------------------------
+// Input validation (REST + MCP share it)
+// ---------------------------------------------------------------------------------------
+
+export type ParseResult<T> = { ok: true; value: T } | { ok: false; message: string };
+
+/** Agent columns a create/update writes (only the keys the caller passed). */
+export interface AgentColumns {
+  name?: string;
+  goal?: string;
+  successMetric?: string;
+  metricTarget?: number | null;
+  metricCurrent?: number | null;
+  instructions?: string;
+  repos?: string | null;
+  connectors?: string | null;
+  teamId?: string | null;
+  schedule?: string | null;
+  triggers?: string | null;
+  budgetCycleUsd?: number | null;
+  budgetCycleTokens?: number | null;
+  budgetWeekUsd?: number | null;
+  budgetWeekTokens?: number | null;
+  budgetGoalUsd?: number | null;
+  budgetGoalTokens?: number | null;
+  maxNewTasksPerCycle?: number;
+  triageEnabled?: boolean;
+  status?: AgentStatus;
+  statusReason?: string | null;
+  memory?: string;
+}
+
+/** Budget keys accepted under `budgets`, mapped to their columns. */
+export const BUDGET_FIELDS = {
+  perCycleUsd: "budgetCycleUsd",
+  perCycleTokens: "budgetCycleTokens",
+  perWeekUsd: "budgetWeekUsd",
+  perWeekTokens: "budgetWeekTokens",
+  perGoalUsd: "budgetGoalUsd",
+  perGoalTokens: "budgetGoalTokens",
+} as const;
+export type BudgetField = keyof typeof BUDGET_FIELDS;
+
+export interface ParseAgentOptions {
+  /** Why a cron expression is invalid, or null (task-suggestions-schedule's cronExpressionError()). */
+  cronError: (expr: string) => string | null;
+}
+
+const has = (o: Record<string, unknown>, k: string) => Object.prototype.hasOwnProperty.call(o, k) && o[k] !== undefined;
+
+function text(body: Record<string, unknown>, key: string, max: number, required: boolean): ParseResult<string | undefined> {
+  if (!has(body, key)) return required ? { ok: false, message: `'${key}' is required.` } : { ok: true, value: undefined };
+  const v = body[key];
+  if (v === null && !required) return { ok: true, value: "" };
+  if (typeof v !== "string") return { ok: false, message: `'${key}' must be a string.` };
+  const t = v.trim();
+  if (required && !t) return { ok: false, message: `'${key}' can't be empty.` };
+  if (t.length > max) return { ok: false, message: `'${key}' is too long (at most ${max} characters).` };
+  return { ok: true, value: t };
+}
+
+function optionalNumber(v: unknown, key: string, opts: { integer?: boolean; positive?: boolean } = {}): ParseResult<number | null> {
+  if (v === null || v === "") return { ok: true, value: null };
+  const n = typeof v === "string" ? Number(v) : v;
+  if (typeof n !== "number" || !Number.isFinite(n)) return { ok: false, message: `'${key}' must be a number or null.` };
+  if (opts.integer && !Number.isInteger(n)) return { ok: false, message: `'${key}' must be a whole number.` };
+  if (opts.positive && n <= 0) return { ok: false, message: `'${key}' must be greater than 0 (or null for no limit).` };
+  return { ok: true, value: n };
+}
+
+function parseReposInput(v: unknown): ParseResult<AgentRepo[]> {
+  if (v === null) return { ok: true, value: [] };
+  if (!Array.isArray(v)) return { ok: false, message: "'repos' must be a list of repository URLs or { url, alias } objects." };
+  if (v.length > MAX_AGENT_REPOS) return { ok: false, message: `At most ${MAX_AGENT_REPOS} repos per agent.` };
+  const out: AgentRepo[] = [];
+  for (const r of v) {
+    const url = typeof r === "string" ? r : r && typeof r === "object" ? (r as { url?: unknown }).url : undefined;
+    if (typeof url !== "string" || !url.trim()) return { ok: false, message: "Every entry of 'repos' needs a URL." };
+    const aliasRaw = r && typeof r === "object" ? (r as { alias?: unknown }).alias : undefined;
+    if (aliasRaw !== undefined && aliasRaw !== null && typeof aliasRaw !== "string") return { ok: false, message: "A repo 'alias' must be a string." };
+    const alias = (typeof aliasRaw === "string" && aliasRaw.trim()) || repoAliasFromUrl(url);
+    if (out.some((o) => o.alias === alias)) return { ok: false, message: `Two repos share the alias '${alias}' — give one an alias.` };
+    out.push({ url: url.trim(), alias });
+  }
+  return { ok: true, value: out };
+}
+
+function parseTriggersInput(v: unknown): ParseResult<AgentTrigger[]> {
+  if (v === null) return { ok: true, value: [] };
+  if (!Array.isArray(v) || !v.every((t) => typeof t === "string")) {
+    return { ok: false, message: `'triggers' must be a list of: ${AGENT_TRIGGERS.join(", ")}.` };
+  }
+  const unknown = v.filter((t) => !isAgentTrigger(t));
+  if (unknown.length) return { ok: false, message: `Unknown trigger ${unknown.map((u) => `'${u}'`).join(", ")}. Known: ${AGENT_TRIGGERS.join(", ")}.` };
+  return { ok: true, value: AGENT_TRIGGERS.filter((t) => v.includes(t)) };
+}
+
+/**
+ * Validate a create (`mode: "create"`: name + goal required) or a partial update body and map it
+ * to Agent columns. Only keys present in `body` are returned on update. Team existence is the
+ * store's job (it needs the DB).
+ */
+export function parseAgentInput(body: unknown, mode: "create" | "update", opts: ParseAgentOptions): ParseResult<AgentColumns> {
+  if (!body || typeof body !== "object" || Array.isArray(body)) return { ok: false, message: "The body must be a JSON object." };
+  const b = body as Record<string, unknown>;
+  const create = mode === "create";
+  const out: AgentColumns = {};
+
+  const name = text(b, "name", NAME_MAX, create);
+  if (!name.ok) return name;
+  if (name.value !== undefined) {
+    if (!name.value) return { ok: false, message: "'name' can't be empty." };
+    out.name = name.value;
+  }
+  const goal = text(b, "goal", GOAL_MAX, create);
+  if (!goal.ok) return goal;
+  if (goal.value !== undefined) {
+    if (!goal.value) return { ok: false, message: "'goal' can't be empty." };
+    out.goal = goal.value;
+  }
+  const metric = text(b, "successMetric", METRIC_MAX, false);
+  if (!metric.ok) return metric;
+  if (metric.value !== undefined) out.successMetric = metric.value;
+  const instr = text(b, "instructions", INSTRUCTIONS_MAX, false);
+  if (!instr.ok) return instr;
+  if (instr.value !== undefined) out.instructions = instr.value;
+  if (has(b, "memory")) {
+    if (b.memory !== null && typeof b.memory !== "string") return { ok: false, message: "'memory' must be a string." };
+    out.memory = clipMemory(typeof b.memory === "string" ? b.memory : "");
+  }
+
+  for (const key of ["metricTarget", "metricCurrent"] as const) {
+    if (!has(b, key)) continue;
+    const n = optionalNumber(b[key], key);
+    if (!n.ok) return n;
+    out[key] = n.value;
+  }
+
+  if (has(b, "repos")) {
+    const r = parseReposInput(b.repos);
+    if (!r.ok) return r;
+    out.repos = r.value.length ? JSON.stringify(r.value) : null;
+  }
+  if (has(b, "connectors")) {
+    const c = parseConnectorsInput(b.connectors);
+    if (!c.ok) return c;
+    out.connectors = c.value.length ? JSON.stringify(c.value) : null;
+  }
+  if (has(b, "teamId")) {
+    if (b.teamId !== null && typeof b.teamId !== "string") return { ok: false, message: "'teamId' must be a team id or null." };
+    out.teamId = typeof b.teamId === "string" && b.teamId.trim() ? b.teamId.trim() : null;
+  }
+  if (has(b, "schedule")) {
+    if (b.schedule !== null && typeof b.schedule !== "string") return { ok: false, message: "'schedule' must be a cron expression or null." };
+    const s = typeof b.schedule === "string" ? b.schedule.trim() : "";
+    if (s) {
+      const err = opts.cronError(s);
+      if (err) return { ok: false, message: `'schedule' isn't a valid cron expression: ${err}` };
+    }
+    out.schedule = s || null;
+  }
+  if (has(b, "triggers")) {
+    const t = parseTriggersInput(b.triggers);
+    if (!t.ok) return t;
+    out.triggers = t.value.length ? JSON.stringify(t.value) : null;
+  }
+  if (has(b, "budgets")) {
+    if (b.budgets !== null && (typeof b.budgets !== "object" || Array.isArray(b.budgets))) {
+      return { ok: false, message: `'budgets' must be an object with any of: ${Object.keys(BUDGET_FIELDS).join(", ")}.` };
+    }
+    const budgets = (b.budgets ?? {}) as Record<string, unknown>;
+    const unknown = Object.keys(budgets).filter((k) => !(k in BUDGET_FIELDS));
+    if (unknown.length) return { ok: false, message: `Unknown budget ${unknown.map((u) => `'${u}'`).join(", ")}. Known: ${Object.keys(BUDGET_FIELDS).join(", ")}.` };
+    for (const [key, column] of Object.entries(BUDGET_FIELDS) as [BudgetField, (typeof BUDGET_FIELDS)[BudgetField]][]) {
+      // `budgets: null` clears them all; otherwise only the keys given change.
+      if (b.budgets !== null && !has(budgets, key)) continue;
+      const n = optionalNumber(b.budgets === null ? null : budgets[key], `budgets.${key}`, { integer: key.endsWith("Tokens"), positive: true });
+      if (!n.ok) return n;
+      out[column] = n.value;
+    }
+  }
+  if (has(b, "maxNewTasksPerCycle")) {
+    const n = optionalNumber(b.maxNewTasksPerCycle, "maxNewTasksPerCycle", { integer: true });
+    if (!n.ok) return n;
+    const v = n.value ?? DEFAULT_MAX_NEW_TASKS_PER_CYCLE;
+    if (v < 1 || v > MAX_NEW_TASKS_PER_CYCLE_LIMIT) return { ok: false, message: `'maxNewTasksPerCycle' must be between 1 and ${MAX_NEW_TASKS_PER_CYCLE_LIMIT}.` };
+    out.maxNewTasksPerCycle = v;
+  }
+  if (has(b, "triageEnabled")) {
+    if (typeof b.triageEnabled !== "boolean") return { ok: false, message: "'triageEnabled' must be true or false." };
+    out.triageEnabled = b.triageEnabled;
+  }
+  if (has(b, "status")) {
+    if (typeof b.status !== "string" || !(SETTABLE_AGENT_STATUSES as readonly string[]).includes(b.status)) {
+      return { ok: false, message: `'status' must be one of: ${SETTABLE_AGENT_STATUSES.join(", ")} (blocked is set when a budget runs out; set active to resume).` };
+    }
+    out.status = b.status as AgentStatus;
+    out.statusReason = null;
+  }
+  if (create && out.maxNewTasksPerCycle === undefined) out.maxNewTasksPerCycle = DEFAULT_MAX_NEW_TASKS_PER_CYCLE;
+  return { ok: true, value: out };
+}
+
+export function clipMemory(memory: string): string {
+  const t = memory.trim();
+  return t.length > MAX_AGENT_MEMORY_CHARS ? `${t.slice(0, MAX_AGENT_MEMORY_CHARS - 1)}…` : t;
+}
+
+// ---------------------------------------------------------------------------------------
+// Budgets
+// ---------------------------------------------------------------------------------------
+
+export interface AgentBudgets {
+  cycleUsd: number | null;
+  cycleTokens: number | null;
+  weekUsd: number | null;
+  weekTokens: number | null;
+  goalUsd: number | null;
+  goalTokens: number | null;
+}
+
+export interface Spend {
+  usd: number;
+  tokens: number;
+}
+
+export const ZERO_SPEND: Spend = { usd: 0, tokens: 0 };
+
+export function budgetsOf(a: {
+  budgetCycleUsd?: number | null; budgetCycleTokens?: number | null;
+  budgetWeekUsd?: number | null; budgetWeekTokens?: number | null;
+  budgetGoalUsd?: number | null; budgetGoalTokens?: number | null;
+}): AgentBudgets {
+  return {
+    cycleUsd: a.budgetCycleUsd ?? null,
+    cycleTokens: a.budgetCycleTokens ?? null,
+    weekUsd: a.budgetWeekUsd ?? null,
+    weekTokens: a.budgetWeekTokens ?? null,
+    goalUsd: a.budgetGoalUsd ?? null,
+    goalTokens: a.budgetGoalTokens ?? null,
+  };
+}
+
+const usd = (n: number) => `$${n.toFixed(n < 1 ? 4 : 2)}`;
+
+function overLimit(label: string, spend: Spend, limitUsd: number | null, limitTokens: number | null): string | null {
+  if (limitUsd !== null && spend.usd >= limitUsd) return `${label} budget reached: ${usd(spend.usd)} of ${usd(limitUsd)} spent.`;
+  if (limitTokens !== null && spend.tokens >= limitTokens) {
+    return `${label} budget reached: ${spend.tokens.toLocaleString("en-US")} of ${limitTokens.toLocaleString("en-US")} tokens used.`;
+  }
+  return null;
+}
+
+/**
+ * Why the agent must stop (week or goal budget used up, or this cycle's), or null. `cycle` is
+ * only checked when given — before a wake there is no cycle spend yet.
+ */
+export function budgetBlockReason(b: AgentBudgets, spend: { week: Spend; goal: Spend; cycle?: Spend }): string | null {
+  return (
+    overLimit("Per-goal", spend.goal, b.goalUsd, b.goalTokens) ??
+    overLimit("Weekly", spend.week, b.weekUsd, b.weekTokens) ??
+    (spend.cycle ? overLimit("Per-cycle", spend.cycle, b.cycleUsd, b.cycleTokens) : null)
+  );
+}
+
+/**
+ * What a new run may still spend: the smallest headroom over the cycle (when `cycle` is given),
+ * week and goal budgets, per unit. null = no limit in that unit. Never negative.
+ */
+export function remainingBudget(b: AgentBudgets, spend: { week: Spend; goal: Spend; cycle?: Spend }): { usd: number | null; tokens: number | null } {
+  const pick = (limits: [number | null, number][]) => {
+    const left = limits.filter((l): l is [number, number] => l[0] !== null).map(([limit, used]) => Math.max(0, limit - used));
+    return left.length ? Math.min(...left) : null;
+  };
+  return {
+    usd: pick([[b.weekUsd, spend.week.usd], [b.goalUsd, spend.goal.usd], ...(spend.cycle ? [[b.cycleUsd, spend.cycle.usd] as [number | null, number]] : [])]),
+    tokens: pick([[b.weekTokens, spend.week.tokens], [b.goalTokens, spend.goal.tokens], ...(spend.cycle ? [[b.cycleTokens, spend.cycle.tokens] as [number | null, number]] : [])]),
+  };
+}
+
+/** A task's budget fitted to the agent's headroom: the smaller of the two, null when neither is set. */
+export function capBudget(own: number | null | undefined, headroom: number | null): number | null {
+  const vals = [own ?? null, headroom].filter((v): v is number => v !== null && Number.isFinite(v));
+  return vals.length ? Math.min(...vals) : null;
+}
+
+/** Spent tokens as budgets count them: every input/output token, cache reads and writes included. */
+export function tokensOf(t: { inputTokens?: number | null; outputTokens?: number | null; cacheReadTokens?: number | null; cacheCreationTokens?: number | null }): number {
+  return (t.inputTokens ?? 0) + (t.outputTokens ?? 0) + (t.cacheReadTokens ?? 0) + (t.cacheCreationTokens ?? 0);
+}
+
+export function addSpend(a: Spend, b: Spend): Spend {
+  return { usd: a.usd + b.usd, tokens: a.tokens + b.tokens };
+}
+
+// ---------------------------------------------------------------------------------------
+// When to wake
+// ---------------------------------------------------------------------------------------
+
+export interface AgentWakeState {
+  status: string;
+  schedule: string | null;
+  createdAt: Date;
+  lastWokeAt: Date | null;
+  /** A cycle is still queued/triaging/planning/processing. */
+  inFlight: boolean;
+}
+
+/**
+ * Whether an active agent's cron schedule fires now: the first slot after its last wake (or its
+ * creation) has passed. Downtime fires one catch-up wake, not one per missed slot (the same rule
+ * as suggested-task scans). `nextCronAfter` is task-suggestions-schedule's — injected so this
+ * module stays dependency-free.
+ */
+export function isScheduleDue(state: AgentWakeState, now: Date, nextCronAfter: (expr: string, after: Date) => Date | null): boolean {
+  if (state.status !== "active" || state.inFlight || !state.schedule) return false;
+  const ref = state.lastWokeAt && state.lastWokeAt > state.createdAt ? state.lastWokeAt : state.createdAt;
+  const next = nextCronAfter(state.schedule, ref);
+  return next !== null && next.getTime() <= now.getTime();
+}
+
+/** Next scheduled wake (≥ now), or null when there's none. */
+export function nextScheduledWake(state: AgentWakeState, now: Date, nextCronAfter: (expr: string, after: Date) => Date | null): Date | null {
+  if (state.status !== "active" || !state.schedule) return null;
+  const ref = state.lastWokeAt && state.lastWokeAt > state.createdAt ? state.lastWokeAt : state.createdAt;
+  const next = nextCronAfter(state.schedule, ref);
+  if (!next) return null;
+  return next < now ? now : next;
+}
+
+export interface AgentEvent {
+  kind: AgentTrigger;
+  at: Date;
+  /** Task or proposal id. */
+  id: string;
+  title: string;
+}
+
+/**
+ * The event trigger that should wake the agent now, or null: an active agent subscribed to the
+ * event's kind, nothing in flight, the event after its last wake, and at most one event wake per
+ * EVENT_WAKE_MIN_INTERVAL_MS (a burst of finished tasks wakes it once). Oldest event first.
+ */
+export function pickEventTrigger(
+  state: AgentWakeState & { triggers: AgentTrigger[] },
+  events: AgentEvent[],
+  now: Date,
+): { trigger: AgentTrigger; detail: string } | null {
+  if (state.status !== "active" || state.inFlight || state.triggers.length === 0) return null;
+  if (state.lastWokeAt && now.getTime() - state.lastWokeAt.getTime() < EVENT_WAKE_MIN_INTERVAL_MS) return null;
+  const since = state.lastWokeAt ?? state.createdAt;
+  const relevant = events
+    .filter((e) => state.triggers.includes(e.kind) && e.at.getTime() > since.getTime())
+    .sort((a, b) => a.at.getTime() - b.at.getTime());
+  if (relevant.length === 0) return null;
+  const first = relevant[0];
+  const more = relevant.length > 1 ? ` (+${relevant.length - 1} more)` : "";
+  return { trigger: first.kind, detail: `${AGENT_TRIGGER_LABELS[first.kind]}: "${first.title}" (${first.id})${more}` };
+}
+
+/** Task statuses that count as an event for the task_* triggers. */
+export function taskEventKind(status: string): AgentTrigger | null {
+  if (status === "completed" || status === "no_changes") return "task_completed";
+  if (status === "failed" || status === "timedout" || status === "killed") return "task_failed";
+  return null;
+}
+
+// ---------------------------------------------------------------------------------------
+// The compact summary each cycle starts from
+// ---------------------------------------------------------------------------------------
+
+export interface SummaryTask {
+  id: string;
+  title: string;
+  status: string;
+  reviewStatus?: string | null;
+  prUrl?: string | null;
+  updatedAt: Date;
+  /** The run's last result line, if any (trimmed by the caller or here). */
+  result?: string | null;
+}
+
+export interface SummaryInput {
+  agent: {
+    name: string;
+    goal: string;
+    successMetric: string;
+    metricTarget: number | null;
+    metricCurrent: number | null;
+    instructions: string;
+    memory: string;
+    repos: AgentRepo[];
+    maxNewTasksPerCycle: number;
+  };
+  trigger: CycleTrigger;
+  triggerDetail?: string | null;
+  openTodos: SummaryTask[];
+  recentOutcomes: SummaryTask[];
+  pendingProposals: { id: string; title: string }[];
+  recentDecisions: { title: string; status: string; reason?: string | null }[];
+  recentCycles: { createdAt: Date; status: string; summary: string | null }[];
+  spend: { week: Spend; goal: Spend };
+  budgets: AgentBudgets;
+  now: Date;
+}
+
+const MAX_SUMMARY_ITEMS = 12;
+const LINE_MAX = 220;
+
+function clip(s: string, max = LINE_MAX): string {
+  const one = s.replace(/\s+/g, " ").trim();
+  return one.length > max ? `${one.slice(0, max - 1)}…` : one;
+}
+
+function daysAgo(d: Date, now: Date): string {
+  const h = Math.max(0, Math.round((now.getTime() - d.getTime()) / 3_600_000));
+  return h < 24 ? `${h}h ago` : `${Math.round(h / 24)}d ago`;
+}
+
+function budgetLine(label: string, spent: Spend, limitUsd: number | null, limitTokens: number | null): string | null {
+  if (limitUsd === null && limitTokens === null) return null;
+  const parts: string[] = [];
+  if (limitUsd !== null) parts.push(`${usd(spent.usd)} of ${usd(limitUsd)}`);
+  if (limitTokens !== null) parts.push(`${spent.tokens.toLocaleString("en-US")} of ${limitTokens.toLocaleString("en-US")} tokens`);
+  return `- ${label}: ${parts.join(", ")}`;
+}
+
+/**
+ * The compact, bounded summary a cycle is given (and stored on the cycle as its inputs): goal and
+ * metric, memory, open to-dos, recent outcomes and decisions, the last cycles, and budget headroom.
+ * Every list is capped and every line clipped, so a cycle's input stays small however busy it is.
+ */
+export function buildCycleSummary(s: SummaryInput): string {
+  const a = s.agent;
+  const out: string[] = [];
+  out.push(`# Agent: ${a.name}`);
+  out.push(`Woken by: ${s.trigger}${s.triggerDetail ? ` — ${clip(s.triggerDetail)}` : ""}`);
+  out.push("", "## Goal", a.goal.trim());
+  if (a.successMetric.trim() || a.metricTarget !== null || a.metricCurrent !== null) {
+    const nums = [a.metricCurrent !== null ? `current ${a.metricCurrent}` : null, a.metricTarget !== null ? `target ${a.metricTarget}` : null].filter(Boolean).join(", ");
+    out.push("", "## Success metric", [a.successMetric.trim(), nums ? `(${nums})` : ""].filter(Boolean).join(" "));
+  }
+  if (a.instructions.trim()) out.push("", "## Role & instructions", a.instructions.trim());
+  if (a.repos.length) out.push("", "## Repositories", ...a.repos.map((r) => `- ${r.alias}: ${r.url}`));
+  out.push("", "## Memory (your notes from earlier cycles)", a.memory.trim() || "(empty — this may be your first cycle)");
+
+  const taskLine = (t: SummaryTask) => {
+    const bits = [t.status, t.reviewStatus && t.reviewStatus !== "done" ? `review: ${t.reviewStatus}` : null, t.prUrl ? `PR ${t.prUrl}` : null, daysAgo(t.updatedAt, s.now)]
+      .filter(Boolean).join(", ");
+    const res = t.result ? ` — ${clip(t.result, 160)}` : "";
+    return `- [${t.id}] ${clip(t.title, 120)} (${bits})${res}`;
+  };
+  const list = (title: string, items: string[], total: number, empty: string) => {
+    out.push("", `## ${title}`);
+    if (items.length === 0) out.push(empty);
+    else {
+      out.push(...items);
+      if (total > items.length) out.push(`- …and ${total - items.length} more`);
+    }
+  };
+  list("Open to-dos (your tasks not finished yet)", s.openTodos.slice(0, MAX_SUMMARY_ITEMS).map(taskLine), s.openTodos.length, "None.");
+  list("Recent outcomes (your tasks that ended in the last 14 days)", s.recentOutcomes.slice(0, MAX_SUMMARY_ITEMS).map(taskLine), s.recentOutcomes.length, "None.");
+  list("Pending proposals (waiting for a human)", s.pendingProposals.slice(0, MAX_SUMMARY_ITEMS).map((p) => `- [${p.id}] ${clip(p.title, 120)}`), s.pendingProposals.length, "None.");
+  if (s.recentDecisions.length) {
+    list(
+      "Recent decisions on your proposals",
+      s.recentDecisions.slice(0, MAX_SUMMARY_ITEMS).map((d) => `- ${clip(d.title, 120)}: ${d.status}${d.reason ? ` — "${clip(d.reason, 140)}"` : ""}`),
+      s.recentDecisions.length,
+      "None.",
+    );
+  }
+  if (s.recentCycles.length) {
+    list(
+      "Your last cycles",
+      s.recentCycles.slice(0, 3).map((c) => `- ${daysAgo(c.createdAt, s.now)}: ${c.status}${c.summary ? ` — ${clip(c.summary, 200)}` : ""}`),
+      Math.min(3, s.recentCycles.length),
+      "None.",
+    );
+  }
+  const budget = [
+    budgetLine("This week", s.spend.week, s.budgets.weekUsd, s.budgets.weekTokens),
+    budgetLine("Toward this goal", s.spend.goal, s.budgets.goalUsd, s.budgets.goalTokens),
+    budgetLine("Per cycle (limit)", ZERO_SPEND, s.budgets.cycleUsd, s.budgets.cycleTokens),
+  ].filter((l): l is string => l !== null);
+  out.push("", "## Budget", ...(budget.length ? budget : ["- No budget limits."]));
+  out.push("", `You may create at most ${a.maxNewTasksPerCycle} new task(s)/proposal(s) this cycle.`);
+  return out.join("\n");
+}
+
+// ---------------------------------------------------------------------------------------
+// Triage (one cheap call on the fast model)
+// ---------------------------------------------------------------------------------------
+
+export const TRIAGE_SYSTEM_PROMPT =
+  "You triage a goal-driven AI agent's wake-up. You get a compact summary of its goal, memory, open to-dos " +
+  "and recent outcomes. Decide whether there is useful work to plan NOW: e.g. no open to-dos while the goal " +
+  "isn't met, a task failed or finished and needs a follow-up, a proposal was decided, or the metric is off " +
+  "target. There is NO work when everything needed is already queued or running, nothing changed since the " +
+  "last cycle, or the goal is met. Reply with ONLY a JSON object: " +
+  '{"work": true|false, "reason": "<one short sentence>"}';
+
+export interface TriageVerdict {
+  /** null = the reply couldn't be read (the cycle escalates rather than skipping work). */
+  work: boolean | null;
+  reason: string;
+}
+
+/** Read the triage model's reply: the first JSON object in it, else a bare yes/no. */
+export function parseTriageReply(reply: string): TriageVerdict {
+  const t = reply.trim();
+  const m = t.match(/\{[\s\S]*\}/);
+  if (m) {
+    try {
+      const data = JSON.parse(m[0]) as Record<string, unknown>;
+      const raw = data.work ?? data.hasWork ?? data.needsWork;
+      const work = typeof raw === "boolean" ? raw : raw === "true" ? true : raw === "false" ? false : null;
+      const reason = typeof data.reason === "string" ? clip(data.reason, 300) : "";
+      if (work !== null) return { work, reason };
+    } catch { /* fall through */ }
+  }
+  if (/^(yes|true)\b/i.test(t)) return { work: true, reason: clip(t.replace(/^(yes|true)\W*/i, ""), 300) };
+  if (/^(no|false)\b/i.test(t)) return { work: false, reason: clip(t.replace(/^(no|false)\W*/i, ""), 300) };
+  return { work: null, reason: "The triage reply couldn't be read." };
+}
+
+// ---------------------------------------------------------------------------------------
+// The planning run
+// ---------------------------------------------------------------------------------------
+
+/** Description (the agent's instructions) of a cycle's planning run. */
+export function buildCycleDescription(a: { name: string; maxActions: number; repoAliases: string[]; hasTeam: boolean }): string {
+  const repoNote = a.repoAliases.length
+    ? `Your repositories (${a.repoAliases.join(", ")}) are cloned in the workspace as read-only context — read what you need, but don't change them: this run never commits or pushes. Each task gets all of them unless you list a subset in "repos".`
+    : "You have no repositories; tasks you create run without one.";
+  return `You are "${a.name}", a long-lived agent working toward the goal in the context below. This is ONE short planning cycle, not the work itself: look at the summary (goal, memory, open to-dos, recent outcomes), check anything you need to, then decide the next 1–${a.maxActions} most valuable actions and exit. Don't repeat work that is already open, and don't create anything when nothing is needed.
+
+${repoNote}${a.hasTeam ? " The tasks you create run through your team pipeline." : ""}
+
+Write your decisions as JSON to \`${ACTIONS_FILE}\` at the workspace root (not inside a repository):
+
+\`\`\`json
+{
+  "summary": "One or two sentences: what you saw and what you decided.",
+  "memory": "Your notes for the next cycle (replaces the current memory; keep it under ${MAX_AGENT_MEMORY_CHARS} characters). Omit to keep it unchanged.",
+  "metricCurrent": 42,
+  "goalReached": false,
+  "tasks": [
+    { "title": "Short title", "description": "Self-contained instructions for the agent that will do it", "repos": ["alias"], "dependsOnPrevious": false }
+  ],
+  "proposals": [
+    { "title": "Short title", "description": "Instructions if a human accepts it", "rationale": "Why it's worth doing", "repo": "alias" }
+  ]
+}
+\`\`\`
+
+- "tasks" are queued and run right away; use "proposals" for anything risky, expensive, or that a human should decide.
+- At most ${a.maxActions} tasks and proposals in total; extra ones are dropped. Empty lists are fine.
+- Set "metricCurrent" only when you measured the success metric; set "goalReached" only when the goal is clearly met.`;
+}
+
+export interface ProposalAction {
+  title: string;
+  description: string;
+  rationale: string;
+  /** Repo alias, null = the agent's first repo (or none). */
+  repo: string | null;
+}
+
+export interface ParsedAgentActions {
+  summary: string;
+  /** null = leave memory unchanged. */
+  memory: string | null;
+  metricCurrent: number | null;
+  goalReached: boolean;
+  tasks: SubtaskRequest[];
+  proposals: ProposalAction[];
+  warnings: string[];
+}
+
+/**
+ * Parse `.agent-actions.json`. Tasks are validated by the subtask parser (same shape as
+ * `.subtasks.json`: title/description/context/repos/dependsOnPrevious); tasks and proposals
+ * together are capped at `maxActions` (tasks first). null when the file isn't a JSON object.
+ */
+export function parseAgentActions(raw: string, opts: { repoAliases: string[]; maxActions: number }): ParsedAgentActions | null {
+  let data: unknown;
+  try {
+    data = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (!data || typeof data !== "object" || Array.isArray(data)) return null;
+  const d = data as Record<string, unknown>;
+  const warnings: string[] = [];
+
+  const parsedTasks = Array.isArray(d.tasks) ? parseSubtaskRequests(JSON.stringify(d.tasks), opts.repoAliases) : { subtasks: [], warnings: [] };
+  warnings.push(...parsedTasks.warnings.map((w) => w.replace(/Subtask/g, "Task")));
+
+  const proposals: ProposalAction[] = [];
+  if (Array.isArray(d.proposals)) {
+    d.proposals.forEach((p, i) => {
+      if (!p || typeof p !== "object") return void warnings.push(`Proposal #${i + 1} skipped: not an object`);
+      const e = p as Record<string, unknown>;
+      const title = typeof e.title === "string" ? e.title.trim().slice(0, 200) : "";
+      const description = typeof e.description === "string" ? e.description.trim().slice(0, 20_000) : "";
+      if (!title || !description) return void warnings.push(`Proposal #${i + 1} skipped: needs a title and a description`);
+      let repo = typeof e.repo === "string" && e.repo.trim() ? e.repo.trim() : null;
+      if (repo && !opts.repoAliases.includes(repo)) {
+        warnings.push(`Proposal "${title}": unknown repo alias ${repo} ignored`);
+        repo = null;
+      }
+      proposals.push({ title, description, rationale: typeof e.rationale === "string" ? e.rationale.trim().slice(0, 2000) : "", repo });
+    });
+  }
+
+  const cap = Math.max(0, opts.maxActions);
+  const tasks = parsedTasks.subtasks.slice(0, cap);
+  const keptProposals = proposals.slice(0, Math.max(0, cap - tasks.length));
+  const dropped = parsedTasks.subtasks.length - tasks.length + proposals.length - keptProposals.length;
+  if (dropped > 0) warnings.push(`${dropped} action(s) over the limit of ${cap} per cycle dropped`);
+
+  const metric = typeof d.metricCurrent === "number" && Number.isFinite(d.metricCurrent) ? d.metricCurrent : null;
+  return {
+    summary: typeof d.summary === "string" ? clip(d.summary, 1000) : "",
+    memory: typeof d.memory === "string" ? clipMemory(d.memory) : null,
+    metricCurrent: metric,
+    goalReached: d.goalReached === true,
+    tasks,
+    proposals: keptProposals,
+    warnings,
+  };
+}
+
+/** Context stored on each task an agent's cycle creates. */
+export function buildAgentTaskContext(agent: { id: string; name: string; goal: string }, requestContext: string | null): string {
+  const origin = `This task was created by the agent "${agent.name}" (agent ${agent.id}), which is working toward: ${clip(agent.goal, 400)}. Do only the work described here.`;
+  return requestContext ? `${origin}\n\n${requestContext}` : origin;
+}
+
+/** One recorded action of a cycle. */
+export interface CycleAction {
+  type: "task" | "proposal" | "memory" | "metric" | "goal" | "warning";
+  id?: string;
+  title?: string;
+  detail?: string;
+}
+
+export function parseStoredActions(raw: string | null | undefined): CycleAction[] {
+  const data = parseJson(raw);
+  return Array.isArray(data) ? (data.filter((a) => a && typeof a === "object" && typeof (a as CycleAction).type === "string") as CycleAction[]) : [];
+}
+
+// ---------------------------------------------------------------------------------------
+// Public shapes
+// ---------------------------------------------------------------------------------------
+
+export interface PublicAgent {
+  id: string;
+  name: string;
+  goal: string;
+  successMetric: string;
+  metricTarget: number | null;
+  metricCurrent: number | null;
+  instructions: string;
+  repos: AgentRepo[];
+  connectors: ConnectorTypeId[];
+  teamId: string | null;
+  schedule: string | null;
+  triggers: AgentTrigger[];
+  budgets: Record<BudgetField, number | null>;
+  maxNewTasksPerCycle: number;
+  triageEnabled: boolean;
+  status: string;
+  statusReason: string | null;
+  memory: string;
+  lastWokeAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function serializeAgent(a: any): PublicAgent {
+  const iso = (d: Date | string | null | undefined) => (d ? new Date(d).toISOString() : null);
+  return {
+    id: a.id,
+    name: a.name,
+    goal: a.goal,
+    successMetric: a.successMetric ?? "",
+    metricTarget: a.metricTarget ?? null,
+    metricCurrent: a.metricCurrent ?? null,
+    instructions: a.instructions ?? "",
+    repos: parseStoredRepos(a.repos),
+    connectors: parseStoredStringList(a.connectors) as ConnectorTypeId[],
+    teamId: a.teamId ?? null,
+    schedule: a.schedule ?? null,
+    triggers: parseStoredTriggers(a.triggers),
+    budgets: {
+      perCycleUsd: a.budgetCycleUsd ?? null,
+      perCycleTokens: a.budgetCycleTokens ?? null,
+      perWeekUsd: a.budgetWeekUsd ?? null,
+      perWeekTokens: a.budgetWeekTokens ?? null,
+      perGoalUsd: a.budgetGoalUsd ?? null,
+      perGoalTokens: a.budgetGoalTokens ?? null,
+    },
+    maxNewTasksPerCycle: a.maxNewTasksPerCycle ?? DEFAULT_MAX_NEW_TASKS_PER_CYCLE,
+    triageEnabled: a.triageEnabled ?? true,
+    status: a.status,
+    statusReason: a.statusReason ?? null,
+    memory: a.memory ?? "",
+    lastWokeAt: iso(a.lastWokeAt),
+    createdAt: iso(a.createdAt)!,
+    updatedAt: iso(a.updatedAt)!,
+  };
+}
+
+export interface PublicCycle {
+  id: string;
+  agentId: string;
+  trigger: string;
+  triggerDetail: string | null;
+  status: string;
+  inputSummary: string | null;
+  triage: { result: string | null; reason: string | null; model: string | null; inputTokens: number | null; outputTokens: number | null; cost: number | null } | null;
+  taskId: string | null;
+  tier: string | null;
+  actions: CycleAction[];
+  summary: string | null;
+  inputTokens: number | null;
+  outputTokens: number | null;
+  estimatedCost: number | null;
+  error: string | null;
+  createdAt: string;
+  finishedAt: string | null;
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function serializeCycle(c: any, opts: { includeInput?: boolean } = {}): PublicCycle {
+  return {
+    id: c.id,
+    agentId: c.agentId,
+    trigger: c.trigger,
+    triggerDetail: c.triggerDetail ?? null,
+    status: c.status,
+    inputSummary: opts.includeInput === false ? null : c.inputSummary ?? null,
+    triage: c.triageResult
+      ? { result: c.triageResult, reason: c.triageReason ?? null, model: c.triageModel ?? null, inputTokens: c.triageInputTokens ?? null, outputTokens: c.triageOutputTokens ?? null, cost: c.triageCost ?? null }
+      : null,
+    taskId: c.taskId ?? null,
+    tier: c.tier ?? null,
+    actions: parseStoredActions(c.actions),
+    summary: c.summary ?? null,
+    inputTokens: c.inputTokens ?? null,
+    outputTokens: c.outputTokens ?? null,
+    estimatedCost: c.estimatedCost ?? null,
+    error: c.error ?? null,
+    createdAt: new Date(c.createdAt).toISOString(),
+    finishedAt: c.finishedAt ? new Date(c.finishedAt).toISOString() : null,
+  };
+}

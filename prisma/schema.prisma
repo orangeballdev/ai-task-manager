@@ -321,6 +321,10 @@ model Task {
   // recurring-template and follow-up links up to a task that has one). Plain id, no FK,
   // so deleting the account only drops its keys.
   createdByUserId       String?
+  // The Agent that owns this task (src/lib/agents.ts): its cycle runs (label agent-cycle) and the
+  // tasks those cycles created. Their cost counts toward the agent's budgets.
+  agentId               String?
+  agent                 Agent?      @relation(fields: [agentId], references: [id], onDelete: SetNull)
   parentTask            Task?       @relation("Subtasks", fields: [parentTaskId], references: [id], onDelete: SetNull)
   subtasks              Task[]      @relation("Subtasks")
   recurringTemplate     Task?       @relation("RecurringInstances", fields: [recurringTemplateId], references: [id], onDelete: SetNull)
@@ -344,6 +348,7 @@ model Task {
   @@index([parentTaskId])
   @@index([sourceTaskId])
   @@index([updatedAt])
+  @@index([agentId])
 }
 
 // A reusable, ordered pipeline of specialized agents (e.g. Planner -> Coder -> Tester ->
@@ -363,6 +368,7 @@ model Team {
   updatedAt DateTime     @updatedAt
   members   TeamMember[]
   tasks     Task[]
+  agents    Agent[]
 }
 
 model TeamMember {
@@ -1352,9 +1358,104 @@ model TaskProposal {
   decidedAt     DateTime?
   // The Task created on accept
   taskId        String?
+  // Set when an Agent's cycle proposed it (instead of a repo scan). Plain id, no FK.
+  agentId       String?
   createdAt     DateTime  @default(now())
   updatedAt     DateTime  @updatedAt
 
   @@index([status, createdAt])
   @@index([repoKey, status])
+  @@index([agentId, status])
+}
+
+// A long-lived, goal-driven team member that owns tasks (src/lib/agents.ts, store in
+// src/lib/agents-store.ts). On each wake (cron `schedule`, an event trigger or "wake now") the
+// worker runs ONE short cycle: an optional cheap triage call on the fast model, then — only if
+// there is work — one read-only planning Task on the strong tier that writes the next 1–3
+// actions; those become tasks (agentId set) or proposals. Budgets are enforced hard: when one
+// is exceeded the agent stops and its status becomes "blocked".
+model Agent {
+  id                  String    @id @default(cuid())
+  name                String
+  goal                String
+  // Free-text success metric, plus an optional numeric target and the latest measured value.
+  successMetric       String    @default("")
+  metricTarget        Float?
+  metricCurrent       Float?
+  // Role / standing instructions for every cycle.
+  instructions        String    @default("")
+  // JSON [{ url, alias }] — the repos the agent may work in (cycles read them, tasks run in them).
+  repos               String?
+  // JSON array of connector type ids the agent's runs may use.
+  connectors          String?
+  // Tasks it creates run through this team pipeline (null = a single agent).
+  teamId              String?
+  team                Team?     @relation(fields: [teamId], references: [id], onDelete: SetNull)
+  // Cron expression for scheduled wakes (null = only triggers / manual).
+  schedule            String?
+  // JSON array of event triggers: task_completed | task_failed | proposal_decided.
+  triggers            String?
+  // Budgets (null = no limit). Per cycle caps one wake; per week is a rolling 7 days; per goal is all-time.
+  budgetCycleUsd      Float?
+  budgetCycleTokens   Int?
+  budgetWeekUsd       Float?
+  budgetWeekTokens    Int?
+  budgetGoalUsd       Float?
+  budgetGoalTokens    Int?
+  maxNewTasksPerCycle Int       @default(3)
+  // Cheap triage pass on the fast model before the planning run.
+  triageEnabled       Boolean   @default(true)
+  // active | paused | blocked | completed
+  status              String    @default("active")
+  statusReason        String?
+  // Notes the agent keeps between cycles (rewritten by each planning run, capped).
+  memory              String    @default("")
+  // The account that created it — owner of the tasks its cycles create.
+  createdByUserId     String?
+  // When the agent last woke (any trigger); schedules and event triggers count from here.
+  lastWokeAt          DateTime?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+  cycles              AgentCycle[]
+  tasks               Task[]
+
+  @@index([status])
+}
+
+// One wake of an Agent: what it saw, what it decided, what it cost.
+model AgentCycle {
+  id                 String    @id @default(cuid())
+  agentId            String
+  agent              Agent     @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  // schedule | manual | task_completed | task_failed | proposal_decided
+  trigger            String
+  triggerDetail      String?
+  // queued | triaging | planning | processing | completed | idle | blocked | failed
+  status             String    @default("queued")
+  // The compact summary the cycle was given (goal, memory, open to-dos, recent outcomes).
+  inputSummary       String?
+  // Triage pass on the fast model: its verdict and usage.
+  triageResult       String?
+  triageReason       String?
+  triageModel        String?
+  triageInputTokens  Int?
+  triageOutputTokens Int?
+  triageCost         Float?
+  // The planning run (a read-only Task) and the tier it ran on.
+  taskId             String?
+  tier               String?
+  // JSON [{ type: "task" | "proposal" | "memory" | "metric" | "goal", id?, title?, detail? }]
+  actions            String?
+  summary            String?
+  // Totals over triage + planning run.
+  inputTokens        Int?
+  outputTokens       Int?
+  estimatedCost      Float?
+  error              String?
+  createdAt          DateTime  @default(now())
+  finishedAt         DateTime?
+
+  @@index([agentId, createdAt])
+  @@index([status])
+  @@index([taskId])
 }
