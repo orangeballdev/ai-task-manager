@@ -1,6 +1,6 @@
 # Inbox and agent status
 
-Everything that needs the user, in one list. Pure rules in `src/lib/inbox.ts` (item shapes, builders from task / proposal rows, ids, filters, counts, day groups, the action each button makes, the list ⇄ split preference, keyboard selection; unit-tested in `inbox.test.ts`); DB + decisions in `src/lib/inbox-store.ts`, shared by the `/inbox` page (`GET /api/inbox`, `POST /api/inbox/decide`, session), `GET /api/v1/inbox` + `POST /api/v1/inbox/decide` (API key) and the MCP tools `list_inbox` / `decide_inbox_item` (`src/lib/mcp/inbox-tools.ts`).
+Everything that needs the user, in one list. Pure rules in `src/lib/inbox.ts` (item shapes, builders from task / proposal rows, ids, filters, counts, day groups, the action each button makes, the list ⇄ split preference, keyboard selection; unit-tested in `inbox.test.ts`); DB + decisions in `src/lib/inbox-store.ts`, shared by the `/inbox` page (`GET /api/inbox`, `POST /api/inbox/decide`, session), `GET /api/v1/inbox`, `GET /api/v1/inbox/{id}` + `POST /api/v1/inbox/decide` (API key) and the MCP tools `list_inbox` / `get_inbox_item` / `decide_inbox_item` (`src/lib/mcp/inbox-tools.ts`).
 
 ## Items
 
@@ -18,6 +18,22 @@ An item's id is `<kind>:<task, proposal or request id>`. Kinds and where they co
 | `question` | Questions | **extension point, no producer yet** — agent questions | — (501 `not_supported` until a provider exists) |
 
 To add a kind: a builder in `inbox.ts` returning an `InboxItem` (title, summary, full `body`, optional `preview` — steps, packages, text draft, media, links — `agent`/`task` refs, `actions` with labels and whether feedback is required) and an `InboxProvider` (`load` + `decide`) in `PROVIDERS`. The page, the sidebar badge, the agent status and REST/MCP follow automatically.
+
+## API and MCP
+
+- `listInbox()` — `list_inbox` / `GET /api/v1/inbox`: filters `type`, `agent` (id or `tasks`), `task` (id), `status` (only `open`; decided items leave the Inbox) and `limit`. Returns `items`, `needsYou` (every open item — the badge), `counts` by type (also over every open item, whatever the filter), `sources` and `total`.
+- `getInboxItem()` — `get_inbox_item` / `GET /api/v1/inbox/{id}` (read-only): one open item in full plus `feedback` per decision (`required` / `optional` / `none`, `null` when the item has no such decision), `feedbackRequired` and the accepted `decisions`. 404 once it's decided.
+- `decideInboxItem()` — `decide_inbox_item` / `POST /api/v1/inbox/decide`: routes to the underlying action (table above). In the assistant chat it goes through `awaiting_confirmation` (`decide_inbox_item: true` in `src/lib/assistant.ts`); `list_inbox` / `get_inbox_item` don't ask.
+- Agents: `list_agents` / `get_agent` (and `/api/v1/agents`) carry each agent's `liveStatus` and `inboxCount` (below).
+
+### No self-approval
+
+Task runs connect to this app's own MCP server with a per-run token (`src/lib/mcp/run-tokens.ts`): the worker swaps the user's `tm_mcp_…` token for one tied to the run's task, so `/api/mcp` knows the caller as `ctx.callerTaskId`. Calls without one (the assistant chat, a personal token, OAuth clients) are the user. `assertNotSelfApproval()` (`src/lib/mcp/self-approval.ts`, rule `selfApprovalRefusal()` in `agents.ts`) runs first in `decide_inbox_item`, `approve_team_stage`, `decide_tool_request`, `review_task` and `decide_approval_request`, and refuses when the caller:
+
+- is the task the decision is about, a subtask of it, or the task that started it (parent chains walked by `agentRunCaller()`), or
+- is owned by (directly or via a parent) or is a cycle of an agent that produced the item: the item's `agentId` plus the owners of its task's chain. `inboxItemSubject()` resolves an id's task/agent straight from the DB (memory notes via their cycle's task), so it works for decided items too.
+
+The error names the calling task and why ("… belongs to task X, which is the task this decision is about. An agent can never approve or decide its own requests — ask the user …"). On top of this, `decide_inbox_item` and `decide_approval_request` refuse every agent run (`agentRunRulesRefusal()`); plain task runs may decide other tasks' items. The REST API uses API keys, not run tokens, and isn't reachable by a run's MCP session. Tests: `src/lib/__tests__/inbox-mcp.test.ts`.
 
 The sidebar's Inbox badge is `loadInboxItems().length` (`loadShellData()`); the page polls `GET /api/inbox` every 10 s and, after a decision, dispatches `SHELL_REFRESH_EVENT` so the sidebar refetches `/api/shell` at once.
 

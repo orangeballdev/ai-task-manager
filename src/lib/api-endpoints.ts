@@ -1252,15 +1252,41 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
       "finished tasks In Review with no decision yet, and pending proposals from agents. Each item has an `id` " +
       "(`<kind>:<task or proposal id>`), its `kind` and filter `type`, the source `agent` and `task`, a `summary`, the full " +
       "`body`, `createdAt` and its `actions` — the primary (`approve`), secondary (`reject`) and `reply` decisions with " +
-      "their labels and whether feedback is required. `counts` and `sources` cover every open item, whatever the filter. " +
-      "Decide an item with `POST /api/v1/inbox/decide`.",
+      "their labels and whether feedback is required. `needsYou` is the total number of open items (the Inbox badge); `counts` " +
+      "has it by type, and `counts` and `sources` cover every open item, whatever the filter. Read one in full with " +
+      "`GET /api/v1/inbox/{id}`; decide it with `POST /api/v1/inbox/decide`.",
     queryParams: [
       { name: "type", type: "string", description: "approval, proposal, review or question." },
       { name: "agent", type: "string", description: "Only this agent's items (an agent id), or `tasks` for items no agent owns." },
+      { name: "task", type: "string", description: "Only items about this task (a task id)." },
+      { name: "status", type: "string", description: "`open` (the only value — decided items leave the Inbox)." },
       { name: "limit", type: "number", description: "At most this many items (1–500, default 200)." },
     ],
     successStatus: 200,
-    responseExample: JSON.stringify({ data: [INBOX_ITEM_EXAMPLE], counts: { all: 1, approval: 0, proposal: 0, review: 1, question: 0 }, sources: [{ key: "cmagent0001", name: "Docs keeper", count: 1, agent: INBOX_ITEM_EXAMPLE.agent }], total: 1 }, null, 2),
+    responseExample: JSON.stringify({ data: [INBOX_ITEM_EXAMPLE], needsYou: 1, counts: { all: 1, approval: 0, proposal: 0, review: 1, question: 0 }, sources: [{ key: "cmagent0001", name: "Docs keeper", count: 1, agent: INBOX_ITEM_EXAMPLE.agent }], total: 1 }, null, 2),
+  },
+  {
+    id: "get-inbox-item",
+    method: "GET",
+    path: "/api/v1/inbox/{id}",
+    summary: "Get an Inbox item",
+    description:
+      "One open item in full: the complete `body` (a stage's output, a long draft reply, a proposal's instructions), its " +
+      "`preview`, the source `agent` and `task` (repo/workload context and status), `createdAt` and its `actions`. `feedback` " +
+      "says per decision (`approve`, `reject`, `reply`) whether feedback is `required`, `optional` or `none` (`null` = not " +
+      "available for this item); `feedbackRequired` is true when any decision requires it, and `decisions` lists the ones " +
+      "`POST /api/v1/inbox/decide` accepts. URL-encode the id (`review%3Aclt9task0001`). Errors: 400 `invalid_request`, 404 " +
+      "`not_found` when there's no such open item (it may have been decided).",
+    pathParams: [{ name: "id", type: "string", required: true, description: "Inbox item id from `GET /api/v1/inbox`, e.g. `review:clt9task0001`." }],
+    successStatus: 200,
+    responseExample: JSON.stringify({
+      data: {
+        item: INBOX_ITEM_EXAMPLE,
+        feedbackRequired: true,
+        feedback: { approve: "optional", reject: "required", reply: "required" },
+        decisions: ["approve", "reject", "reply"],
+      },
+    }, null, 2),
   },
   {
     id: "decide-inbox-item",
@@ -1273,7 +1299,8 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
       "`reject` the secondary one (ask for a stage revision, decline a tool request, request changes, dismiss a proposal); " +
       "`reply` sends `feedback` to the task's agent as a message. `feedback` is notes / a reason / the reply text, and is " +
       "required for revisions, change requests and replies. Errors: 400 `invalid_request`, 404 `not_found`, 409 " +
-      "`invalid_state` when the item was already decided.",
+      "`invalid_state` when the item was already decided. (The MCP `decide_inbox_item` tool additionally refuses a task run's own " +
+      "session for its own items — an agent never approves its own requests.)",
     bodyParams: [
       { name: "id", type: "string", required: true, description: "Inbox item id, e.g. `review:clt9task0001`." },
       { name: "decision", type: "string", required: true, description: "approve, reject or reply." },

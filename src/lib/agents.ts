@@ -1038,6 +1038,40 @@ export interface AgentRunCaller {
   taskId: string;
   ownerAgentIds: string[];
   isCycleRun: boolean;
+  /** The calling task and its parents (nearest first), when known. */
+  taskChain?: string[];
+  /** Agents whose cycle (planning run) is this task or one of its parents. */
+  cycleAgentIds?: string[];
+}
+
+/**
+ * What an approval decision is about: the task (and its parents) it concerns and the agent(s)
+ * that produced it — the item's agent plus the owners of that task or its parents.
+ */
+export interface ApprovalSubject {
+  taskId: string | null;
+  taskChain: string[];
+  agentIds: string[];
+}
+
+/**
+ * The refusal for a task run deciding its own request (or null when it's allowed). Refused when
+ * the calling MCP session — a per-run token, so `caller.taskId` is the run's task — is the task
+ * the decision is about, a subtask of it, or the task that started it; or when the caller is owned
+ * by (or is a cycle of) an agent that produced the request. An agent never approves its own work.
+ */
+export function selfApprovalRefusal(caller: AgentRunCaller | null | undefined, subject: ApprovalSubject, tool: string): string | null {
+  if (!caller) return null;
+  const chain = caller.taskChain ?? [caller.taskId];
+  const prefix = `${tool} refused: this MCP session belongs to task ${caller.taskId}, which `;
+  const suffix = ". An agent can never approve or decide its own requests — ask the user to decide it (Inbox, or MCP outside a task run).";
+  if (subject.taskId && caller.taskId === subject.taskId) return `${prefix}is the task this decision is about${suffix}`;
+  if (subject.taskId && chain.includes(subject.taskId)) return `${prefix}is a subtask of the task this decision is about${suffix}`;
+  if (subject.taskChain.includes(caller.taskId)) return `${prefix}started the task this decision is about${suffix}`;
+  const callerAgents = new Set([...caller.ownerAgentIds, ...(caller.cycleAgentIds ?? [])]);
+  const own = subject.agentIds.find((id) => callerAgents.has(id));
+  if (own) return `${prefix}is run by agent ${own}, which produced this request${suffix}`;
+  return null;
 }
 
 /** MCP tools a run may never call on its own agent (any agent, from a cycle run). */

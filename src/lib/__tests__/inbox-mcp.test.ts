@@ -1,0 +1,291 @@
+// The Inbox through the MCP server against a throwaway database: list_inbox (filters, needsYou and
+// counts), get_inbox_item (full content, context, which decisions need feedback) and
+// decide_inbox_item for every kind of item, plus the self-approval guard — a task run's own MCP
+// session (ctx.callerTaskId, from its per-run token) can't decide its own items, through
+// decide_inbox_item or the underlying approve_team_stage / decide_tool_request / review_task /
+// decide_approval_request tools.
+import { after, before, beforeEach, describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { createTempDatabase } from "./helpers/temp-db";
+import { handleMcpMessage, type McpServerConfig } from "../mcp/protocol";
+
+const tmp = createTempDatabase("ctm-inbox-mcp-");
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+let prisma: any;
+let config: McpServerConfig<unknown>;
+let nextId = 1;
+
+async function call(name: string, args: Record<string, unknown>, ctx: Record<string, unknown> = {}) {
+  const res = await handleMcpMessage(
+    { jsonrpc: "2.0", id: nextId++, method: "tools/call", params: { name, arguments: args } },
+    config,
+    { access: "write", ctx },
+  );
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const result = (res as any).result ?? (res as any).error;
+  const text: string = result.content?.[0]?.text ?? result.message ?? "";
+  let data: unknown = result.structuredContent;
+  if (data === undefined) {
+    try { data = JSON.parse(text); } catch { data = text; }
+  }
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  return { isError: Boolean(result.isError) || "code" in result, data: data as any, text };
+}
+
+const PROGRESS = JSON.stringify({
+  teamId: "tm", teamName: "Ship it", startedAt: "2026-12-21T08:00:00Z", finishedAt: null,
+  stages: [
+    { memberId: "m1", name: "Planner", status: "awaiting_approval", startedAt: null, finishedAt: "2026-12-21T10:00:00Z", note: null, requiresApproval: true, output: "Plan: three steps.\n\nThe full plan, in detail." },
+    { memberId: "m2", name: "Implementer", status: "pending", startedAt: null, finishedAt: null, note: null },
+  ],
+});
+
+const TOOL_REQUEST = JSON.stringify({
+  items: [{ kind: "pip", spec: "whisperx==3.3.1", name: "whisperx", reason: "Needed for timestamps." }],
+  status: "pending", requestedAt: "2026-12-21T11:00:00Z",
+});
+
+async function newAgent(name = "Docs keeper") {
+  return prisma.agent.create({ data: { name, goal: "Document every endpoint" } });
+}
+
+async function newTask(data: Record<string, unknown> = {}) {
+  return prisma.task.create({ data: { title: "A task", description: "Do it", ...data } });
+}
+
+const reviewTask = (data: Record<string, unknown> = {}) =>
+  newTask({ title: "Document billing", status: "completed", reviewStatus: "in_review", prSummary: "## Summary\n\nAdded docs for 4 endpoints.", ...data });
+const stageTask = (data: Record<string, unknown> = {}) => newTask({ title: "Ship the feature", status: "awaiting_approval", teamProgress: PROGRESS, ...data });
+const toolTask = (data: Record<string, unknown> = {}) => newTask({ title: "Transcribe", status: "awaiting_approval", toolRequest: TOOL_REQUEST, ...data });
+
+async function newProposal(agentId: string) {
+  return prisma.taskProposal.create({
+    data: { repoUrl: "https://github.com/acme/api.git", repoKey: "github.com/acme/api", repoAlias: "api", title: "Document /orders", description: "Write the docs for /orders in full.", rationale: "Undocumented.", agentId },
+  });
+}
+
+before(async () => {
+  prisma = (await import("../db")).prisma;
+  const { MCP_TOOLS } = await import("../mcp/tools");
+  config = { tools: MCP_TOOLS as unknown as McpServerConfig<unknown>["tools"], instructions: "test" };
+});
+
+beforeEach(async () => {
+  await prisma.approvalRequest.deleteMany({});
+  await prisma.voiceSuggestion.deleteMany({});
+  await prisma.agentMemoryNote.deleteMany({});
+  await prisma.agentCycle.deleteMany({});
+  await prisma.taskProposal.deleteMany({});
+  await prisma.taskLog.deleteMany({});
+  await prisma.taskRepo.deleteMany({});
+  await prisma.task.deleteMany({});
+  await prisma.agent.deleteMany({});
+});
+
+after(async () => {
+  await prisma?.$disconnect?.();
+  tmp.cleanup();
+});
+
+describe("list_inbox and get_inbox_item", () => {
+  it("lists every kind with needsYou, counts by type and filters by type, agent and task", async () => {
+    const agent = await newAgent();
+    const review = await reviewTask({ agentId: agent.id });
+    const stage = await stageTask();
+    const tool = await toolTask();
+    const ruled = await newTask({ title: "Email Bob", status: "awaiting_approval" });
+    const request = await prisma.approvalRequest.create({
+      data: { taskId: ruled.id, action: "external_message", phase: "during_run", title: "Send email to bob@x.com", details: "Hi Bob, here's your refund.", reason: "Global rule" },
+    });
+    const proposal = await newProposal(agent.id);
+    const note = await prisma.agentMemoryNote.create({ data: { agentId: agent.id, kind: "learned", status: "pending", text: "The API lives in api/." } });
+    const voice = await prisma.voiceSuggestion.create({ data: { rule: "Use British spelling.", origin: "feedback", feedback: "colour, not color" } });
+
+    const r = await call("list_inbox", {});
+    assert.equal(r.isError, false, r.text);
+    const ids = r.data.items.map((i: { id: string }) => i.id).sort();
+    assert.deepEqual(ids, [
+      `memory_note:${note.id}`, `proposal:${proposal.id}`, `review:${review.id}`, `rule_approval:${request.id}`,
+      `team_stage:${stage.id}`, `tool_request:${tool.id}`, `voice_rule:${voice.id}`,
+    ].sort());
+    assert.equal(r.data.needsYou, 7);
+    assert.deepEqual(r.data.counts, { all: 7, approval: 5, proposal: 1, review: 1, question: 0 });
+
+    const approvals = await call("list_inbox", { type: "approval" });
+    assert.equal(approvals.data.items.length, 5);
+    assert.equal(approvals.data.needsYou, 7, "needsYou counts every open item, whatever the filter");
+    const mine = await call("list_inbox", { agent: agent.id });
+    assert.deepEqual(mine.data.items.map((i: { kind: string }) => i.kind).sort(), ["memory_note", "proposal", "review"]);
+    const forTask = await call("list_inbox", { task: stage.id });
+    assert.deepEqual(forTask.data.items.map((i: { id: string }) => i.id), [`team_stage:${stage.id}`]);
+    assert.equal((await call("list_inbox", { status: "open" })).data.total, 7);
+    assert.equal((await call("list_inbox", { status: "done" })).isError, true);
+    assert.equal((await call("list_inbox", { type: "nope" })).isError, true);
+  });
+
+  it("returns one item in full: body, preview, agent/task context, actions and feedback rules", async () => {
+    const agent = await newAgent();
+    const stage = await stageTask({ agentId: agent.id });
+    const r = await call("get_inbox_item", { id: `team_stage:${stage.id}` });
+    assert.equal(r.isError, false, r.text);
+    assert.equal(r.data.item.kind, "team_stage");
+    assert.ok(r.data.item.body.includes("The full plan, in detail."));
+    assert.equal(r.data.item.preview.kind, "steps");
+    assert.equal(r.data.item.agent.id, agent.id);
+    assert.equal(r.data.item.task.id, stage.id);
+    assert.deepEqual(r.data.feedback, { approve: "optional", reject: "required", reply: "required" });
+    assert.equal(r.data.feedbackRequired, true);
+    assert.deepEqual(r.data.decisions, ["approve", "reject", "reply"]);
+
+    const note = await prisma.agentMemoryNote.create({ data: { agentId: agent.id, kind: "learned", status: "pending", text: "Use pnpm." } });
+    const n = await call("get_inbox_item", { id: `memory_note:${note.id}` });
+    assert.deepEqual(n.data.feedback, { approve: "none", reject: "none", reply: null });
+    assert.equal(n.data.feedbackRequired, false);
+    assert.deepEqual(n.data.decisions, ["approve", "reject"]);
+
+    const missing = await call("get_inbox_item", { id: `review:${stage.id}` });
+    assert.equal(missing.isError, true);
+    assert.match(missing.text, /No open Inbox item/);
+    assert.equal((await call("get_inbox_item", { id: "nonsense" })).isError, true);
+  });
+});
+
+describe("decide_inbox_item", () => {
+  it("decides a team stage, requiring feedback for a revision", async () => {
+    const stage = await stageTask();
+    const noFeedback = await call("decide_inbox_item", { id: `team_stage:${stage.id}`, decision: "reject" });
+    assert.equal(noFeedback.isError, true);
+    assert.match(noFeedback.text, /feedback is required/);
+    const r = await call("decide_inbox_item", { id: `team_stage:${stage.id}`, decision: "approve", feedback: "Go ahead." });
+    assert.equal(r.isError, false, r.text);
+    assert.match(r.data.message, /Approved “Planner”/);
+    assert.equal((await prisma.task.findUnique({ where: { id: stage.id } })).status, "pending");
+    assert.equal((await call("list_inbox", {})).data.needsYou, 0);
+  });
+
+  it("declines a tool request", async () => {
+    const tool = await toolTask();
+    const r = await call("decide_inbox_item", { id: `tool_request:${tool.id}`, decision: "reject", feedback: "Use the existing transcription." });
+    assert.equal(r.isError, false, r.text);
+    assert.match(r.data.message, /Declined/);
+    const row = await prisma.task.findUnique({ where: { id: tool.id } });
+    assert.equal(row.status, "pending");
+    assert.equal(JSON.parse(row.toolRequest).status, "denied");
+  });
+
+  it("requests changes on a review (feedback required) and replies to its agent", async () => {
+    const review = await reviewTask();
+    const noFeedback = await call("decide_inbox_item", { id: `review:${review.id}`, decision: "reject" });
+    assert.equal(noFeedback.isError, true);
+    assert.match(noFeedback.text, /Feedback is required/);
+    const noReply = await call("decide_inbox_item", { id: `review:${review.id}`, decision: "reply" });
+    assert.equal(noReply.isError, true);
+    assert.match(noReply.text, /Write a reply first/);
+    const r = await call("decide_inbox_item", { id: `review:${review.id}`, decision: "reject", feedback: "Add an error example." });
+    assert.equal(r.isError, false, r.text);
+    assert.match(r.data.message, /Changes requested/);
+    assert.equal((await prisma.task.findUnique({ where: { id: review.id } })).status, "pending");
+  });
+
+  it("decides a rule approval request: reject needs a reason, approve lets the task carry on", async () => {
+    const t = await newTask({ status: "awaiting_approval" });
+    const req = await prisma.approvalRequest.create({ data: { taskId: t.id, action: "public_post", phase: "during_run", title: "Post a reel", reason: "Global rule" } });
+    const noReason = await call("decide_inbox_item", { id: `rule_approval:${req.id}`, decision: "reject" });
+    assert.equal(noReason.isError, true);
+    assert.match(noReason.text, /Say why/);
+    const r = await call("decide_inbox_item", { id: `rule_approval:${req.id}`, decision: "approve" });
+    assert.equal(r.isError, false, r.text);
+    assert.equal((await prisma.approvalRequest.findUnique({ where: { id: req.id } })).status, "approved");
+  });
+
+  it("dismisses a proposal (no replies), saves a memory note and dismisses a voice rule", async () => {
+    const agent = await newAgent();
+    const p = await newProposal(agent.id);
+    const reply = await call("decide_inbox_item", { id: `proposal:${p.id}`, decision: "reply", feedback: "Hm" });
+    assert.equal(reply.isError, true);
+    const dismissed = await call("decide_inbox_item", { id: `proposal:${p.id}`, decision: "reject", feedback: "Not now." });
+    assert.equal(dismissed.isError, false, dismissed.text);
+    assert.equal((await prisma.taskProposal.findUnique({ where: { id: p.id } })).status, "dismissed");
+
+    const note = await prisma.agentMemoryNote.create({ data: { agentId: agent.id, kind: "learned", status: "pending", text: "Use pnpm." } });
+    const saved = await call("decide_inbox_item", { id: `memory_note:${note.id}`, decision: "approve" });
+    assert.equal(saved.isError, false, saved.text);
+    assert.equal((await prisma.agentMemoryNote.findUnique({ where: { id: note.id } })).status, "active");
+
+    const v = await prisma.voiceSuggestion.create({ data: { rule: "Use British spelling.", origin: "feedback" } });
+    const voice = await call("decide_inbox_item", { id: `voice_rule:${v.id}`, decision: "reject" });
+    assert.equal(voice.isError, false, voice.text);
+    assert.equal((await prisma.voiceSuggestion.findUnique({ where: { id: v.id } })).status, "dismissed");
+  });
+
+  it("rejects bad ids and decisions", async () => {
+    assert.equal((await call("decide_inbox_item", { id: "nope", decision: "approve" })).isError, true);
+    const t = await reviewTask();
+    assert.equal((await call("decide_inbox_item", { id: `review:${t.id}`, decision: "maybe" })).isError, true);
+  });
+});
+
+describe("self-approval guard", () => {
+  it("refuses a task run deciding its own item, through the Inbox and the underlying tools", async () => {
+    const review = await reviewTask();
+    const own = { callerTaskId: review.id };
+    const inbox = await call("decide_inbox_item", { id: `review:${review.id}`, decision: "approve" }, own);
+    assert.equal(inbox.isError, true);
+    assert.match(inbox.text, new RegExp(`decide_inbox_item refused: this MCP session belongs to task ${review.id}, which is the task this decision is about`));
+    assert.match(inbox.text, /never approve or decide its own requests/);
+    const direct = await call("review_task", { id: review.id, decision: "approve" }, own);
+    assert.equal(direct.isError, true);
+    assert.match(direct.text, /review_task refused/);
+
+    // A subtask of the task is the same request.
+    const sub = await newTask({ parentTaskId: review.id });
+    const fromSub = await call("review_task", { id: review.id, decision: "approve" }, { callerTaskId: sub.id });
+    assert.match(fromSub.text, /is a subtask of the task this decision is about/);
+
+    const stage = await stageTask();
+    assert.match((await call("approve_team_stage", { id: stage.id, decision: "approve" }, { callerTaskId: stage.id })).text, /approve_team_stage refused/);
+    const tool = await toolTask();
+    assert.match((await call("decide_tool_request", { id: tool.id, decision: "deny" }, { callerTaskId: tool.id })).text, /decide_tool_request refused/);
+
+    const req = await prisma.approvalRequest.create({ data: { taskId: tool.id, action: "public_post", phase: "during_run", title: "Post", reason: "Global rule" } });
+    assert.match((await call("decide_approval_request", { id: req.id, decision: "approve" }, { callerTaskId: tool.id })).text, /decide_approval_request refused/);
+    assert.match((await call("decide_inbox_item", { id: `rule_approval:${req.id}`, decision: "approve" }, { callerTaskId: tool.id })).text, /decide_inbox_item refused/);
+
+    // Nothing changed.
+    assert.equal((await prisma.task.findUnique({ where: { id: review.id } })).reviewStatus, "in_review");
+    assert.equal((await prisma.task.findUnique({ where: { id: stage.id } })).status, "awaiting_approval");
+    assert.equal((await prisma.approvalRequest.findUnique({ where: { id: req.id } })).status, "pending");
+
+    // Another (non-agent) task, and the user (no run token), may decide it.
+    const other = await newTask({ title: "Unrelated" });
+    const allowed = await call("approve_team_stage", { id: stage.id, decision: "approve" }, { callerTaskId: other.id });
+    assert.equal(allowed.isError, false, allowed.text);
+    const user = await call("decide_inbox_item", { id: `review:${review.id}`, decision: "reject", feedback: "More examples." });
+    assert.equal(user.isError, false, user.text);
+  });
+
+  it("refuses any task or cycle of the agent that produced the item", async () => {
+    const agent = await newAgent();
+    const stage = await stageTask({ agentId: agent.id });
+    const sibling = await newTask({ agentId: agent.id, status: "running" });
+    const r = await call("approve_team_stage", { id: stage.id, decision: "approve" }, { callerTaskId: sibling.id });
+    assert.equal(r.isError, true);
+    assert.match(r.text, new RegExp(`is run by agent ${agent.id}, which produced this request`));
+    assert.match((await call("review_task", { id: stage.id, decision: "approve" }, { callerTaskId: sibling.id })).text, /review_task refused/);
+
+    // The agent's cycle (planning run, not itself owned) can't accept its own proposal.
+    const cycleTask = await newTask({ labels: JSON.stringify(["agent-cycle"]), status: "running" });
+    await prisma.agentCycle.create({ data: { agentId: agent.id, trigger: "manual", status: "planning", taskId: cycleTask.id } });
+    const p = await newProposal(agent.id);
+    const accept = await call("decide_inbox_item", { id: `proposal:${p.id}`, decision: "approve" }, { callerTaskId: cycleTask.id });
+    assert.equal(accept.isError, true);
+    assert.match(accept.text, /is run by agent .*, which produced this request/);
+    assert.equal((await prisma.taskProposal.findUnique({ where: { id: p.id } })).status, "pending");
+
+    // A different agent's run can't approve it either (agent runs never decide Inbox items).
+    const otherAgent = await newAgent("Other");
+    const otherRun = await newTask({ agentId: otherAgent.id, status: "running" });
+    assert.match((await call("decide_inbox_item", { id: `team_stage:${stage.id}`, decision: "approve" }, { callerTaskId: otherRun.id })).text, /decide_inbox_item refused/);
+  });
+});

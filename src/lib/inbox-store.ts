@@ -4,7 +4,7 @@
 // requestTaskChanges (review_task), sendTaskMessage (send_task_message) and acceptProposal /
 // dismissProposal. Pure rules in src/lib/inbox.ts. Shared by /api/inbox (the page), the sidebar
 // badge (loadShellData), the agent status (loadShellAgents, listAgents), /api/v1/inbox and the
-// MCP tools list_inbox / decide_inbox_item.
+// MCP tools list_inbox / get_inbox_item / decide_inbox_item.
 import { prisma } from "./db";
 import { agentAvatar } from "./agents";
 import { needsUser } from "./shell";
@@ -252,6 +252,8 @@ export async function loadInboxItems(db: Db = prisma): Promise<InboxItem[]> {
 
 export interface InboxListing {
   items: InboxItem[];
+  /** Every open item that needs the user (the sidebar badge) — same as counts.all. */
+  needsYou: number;
   /** Counts over every open item (not just the filtered ones) — the chips and the badge. */
   counts: InboxCounts;
   sources: InboxSource[];
@@ -259,8 +261,16 @@ export interface InboxListing {
   total: number;
 }
 
-/** list_inbox / GET /api/inbox / GET /api/v1/inbox: optional type, agent (id or "tasks") and limit. */
-export async function listInbox(input: { type?: unknown; agent?: unknown; limit?: unknown } = {}, db: Db = prisma): Promise<InboxResult<InboxListing>> {
+/** list_inbox / GET /api/inbox / GET /api/v1/inbox: optional type, agent (id or "tasks"), task (id), status ("open") and limit. */
+export async function listInbox(
+  input: { type?: unknown; agent?: unknown; task?: unknown; status?: unknown; limit?: unknown } = {},
+  db: Db = prisma,
+): Promise<InboxResult<InboxListing>> {
+  // Only open items are listed — a decided item leaves the Inbox (its record stays on the task / agent).
+  if (input.status !== undefined && input.status !== null && input.status !== "" && input.status !== "open") {
+    return fail(400, "invalid_request", "'status' must be \"open\" — decided items leave the Inbox.");
+  }
+  const task = typeof input.task === "string" && input.task.trim() ? input.task.trim() : null;
   const type = input.type === undefined || input.type === null || input.type === "" || input.type === "all" ? null : input.type;
   if (type !== null && !isInboxType(type)) return fail(400, "invalid_request", "'type' must be one of: approval, proposal, review, question.");
   const agent = typeof input.agent === "string" && input.agent.trim() ? input.agent.trim() : null;
@@ -271,8 +281,78 @@ export async function listInbox(input: { type?: unknown; agent?: unknown; limit?
     limit = n;
   }
   const all = await loadInboxItems(db);
-  const shown = filterInbox(all, { type, source: agent });
-  return { ok: true, value: { items: shown.slice(0, limit), counts: inboxCounts(all), sources: inboxSources(all), total: shown.length } };
+  const shown = filterInbox(all, { type, source: agent }).filter((it) => !task || it.task?.id === task);
+  const counts = inboxCounts(all);
+  return { ok: true, value: { items: shown.slice(0, limit), needsYou: counts.all, counts, sources: inboxSources(all), total: shown.length } };
+}
+
+/** Which decisions need feedback, from an item's actions ("reply" is null when it can't be replied to). */
+export function feedbackRequirements(item: InboxItem): Record<InboxDecision, "none" | "optional" | "required" | null> {
+  return {
+    approve: item.actions.primary.feedback,
+    reject: item.actions.secondary.feedback,
+    reply: item.actions.reply ? item.actions.reply.feedback : null,
+  };
+}
+
+export interface InboxItemDetail {
+  item: InboxItem;
+  /** Whether any decision requires feedback, and which. */
+  feedbackRequired: boolean;
+  feedback: Record<InboxDecision, "none" | "optional" | "required" | null>;
+  /** The decisions decide_inbox_item accepts for this item. */
+  decisions: InboxDecision[];
+}
+
+/** get_inbox_item / GET /api/v1/inbox/{id}: one open item in full (body, preview, agent/task, actions). */
+export async function getInboxItem(id: unknown, db: Db = prisma): Promise<InboxResult<InboxItemDetail>> {
+  const parsed = parseInboxId(id);
+  if (!parsed) return fail(400, "invalid_request", "'id' must be an inbox item id such as \"review:<taskId>\" (from list_inbox).");
+  const key = `${parsed.kind}:${parsed.ref}`;
+  const item = (await loadInboxItems(db)).find((it) => it.id === key);
+  if (!item) return fail(404, "not_found", `No open Inbox item '${key}' — it may have been decided already.`);
+  const feedback = feedbackRequirements(item);
+  return {
+    ok: true,
+    value: {
+      item,
+      feedbackRequired: Object.values(feedback).includes("required"),
+      feedback,
+      decisions: (Object.keys(feedback) as InboxDecision[]).filter((d) => feedback[d] !== null),
+    },
+  };
+}
+
+/**
+ * What an item is about, for the self-approval guard (src/lib/mcp/self-approval.ts): the task it
+ * concerns and the agent that produced it. Looked up directly so it works for any id, open or not.
+ */
+export async function inboxItemSubject(id: unknown, db: Db = prisma): Promise<{ taskId: string | null; agentId: string | null }> {
+  const parsed = parseInboxId(id);
+  if (!parsed) return { taskId: null, agentId: null };
+  const { kind, ref } = parsed;
+  if (kind === "team_stage" || kind === "tool_request" || kind === "review") {
+    const t = await db.task.findUnique({ where: { id: ref }, select: { agentId: true } });
+    return { taskId: ref, agentId: t?.agentId ?? null };
+  }
+  if (kind === "rule_approval") {
+    const r = await db.approvalRequest.findUnique({ where: { id: ref }, select: { taskId: true, agentId: true } });
+    return { taskId: r?.taskId ?? null, agentId: r?.agentId ?? null };
+  }
+  if (kind === "proposal") {
+    const p = await db.taskProposal.findUnique({ where: { id: ref }, select: { agentId: true } });
+    return { taskId: null, agentId: p?.agentId ?? null };
+  }
+  if (kind === "memory_note") {
+    const n = await db.agentMemoryNote.findUnique({ where: { id: ref }, select: { agentId: true, cycleId: true } });
+    const cycle = n?.cycleId ? await db.agentCycle.findUnique({ where: { id: n.cycleId }, select: { taskId: true } }) : null;
+    return { taskId: cycle?.taskId ?? null, agentId: n?.agentId ?? null };
+  }
+  if (kind === "voice_rule") {
+    const v = await db.voiceSuggestion.findUnique({ where: { id: ref }, select: { taskId: true } });
+    return { taskId: v?.taskId ?? null, agentId: null };
+  }
+  return { taskId: null, agentId: null };
 }
 
 /** How many open items there are (the sidebar's Inbox badge). */

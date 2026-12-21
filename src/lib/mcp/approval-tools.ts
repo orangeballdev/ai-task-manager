@@ -15,6 +15,8 @@ import {
 import { decideApprovalRequest } from "@/lib/task-actions";
 import { agentRunRulesRefusal } from "@/lib/agents";
 import { agentRunCaller } from "@/lib/agents-store";
+import { prisma } from "@/lib/db";
+import { assertNotSelfApproval } from "./self-approval";
 
 type Ctx = { createdByUserId?: string | null; tokenName?: string; via?: string; callerTaskId?: string | null };
 
@@ -193,8 +195,12 @@ const decideRequest: Tool = {
     additionalProperties: false,
   },
   async handler(args, ctx) {
-    await assertNotAgentRun(ctx, "decide_approval_request");
     const a = args as { id?: unknown; decision?: unknown; note?: unknown };
+    await assertNotSelfApproval(ctx, async () => {
+      const r = typeof a.id === "string" ? await prisma.approvalRequest.findUnique({ where: { id: a.id }, select: { taskId: true, agentId: true } }) : null;
+      return { taskId: r?.taskId ?? null, agentId: r?.agentId ?? null };
+    }, "decide_approval_request");
+    await assertNotAgentRun(ctx, "decide_approval_request");
     if (typeof a.id !== "string") throw new McpToolError("'id' is required.");
     const note = typeof a.note === "string" ? a.note : null;
     if (a.decision === "reject" && !note?.trim()) throw new McpToolError("A rejection needs a 'note' — the agent gets your reason.");

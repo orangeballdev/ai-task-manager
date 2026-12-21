@@ -9,7 +9,7 @@
 // selection. No I/O — unit-tested in src/lib/__tests__/inbox.test.ts. The DB half (loading the
 // items, carrying out a decision through the existing task / proposal actions) is
 // src/lib/inbox-store.ts, shared by /api/inbox (the page), /api/v1/inbox and the MCP tools
-// list_inbox / decide_inbox_item.
+// list_inbox / get_inbox_item / decide_inbox_item.
 //
 // Adding a new kind of item (e.g. agent questions once agents can ask one): add the kind to
 // INBOX_KINDS with its type, write a builder here that returns an InboxItem, and register an

@@ -6,6 +6,7 @@ import {
   agentRunRulesRefusal,
   isAgentRun,
   selfModificationRefusal,
+  selfApprovalRefusal,
   DEFAULT_MAX_NEW_TASKS_PER_CYCLE,
   EVENT_WAKE_MIN_INTERVAL_MS,
   budgetBlockReason,
@@ -344,5 +345,19 @@ describe("self-modification guard", () => {
     assert.match(agentRunRulesRefusal(own, "create_approval_rule") ?? "", /create_approval_rule refused/);
     assert.equal(agentRunRulesRefusal(plain, "create_approval_rule"), null);
     assert.equal(agentRunRulesRefusal(undefined, "create_approval_rule"), null);
+  });
+
+  it("never lets a run decide its own request (selfApprovalRefusal)", () => {
+    const subject = (taskId: string | null, taskChain: string[], agentIds: string[]) => ({ taskId, taskChain, agentIds });
+    const caller = { taskId: "t1", ownerAgentIds: [], isCycleRun: false, taskChain: ["t1", "t0"] };
+    assert.match(selfApprovalRefusal(caller, subject("t1", ["t1"], []), "review_task") ?? "", /^review_task refused: .*task t1, which is the task this decision is about/);
+    assert.match(selfApprovalRefusal(caller, subject("t0", ["t0"], []), "review_task") ?? "", /is a subtask of the task/);
+    assert.match(selfApprovalRefusal(caller, subject("t5", ["t5", "t1"], []), "review_task") ?? "", /started the task/);
+    assert.equal(selfApprovalRefusal(caller, subject("t9", ["t9"], []), "review_task"), null);
+    // Owned by, or a cycle of, the producing agent.
+    assert.match(selfApprovalRefusal({ ...own, taskChain: ["t1"] }, subject("t9", ["t9"], ["a1"]), "approve_team_stage") ?? "", /is run by agent a1, which produced this request/);
+    assert.match(selfApprovalRefusal({ taskId: "c1", ownerAgentIds: [], isCycleRun: true, cycleAgentIds: ["a1"] }, subject(null, [], ["a1"]), "decide_inbox_item") ?? "", /agent a1/);
+    assert.equal(selfApprovalRefusal({ ...own, taskChain: ["t1"] }, subject("t9", ["t9"], ["a2"]), "approve_team_stage"), null);
+    assert.equal(selfApprovalRefusal(null, subject("t1", ["t1"], []), "review_task"), null);
   });
 });

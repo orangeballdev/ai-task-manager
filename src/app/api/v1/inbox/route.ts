@@ -9,7 +9,14 @@ export async function GET(req: NextRequest) {
   const auth = await authenticateApiRequest(req);
   if (!auth.ok) return auth.response;
   const q = req.nextUrl.searchParams;
-  const result = await listInbox({ type: q.get("type") ?? undefined, agent: q.get("agent") ?? undefined, limit: q.get("limit") ?? undefined });
+  const result = await listInbox({
+    type: q.get("type") ?? undefined,
+    agent: q.get("agent") ?? undefined,
+    task: q.get("task") ?? undefined,
+    status: q.get("status") ?? undefined,
+    limit: q.get("limit") ?? undefined,
+  });
   if (!result.ok) return apiError(result.status, result.message, result.code);
-  return NextResponse.json({ data: result.value.items, counts: result.value.counts, sources: result.value.sources, total: result.value.total });
+  const v = result.value;
+  return NextResponse.json({ data: v.items, needsYou: v.needsYou, counts: v.counts, sources: v.sources, total: v.total });
 }

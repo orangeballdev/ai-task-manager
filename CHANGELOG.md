@@ -53,7 +53,8 @@ The Inbox now collects everything that needs you in one place: team stages waiti
 - Every item shows where it came from (the agent or task), what it is and when it arrived, with the action that fits it: Approve, Retry, Mark done, Accept, Request changes, Decline or Dismiss. Approve and Reject wait a few seconds with Undo before they take effect.
 - On wide screens (1280px and up) the Inbox opens as a split view: the list on the left and the selected item in full on the right, with its context and a reply box. Switch between list and split at any time; the app remembers your choice. Use j/k or the arrow keys to move and Enter to open.
 - Agents now show a live status dot everywhere they appear: Working, Idle (with the next wake), Needs you (something of theirs is in your Inbox) or Blocked (over budget, a failed cycle or a connector that isn't connected).
-- The Inbox is also available from the REST API and the MCP server (`list_inbox`, `decide_inbox_item`).
+- The Inbox is also available from the REST API and the MCP server. `list_inbox` returns how many items need you, by type. `get_inbox_item` (and `GET /api/v1/inbox/{id}`) shows one item in full, including which decisions need feedback. `decide_inbox_item` asks you first in the assistant chat. `list_agents` and `get_agent` show each agent's live status and how many Inbox items it has.
+- Agents can't approve their own work. A task's run can't decide its own Inbox items or anything its agent produced. That covers team stages, tool requests, reviews and approval requests, whichever MCP tool it uses.
 
 See [the MCP server](/docs/mcp) and [the REST API](/docs/api) docs.
 

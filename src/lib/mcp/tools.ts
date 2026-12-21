@@ -90,6 +90,7 @@ import { SUGGESTION_TOOLS } from "./suggestion-tools";
 import { TASK_PROPOSAL_TOOLS } from "./task-proposal-tools";
 import { AGENT_TOOLS as AGENT_MCP_TOOLS } from "./agent-tools";
 import { INBOX_TOOLS } from "./inbox-tools";
+import { assertNotSelfApproval } from "./self-approval";
 import { APPROVAL_TOOLS } from "./approval-tools";
 import { sumMemoryStats, taskMemoryStats } from "@/lib/repo-memory";
 import { sumPreferenceStats, taskPreferenceStats } from "@/lib/user-preferences";
@@ -1472,7 +1473,7 @@ const approveTeamStage: Tool = {
     "Decide on a team task that is awaiting_approval — its pipeline stopped after a member marked \"Require approval\" " +
     "(e.g. a Planner) and is waiting for a human before the next member runs. Read the stage's output first with " +
     "get_task (teamProgress — awaitingApproval.files lists the files it wrote, readable with read_task_file) or get_task_logs. decision \"approve\" continues with the next member (feedback = optional " +
-    "notes passed to it); \"revise\" re-runs the same member with feedback (required). Only do this when the user asked you to.",
+    "notes passed to it); \"revise\" re-runs the same member with feedback (required). Only do this when the user asked you to. Refused from a task run's own MCP session for its own task (or a task of its agent).",
   inputSchema: {
     type: "object",
     properties: {
@@ -1483,8 +1484,9 @@ const approveTeamStage: Tool = {
     required: ["id", "decision"],
     additionalProperties: false,
   },
-  async handler(args) {
+  async handler(args, ctx) {
     const id = argString(args, "id", { required: true });
+    await assertNotSelfApproval(ctx, { taskId: id }, "approve_team_stage");
     const decision = argString(args, "decision", { required: true });
     if (decision !== "approve" && decision !== "revise") throw new McpToolError("'decision' must be \"approve\" or \"revise\".");
     const result = unwrap(await decideTeamApproval(id, decision, argString(args, "feedback") ?? null));
@@ -1503,7 +1505,7 @@ const decideToolRequestTool: Tool = {
     "\"approve\" downloads them into the worker's shared tools (reused by later tasks) and the task resumes once " +
     "they're installed (if a download fails, the task goes back to the agent with the error on its own, to fix the " +
     "request, ask for an alternative or carry on without). \"deny\" resumes the task without " +
-    "them. Only do this when the user asked you to.",
+    "them. Only do this when the user asked you to. Refused from a task run's own MCP session for its own task (or a task of its agent).",
   inputSchema: {
     type: "object",
     properties: {
@@ -1514,8 +1516,9 @@ const decideToolRequestTool: Tool = {
     required: ["id", "decision"],
     additionalProperties: false,
   },
-  async handler(args) {
+  async handler(args, ctx) {
     const id = argString(args, "id", { required: true });
+    await assertNotSelfApproval(ctx, { taskId: id }, "decide_tool_request");
     const decision = argString(args, "decision", { required: true });
     if (decision !== "approve" && decision !== "deny") throw new McpToolError("'decision' must be \"approve\" or \"deny\".");
     return { id, ...unwrap(await decideToolRequest(id, decision, argString(args, "note") ?? null)) };
@@ -1586,7 +1589,8 @@ const reviewTask: Tool = {
     "on the referenced branch instead. For a task whose agent wrote an output/manifest.json (video and other file " +
     "deliverables, see get_task outputManifest), pass 'files' instead of 'decision' to approve or request changes on " +
     "individual deliverables: requesting changes on any file re-runs the task in its workspace with your comments (a team " +
-    "task resumes at the stage that produced the file); approving every file moves it to Done.",
+    "task resumes at the stage that produced the file); approving every file moves it to Done. Refused from a task run's own " +
+    "MCP session for its own task (or a task of its agent) — an agent never reviews its own work.",
   inputSchema: {
     type: "object",
     properties: {
@@ -1615,6 +1619,7 @@ const reviewTask: Tool = {
   },
   async handler(args, ctx) {
     const id = argString(args, "id", { required: true });
+    await assertNotSelfApproval(ctx, { taskId: id }, "review_task");
     if (args.files !== undefined) {
       if (args.decision !== undefined) throw new McpToolError("Pass either 'decision' (the whole task) or 'files' (per deliverable), not both.");
       if (!Array.isArray(args.files)) throw new McpToolError("'files' must be an array.");
@@ -1711,7 +1716,7 @@ export const MCP_TOOLS: Tool[] = [
   // Agents (long-lived, goal-driven owners of tasks): list_agents, get_agent (read); create_agent,
   // update_agent, wake_agent, delete_agent (write).
   ...AGENT_MCP_TOOLS,
-  // The Inbox (everything waiting for a human): list_inbox (read); decide_inbox_item (write).
+  // The Inbox (everything waiting for a human): list_inbox, get_inbox_item (read); decide_inbox_item (write).
   ...INBOX_TOOLS,
   // Approval rules (risky actions wait for the user): list_approval_rules, list_approval_decisions
   // (read); create_approval_rule, update_approval_rule, delete_approval_rule, decide_approval_request (write).

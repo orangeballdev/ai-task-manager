@@ -34,7 +34,7 @@ The before-run gates skip the app's own read-only planning runs (labels `agent-c
 
 - UI: Settings → **Rules & Permissions** (`/settings/approvals`: global rules + decisions log), the **Rules & Permissions** tab on agent pages (`#rules`) and in a saved repo's panel on the Repositories page, and the task page's **Approvals** tab (pending requests with Approve / Reject, then history). Shared components in `src/components/approvals/`.
 - REST (session): `/api/approval-rules`, `/api/approval-rules/[id]`, `/api/approval-requests`, `/api/approval-requests/[id]/decide`. Public: `/api/v1/approval-rules[/{id}]`, `/api/v1/approval-requests`, `/api/v1/approval-requests/{id}/decide` (documented in `api-endpoints.ts`).
-- MCP (`src/lib/mcp/approval-tools.ts`): `list_approval_rules`, `list_approval_decisions` (read); `create_approval_rule`, `update_approval_rule`, `delete_approval_rule`, `decide_approval_request` (write; the assistant confirms all four). Pending requests are also `list_inbox` / `decide_inbox_item` items.
+- MCP (`src/lib/mcp/approval-tools.ts`): `list_approval_rules`, `list_approval_decisions` (read); `create_approval_rule`, `update_approval_rule`, `delete_approval_rule`, `decide_approval_request` (write; the assistant confirms all four). Pending requests are also `list_inbox` / `get_inbox_item` / `decide_inbox_item` items. `decide_approval_request` refuses a run deciding its own request (`src/lib/mcp/self-approval.ts`, see `docs/architecture/inbox.md`).
 
 ## Adding an action
 

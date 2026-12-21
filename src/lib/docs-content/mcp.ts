@@ -258,11 +258,16 @@ export const MCP_USE_CASES: { id: string; title: string; intro: string; prompts:
     intro:
       "list_inbox returns everything waiting for you, newest first — team stages to approve, tool requests, actions approval rules stopped, finished tasks to " +
       "review, proposals from agents and notes agents want to remember — each with the agent or task it comes from, a summary, the full content and the " +
-      "actions it offers. Filter by type (approval, proposal, review, question) or by agent. decide_inbox_item carries out one " +
+      "actions it offers, plus needsYou (the total waiting) and counts by type. Filter by type (approval, proposal, review, question), agent or task. " +
+      "get_inbox_item reads one item in full — the complete draft or stage output, its agent and task, and which decisions need feedback. " +
+      "list_agents and get_agent show each agent's live status (Working, Idle, Needs you, Blocked) and how many Inbox items it has. decide_inbox_item carries out one " +
       "decision exactly like the Inbox's buttons: approve (Approve, Retry, Mark done, Accept), reject (Request changes, Decline, " +
-      "Dismiss) or reply (a message to the task's agent), with optional feedback — required for change requests and replies.",
+      "Dismiss) or reply (a message to the task's agent), with optional feedback — required for change requests and replies. In the " +
+      "assistant chat a decision asks you first. A task's own run can never decide its own items (or any item from its agent): " +
+      "decide_inbox_item, approve_team_stage, decide_tool_request, review_task and decide_approval_request refuse it.",
     prompts: [
       "What's in my inbox?",
+      "Show me the full draft reply the support agent wants to send.",
       "Approve the docs agent's pending stage, and mark the two finished review tasks done.",
       "Decline the whisperx tool request and tell the agent to use the existing transcription instead.",
     ],

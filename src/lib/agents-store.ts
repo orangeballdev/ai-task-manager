@@ -532,8 +532,9 @@ export async function agentRunCaller(taskId: string | null | undefined, db: Db =
     if (parseStoredStringList(t.labels).includes(CYCLE_TASK_LABEL)) isCycleRun = true;
     cursor = t.parentTaskId;
   }
-  if (!isCycleRun && (await db.agentCycle.findFirst({ where: { taskId: { in: [...seen] } }, select: { id: true } }))) isCycleRun = true;
-  return { taskId, ownerAgentIds: [...owners], isCycleRun };
+  const cycles: { agentId: string }[] = await db.agentCycle.findMany({ where: { taskId: { in: [...seen] } }, select: { agentId: true } });
+  if (cycles.length > 0) isCycleRun = true;
+  return { taskId, ownerAgentIds: [...owners], isCycleRun, taskChain: [...seen], cycleAgentIds: [...new Set(cycles.map((c) => c.agentId))] };
 }
 
 /**
