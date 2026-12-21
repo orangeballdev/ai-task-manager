@@ -342,6 +342,8 @@ export async function wakeAgent(
     data: { lastWokeAt: now, ...(a.status === "blocked" ? { status: "active", statusReason: null } : {}) },
   });
   if (claim.count !== 1) return fail(409, "cycle_in_flight", `${a.name} was just woken.`);
+  // Everything that has happened so far is in this cycle's summary: don't let it trigger again.
+  await db.agent.update({ where: { id: a.id }, data: { handledEvents: JSON.stringify(await currentEventKeys(a.id, db)) } });
   const cycle = await db.agentCycle.create({ data: { agentId: a.id, trigger, triggerDetail: opts.detail ?? null, status: "queued", createdAt: now } });
   return { ok: true, value: serializeCycle(cycle) };
 }
@@ -608,23 +610,47 @@ export async function finalizeCycle(cycleId: string, deps: CycleDeps = {}, now: 
   }
 }
 
-/** Ended tasks / decided proposals of the agent since `since` — the event triggers' input. */
-async function agentEvents(agentId: string, since: Date, db: Db): Promise<AgentEvent[]> {
+const MAX_HANDLED_EVENTS = 300;
+const taskEventKey = (t: { id: string; status: string; retryCount?: number | null }) => `t:${t.id}:${t.status}:${t.retryCount ?? 0}`;
+const proposalEventKey = (p: { id: string; status: string }) => `p:${p.id}:${p.status}`;
+
+/**
+ * Ended tasks / decided proposals of the agent since `since` that no earlier wake has seen — the
+ * event triggers' input. Each outcome is keyed (task id + status + attempt), so a finished task
+ * whose row is touched again later (PR sync, a review) doesn't count twice; a re-run that ends
+ * again does.
+ */
+async function agentEvents(agentId: string, since: Date, handled: Set<string>, db: Db): Promise<AgentEvent[]> {
   const exclude = await cycleTaskIds(agentId, db);
   const [tasks, proposals] = await Promise.all([
     db.task.findMany({
       where: { agentId, id: { notIn: exclude }, status: { in: [...FINISHED_TASK_STATUSES] }, updatedAt: { gt: since } },
-      select: { id: true, title: true, status: true, updatedAt: true }, take: 50,
+      select: { id: true, title: true, status: true, retryCount: true, updatedAt: true }, take: 50,
     }),
-    db.taskProposal.findMany({ where: { agentId, decidedAt: { gt: since } }, select: { id: true, title: true, decidedAt: true }, take: 50 }),
+    db.taskProposal.findMany({ where: { agentId, decidedAt: { gt: since } }, select: { id: true, title: true, status: true, decidedAt: true }, take: 50 }),
   ]);
   const out: AgentEvent[] = [];
   for (const t of tasks) {
     const kind = taskEventKind(t.status);
-    if (kind) out.push({ kind, at: t.updatedAt, id: t.id, title: t.title });
+    if (kind && !handled.has(taskEventKey(t))) out.push({ kind, at: t.updatedAt, id: t.id, title: t.title });
   }
-  for (const p of proposals) out.push({ kind: "proposal_decided", at: p.decidedAt, id: p.id, title: p.title });
+  for (const p of proposals) {
+    if (!handled.has(proposalEventKey(p))) out.push({ kind: "proposal_decided", at: p.decidedAt, id: p.id, title: p.title });
+  }
   return out;
+}
+
+/** Keys of the agent's latest outcomes — stored at each wake, since that cycle's summary covers them. */
+async function currentEventKeys(agentId: string, db: Db): Promise<string[]> {
+  const exclude = await cycleTaskIds(agentId, db);
+  const [tasks, proposals] = await Promise.all([
+    db.task.findMany({
+      where: { agentId, id: { notIn: exclude }, status: { in: [...FINISHED_TASK_STATUSES] } },
+      select: { id: true, status: true, retryCount: true }, orderBy: { updatedAt: "desc" }, take: MAX_HANDLED_EVENTS,
+    }),
+    db.taskProposal.findMany({ where: { agentId, status: { in: ["accepted", "dismissed"] } }, select: { id: true, status: true }, orderBy: { decidedAt: "desc" }, take: 100 }),
+  ]);
+  return [...tasks.map(taskEventKey), ...proposals.map(proposalEventKey)];
 }
 
 /**
@@ -653,7 +679,10 @@ export async function runAgentCycleTick(now: Date = new Date(), deps: CycleDeps 
     const state = { status: a.status, schedule: a.schedule, createdAt: a.createdAt, lastWokeAt: a.lastWokeAt, inFlight: false };
     let wake: { trigger: CycleTrigger; detail: string | null } | null = isScheduleDue(state, now, nextCronAfter) ? { trigger: "schedule", detail: a.schedule } : null;
     const triggers = parseStoredTriggers(a.triggers);
-    if (!wake && triggers.length) wake = pickEventTrigger({ ...state, triggers }, await agentEvents(a.id, a.lastWokeAt ?? a.createdAt, db), now);
+    if (!wake && triggers.length) {
+      const handled = new Set(parseStoredStringList(a.handledEvents));
+      wake = pickEventTrigger({ ...state, triggers }, await agentEvents(a.id, a.lastWokeAt ?? a.createdAt, handled, db), now);
+    }
     if (!wake) continue;
     const r = await wakeAgent(a.id, { trigger: wake.trigger, detail: wake.detail, now }, db);
     if (r.ok) result.queued.push(a.name);

@@ -1414,6 +1414,10 @@ model Agent {
   createdByUserId     String?
   // When the agent last woke (any trigger); schedules and event triggers count from here.
   lastWokeAt          DateTime?
+  // JSON list of event keys (task id + status + attempt, proposal id + status) already reflected
+  // in a cycle, recorded at each wake — so a finished task whose row is touched again later
+  // (PR sync, a review) never re-fires a trigger.
+  handledEvents       String?
   createdAt           DateTime  @default(now())
   updatedAt           DateTime  @updatedAt
   cycles              AgentCycle[]

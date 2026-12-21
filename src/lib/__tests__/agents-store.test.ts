@@ -290,6 +290,15 @@ describe("scheduled and event wakes", () => {
     const cycle = await prisma.agentCycle.findFirst({});
     assert.equal(cycle.trigger, "task_failed");
     assert.match(cycle.triggerDetail, /Document \/orders/);
+
+    // Later touches of the same finished task (PR sync, a review) don't wake it again…
+    const later = new Date(Date.now() + 10 * 60_000);
+    await prisma.task.updateMany({ where: { agentId: a.id }, data: { ciStatus: "passing" } });
+    assert.deepEqual((await store.runAgentCycleTick(later, deps({ triage: triage(false) }))).queued, []);
+    // …but the task failing again after a retry does.
+    const failed = await prisma.task.findFirst({ where: { title: "Document /orders" } });
+    await prisma.task.update({ where: { id: failed.id }, data: { retryCount: 1 } });
+    assert.deepEqual((await store.runAgentCycleTick(later, deps({ triage: triage(false) }))).queued, ["Docs keeper"]);
   });
 });
 

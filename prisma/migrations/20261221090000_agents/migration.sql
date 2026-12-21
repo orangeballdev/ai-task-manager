@@ -28,6 +28,7 @@ CREATE TABLE "Agent" (
     "memory" TEXT NOT NULL DEFAULT '',
     "createdByUserId" TEXT,
     "lastWokeAt" DATETIME,
+    "handledEvents" TEXT,
     "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updatedAt" DATETIME NOT NULL,
     CONSTRAINT "Agent_teamId_fkey" FOREIGN KEY ("teamId") REFERENCES "Team" ("id") ON DELETE SET NULL ON UPDATE CASCADE
