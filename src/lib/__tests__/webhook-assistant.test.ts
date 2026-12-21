@@ -222,7 +222,7 @@ describe("WebhookRunLog", () => {
     log.autoApproved({ id: "a1", toolName: "create_tasks", title: "Create 2 tasks" });
     log.emit({
       type: "action_result",
-      action: { id: "a1", toolName: "create_tasks", status: "executed", summary: null, input: null, result: { created: 2, failed: 0, results: [{ index: 0, ok: true, task: { id: "task2", title: "A" } }, { index: 1, ok: true, task: { id: "task3", title: "B" } }] }, autoApproved: true, createdAt: "", decidedAt: null },
+      action: { id: "a1", toolName: "create_tasks", status: "executed", summary: null, input: null, result: { created: 2, failed: 0, results: [{ index: 0, ok: true, task: { id: "task2", title: "A" } }, { index: 1, ok: true, task: { id: "task3", title: "B" } }] }, autoApproved: true, createdAt: "", decidedAt: null, expiresAt: "" },
     });
     log.emit({ type: "text", text: "Created 3 tasks." });
     log.emit({ type: "done", conversationId: "c1", stopReason: "end_turn" });

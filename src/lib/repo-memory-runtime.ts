@@ -75,7 +75,7 @@ async function runExtraction(taskId: string, event: MemoryEvent, extra: { failed
   };
   const trigger = planExtraction(input);
   if (!trigger) return;
-  const keys = await memoryEnabledRepoKeys(task.repos.map((r) => r.url));
+  const keys = await memoryEnabledRepoKeys(task.repos.map((r: { url: string }) => r.url));
   if (keys.length === 0) return;
 
   const lockKey = `${taskId}:${trigger}`;
@@ -162,7 +162,7 @@ async function recentErrors(taskId: string): Promise<string | null> {
     select: { content: true },
   });
   if (rows.length === 0) return null;
-  return rows.reverse().map((r) => r.content.replace(/\s+/g, " ").slice(0, 160)).join("\n");
+  return rows.reverse().map((r: { content: string }) => r.content.replace(/\s+/g, " ").slice(0, 160)).join("\n");
 }
 
 export interface ModelResult { text: string; usage: GenAiUsage; model: string; cost: number | null }
