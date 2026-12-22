@@ -52,6 +52,7 @@ import { hasOpenFlag, runFlagLevelLabel } from "@/lib/run-flags";
 import { canHideInColumn, columnFor, hasNothingToReview, isAgentCycleOnBoard, isAwaitingApproval, isHiddenOnBoard, visibleOnBoard, type ColumnKey } from "@/lib/kanban-column";
 import { githubCommitUrl, readReviewMetadata, shortSha } from "@/lib/review-only";
 import { beginDelete, endDelete } from "@/lib/delete-lock";
+import { confirmAndDeleteTask } from "@/components/delete-task";
 import { getAnalytics } from "@/components/WebAnalytics";
 
 // ─── Modal-aware drag sensors ─────────────────────────────────────────────────
@@ -501,6 +502,7 @@ function SortableTodoCard(props: {
   onDisableTask?: (id: string) => Promise<void>;
   onRetry?: (id: string) => Promise<void>;
   onSetHidden?: (ids: string[], hidden: boolean) => Promise<void>;
+  onDeleted?: (id: string) => void;
   deleting?: boolean;
   selected?: boolean;
   onToggleSelect?: (id: string) => void;
@@ -538,7 +540,7 @@ function SortableTodoCard(props: {
   );
 }
 
-function KanbanCard({ task, column: col, onRequestChange, onUpdateStatus, onRebase, onQueueTask, onToggleEnabled, onDisableTask, onRetry, onSetHidden, deleting, selected, onToggleSelect, hasSelection, onClearSelection, coDragging }: {
+function KanbanCard({ task, column: col, onRequestChange, onUpdateStatus, onRebase, onQueueTask, onToggleEnabled, onDisableTask, onRetry, onSetHidden, onDeleted, deleting, selected, onToggleSelect, hasSelection, onClearSelection, coDragging }: {
   task: Task;
   column: ColumnKey;
   onRequestChange: (id: string, description: string) => Promise<boolean>;
@@ -550,6 +552,8 @@ function KanbanCard({ task, column: col, onRequestChange, onUpdateStatus, onReba
   onRetry?: (id: string) => Promise<void>;
   // Hides/unhides cards on the board (Task.hiddenOnBoard). Only offered in To Do and In Review.
   onSetHidden?: (ids: string[], hidden: boolean) => Promise<void>;
+  // Called after the card dialog's Delete button deleted the task: drops the card from the board.
+  onDeleted?: (id: string) => void;
   deleting?: boolean;
   selected?: boolean;
   onToggleSelect?: (id: string) => void;
@@ -590,6 +594,7 @@ function KanbanCard({ task, column: col, onRequestChange, onUpdateStatus, onReba
   const [disablingTask, setDisablingTask] = useState(false);
   const [retrying, setRetrying] = useState(false);
   const [togglingHidden, setTogglingHidden] = useState(false);
+  const [deletingTask, setDeletingTask] = useState(false);
   // Only To Do and In Review cards can be hidden — anything running stays visible.
   const canHide = canHideInColumn(col) && Boolean(onSetHidden);
   const hidden = isHiddenOnBoard(task);
@@ -638,6 +643,24 @@ function KanbanCard({ task, column: col, onRequestChange, onUpdateStatus, onReba
     setRebasing(true);
     await onRebase(task.id);
     setRebasing(false);
+  };
+
+  // Same confirmation and endpoint as the task page's Delete button (DeleteTaskButton). Like
+  // that button it's offered for running tasks too: the UI delete route allows it. On failure
+  // the dialog stays open with the error in a toast.
+  const handleDelete = async () => {
+    try {
+      const outcome = await confirmAndDeleteTask(task.id, { onStart: () => setDeletingTask(true) });
+      if (outcome.status === "deleted") {
+        setDetailsOpen(false);
+        onDeleted?.(task.id);
+        toast.success("Task deleted");
+      } else if (outcome.status === "failed") {
+        toast.error(outcome.message);
+      }
+    } finally {
+      setDeletingTask(false);
+    }
   };
 
   const copyCheckout = async () => {
@@ -850,6 +873,20 @@ function KanbanCard({ task, column: col, onRequestChange, onUpdateStatus, onReba
         >
           {togglingHidden ? <Loader2 className="size-3.5 animate-spin" /> : hidden ? <Eye className="size-3.5" /> : <EyeOff className="size-3.5" />}
           {togglingHidden ? (hidden ? "Unhiding…" : "Hiding…") : hidden ? "Unhide from board" : "Hide from board"}
+        </Button>
+      )}
+      {/* Destructive, so last in the row and pushed to its far end, away from the others. */}
+      {onDeleted && (
+        <Button
+          size="sm"
+          variant="destructive"
+          className="ml-auto"
+          disabled={deletingTask}
+          onClick={handleDelete}
+          data-testid="kanban-card-delete"
+        >
+          {deletingTask ? <Loader2 className="size-3.5 animate-spin" /> : <Trash2 className="size-3.5" />}
+          {deletingTask ? "Deleting…" : "Delete"}
         </Button>
       )}
     </div>
@@ -1386,6 +1423,7 @@ function KanbanColumn({ col, tasks, collapsed, onToggleCollapsed, ...cardProps }
   onDisableTask?: (id: string) => Promise<void>;
   onRetry?: (id: string) => Promise<void>;
   onSetHidden?: (ids: string[], hidden: boolean) => Promise<void>;
+  onDeleted?: (id: string) => void;
   // To Do and In Review only: how many cards (after the repo/search filter) are hidden, whether
   // they're currently shown, and a toggle to reveal/conceal them without opening Board Settings.
   hiddenCount?: number;
@@ -1505,6 +1543,7 @@ function KanbanColumn({ col, tasks, collapsed, onToggleCollapsed, ...cardProps }
                   onDisableTask={cardProps.onDisableTask}
                   onRetry={cardProps.onRetry}
                   onSetHidden={cardProps.onSetHidden}
+                  onDeleted={cardProps.onDeleted}
                   deleting={cardProps.deletingIds?.has(task.id)}
                   selected={cardProps.selectedIds?.has(task.id)}
                   onToggleSelect={cardProps.onToggleSelect}
@@ -1526,6 +1565,7 @@ function KanbanColumn({ col, tasks, collapsed, onToggleCollapsed, ...cardProps }
                   onDisableTask={cardProps.onDisableTask}
                   onRetry={cardProps.onRetry}
                   onSetHidden={cardProps.onSetHidden}
+                  onDeleted={cardProps.onDeleted}
                   deleting={cardProps.deletingIds?.has(task.id)}
                   selected={cardProps.selectedIds?.has(task.id)}
                   onToggleSelect={cardProps.onToggleSelect}
@@ -2246,6 +2286,20 @@ export function KanbanBoard({ tasks: initialTasks, initialWorkload, workloads: e
     }
   };
 
+  // The card dialog's Delete button already deleted the task — drop its card (and any
+  // selection of it) without reloading the board.
+  const removeDeletedTask = useCallback((id: string) => {
+    // A refresh started before the delete would bring the card back for a poll cycle.
+    refreshAbortRef.current?.abort();
+    setTasks((prev) => prev.filter((t) => t.id !== id));
+    setSelectedIds((prev) => {
+      if (!prev.has(id)) return prev;
+      const next = new Set(prev);
+      next.delete(id);
+      return next;
+    });
+  }, []);
+
   const clearDone = async () => {
     const doneIds = grouped.done.map((t) => t.id);
     if (doneIds.length === 0) return;
@@ -2298,6 +2352,7 @@ export function KanbanBoard({ tasks: initialTasks, initialWorkload, workloads: e
     onDisableTask: disableThrottledTask,
     onRetry: retryTask,
     onSetHidden: setTasksHidden,
+    onDeleted: removeDeletedTask,
     onClearDone: clearDone,
     clearingDone,
     deletingIds,
