@@ -881,7 +881,8 @@ function SavedRepoRow({ repo, onSaved, defaultBaseBranch, teams, teamsLoaded }: 
               <Link href="/settings/general#concurrent-tasks" className="underline underline-offset-2">
                 concurrent tasks
               </Link>{" "}
-              setting applies).
+              setting applies). An agent&apos;s planning run only reads the repo, so it neither waits
+              for nor takes a slot; the tasks agents create do.
             </p>
           </div>
 

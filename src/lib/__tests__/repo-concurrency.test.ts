@@ -1,7 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  availableTaskSlots,
   buildRepoConcurrencyLimits,
+  isAgentPlanningRun,
+  planningRunIndex,
   countTasksPerRepo,
   repoLimitWaitMessage,
   selectTasksWithinRepoLimits,
@@ -192,4 +195,117 @@ test("repoLimitWaitMessage reads naturally for a serialized repo", () => {
     message,
     "Waiting for a free slot on github.com/acme/foo: it allows 1 concurrent task and 1 is already running.",
   );
+});
+
+// --- Agent planning runs are exempt from both limits ---------------------------------
+
+const REPO = "https://github.com/acme/foo";
+const CYCLE_LABELS = JSON.stringify(["agent-cycle"]);
+const planningRun = (id: string, agentId = "agent-1") => ({
+  ...task(id, REPO),
+  agentId,
+  outputType: "result",
+  labels: CYCLE_LABELS,
+});
+// agent-1's in-flight cycle is in planning with task "plan".
+const planningRuns = planningRunIndex([
+  { taskId: "plan", agentId: "agent-1" },
+  { taskId: null, agentId: "agent-2" },
+]);
+const exempt = (t: { id: string; agentId?: string | null; outputType?: string | null; labels?: string | null }) =>
+  isAgentPlanningRun(t, planningRuns);
+const fooLimit = new Map([["github.com/acme/foo", 1]]);
+
+test("isAgentPlanningRun needs the label, a result task, its agent and that agent's planning cycle", () => {
+  assert.equal(exempt(planningRun("plan")), true);
+  // Label added by hand to a normal task: no cycle names it.
+  assert.equal(exempt({ id: "manual", labels: CYCLE_LABELS, outputType: "result" }), false);
+  assert.equal(exempt({ ...planningRun("other"), agentId: "agent-1" }), false);
+  // Right id, but not owned by the cycle's agent, or not a result task, or no label.
+  assert.equal(exempt({ ...planningRun("plan"), agentId: "agent-2" }), false);
+  assert.equal(exempt({ ...planningRun("plan"), agentId: null }), false);
+  assert.equal(exempt({ ...planningRun("plan"), outputType: "commit" }), false);
+  assert.equal(exempt({ ...planningRun("plan"), labels: JSON.stringify(["bug"]) }), false);
+  // An agent's ordinary task.
+  assert.equal(exempt({ ...task("work", REPO), agentId: "agent-1", outputType: "commit", labels: "[]" }), false);
+});
+
+test("a planning run starts when its repository is full", () => {
+  const { selected, blocked } = selectTasksWithinRepoLimits([planningRun("plan")], {
+    limits: fooLimit,
+    running: new Map([["github.com/acme/foo", 1]]),
+    availableSlots: 1,
+    isExempt: exempt,
+  });
+  assert.deepEqual(selected.map((t) => t.id), ["plan"]);
+  assert.equal(blocked.length, 0);
+});
+
+test("a planning run starts when the global limit is full, and normal tasks still wait", () => {
+  const { selected, blocked } = selectTasksWithinRepoLimits(
+    [task("normal", "https://github.com/acme/bar"), planningRun("plan")],
+    { limits: new Map(), running: new Map(), availableSlots: 0, isExempt: exempt },
+  );
+  assert.deepEqual(selected.map((t) => t.id), ["plan"]);
+  assert.equal(blocked.length, 0);
+});
+
+test("a planning run picked in the same pass doesn't use the repo's slot or a global slot", () => {
+  const { selected } = selectTasksWithinRepoLimits([planningRun("plan"), task("code", REPO)], {
+    limits: fooLimit,
+    running: new Map(),
+    availableSlots: 1,
+    isExempt: exempt,
+  });
+  assert.deepEqual(selected.map((t) => t.id), ["plan", "code"]);
+});
+
+test("a running planning run doesn't block a coding task on the same repository or use a global slot", () => {
+  const inFlight = [planningRun("plan")];
+  const exemptIds = new Set(inFlight.filter(exempt).map((t) => t.id));
+  const slots = availableTaskSlots(1, ["plan"], exemptIds);
+  assert.equal(slots, 1);
+  const { selected, blocked } = selectTasksWithinRepoLimits([task("code", REPO)], {
+    limits: fooLimit,
+    running: countTasksPerRepo(inFlight.filter((t) => !exemptIds.has(t.id))),
+    availableSlots: slots,
+    isExempt: exempt,
+  });
+  assert.deepEqual(selected.map((t) => t.id), ["code"]);
+  assert.equal(blocked.length, 0);
+});
+
+test("a normal task with the agent-cycle label added by hand is still limited", () => {
+  const manual = { ...task("manual", REPO), agentId: null, outputType: "result", labels: CYCLE_LABELS };
+  const repoFull = selectTasksWithinRepoLimits([manual], {
+    limits: fooLimit,
+    running: new Map([["github.com/acme/foo", 1]]),
+    availableSlots: 1,
+    isExempt: exempt,
+  });
+  assert.equal(repoFull.selected.length, 0);
+  assert.equal(repoFull.blocked.length, 1);
+  const globalFull = selectTasksWithinRepoLimits([manual], { limits: new Map(), running: new Map(), availableSlots: 0, isExempt: exempt });
+  assert.equal(globalFull.selected.length, 0);
+  // Running, it still holds a global slot.
+  assert.equal(availableTaskSlots(1, ["manual"], new Set([manual].filter(exempt).map((t) => t.id))), 0);
+});
+
+test("an agent's ordinary tasks are still limited", () => {
+  const own = { ...task("work", REPO), agentId: "agent-1", outputType: "result", labels: "[]" };
+  const repoFull = selectTasksWithinRepoLimits([own], {
+    limits: fooLimit,
+    running: new Map([["github.com/acme/foo", 1]]),
+    availableSlots: 1,
+    isExempt: exempt,
+  });
+  assert.equal(repoFull.selected.length, 0);
+  assert.equal(repoFull.blocked.length, 1);
+  const globalFull = selectTasksWithinRepoLimits([own], { limits: new Map(), running: new Map(), availableSlots: 0, isExempt: exempt });
+  assert.equal(globalFull.selected.length, 0);
+});
+
+test("availableTaskSlots counts only non-exempt running tasks", () => {
+  assert.equal(availableTaskSlots(2, ["a", "b", "plan"], new Set(["plan"])), 0);
+  assert.equal(availableTaskSlots(2, ["plan"], new Set(["plan"])), 2);
 });

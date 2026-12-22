@@ -198,7 +198,7 @@ export default function GeneralSettingsPage() {
           </CardHeader>
           <CardContent className="flex flex-col gap-4">
             <p className="text-sm text-muted-foreground">
-              How many tasks can run at the same time. Defaults to 1.
+              How many tasks can run at the same time. Defaults to 1. An agent&apos;s planning run doesn&apos;t count towards this and starts even when every slot is in use; the tasks agents create do count.
             </p>
             <div className="flex flex-col gap-2 max-w-xs">
               <Label htmlFor="concurrentTasks">Concurrent tasks</Label>
