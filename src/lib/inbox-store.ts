@@ -51,7 +51,7 @@ import {
 } from "./inbox";
 import { decideApprovalRequest, decideTeamApproval, decideToolRequest, reviewTask, sendTaskMessage } from "./task-actions";
 import { loadPendingApprovalRequests } from "./approval-rules-store";
-import { alwaysAllowTarget, APPROVAL_ACTION_META, isApprovalAction } from "./approval-rules";
+import { alwaysAllowTarget, APPROVAL_ACTION_META, isApprovalAction, parsePayload } from "./approval-rules";
 import { acceptProposal, dismissProposal } from "./task-suggestions-store";
 import { approveMemoryNote, discardMemoryNote, loadPendingMemoryNotes } from "./agent-memory-store";
 import { estimateTokens } from "./agent-memory";
@@ -250,6 +250,7 @@ const ruleApprovalProvider: InboxProvider = {
         details: r.details,
         reason: r.reason,
         alwaysAllow: alwaysAllowTarget(r),
+        payload: typeof r.payload === "string" ? parsePayload(r.payload) : r.payload,
         onReject: isApprovalAction(r.action) ? APPROVAL_ACTION_META[r.action].onReject : "The task goes back to the agent with your reason.",
         requestedAt: r.requestedAt,
       },

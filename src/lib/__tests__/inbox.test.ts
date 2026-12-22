@@ -4,6 +4,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
+  agentApprovals,
   INBOX_SPLIT_MIN_WIDTH,
   INBOX_VIEW_KEY,
   actionFor,
@@ -95,9 +96,33 @@ describe("items from rows", () => {
     assert.equal(it.tag, "Rule · Send an external message");
     assert.match(it.summary, /^Why: Global rule/);
     assert.ok(it.body?.includes("Hi Bob") && it.body.includes("If you reject: Nothing is sent."));
+    assert.ok(it.body?.includes("```\nTo: bob@x.com\n\nHi Bob\n```"), "shown verbatim");
+    const fenced = ruleApprovalItem({ id: "rq2", action: "external_tool", actionLabel: "x", phase: "during_run", title: "t", details: "a\n````\nb", reason: "r", onReject: "n", requestedAt: new Date() }, null, null);
+    assert.ok(fenced.body?.includes("`````\na\n````\nb\n`````"), "the fence is longer than any in the text");
     assert.equal(it.href, "/tasks/t1#approvals");
     assert.deepEqual([it.actions.primary.label, it.actions.secondary.label, it.actions.secondary.feedback], ["Approve", "Reject", "required"]);
     assert.equal(parseInboxId(it.id)?.kind, "rule_approval");
+  });
+
+  it("an external tool's request is laid out as fields with what each decision does", () => {
+    const it = ruleApprovalItem(
+      { id: "rq3", action: "external_tool", actionLabel: "x", phase: "during_run", title: "Use create_task on tm", details: "raw", reason: "Global rule", onReject: "The call isn't made.", payload: { server: "tm", tool: "create_task", args: { title: "Re-check", autoStart: true } }, requestedAt: new Date() },
+      task({ status: "awaiting_approval", reviewStatus: null }), AGENT,
+    );
+    assert.equal(it.title, "Create task on tm: “Re-check”");
+    assert.match(it.summary, /asking your permission.*hasn't happened yet/);
+    assert.deepEqual(it.call?.fields.map((f) => [f.label, f.value]), [["Title", "Re-check"], ["Auto start", "Yes"]]);
+    assert.match(it.call?.approve ?? "", /once, with exactly the details below/);
+    assert.equal(it.call?.reject, "The call isn't made.");
+  });
+
+  it("an agent's approvals are its approvals and proposals, not reviews or other sources", () => {
+    const req = (id: string, agent: typeof AGENT | null) => ruleApprovalItem({ id, action: "public_post", actionLabel: "x", phase: "during_run", title: "t", details: null, reason: "r", onReject: "n", requestedAt: new Date() }, null, agent);
+    const mine = req("a", AGENT);
+    const other = req("b", { ...AGENT, id: "other" });
+    const items = [mine, other, req("c", null), ...itemsForTask(task(), AGENT), { ...mine, id: "proposal:p", type: "proposal" as const }];
+    assert.deepEqual(agentApprovals(items).map((i) => i.id), [mine.id, other.id, "proposal:p"]);
+    assert.deepEqual(agentApprovals(items, AGENT.id).map((i) => i.id), [mine.id, "proposal:p"]);
   });
 
   it("a finished task In Review becomes a review item with Mark done / Request changes / Reply", () => {

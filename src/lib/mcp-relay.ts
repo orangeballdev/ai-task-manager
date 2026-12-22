@@ -8,6 +8,7 @@
 // Everything fails closed: a tool counts as reading only when the server itself marks it
 // `readOnlyHint: true` (and not destructive), methods not listed here are refused, and a gate that
 // throws refuses the call. No I/O — unit-tested in src/lib/__tests__/mcp-relay.test.ts.
+import { externalCallTitle } from "./external-call-view";
 import { INVALID_REQUEST, METHOD_NOT_FOUND, type JsonRpcId, type JsonRpcResponse } from "./mcp/protocol";
 
 export interface RelayTool {
@@ -186,7 +187,7 @@ export function describeExternalCall(server: string, tool: string, args: Record<
     return v !== null && typeof v === "object" ? `${key}:\n${quote(JSON.stringify(v, null, 2))}` : `${key}: ${JSON.stringify(v)}`;
   });
   return {
-    title: `Use ${tool} on ${server}`,
+    title: externalCallTitle(server, tool, args),
     details: [`Connection: ${server}`, `Tool: ${tool}`, "", lines.length ? lines.join("\n") : "(no arguments)"].join("\n"),
   };
 }

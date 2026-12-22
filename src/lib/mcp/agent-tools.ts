@@ -313,7 +313,7 @@ const giveAgentTaskTool: Tool = {
   async handler(args, ctx) {
     // A run giving its own agent more work would loop.
     await assertNotSelfModifying(ctx, args.id, "give_agent_task");
-    await assertMayCreateTasks(ctx, "give_agent_task");
+    await assertMayCreateTasks(ctx, "give_agent_task", args);
     const { id, ...body } = args;
     return { created: true, task: unwrap(await giveAgentTask(id, body, { createdByUserId: userOf(ctx) })) };
   },

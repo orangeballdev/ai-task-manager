@@ -11,6 +11,7 @@ import { McpToolError } from "./protocol";
 import { prisma } from "@/lib/db";
 import { selfApprovalRefusal, taskApprovalRefusal, type ApprovalSubject } from "@/lib/agents";
 import { agentRunCaller } from "@/lib/agents-store";
+import { canonicalJson, parsePayload } from "@/lib/approval-rules";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Db = any;
@@ -43,13 +44,35 @@ export async function assertNotSelfApproval(
   if (refusal) throw new McpToolError(refusal);
 }
 
-/** Throws when the calling run belongs to an agent that must ask before creating tasks (Agent.requireTaskApproval). */
-export async function assertMayCreateTasks(ctx: unknown, tool: string, db: Db = prisma): Promise<void> {
+/** How long after the relay used an approval up the approved call may still arrive here. */
+const APPROVED_CALL_WINDOW_MS = 2 * 60_000;
+
+/** Whether the user approved exactly this call of this task and the MCP relay has just let it through. */
+async function userApprovedCall(taskId: string, tool: string, args: Record<string, unknown>, db: Db): Promise<boolean> {
+  const rows: { payload: string }[] = await db.approvalRequest.findMany({
+    where: { taskId, action: "external_tool", status: "approved", consumedAt: { gte: new Date(Date.now() - APPROVED_CALL_WINDOW_MS) } },
+    select: { payload: true },
+  });
+  const wanted = canonicalJson(args);
+  return rows.some((r) => {
+    const p = parsePayload<{ tool?: unknown; args?: unknown }>(r.payload);
+    return p.tool === tool && canonicalJson(p.args ?? {}) === wanted;
+  });
+}
+
+/**
+ * Throws when the calling run belongs to an agent that must ask before creating tasks
+ * (Agent.requireTaskApproval), unless the user approved exactly this call (the relay's
+ * external_tool request, see mcpToolGate()). A planning run is always refused.
+ */
+export async function assertMayCreateTasks(ctx: unknown, tool: string, args: Record<string, unknown>, db: Db = prisma): Promise<void> {
   const callerTaskId = ((ctx ?? {}) as { callerTaskId?: string | null }).callerTaskId;
   if (!callerTaskId) return;
   const caller = await agentRunCaller(callerTaskId, db);
   const agentIds = [...new Set([...(caller?.ownerAgentIds ?? []), ...(caller?.cycleAgentIds ?? [])])];
   if (!caller || agentIds.length === 0) return;
   const asks = await db.agent.count({ where: { id: { in: agentIds }, requireTaskApproval: true } });
-  if (asks > 0) throw new McpToolError(taskApprovalRefusal(caller, tool));
+  if (asks === 0) return;
+  if (!caller.isCycleRun && (await userApprovedCall(callerTaskId, tool, args, db))) return;
+  throw new McpToolError(taskApprovalRefusal(caller, tool));
 }

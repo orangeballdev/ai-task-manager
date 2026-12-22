@@ -19,6 +19,7 @@
 // INBOX_KINDS with its type, write a builder here that returns an InboxItem, and register an
 // InboxProvider (load + decide) in src/lib/inbox-store.ts. Nothing else changes: the page,
 // the badge, the agent status and the API/MCP read the same list.
+import { externalCallView, type ExternalCallView } from "./external-call-view";
 import { parseTaskPlan } from "./task-suggestions";
 import { awaitingApprovalIndex, parseTeamProgress } from "./team-progress";
 import { parseToolRequestState, type ToolRequestItem } from "./agent-packages";
@@ -153,6 +154,8 @@ export interface InboxItem {
   conversation?: InboxConversationRef | null;
   /** rule_approval on an external tool: what the Inbox page's "Always allow this tool" would allow. */
   alwaysAllow?: AlwaysAllowTarget | null;
+  /** rule_approval on an external tool: the exact call, laid out, and what each decision does. */
+  call?: (ExternalCallView & { approve: string; reject: string; why: string }) | null;
   /** It deletes / cancels something that can't be undone (shown with a warning). */
   destructive?: boolean;
   /** Whether the caller has opened it since it last changed (set by the store per user; absent = unread). */
@@ -551,21 +554,34 @@ export interface InboxRuleApprovalRow {
   /** What rejecting does (APPROVAL_ACTION_META[action].onReject). */
   onReject: string;
   alwaysAllow?: AlwaysAllowTarget | null;
+  /** The request's payload; an external tool's ({ server, tool, args }) is shown field by field. */
+  payload?: unknown;
   requestedAt: Date;
+}
+
+/** Text as a Markdown code block it can't break out of, so what is approved shows exactly as written. */
+function verbatimBlock(text: string): string {
+  const longest = Math.max(2, ...(text.match(/`+/g) ?? []).map((run) => run.length));
+  const fence = "`".repeat(longest + 1);
+  return `${fence}\n${text}\n${fence}`;
 }
 
 /** A pending approval request → one item. Reject asks for a reason, which goes back to the agent. */
 export function ruleApprovalItem(r: InboxRuleApprovalRow, task: InboxTaskRow | null, agent: InboxAgentRef | null): InboxItem {
   const when = r.phase === "before_run" ? "before it starts" : r.phase === "before_push" ? "before pushing" : "before going ahead";
+  const view = r.action === "external_tool" ? externalCallView(r.payload) : null;
+  const who = agent?.name ?? "The agent";
   return {
     id: `rule_approval:${r.id}`,
     kind: "rule_approval",
     type: "approval",
     tag: `Rule · ${r.actionLabel}`,
-    title: r.title,
-    summary: clip(`Why: ${r.reason}. ${task ? `“${task.title}” is waiting ${when}.` : ""}`, SUMMARY_LIMIT),
+    title: view?.title ?? r.title,
+    summary: view
+      ? clip(`${who} is asking your permission to do this${task ? ` while working on “${task.title}”` : ""}. It hasn't happened yet.`, SUMMARY_LIMIT)
+      : clip(`Why: ${r.reason}. ${task ? `“${task.title}” is waiting ${when}.` : ""}`, SUMMARY_LIMIT),
     body: [
-      r.details ? `What will happen:\n${clip(r.details, BODY_LIMIT)}` : null,
+      r.details ? `What will happen:\n\n${verbatimBlock(clip(r.details, BODY_LIMIT))}` : null,
       `Why you're asked: ${r.reason}.`,
       `If you reject: ${r.onReject}`,
     ].filter(Boolean).join("\n\n"),
@@ -577,6 +593,14 @@ export function ruleApprovalItem(r: InboxRuleApprovalRow, task: InboxTaskRow | n
     ...taskFacets(task),
     href: task ? `/tasks/${task.id}#approvals` : "/settings/approvals",
     alwaysAllow: r.alwaysAllow ?? null,
+    call: view ? {
+      server: view.server,
+      tool: view.tool,
+      fields: view.fields,
+      approve: `${who} may do this once, with exactly the details below.${task ? ` “${task.title}” then carries on.` : ""}`,
+      reject: r.onReject,
+      why: r.reason,
+    } : null,
     actions: {
       primary: { decision: "approve", label: "Approve", feedback: "optional", done: "Approved" },
       secondary: { decision: "reject", label: "Reject", feedback: "required", done: "Rejected" },
@@ -758,6 +782,14 @@ export function filterInbox(items: InboxItem[], f: InboxFilter): InboxItem[] {
     && (isAll(f.workload) || it.workload === f.workload)
     && (isAll(f.repo) || (it.repos ?? []).includes(f.repo!))
     && (!f.unread || !it.read || !!f.keep?.has(it.id)));
+}
+
+/**
+ * What agents are waiting for the user to approve (the Agents pages' Approvals tabs): approvals
+ * and proposals, which include the tasks a cycle planned — not finished work to review.
+ */
+export function agentApprovals(items: InboxItem[], agentId?: string | null): InboxItem[] {
+  return items.filter((it) => !!it.agent && (it.type === "approval" || it.type === "proposal") && (!agentId || it.agent.id === agentId));
 }
 
 /** Whether any filter narrows the list (the header then says "3 of 12"). */

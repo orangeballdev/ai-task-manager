@@ -1,4 +1,5 @@
 "use client";
+import { AgentApprovalsPanel, ApprovalsCount, useAgentApprovals } from "../AgentApprovals";
 import { use, useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -18,6 +19,7 @@ import { ApprovalDecisionsLog } from "@/components/approvals/ApprovalDecisionsLo
 
 const TABS = [
   { id: "overview", label: "Overview" },
+  { id: "approvals", label: "Approvals" },
   { id: "memory", label: "Memory" },
   { id: "rules", label: "Rules & Permissions" },
 ] as const;
@@ -34,6 +36,7 @@ const BUDGET_ROWS: [string, "cycle" | "week" | "goal", "perCycleTokens" | "perWe
 export default function AgentPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
   const router = useRouter();
+  const approvals = useAgentApprovals(id);
   const [agent, setAgent] = useState<Detail | null>(null);
   const [cycles, setCycles] = useState<PublicCycle[]>([]);
   const [missing, setMissing] = useState(false);
@@ -42,7 +45,7 @@ export default function AgentPage({ params }: { params: Promise<{ id: string }> 
   // The selected tab is mirrored in the URL hash (/agents/<id>#memory), like the task page.
   const [tab, setTab] = useState<TabId>("overview");
   useEffect(() => {
-    const fromHash = () => setTab(window.location.hash === "#memory" ? "memory" : window.location.hash === "#rules" ? "rules" : "overview");
+    const fromHash = () => setTab(window.location.hash === "#memory" ? "memory" : window.location.hash === "#rules" ? "rules" : window.location.hash === "#approvals" ? "approvals" : "overview");
     fromHash();
     window.addEventListener("hashchange", fromHash);
     return () => window.removeEventListener("hashchange", fromHash);
@@ -140,11 +143,16 @@ export default function AgentPage({ params }: { params: Promise<{ id: string }> 
             className={`-mb-px flex items-center gap-1.5 border-b-2 px-3 py-2.5 text-sm font-medium transition-colors ${tab === t.id ? "border-primary text-foreground" : "border-transparent text-muted-foreground hover:text-foreground"}`}
           >
             {t.label}
+            {t.id === "approvals" && <ApprovalsCount count={approvals.items?.length ?? 0} />}
             {t.id === "memory" && agent.memory?.pending > 0 && (
               <span className="rounded-full bg-status-needs-bg px-1.5 py-px text-[11px] tabular-nums text-status-needs" title="Notes waiting for approval">{agent.memory.pending}</span>
             )}
           </button>
         ))}
+      </div>
+
+      <div role="tabpanel" id="agent-panel-approvals" aria-labelledby="agent-tab-approvals" hidden={tab !== "approvals"}>
+        <AgentApprovalsPanel approvals={approvals} agentName={agent.name} />
       </div>
 
       <div role="tabpanel" id="agent-panel-rules" aria-labelledby="agent-tab-rules" hidden={tab !== "rules"}>

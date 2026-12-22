@@ -318,6 +318,30 @@ describe("wake and the cycle runner", () => {
     assert.equal(ok.isError, false, ok.text);
   });
 
+  it("an agent that must ask can create the exact follow-up the user approved, outside planning runs", async () => {
+    const a = await newAgent({ requireTaskApproval: true });
+    const args = { title: "Re-check", description: "Measure it again", outputType: "result" };
+    const run = async (request: Record<string, unknown>, labels: string[] = []) => {
+      const t = await prisma.task.create({ data: { title: "run", description: "x", status: "running", agentId: a.id, labels: JSON.stringify(labels) } });
+      await prisma.approvalRequest.create({ data: {
+        taskId: t.id, agentId: a.id, action: "external_tool", phase: "during_run", title: "Use create_task", reason: "rule",
+        payload: JSON.stringify({ server: "ai-task-manager", tool: "create_task", args }), status: "approved", consumedAt: new Date(), ...request,
+      } });
+      return { callerTaskId: t.id };
+    };
+    const ctx = await run({});
+    const changed = await call("create_task", { ...args, description: "Something else" }, ctx);
+    assert.match(changed.text, /create_task refused/);
+    const ok = await call("create_task", args, ctx);
+    assert.equal(ok.isError, false, ok.text);
+    for (const c of [
+      await run({ status: "pending", consumedAt: null }),
+      await run({ status: "rejected", consumedAt: null }),
+      await run({ consumedAt: new Date(Date.now() - 10 * 60_000) }),
+      await run({}, ["agent-cycle"]),
+    ]) assert.match((await call("create_task", args, c)).text, /create_task refused/);
+  });
+
   it("skips triage when it's turned off and records a failed planning run", async () => {
     const a = await newAgent({ triageEnabled: false });
     await store.wakeAgent(a.id);

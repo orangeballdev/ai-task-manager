@@ -1099,7 +1099,7 @@ const createTask: Tool = {
     additionalProperties: false,
   },
   async handler(args, ctx) {
-    await assertMayCreateTasks(ctx, "create_task");
+    await assertMayCreateTasks(ctx, "create_task", args);
     if (argBoolean(args, "reviewOnly")) {
       const extra = Object.keys(args).filter((k) => args[k] !== undefined && !["description", "title", "context", "priority", "labels", "notes", "reviewOnly", "reviewMetadata"].includes(k));
       if (extra.length) {

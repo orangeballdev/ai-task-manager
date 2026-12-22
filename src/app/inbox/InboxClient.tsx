@@ -23,7 +23,6 @@ import {
   ALWAYS_ALLOW_ACTION,
   NO_INBOX_FILTERS,
   READ_DWELL_MS,
-  UNDO_WINDOW_MS,
   activeFilterChips,
   effectiveInboxView,
   feedbackProblem,
@@ -47,7 +46,7 @@ import {
   type InboxViewPref,
 } from "@/lib/inbox";
 import type { InboxListing } from "@/lib/inbox-store";
-import { SHELL_REFRESH_EVENT, timeAgo } from "@/lib/shell";
+import { timeAgo } from "@/lib/shell";
 import { WorkloadIcon } from "@/components/shell/icons";
 import {
   DropdownMenu,
@@ -62,10 +61,9 @@ import {
 import { MarkdownContent } from "@/components/MarkdownContent";
 import { confirmAlwaysAllow } from "@/components/approvals/confirm-always-allow";
 import { TaskResultPanel, ViewTaskButton } from "./InboxTaskResult";
+import { postRead, useInboxDecisions, type Pending } from "./use-inbox-decisions";
 
 const POLL_MS = 10_000;
-
-type Pending = { spec: InboxActionSpec; feedback: string | null; timer: ReturnType<typeof setTimeout> | null; sending: boolean };
 
 const TONE_CLASS: Record<InboxItem["tone"], string> = {
   needs: "bg-status-needs-bg text-status-needs",
@@ -153,6 +151,39 @@ function ReadToggle({ item, onToggle, compact = false }: { item: InboxItem; onTo
       {item.read ? <Mail className="size-3.5" aria-hidden="true" /> : <MailOpen className="size-3.5" aria-hidden="true" />}
       {compact ? null : label}
     </button>
+  );
+}
+
+/** An external call waiting for approval: what each button does, then every detail of the call. */
+function CallDetails({ call }: { call: NonNullable<InboxItem["call"]> }) {
+  const short = call.fields.filter((f) => !f.long);
+  return (
+    <div className="mt-4 flex flex-col gap-3 text-[14px]" data-testid="inbox-call">
+      <div className="grid gap-3 sm:grid-cols-2">
+        <div className="rounded-[12px] bg-status-ok-bg px-3.5 py-3"><div className="mb-0.5 font-semibold text-status-ok">If you approve</div>{call.approve}</div>
+        <div className="rounded-[12px] bg-soft px-3.5 py-3"><div className="mb-0.5 font-semibold">If you reject</div>{call.reject}</div>
+      </div>
+      <div className="rounded-[12px] border border-line px-3.5 py-1.5">
+        {call.fields.length === 0 ? <p className="py-1.5 text-muted-foreground">This call has no details.</p> : null}
+        {short.length > 0 ? (
+          <dl>
+            {short.map((f, i) => (
+              <div key={i} className="grid gap-x-4 border-b border-line py-2 last:border-0 sm:grid-cols-[150px_minmax(0,1fr)]">
+                <dt className="text-muted-foreground">{f.label}</dt>
+                <dd className="min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere]">{f.value}</dd>
+              </div>
+            ))}
+          </dl>
+        ) : null}
+        {call.fields.filter((f) => f.long).map((f, i) => (
+          <div key={i} className={`py-2.5 ${i > 0 || short.length > 0 ? "border-t border-line" : ""}`}>
+            <div className="mb-1.5 text-muted-foreground">{f.label}</div>
+            <div tabIndex={0} role="group" aria-label={f.label} className="max-h-96 overflow-y-auto whitespace-pre-wrap rounded-[10px] bg-soft px-3 py-2.5 text-[13.5px] leading-relaxed [overflow-wrap:anywhere]">{f.value}</div>
+          </div>
+        ))}
+      </div>
+      <p className="text-[12.5px] text-muted-foreground">Tool: <span className="font-mono">{call.server}/{call.tool}</span>. Why you’re asked: {call.why}</p>
+    </div>
   );
 }
 
@@ -257,7 +288,7 @@ function AlwaysAllowButton({ item, className, onConfirmed }: { item: InboxItem; 
 }
 
 /** List mode: every item expanded, actions inline; Reply / a change request opens a box under it. */
-function InboxCard({ item, pending, onAct, onUndo, onToggleRead, selected, now, cardRef, onSelect }: ActProps & { selected: boolean; now: Date; cardRef: (el: HTMLElement | null) => void; onSelect: () => void }) {
+export function InboxCard({ item, pending, onAct, onUndo, onToggleRead, selected, now, cardRef, onSelect }: ActProps & { selected: boolean; now: Date; cardRef: (el: HTMLElement | null) => void; onSelect: () => void }) {
   const [composer, setComposer] = useState<InboxActionSpec | null>(null);
   const [text, setText] = useState("");
   const { primary, secondary, reply } = item.actions;
@@ -299,7 +330,13 @@ function InboxCard({ item, pending, onAct, onUndo, onToggleRead, selected, now, 
         <p className="text-[14.5px] text-[var(--duet-text2)]">{item.summary}</p>
         {item.agent && item.task ? <p className="mt-1 text-[13px] text-muted-foreground">Task: <Link href={item.task.href} className="hover:underline">{item.task.title}</Link></p> : null}
         {item.conversation ? <p className="mt-1 text-[13px] text-muted-foreground">From the chat <Link href={item.conversation.href} className="font-[550] text-[var(--duet-text2)] hover:underline">“{item.conversation.title}” →</Link></p> : null}
-        <Preview item={item} />
+        {item.call ? <CallDetails call={item.call} /> : <Preview item={item} />}
+        {item.type === "proposal" && item.body && item.body.trim() !== item.summary.trim() ? (
+          <details className="mt-3 text-[14px]" onClick={(e) => e.stopPropagation()}>
+            <summary className="w-fit cursor-pointer rounded font-[550] text-[var(--duet-text2)] outline-none focus-visible:ring-2 focus-visible:ring-ring">Show full details</summary>
+            <div className="mt-2 rounded-[12px] border border-line px-3.5 py-3"><MarkdownContent content={item.body} /></div>
+          </details>
+        ) : null}
         <TaskResultPanel item={item} />
         {pending ? (
           <Resolved pending={pending} onUndo={() => onUndo(item)} />
@@ -403,10 +440,11 @@ function InboxDetail({ item, pending, onAct, onUndo, onToggleRead, now, replyRef
       </div>
       <h2 id="inbox-detail-title" className="mb-2.5 mt-3.5 text-[24px] font-semibold leading-tight tracking-[-0.015em]">{item.title}</h2>
       <p className="text-[16px] text-[var(--duet-text2)]">{item.summary}</p>
-      <Preview item={item} large />
-      {item.body && item.body.trim() !== item.summary.trim() ? (
+      {/* A rule approval's body shows the whole request, so its clipped preview would only repeat it. */}
+      {item.kind === "rule_approval" ? null : <Preview item={item} large />}
+      {item.call ? <CallDetails call={item.call} /> : item.body && item.body.trim() !== item.summary.trim() ? (
         <div className="mt-5 rounded-[14px] border border-line bg-background px-4 py-3.5 text-[14.5px]">
-          <MarkdownContent content={item.body} />
+          <MarkdownContent content={item.body} className="[&_pre]:whitespace-pre-wrap" />
         </div>
       ) : null}
       <TaskResultPanel item={item} large placeholder />
@@ -484,18 +522,6 @@ function isEditable(t: EventTarget | null): boolean {
 }
 
 
-/** Sends read marks (POST /api/inbox/read); the sidebar's unread badge follows. */
-async function postRead(ids: string[], read: boolean): Promise<boolean> {
-  if (!ids.length) return true;
-  try {
-    const res = await fetch("/api/inbox/read", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids, read }) });
-    if (res.ok) window.dispatchEvent(new Event(SHELL_REFRESH_EVENT));
-    return res.ok;
-  } catch {
-    return false;
-  }
-}
-
 export function InboxClient({ initial, initialFilters = NO_INBOX_FILTERS }: { initial: InboxListing; initialFilters?: InboxUrlFilters }) {
   const router = useRouter();
   const [listing, setListing] = useState<InboxListing>(initial);
@@ -514,9 +540,6 @@ export function InboxClient({ initial, initialFilters = NO_INBOX_FILTERS }: { in
       return next;
     });
   }, []);
-  const [pending, setPending] = useState<Record<string, Pending>>({});
-  const pendingRef = useRef(pending);
-  useEffect(() => { pendingRef.current = pending; }, [pending]);
   const [selected, setSelected] = useState<string | null>(null);
   const [pref, setPref] = useState<InboxViewPref | null>(null);
   const [width, setWidth] = useState(0);
@@ -574,71 +597,8 @@ export function InboxClient({ initial, initialFilters = NO_INBOX_FILTERS }: { in
   }, [refresh]);
   const toggleRead = useCallback((item: InboxItem) => markRead([item.id], !item.read), [markRead]);
 
-  const send = useCallback(async (item: InboxItem, spec: InboxActionSpec, feedback: string | null, keepalive = false): Promise<boolean> => {
-    try {
-      const res = await fetch("/api/inbox/decide", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id: item.id, decision: spec.decision, feedback, alwaysAllow: spec.alwaysAllow }),
-        keepalive,
-      });
-      const out = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        toast.error(out.error ?? "That didn't work");
-        // Decided elsewhere meanwhile (the chat, another tab) or gone: show the list as it is now.
-        if (res.status === 404 || res.status === 409 || res.status === 422) void refresh();
-        return false;
-      }
-      toast.success(out.message ?? spec.done);
-      window.dispatchEvent(new Event(SHELL_REFRESH_EVENT));
-      router.refresh();
-      return true;
-    } catch {
-      toast.error("Couldn't reach the server");
-      return false;
-    }
-  }, [router, refresh]);
-
-  const commit = useCallback(async (item: InboxItem) => {
-    const p = pendingRef.current[item.id];
-    if (!p) return;
-    setPending((cur) => ({ ...cur, [item.id]: { ...p, timer: null, sending: true } }));
-    const ok = await send(item, p.spec, p.feedback);
-    if (ok) setListing((l) => ({ ...l, items: l.items.filter((it) => it.id !== item.id) }));
-    setPending((cur) => { const next = { ...cur }; delete next[item.id]; return next; });
-    if (ok) void refresh();
-  }, [send, refresh]);
-
-  /** Approve / Reject collapse with Undo and are sent after the undo window; a reply is sent at once. */
-  const act = useCallback(async (item: InboxItem, spec: InboxActionSpec, feedback: string): Promise<boolean> => {
-    const problem = feedbackProblem(spec, feedback);
-    if (problem) { toast.error(problem); return false; }
-    const text = spec.feedback === "none" ? null : feedback.trim() || null;
-    if (spec.decision === "reply") return send(item, spec, text);
-    const timer = setTimeout(() => void commit(item), UNDO_WINDOW_MS);
-    setPending((cur) => ({ ...cur, [item.id]: { spec, feedback: text, timer, sending: false } }));
-    return true;
-  }, [send, commit]);
-
-  const undo = useCallback((item: InboxItem) => {
-    const p = pendingRef.current[item.id];
-    if (!p || p.sending) return;
-    if (p.timer) clearTimeout(p.timer);
-    setPending((cur) => { const next = { ...cur }; delete next[item.id]; return next; });
-  }, []);
-
-  // Leaving the page doesn't lose a decision still in its undo window: send it now.
-  useEffect(() => {
-    const flush = () => {
-      for (const [id, p] of Object.entries(pendingRef.current)) {
-        if (p.sending || !p.timer) continue;
-        clearTimeout(p.timer);
-        void fetch("/api/inbox/decide", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id, decision: p.spec.decision, feedback: p.feedback, alwaysAllow: p.spec.alwaysAllow }), keepalive: true });
-      }
-    };
-    window.addEventListener("pagehide", flush);
-    return () => { window.removeEventListener("pagehide", flush); flush(); };
-  }, []);
+  const removeItem = useCallback((id: string) => setListing((l) => ({ ...l, items: l.items.filter((it) => it.id !== id) })), []);
+  const { pending, act, undo } = useInboxDecisions({ refresh, onDecided: removeItem });
 
   const filterSpec = useMemo(() => ({ type, source, workload, repo, unread: unreadOnly, keep: kept }), [type, source, workload, repo, unreadOnly, kept]);
   const shown = useMemo(() => filterInbox(listing.items, filterSpec), [listing.items, filterSpec]);

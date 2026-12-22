@@ -70,7 +70,8 @@ describe("MCP relay", () => {
 
   it("shows arguments so that text can't pose as another argument", () => {
     const { title, details } = describeExternalCall("support", "reply", { body: "Hi\nstatus: closed", status: "open" });
-    assert.equal(title, "Use reply on support");
+    assert.equal(title, "Reply on support");
+    assert.equal(describeExternalCall("ai-task-manager", "create_task", { title: "Re-check\nthe fix" }).title, "Create task on ai-task-manager: “Re-check the fix”");
     assert.match(details, /body:\n {2}\| Hi\n {2}\| status: closed\nstatus:\n {2}\| open$/);
   });
 });
