@@ -337,14 +337,17 @@ async function agentRefs(db: Db): Promise<(id: string | null) => InboxAgentRef |
 /**
  * Every open item, newest first. With a viewer: plus their chat actions, and each item's
  * `read` flag from their read marks. Without one (the agent status), neither.
+ *
+ * Finished tasks to review are left out: they wait in the In Review column and hold nothing up.
+ * `reviews: true` adds them (list_inbox type "review", one read by id, an agent's review count).
  */
-export async function loadInboxItems(db: Db = prisma, viewer: InboxViewer | null = null): Promise<InboxItem[]> {
+export async function loadInboxItems(db: Db = prisma, viewer: InboxViewer | null = null, opts: { reviews?: boolean } = {}): Promise<InboxItem[]> {
   const ref = await agentRefs(db);
   const lists = await Promise.all(PROVIDERS.map((p) => p.load(ref, db, viewer).catch((err: unknown) => {
     console.error("Inbox provider failed (its items are left out):", err);
     return [] as InboxItem[];
   })));
-  const items = sortInbox(lists.flat());
+  const items = sortInbox(lists.flat().filter((it) => opts.reviews || it.type !== "review"));
   if (!viewer) return items;
   return applyReadState(items, await loadReadMarks(db, viewer, items.map((it) => it.id)));
 }
@@ -497,7 +500,7 @@ export async function listInbox(
   if (input.unread !== undefined && input.unread !== null && input.unread !== "" && !unreadOnly && ![false, "false", "0", 0].includes(input.unread as never)) {
     return fail(400, "invalid_request", "'unread' must be true or false.");
   }
-  const [all, enabled] = await Promise.all([loadInboxItems(db, viewer), getEnabledPlugins(db).catch(() => ({}))]);
+  const [all, enabled] = await Promise.all([loadInboxItems(db, viewer, { reviews: type === "review" }), getEnabledPlugins(db).catch(() => ({}))]);
   const filter = { type, source: agent, workload, repo, unread: unreadOnly };
   const shown = filterInbox(all, filter).filter((it) => !task || it.task?.id === task);
   const counts = inboxCounts(all);
@@ -545,7 +548,7 @@ export async function getInboxItem(id: unknown, db: Db = prisma, viewer: InboxVi
   const parsed = parseInboxId(id);
   if (!parsed) return fail(400, "invalid_request", "'id' must be an inbox item id such as \"review:<taskId>\" (from list_inbox).");
   const key = `${parsed.kind}:${parsed.ref}`;
-  const item = (await loadInboxItems(db, viewer)).find((it) => it.id === key);
+  const item = (await loadInboxItems(db, viewer, { reviews: parsed.kind === "review" })).find((it) => it.id === key);
   if (!item) {
     if (parsed.kind === "chat_action") {
       const a = await db.assistantAction.findUnique({ where: { id: parsed.ref }, select: { status: true } }).catch(() => null);

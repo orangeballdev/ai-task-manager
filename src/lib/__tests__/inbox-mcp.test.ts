@@ -106,20 +106,25 @@ describe("list_inbox and get_inbox_item", () => {
     assert.equal(r.isError, false, r.text);
     const ids = r.data.items.map((i: { id: string }) => i.id).sort();
     assert.deepEqual(ids, [
-      `memory_note:${note.id}`, `proposal:${proposal.id}`, `review:${review.id}`, `rule_approval:${request.id}`,
+      `memory_note:${note.id}`, `proposal:${proposal.id}`, `rule_approval:${request.id}`,
       `team_stage:${stage.id}`, `tool_request:${tool.id}`, `voice_rule:${voice.id}`,
     ].sort());
-    assert.equal(r.data.needsYou, 7);
-    assert.deepEqual(r.data.counts, { all: 7, approval: 5, proposal: 1, review: 1, question: 0 });
+    assert.equal(r.data.needsYou, 6);
+    assert.deepEqual(r.data.counts, { all: 6, approval: 5, proposal: 1, review: 0, question: 0 });
+    // Finished work waits in In Review, not in the Inbox; it is only listed when asked for.
+    const reviews = await call("list_inbox", { type: "review" });
+    assert.deepEqual(reviews.data.items.map((i: { id: string }) => i.id), [`review:${review.id}`]);
+    const details = await call("get_agent", { id: agent.id });
+    assert.deepEqual([details.data.inboxCount, details.data.reviewCount, details.data.liveStatus.state], [2, 1, "needs_you"]);
 
     const approvals = await call("list_inbox", { type: "approval" });
     assert.equal(approvals.data.items.length, 5);
-    assert.equal(approvals.data.needsYou, 7, "needsYou counts every open item, whatever the filter");
+    assert.equal(approvals.data.needsYou, 6, "needsYou counts every open item, whatever the filter");
     const mine = await call("list_inbox", { agent: agent.id });
-    assert.deepEqual(mine.data.items.map((i: { kind: string }) => i.kind).sort(), ["memory_note", "proposal", "review"]);
+    assert.deepEqual(mine.data.items.map((i: { kind: string }) => i.kind).sort(), ["memory_note", "proposal"]);
     const forTask = await call("list_inbox", { task: stage.id });
     assert.deepEqual(forTask.data.items.map((i: { id: string }) => i.id), [`team_stage:${stage.id}`]);
-    assert.equal((await call("list_inbox", { status: "open" })).data.total, 7);
+    assert.equal((await call("list_inbox", { status: "open" })).data.total, 6);
     assert.equal((await call("list_inbox", { status: "done" })).isError, true);
     assert.equal((await call("list_inbox", { type: "nope" })).isError, true);
   });
@@ -175,7 +180,8 @@ describe("task results", () => {
 
     const r = await call("list_inbox", {});
     assert.equal(r.isError, false, r.text);
-    const byId = new Map(r.data.items.map((i: { id: string }) => [i.id, i]));
+    const reviews = await call("list_inbox", { type: "review" });
+    const byId = new Map([...r.data.items, ...reviews.data.items].map((i: { id: string }) => [i.id, i]));
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const res = (byId.get(`review:${review.id}`) as any).result;
     assert.equal(res.source, "agent");

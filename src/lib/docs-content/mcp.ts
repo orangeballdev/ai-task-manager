@@ -264,10 +264,11 @@ export const MCP_USE_CASES: { id: string; title: string; intro: string; prompts:
     id: "inbox",
     title: "Work through your Inbox",
     intro:
-      "list_inbox returns everything waiting for you, newest first — team stages to approve, tool requests, actions approval rules stopped, finished tasks to " +
-      "review, proposals from agents, notes agents want to remember and your assistant-chat actions waiting for Approve / Reject — each with the agent, task " +
+      "list_inbox returns everything waiting for you, newest first — team stages to approve, tool requests, actions approval rules stopped, " +
+      "proposals from agents, notes agents want to remember and your assistant-chat actions waiting for Approve / Reject — each with the agent, task " +
       "or conversation it comes from, its workload and repos, a summary, the full content, whether you've read it and the actions it offers, plus needsYou " +
       "(the total waiting), unread and counts by type. Filter by type (approval, proposal, review, question), agent, task, workload, repo or unread. " +
+      "Finished tasks stay in the In Review column rather than the Inbox; type review lists them. " +
       "get_inbox_item reads one item in full — the complete draft or stage output, its agent and task, and which decisions need feedback — without " +
       "marking it read. " +
       "list_agents and get_agent show each agent's live status (Working, Idle, Needs you, Blocked) and how many Inbox items it has. decide_inbox_item carries out one " +

@@ -78,7 +78,7 @@ export default function AgentsPage() {
               <CardContent className="flex flex-wrap items-start justify-between gap-4 py-4">
                 <div className="min-w-0 flex-1">
                   <Link href={`/agents/${a.id}`} className="text-base font-semibold outline-none after:absolute after:inset-0 after:rounded-xl focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-ring">{a.name}</Link>
-                  <div className="text-sm [&_a]:relative [&_a]:z-10">{a.liveStatus ? <AgentLiveStatusWord live={a.liveStatus} agentId={a.id} inboxCount={a.inboxCount} /> : <AgentStatusWord status={a.status} reason={a.statusReason} />}</div>
+                  <div className="text-sm [&_a]:relative [&_a]:z-10">{a.liveStatus ? <AgentLiveStatusWord live={a.liveStatus} agentId={a.id} inboxCount={a.inboxCount} reviewCount={a.reviewCount} /> : <AgentStatusWord status={a.status} reason={a.statusReason} />}</div>
                   <p className="mt-1 text-sm text-muted-foreground line-clamp-2">{a.goal}</p>
                   <p className="mt-1 text-xs text-muted-foreground">
                     {a.openTaskCount} open task{a.openTaskCount === 1 ? "" : "s"} · {formatUsd(a.spend.week.usd)} this week

@@ -40,14 +40,21 @@ export function AgentStatusWord({ status, reason }: { status: string; reason?: s
  * The derived live status (Working / Idle / Needs you / Blocked, deriveAgentStatus) as a coloured
  * dot + word, with its detail, and a link to the agent's Inbox items when there are any.
  */
-export function AgentLiveStatusWord({ live, agentId, inboxCount = 0 }: { live: AgentLiveStatus; agentId: string; inboxCount?: number }) {
+export function AgentLiveStatusWord({ live, agentId, inboxCount = 0, reviewCount = 0 }: { live: AgentLiveStatus; agentId: string; inboxCount?: number; reviewCount?: number }) {
+  // The derived detail repeats the waiting count while it needs you or works; the link says it.
+  const detail = inboxCount > 0 && (live.state === "needs_you" || live.state === "working") ? null : live.detail;
   return (
     <span className="inline-flex flex-wrap items-center gap-x-1" data-state={live.state} data-testid="agent-live-status">
       <StatusWord label={live.label} tone={live.tone} />
-      {live.detail && !(live.state === "needs_you" && inboxCount > 0) ? <span className="text-muted-foreground">· {live.detail}</span> : null}
+      {detail ? <span className="text-muted-foreground">· {detail}</span> : null}
       {inboxCount > 0 ? (
         <span className="text-muted-foreground">
-          · <Link href={`/inbox?agent=${encodeURIComponent(agentId)}&unread=0`} className="text-status-needs hover:underline">{inboxCount} in your inbox</Link>
+          · <Link href={`/inbox?agent=${encodeURIComponent(agentId)}&unread=0`} className="text-status-needs hover:underline">{inboxCount} waiting for your decision</Link>
+        </span>
+      ) : null}
+      {reviewCount > 0 ? (
+        <span className="text-muted-foreground">
+          · <Link href="/tasks/kanban" className="hover:underline">{reviewCount} in review</Link>
         </span>
       ) : null}
     </span>

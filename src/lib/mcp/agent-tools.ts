@@ -179,7 +179,7 @@ const listAgentsTool: Tool = {
     "tier that creates up to maxNewTasksPerCycle tasks (owned by the agent) or proposals (in the Suggested inbox). Returns every " +
     "agent with its status, budgets, spend this week and toward the goal, open task count, next scheduled wake and last cycle, plus " +
     "liveStatus (the derived live status — state working, idle, needs_you or blocked, its label and detail, e.g. \"Weekly budget " +
-    "reached\" or \"next run in 3h\"), inboxCount (its open Inbox items — list_inbox with agent: <id> lists them), connectors " +
+    "reached\" or \"next run in 3h\"), inboxCount (its open Inbox items — list_inbox with agent: <id> lists them; reviewCount: its finished tasks in In Review, which aren't in the Inbox), connectors " +
     "(the MCP servers attached to it: id, name, transport, url, enabled, authStatus) and secrets (the Vault secrets granted to it: " +
     "names and env vars, never values).",
   inputSchema: {

@@ -940,10 +940,13 @@ export function inboxSources(items: InboxItem[]): InboxSource[] {
   return [...map.values()].sort((a, b) => (a.key === TASKS_SOURCE ? 1 : b.key === TASKS_SOURCE ? -1 : b.count - a.count || a.name.localeCompare(b.name)));
 }
 
-/** Open items per agent id — the "Needs you" half of the agent status. */
-export function openItemsByAgent(items: InboxItem[]): Map<string, number> {
+/**
+ * Open items per agent id: `waiting` on the user's decision (approvals, proposals, questions — the
+ * "Needs you" half of the agent status) or finished work to `review`, which holds nothing up.
+ */
+export function openItemsByAgent(items: InboxItem[], which: "waiting" | "review"): Map<string, number> {
   const m = new Map<string, number>();
-  for (const it of items) if (it.agent) m.set(it.agent.id, (m.get(it.agent.id) ?? 0) + 1);
+  for (const it of items) if (it.agent && (it.type === "review") === (which === "review")) m.set(it.agent.id, (m.get(it.agent.id) ?? 0) + 1);
   return m;
 }
 

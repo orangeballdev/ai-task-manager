@@ -1222,7 +1222,7 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     summary: "List the Inbox",
     description:
       "Everything waiting for a human, newest first: team stage approvals and tool requests (tasks `awaiting_approval`), " +
-      "finished tasks In Review with no decision yet, pending proposals from agents, and the key owner's assistant-chat " +
+      "pending proposals from agents, and the key owner's assistant-chat " +
       "actions waiting for Approve / Reject (`kind: \"chat_action\"`, with the `conversation` it came from and `destructive`). " +
       "Each item has an `id` (`<kind>:<task, proposal or action id>`), its `kind` and filter `type`, the source `agent` and " +
       "`task`, its `workload` and `repos` (aliases), a `summary`, the full `body`, `createdAt`, `read` (whether the key owner " +
@@ -1230,7 +1230,8 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
       "with their labels and whether feedback is required. `needsYou` is the total number of open items and `unread` how many " +
       "are unread (the Inbox badge); `counts` has them by type. `needsYou`, `unread`, `counts` and `sources` cover every open " +
       "item whatever the filter; `workloads` and `repos` list the filter options with counts. Read one in full with " +
-      "`GET /api/v1/inbox/{id}`; decide it with `POST /api/v1/inbox/decide`; mark items read with `POST /api/v1/inbox/read`.",
+      "`GET /api/v1/inbox/{id}`; decide it with `POST /api/v1/inbox/decide`; mark items read with `POST /api/v1/inbox/read`. " +
+      "Finished tasks waiting in In Review aren't part of the Inbox: `type=review` lists them.",
     queryParams: [
       { name: "type", type: "string", description: "approval, proposal, review or question." },
       { name: "agent", type: "string", description: "Only this agent's items (an agent id), or `tasks` for items no agent owns." },

@@ -234,8 +234,10 @@ export interface AgentDetails extends PublicAgent {
   lastCycle: PublicCycle | null;
   /** Working / Idle / Needs you / Blocked (deriveAgentStatus) — the coloured dot on cards and headers. */
   liveStatus: AgentLiveStatus;
-  /** Open Inbox items from this agent. */
+  /** Open Inbox items from this agent: what it needs a decision on. */
   inboxCount: number;
+  /** Its finished tasks waiting in In Review. They aren't in the Inbox and don't make it "Needs you". */
+  reviewCount: number;
   /** The MCP servers attached to it (credential-free; mcpServerIds without the deleted ones). */
   mcpServers: AgentMcpServer[];
   /** Vault secrets granted to it — names and env vars only, never values. */
@@ -280,16 +282,19 @@ export async function agentSecretGrants(agentId: string, db: Db = prisma): Promi
 
 /** What the derived status needs beyond the agent row: open Inbox items per agent and connected connectors. */
 export interface AgentLiveContext {
-  openItems: Map<string, number>;
+  /** Items waiting on the user's decision, per agent. */
+  waiting: Map<string, number>;
+  /** Finished tasks to review, per agent. */
+  reviews: Map<string, number>;
   connected: { type: string; ownerUserId: string | null }[];
 }
 
 export async function loadAgentLiveContext(db: Db = prisma, items?: InboxItem[]): Promise<AgentLiveContext> {
   const [inbox, connected] = await Promise.all([
-    items ? Promise.resolve(items) : loadInboxItems(db).catch(() => [] as InboxItem[]),
+    items ? Promise.resolve(items) : loadInboxItems(db, null, { reviews: true }).catch(() => [] as InboxItem[]),
     db.connector.findMany({ where: { status: "connected" }, select: { type: true, ownerUserId: true } }).catch(() => []),
   ]);
-  return { openItems: openItemsByAgent(inbox), connected };
+  return { waiting: openItemsByAgent(inbox, "waiting"), reviews: openItemsByAgent(inbox, "review"), connected };
 }
 
 /** Names of the connectors an agent uses that its owner hasn't got connected. */
@@ -310,7 +315,7 @@ async function liveStatusOf(a: any, ctx: AgentLiveContext, inFlight: boolean, ne
     status: a.status,
     statusReason: a.statusReason,
     working: inFlight || running > 0,
-    openInboxItems: ctx.openItems.get(a.id) ?? 0,
+    openInboxItems: ctx.waiting.get(a.id) ?? 0,
     nextWakeAt: next,
     lastCycleStatus: lastEnded?.status ?? null,
     lastCycleError: lastEnded?.error ?? null,
@@ -336,7 +341,8 @@ async function details(a: any, now: Date, db: Db, live?: AgentLiveContext): Prom
   return {
     ...serializeAgent(a),
     liveStatus,
-    inboxCount: ctx.openItems.get(a.id) ?? 0,
+    inboxCount: ctx.waiting.get(a.id) ?? 0,
+    reviewCount: ctx.reviews.get(a.id) ?? 0,
     team: team ?? null,
     memory,
     spend,
@@ -1187,7 +1193,7 @@ export async function loadShellAgents(now: Date = new Date(), db: Db = prisma, i
       const inFlight = await inFlightCycle(a.id, db);
       const next = nextScheduledWake({ status: a.status, schedule: a.schedule, createdAt: a.createdAt, lastWokeAt: a.lastWokeAt, inFlight: !!inFlight }, now, nextCronAfter);
       const s = await liveStatusOf(a, live, !!inFlight, next, now, db);
-      out.push(agentShellRowFrom(a, s, live.openItems.get(a.id) ?? 0));
+      out.push(agentShellRowFrom(a, s, live.waiting.get(a.id) ?? 0));
     }
     return out;
   } catch {

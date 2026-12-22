@@ -28,7 +28,7 @@ const listInboxTool: Tool = {
   annotations: { readOnlyHint: true },
   description:
     "Everything waiting for a human, newest first: team stage approvals and tool requests (tasks awaiting_approval), " +
-    "finished tasks In Review with no decision yet, pending proposals from agents, and your assistant-chat actions waiting " +
+    "pending proposals from agents, and your assistant-chat actions waiting " +
     "for Approve / Reject (kind chat_action: summary title and lines, destructive, the conversation it came from). Each item " +
     "has an id (\"<kind>:<task, proposal or action id>\"), kind, type, the source agent and task, workload and repos, a " +
     "summary, the full body, createdAt, read (whether you've opened it since it last changed), result (for items about a task: " +
@@ -37,7 +37,8 @@ const listInboxTool: Tool = {
     "(decision \"approve\"), secondary (\"reject\") and reply, each with its label and whether feedback is required. " +
     "Filter by type, agent, task, workload, repo (alias) and unread. needsYou, unread, counts and sources cover every open " +
     "item whatever the filters; workloads and repos list the filter options with counts. Read one in full with " +
-    "get_inbox_item; decide one with decide_inbox_item.",
+    "get_inbox_item; decide one with decide_inbox_item. " +
+    "Finished tasks waiting in In Review aren't part of the Inbox: type \"review\" lists them.",
   inputSchema: {
     type: "object",
     properties: {

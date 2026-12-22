@@ -9,6 +9,15 @@ user-noticeable fixes. Each entry is a `## YYYY-MM-DD · Title` heading, a one-p
 summary (shown on the homepage and in the feed), then optional detail. Link docs pages
 as root paths, e.g. `/docs/teams`.
 
+## 2026-12-22 · An Inbox for decisions only
+
+Your Inbox now holds only what is waiting for your decision. Finished tasks no longer appear there: they stay in the In Review column until you have time to look at them.
+
+- An agent says "Needs you" only when it really is waiting for you, not because it finished something.
+- Each agent's page has an Approvals tab with everything that agent is waiting on you for.
+- Requests to act through a connected service are easier to read: what happens if you approve or reject, then every detail in its own field.
+- An agent that must ask before creating tasks can now also ask to schedule a follow-up.
+
 ## 2026-12-21 · Approve an agent's tasks before they run
 
 You can now have an agent ask before it creates any task. Each task it plans waits in your Inbox with its full instructions, and only runs once you approve it.

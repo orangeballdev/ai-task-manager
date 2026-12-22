@@ -1059,7 +1059,7 @@ export interface AgentLiveInput {
   statusReason?: string | null;
   /** A cycle is in flight or one of its tasks is running. */
   working: boolean;
-  /** Open Inbox items from this agent (src/lib/inbox.ts): approvals, reviews, proposals, questions. */
+  /** Its Inbox items waiting on a decision: approvals, proposals, questions — not finished work to review. */
   openInboxItems: number;
   nextWakeAt: Date | null;
   /** The status of its most recent cycle ("failed" blocks it until a later cycle succeeds). */
@@ -1082,7 +1082,7 @@ const firstClause = (s: string) => s.split(/[:\n]/)[0].trim().slice(0, 80);
 /**
  * The derived status of an agent: Blocked (over budget, its last cycle failed, or a connector
  * it uses isn't connected) → Working (a cycle or one of its tasks is running) → Needs you (an
- * open Inbox item from it) → Idle (sleeping, with the next wake). Paused / goal-reached agents
+ * open Inbox item from it other than finished work to review) → Idle (sleeping, with the next wake). Paused / goal-reached agents
  * are Idle with that as the detail unless something above applies.
  */
 export function deriveAgentStatus(a: AgentLiveInput, now: Date = new Date()): AgentLiveStatus {
@@ -1127,7 +1127,7 @@ export interface AgentShellRow {
   statusLabel: string; tone: AgentLiveStatus["tone"]; detail?: string; needsYou: boolean; state: AgentLiveState;
 }
 
-/** A sidebar row from an already derived status; the needs-you dot shows for inbox items or a block. */
+/** A sidebar row from an already derived status; the needs-you dot shows for items waiting on a decision or a block. */
 export function agentShellRowFrom(a: { id: string; name: string }, s: AgentLiveStatus, openInboxItems: number): AgentShellRow {
   return {
     id: a.id, name: a.name, href: `/agents/${a.id}`, ...agentAvatar(a.id, a.name),

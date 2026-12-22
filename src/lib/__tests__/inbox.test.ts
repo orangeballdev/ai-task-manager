@@ -213,7 +213,9 @@ describe("ids, filters and counts", () => {
   it("counts by type and by source, agents first, and per agent", () => {
     assert.deepEqual(inboxCounts(items), { all: 2, approval: 1, proposal: 0, review: 1, question: 0 });
     assert.deepEqual(inboxSources(items).map((s) => [s.key, s.count]), [["ag1", 1], ["tasks", 1]]);
-    assert.equal(openItemsByAgent(items).get("ag1"), 1);
+    assert.equal((openItemsByAgent(items, "waiting").get("ag1") ?? 0) + (openItemsByAgent(items, "review").get("ag1") ?? 0), 1);
+    const review = itemsForTask(task(), AGENT);
+    assert.deepEqual([openItemsByAgent(review, "waiting").get(AGENT.id), openItemsByAgent(review, "review").get(AGENT.id)], [undefined, 1], "finished work isn't waiting on a decision");
     assert.equal(inboxSummary(inboxCounts(items)), "2 need you · 1 to approve · 1 to review");
     assert.equal(inboxSummary(inboxCounts([])), "Nothing needs you right now.");
   });

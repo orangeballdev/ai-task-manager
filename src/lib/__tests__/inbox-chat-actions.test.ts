@@ -282,20 +282,26 @@ describe("deciding in the chat", () => {
 });
 
 describe("filters and read state", () => {
+  /** A task waiting for the user: its agent asked for a tool. */
+  const waitingForTool = {
+    status: "awaiting_approval",
+    toolRequest: JSON.stringify({ items: [{ kind: "pip", spec: "whisperx==3.3.1", name: "whisperx", reason: "Timestamps." }], status: "pending", requestedAt: "2026-12-21T11:00:00Z" }),
+  };
+
   it("workload and repo filters narrow, combine and are validated", async () => {
     await pendingCreate(userId, [API]);
-    const video = await prisma.task.create({ data: { title: "Cut the vlog", description: "d", workload: "video", status: "completed", reviewStatus: "in_review" } });
-    const coding = await prisma.task.create({ data: { title: "Fix web", description: "d", status: "completed", reviewStatus: "in_review", repos: { create: [{ url: WEB, alias: "web" }] } } });
+    const video = await prisma.task.create({ data: { title: "Cut the vlog", description: "d", workload: "video", ...waitingForTool } });
+    const coding = await prisma.task.create({ data: { title: "Fix web", description: "d", ...waitingForTool, repos: { create: [{ url: WEB, alias: "web" }] } } });
 
     const byWorkload = await inbox.listInbox({ workload: "video" }, undefined, viewer());
     assert.ok(byWorkload.ok);
-    assert.deepEqual(byWorkload.value.items.map((i) => i.id), [`review:${video.id}`]);
+    assert.deepEqual(byWorkload.value.items.map((i) => i.id), [`tool_request:${video.id}`]);
     assert.equal(byWorkload.value.filtered, true);
     assert.equal(byWorkload.value.needsYou, 3); // unfiltered
 
     const byRepo = await inbox.listInbox({ workload: "coding", repo: "web" }, undefined, viewer());
     assert.ok(byRepo.ok);
-    assert.deepEqual(byRepo.value.items.map((i) => i.id), [`review:${coding.id}`]);
+    assert.deepEqual(byRepo.value.items.map((i) => i.id), [`tool_request:${coding.id}`]);
     const api = await inbox.listInbox({ repo: "api", type: "approval" }, undefined, viewer());
     assert.ok(api.ok);
     assert.deepEqual(api.value.items.map((i) => i.kind), ["chat_action"]);
@@ -311,9 +317,9 @@ describe("filters and read state", () => {
 
   it("opening marks read (it stays), unread filter and counts, mark unread, mark all read, sync across sessions", async () => {
     const { action } = await pendingCreate();
-    const review = await prisma.task.create({ data: { title: "Fix web", description: "d", status: "completed", reviewStatus: "in_review" } });
+    const tool = await prisma.task.create({ data: { title: "Fix web", description: "d", ...waitingForTool } });
     const chatId = `chat_action:${action.id}`;
-    const reviewId = `review:${review.id}`;
+    const toolId = `tool_request:${tool.id}`;
 
     const marked = await inbox.markInboxRead({ ids: [chatId] }, viewer());
     assert.ok(marked.ok);
@@ -328,41 +334,41 @@ describe("filters and read state", () => {
     // Read state is per user.
     const someoneElse = await inbox.listInbox({}, undefined, { userId: otherId });
     assert.ok(someoneElse.ok);
-    assert.equal(someoneElse.value.items.find((i) => i.id === reviewId)?.read, false);
+    assert.equal(someoneElse.value.items.find((i) => i.id === toolId)?.read, false);
 
     const unreadOnly = await inbox.listInbox({ unread: "true" }, undefined, viewer());
     assert.ok(unreadOnly.ok);
-    assert.deepEqual(unreadOnly.value.items.map((i) => i.id), [reviewId]);
+    assert.deepEqual(unreadOnly.value.items.map((i) => i.id), [toolId]);
 
     assert.ok((await inbox.markInboxRead({ ids: [chatId], read: false }, viewer())).ok);
     assert.equal((await inbox.listInbox({ unread: true }, undefined, viewer()) as { ok: true; value: { total: number } }).value.total, 2);
 
-    const all = await inbox.markInboxRead({ ids: [chatId, reviewId, "review:not-open"] }, viewer());
+    const all = await inbox.markInboxRead({ ids: [chatId, toolId, "tool_request:not-open"] }, viewer());
     assert.ok(all.ok);
     assert.equal(all.value.updated, 2);
     assert.equal(all.value.unread, 0);
 
     // get_inbox_item reports the flag without marking anything.
-    await inbox.markInboxRead({ ids: [reviewId], read: false }, viewer());
-    const got = await inbox.getInboxItem(reviewId, undefined, viewer());
+    await inbox.markInboxRead({ ids: [toolId], read: false }, viewer());
+    const got = await inbox.getInboxItem(toolId, undefined, viewer());
     assert.ok(got.ok && got.value.item.read === false);
-    assert.equal((await inbox.getInboxItem(reviewId, undefined, viewer()) as { ok: true; value: { item: { read: boolean } } }).value.item.read, false);
+    assert.equal((await inbox.getInboxItem(toolId, undefined, viewer()) as { ok: true; value: { item: { read: boolean } } }).value.item.read, false);
 
     const bad = await inbox.markInboxRead({ ids: "x" }, viewer());
     assert.ok(!bad.ok && bad.status === 400);
   });
 
-  it("an item that changes (a task back in review after another run) is unread again; deciding still removes it", async () => {
-    const task = await prisma.task.create({ data: { title: "Fix web", description: "d", status: "completed", reviewStatus: "in_review" } });
-    const id = `review:${task.id}`;
+  it("an item that changes (a task asking again after another run) is unread again; deciding still removes it", async () => {
+    const task = await prisma.task.create({ data: { title: "Fix web", description: "d", ...waitingForTool } });
+    const id = `tool_request:${task.id}`;
     await inbox.markInboxRead({ ids: [id] }, viewer());
     const before = await inbox.listInbox({}, undefined, viewer());
     assert.ok(before.ok && before.value.items[0].read === true);
-    await prisma.task.update({ where: { id: task.id }, data: { updatedAt: new Date(Date.now() + 60_000) } });
+    await prisma.task.update({ where: { id: task.id }, data: { toolRequest: waitingForTool.toolRequest.replace("T11:00", "T12:00") } });
     const after = await inbox.listInbox({}, undefined, viewer());
     assert.ok(after.ok && after.value.items[0].read === false);
 
-    const decided = await inbox.decideInboxItem({ id, decision: "approve" }, { userId, via: "test" });
+    const decided = await inbox.decideInboxItem({ id, decision: "reject" }, { userId, via: "test" });
     assert.ok(decided.ok);
     const gone = await inbox.listInbox({}, undefined, viewer());
     assert.ok(gone.ok && gone.value.items.length === 0);
