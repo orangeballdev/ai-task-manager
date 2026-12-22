@@ -98,7 +98,7 @@ const decideInboxItemTool: Tool = {
     "requests and replies (get_inbox_item says which). Check the item with get_inbox_item first and confirm with the user " +
     "before deciding. Refused from a task run's own MCP session (per-run token) when that run is the task the item is about, " +
     "part of it, or owned by / a cycle of the agent that produced it — an agent never approves its own requests — and from " +
-    "every agent run.",
+    "every agent run. Self-review suggestions (agent_suggestion) and chat actions are refused from every task run.",
   inputSchema: {
     type: "object",
     properties: {
@@ -122,6 +122,10 @@ const decideInboxItemTool: Tool = {
     if (parseInboxId((args as { id?: unknown }).id)?.kind === "chat_action") {
       if (callerTaskId) throw new McpToolError("Chat actions are approved by the user only — a task run can't approve or reject one.");
       if (c.via === "the assistant") throw new McpToolError("The assistant can't approve its own prepared actions — the user approves or rejects them on the card in the chat (or in the Inbox).");
+    }
+    // An agent's self-review suggestion changes how an agent behaves: the user's call only.
+    if (parseInboxId((args as { id?: unknown }).id)?.kind === "agent_suggestion" && callerTaskId) {
+      throw new McpToolError("decide_inbox_item refused: self-review suggestions are approved or rejected by the user only — a task run can't decide one.");
     }
     return { ok: true, ...unwrap(await decideInboxItem(args as Record<string, unknown>, { userId: c.createdByUserId ?? null, via: c.via ?? (c.tokenName ? `MCP · ${c.tokenName}` : "MCP") })) };
   },

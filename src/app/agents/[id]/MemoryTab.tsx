@@ -1,6 +1,6 @@
 "use client";
 // The agent page's Memory tab: pinned facts (the user's), approved learned notes (the agent's,
-// capped and expiring), notes waiting for approval, and a size meter against the cap. Every
+// capped and forgotten after a number of unused days), notes waiting for approval, and a size meter against the cap. Every
 // change goes through PATCH /api/agents/{id}/memory (updateAgentMemory, all-or-nothing).
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
@@ -12,11 +12,11 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import {
   MAX_MEMORY_CAP_TOKENS,
-  MAX_MEMORY_EXPIRY_CYCLES,
+  MAX_MEMORY_EXPIRY_DAYS,
   MAX_NOTE_CHARS,
   MAX_PINNED_CHARS,
   MIN_MEMORY_CAP_TOKENS,
-  MIN_MEMORY_EXPIRY_CYCLES,
+  MIN_MEMORY_EXPIRY_DAYS,
   estimateTokens,
   type PublicAgentMemory,
   type PublicMemoryNote,
@@ -24,7 +24,7 @@ import {
 
 type Update = {
   capTokens?: number;
-  expiryCycles?: number;
+  expiryDays?: number;
   addPinned?: string[];
   edit?: { id: string; text: string }[];
   delete?: string[];
@@ -107,9 +107,9 @@ function NoteRow({
 }
 
 function expiryText(n: PublicMemoryNote): string | null {
-  if (n.lastUsedCyclesAgo === null || n.expiresInCycles === null) return null;
-  const used = n.lastUsedCyclesAgo === 0 ? "used this cycle" : `last used ${n.lastUsedCyclesAgo} cycle${n.lastUsedCyclesAgo === 1 ? "" : "s"} ago`;
-  const left = n.expiresInCycles === 0 ? "forgotten after the next cycle unless used" : `kept for ${n.expiresInCycles} more unused cycle${n.expiresInCycles === 1 ? "" : "s"}`;
+  if (n.lastUsedDaysAgo === null || n.expiresInDays === null) return null;
+  const used = n.lastUsedDaysAgo === 0 ? "used today" : `last used ${n.lastUsedDaysAgo} day${n.lastUsedDaysAgo === 1 ? "" : "s"} ago`;
+  const left = n.expiresInDays === 0 ? "forgotten at the next cycle unless used" : `kept ${n.expiresInDays} more day${n.expiresInDays === 1 ? "" : "s"} if unused`;
   return `${used} · ${left}`;
 }
 
@@ -142,8 +142,8 @@ export function MemoryTab({ agentId, onChanged }: { agentId: string; onChanged?:
     if (!memory) return;
     // eslint-disable-next-line react-hooks/set-state-in-effect -- refill the inputs when the saved settings change
     setCap(String(memory.capTokens));
-    setExpiry(String(memory.expiryCycles));
-  }, [memory?.capTokens, memory?.expiryCycles]); // eslint-disable-line react-hooks/exhaustive-deps
+    setExpiry(String(memory.expiryDays));
+  }, [memory?.capTokens, memory?.expiryDays]); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function update(body: Update, ok: string): Promise<boolean> {
     setBusy(true);
@@ -168,7 +168,7 @@ export function MemoryTab({ agentId, onChanged }: { agentId: string; onChanged?:
 
   const capNum = Number(cap);
   const expiryNum = Number(expiry);
-  const settingsChanged = capNum !== memory.capTokens || expiryNum !== memory.expiryCycles;
+  const settingsChanged = capNum !== memory.capTokens || expiryNum !== memory.expiryDays;
 
   return (
     <div className="flex flex-col gap-4">
@@ -179,13 +179,13 @@ export function MemoryTab({ agentId, onChanged }: { agentId: string; onChanged?:
           <p className="text-muted-foreground">
             Every cycle starts with the pinned facts and approved learned notes below — nothing else. Task history and logs
             aren&apos;t memory; the agent looks them up when it needs them. Learned notes have a hard size cap, and a note no
-            cycle uses for {memory.expiryCycles} planning cycles is forgotten.
+            cycle uses for {memory.expiryDays} days is forgotten (long enough for work that comes round monthly).
           </p>
           <form
             className="flex flex-wrap items-end gap-3"
             onSubmit={(e) => {
               e.preventDefault();
-              void update({ capTokens: capNum, expiryCycles: expiryNum }, "Memory settings saved");
+              void update({ capTokens: capNum, expiryDays: expiryNum }, "Memory settings saved");
             }}
           >
             <label className="flex flex-col gap-1">
@@ -193,8 +193,8 @@ export function MemoryTab({ agentId, onChanged }: { agentId: string; onChanged?:
               <Input type="number" className="w-32" min={MIN_MEMORY_CAP_TOKENS} max={MAX_MEMORY_CAP_TOKENS} step={100} value={cap} onChange={(e) => setCap(e.target.value)} />
             </label>
             <label className="flex flex-col gap-1">
-              <span className="text-muted-foreground">Forget after (unused cycles)</span>
-              <Input type="number" className="w-32" min={MIN_MEMORY_EXPIRY_CYCLES} max={MAX_MEMORY_EXPIRY_CYCLES} value={expiry} onChange={(e) => setExpiry(e.target.value)} />
+              <span className="text-muted-foreground">Forget after (days unused)</span>
+              <Input type="number" className="w-32" min={MIN_MEMORY_EXPIRY_DAYS} max={MAX_MEMORY_EXPIRY_DAYS} value={expiry} onChange={(e) => setExpiry(e.target.value)} />
             </label>
             <Button type="submit" variant="outline" disabled={busy || !settingsChanged || !Number.isInteger(capNum) || !Number.isInteger(expiryNum)}>Save</Button>
           </form>

@@ -519,29 +519,36 @@ describe("memory", () => {
     assert.equal(await prisma.agentMemoryNote.count({ where: { status: "pending" } }), 0);
   });
 
-  it("injects the memory block at cycle start, marks cited notes used and forgets unused ones", async () => {
-    const a = await newAgent({ triageEnabled: false, memoryExpiryCycles: 2 });
+  it("injects the memory block at cycle start, marks cited notes used and forgets notes unused for expiryDays days", async () => {
+    const a = await newAgent({ triageEnabled: false, memoryExpiryDays: 30 });
     await call("update_agent_memory", { id: a.id, addPinned: ["Brand colours are navy and gold."] });
-    const keep = await prisma.agentMemoryNote.create({ data: { agentId: a.id, kind: "learned", status: "active", text: "Keep me: CI needs a rebase first.", lastUsedCycle: 0 } });
-    const drop = await prisma.agentMemoryNote.create({ data: { agentId: a.id, kind: "learned", status: "active", text: "Drop me: an old detail.", lastUsedCycle: 0 } });
+    const day = 86_400_000;
+    const keep = await prisma.agentMemoryNote.create({ data: { agentId: a.id, kind: "learned", status: "active", text: "Keep me: CI needs a rebase first.", lastUsedCycle: 0, lastUsedAt: new Date(Date.now() - 40 * day) } });
+    const drop = await prisma.agentMemoryNote.create({ data: { agentId: a.id, kind: "learned", status: "active", text: "Drop me: an old detail.", lastUsedCycle: 0, lastUsedAt: new Date(Date.now() - 31 * day) } });
+    // A lesson from monthly work: many cycles may pass, but it's only 20 days old — it stays.
+    const monthly = await prisma.agentMemoryNote.create({ data: { agentId: a.id, kind: "learned", status: "active", text: "Monthly: the report closes on the 1st.", lastUsedCycle: 0, lastUsedAt: new Date(Date.now() - 20 * day) } });
 
     const c1 = await runCycle(a.id, { summary: "one", usedNotes: [keep.id] });
     assert.equal(c1.status, "completed", c1.error ?? "");
     assert.match(c1.inputSummary, /Brand colours are navy and gold/);
     assert.match(c1.inputSummary, new RegExp(`\\[${keep.id}\\] Keep me`));
-    assert.equal((await prisma.agentMemoryNote.findUnique({ where: { id: keep.id } })).lastUsedCycle, 1);
-    assert.ok(await prisma.agentMemoryNote.findUnique({ where: { id: drop.id } }), "one unused cycle isn't enough to forget");
+    const kept = await prisma.agentMemoryNote.findUnique({ where: { id: keep.id } });
+    assert.equal(kept.lastUsedCycle, 1);
+    assert.ok(Date.now() - new Date(kept.lastUsedAt).getTime() < 60_000, "citing a note restarts its clock");
+    assert.equal(await prisma.agentMemoryNote.findUnique({ where: { id: drop.id } }), null, "unused for 31 days → forgotten");
+    assert.ok(JSON.parse(c1.actions).some((x: { detail?: string }) => /Forgot 1 note unused for 30 days/.test(x.detail ?? "")));
 
-    const c2 = await runCycle(a.id, { summary: "two", usedNotes: [keep.id] });
-    assert.equal(c2.status, "completed", c2.error ?? "");
-    assert.equal(await prisma.agentMemoryNote.findUnique({ where: { id: drop.id } }), null, "unused for 2 cycles → forgotten");
-    assert.ok(await prisma.agentMemoryNote.findUnique({ where: { id: keep.id } }));
-    assert.ok(JSON.parse(c2.actions).some((x: { detail?: string }) => /Forgot 1 note/.test(x.detail ?? "")));
+    for (const n of [2, 3, 4]) assert.equal((await runCycle(a.id, { summary: `cycle ${n}` })).status, "completed");
+    assert.ok(await prisma.agentMemoryNote.findUnique({ where: { id: monthly.id } }), "cycles alone don't expire a note");
     // Pinned facts never expire.
     assert.equal(await prisma.agentMemoryNote.count({ where: { agentId: a.id, kind: "pinned" } }), 1);
-    const agent = await store.getAgent(a.id);
-    assert.ok(agent.ok);
-    assert.deepEqual(agent.ok && agent.value.memory, { pinned: 1, notes: 1, pending: 0, learnedTokens: 9, capTokens: 2000 });
+    const mem = await call("get_agent_memory", { id: a.id });
+    assert.equal(mem.data.expiryDays, 30);
+    assert.equal(mem.data.notes.find((n: { id: string }) => n.id === monthly.id).expiresInDays, 10);
+    // The old cycle-based field is still accepted (no schedule → one day per cycle).
+    const legacy = await call("update_agent_memory", { id: a.id, expiryCycles: 45 });
+    assert.equal(legacy.isError, false, legacy.text);
+    assert.equal(legacy.data.memory.expiryDays, 45);
   });
 });
 

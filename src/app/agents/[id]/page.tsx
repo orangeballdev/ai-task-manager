@@ -15,6 +15,7 @@ import { EditAgentCard } from "./EditAgentCard";
 import { GiveTaskCard } from "./GiveTaskCard";
 import { AgentBoardTab } from "./AgentBoardTab";
 import { MemoryTab } from "./MemoryTab";
+import { SelfReviewTab } from "./SelfReviewTab";
 import { ApprovalRulesPanel } from "@/components/approvals/ApprovalRulesPanel";
 import { ApprovalDecisionsLog } from "@/components/approvals/ApprovalDecisionsLog";
 
@@ -23,6 +24,7 @@ const TABS = [
   { id: "board", label: "Board" },
   { id: "approvals", label: "Approvals" },
   { id: "memory", label: "Memory" },
+  { id: "self-review", label: "Self-review" },
   { id: "rules", label: "Rules & Permissions" },
 ] as const;
 type TabId = (typeof TABS)[number]["id"];
@@ -47,7 +49,10 @@ export default function AgentPage({ params }: { params: Promise<{ id: string }> 
   // The selected tab is mirrored in the URL hash (/agents/<id>#memory), like the task page.
   const [tab, setTab] = useState<TabId>("overview");
   useEffect(() => {
-    const fromHash = () => setTab(TABS.find((t) => `#${t.id}` === window.location.hash)?.id ?? "overview");
+    const fromHash = () => {
+      const h = window.location.hash.replace(/^#/, "");
+      setTab((TABS.find((t) => t.id === h)?.id ?? "overview") as TabId);
+    };
     fromHash();
     window.addEventListener("hashchange", fromHash);
     return () => window.removeEventListener("hashchange", fromHash);
@@ -176,6 +181,10 @@ export default function AgentPage({ params }: { params: Promise<{ id: string }> 
         {tab === "memory" && <MemoryTab agentId={agent.id} onChanged={() => void load()} />}
       </div>
 
+      <div role="tabpanel" id="agent-panel-self-review" aria-labelledby="agent-tab-self-review" hidden={tab !== "self-review"}>
+        {tab === "self-review" && <SelfReviewTab agentId={agent.id} onChanged={() => void load()} />}
+      </div>
+
       <div role="tabpanel" id="agent-panel-overview" aria-labelledby="agent-tab-overview" hidden={tab !== "overview"} className="flex flex-col gap-6">
       <GiveTaskCard agentId={agent.id} agentName={agent.name} onCreated={() => void load()} />
 
@@ -217,6 +226,11 @@ export default function AgentPage({ params }: { params: Promise<{ id: string }> 
             <p><span className="text-muted-foreground">Max new tasks per cycle <InfoTip text={CYCLE_EXPLAINER} label="What is a cycle?" />: </span>{agent.maxNewTasksPerCycle}</p>
             <p><span className="text-muted-foreground">Triage on the fast model: </span>{agent.triageEnabled ? "on" : "off"}</p>
             <p><span className="text-muted-foreground">New tasks: </span>{agent.requireTaskApproval ? "wait for your approval" : "start right away"}</p>
+            <p>
+              <span className="text-muted-foreground">Weekly self-review: </span>
+              {agent.selfReviewEnabled ? "on" : "off"}{" "}
+              <button type="button" className="underline" onClick={() => selectTab("self-review")}>Open</button>
+            </p>
             <table className="mt-2 w-full text-left">
               <thead><tr className="text-muted-foreground"><th className="font-normal">Token limit</th><th className="font-normal">Limit</th><th className="font-normal">Used</th></tr></thead>
               <tbody>

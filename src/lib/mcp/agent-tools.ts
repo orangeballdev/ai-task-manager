@@ -542,12 +542,15 @@ const SELF_REVIEW_INTRO =
   "or dismissed and why, review comments, approvals with and without changes, failed tasks — and proposes edits to its own " +
   "instructions or learned notes. Nothing it proposes applies until the user approves it (Inbox items of kind agent_suggestion).";
 
-/** Deciding suggestions and restoring versions is the user's call: refused for every agent run. */
+/** Deciding suggestions and restoring versions is the user's call: refused for every task run (agent or not). */
 async function assertNotAgentRunDecision(ctx: unknown, tool: string): Promise<void> {
   const taskId = ((ctx ?? {}) as Ctx).callerTaskId;
   if (!taskId) return;
-  const refusal = agentRunRulesRefusal(await agentRunCaller(taskId), tool, "approve or reject an agent's self-review suggestions or restore its instructions");
-  if (refusal) throw new McpToolError(refusal);
+  const what = "approve or reject an agent's self-review suggestions or restore its instructions";
+  // Agent runs get the usual refusal; any other task run is refused too — only the user decides.
+  const refusal = agentRunRulesRefusal(await agentRunCaller(taskId), tool, what)
+    ?? `${tool} refused: this MCP session belongs to task ${taskId}. Task runs can't ${what} — ask the user to do it.`;
+  throw new McpToolError(refusal);
 }
 
 const listAgentReviewsTool: Tool = {
@@ -597,7 +600,7 @@ const decideAgentSuggestionTool: Tool = {
     "for a notes change the new wording of the note it edits) and saves a new instructions version; reject takes an optional " +
     "reason the next review sees, and the agent won't propose the same change again without new evidence. A suggestion whose " +
     "instructions or notes changed since it was made is out of date (stale) and is never applied over the newer text. Ask the " +
-    "user before approving, and point out weakensRestriction. Refused for every agent run.",
+    "user before approving, and point out weakensRestriction. Refused for every task run.",
   inputSchema: {
     type: "object",
     properties: {
@@ -645,7 +648,7 @@ const restoreInstructionsTool: Tool = {
   annotations: { destructiveHint: true, idempotentHint: false },
   description:
     "Makes an earlier version (list_agent_instruction_versions) the agent's instructions again, saved as a new version so it " +
-    "can be undone. Pending self-review suggestions made against the replaced text become out of date. Refused for every agent run.",
+    "can be undone. Pending self-review suggestions made against the replaced text become out of date. Refused for every task run.",
   inputSchema: {
     type: "object",
     properties: { id: { type: "string", description: "Agent id." }, versionId: { type: "string", description: "The version to restore." } },

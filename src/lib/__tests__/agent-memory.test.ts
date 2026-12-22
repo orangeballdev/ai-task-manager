@@ -10,9 +10,12 @@ import {
   MAX_PENDING_NOTES,
   MAX_PINNED_FACTS,
   buildMemoryBlock,
-  cyclesUntilExpiry,
+  DEFAULT_MEMORY_EXPIRY_DAYS,
+  daysSinceUse,
+  daysUntilExpiry,
   estimateTokens,
   expiredNotes,
+  expiryDaysFromCycles,
   isDuplicateNote,
   memoryUsage,
   normalizeNoteText,
@@ -29,7 +32,9 @@ import { parseAgentInput } from "../agents";
 
 const pinned = (id: string, text: string): MemoryNote => ({ id, kind: "pinned", status: "active", text, lastUsedCycle: 0 });
 const learned = (id: string, text: string, lastUsedCycle = 0, status: "active" | "pending" = "active"): MemoryNote => ({ id, kind: "learned", status, text, lastUsedCycle });
-const S = (p: Partial<MemorySettings> = {}): MemorySettings => ({ capTokens: 100, expiryCycles: 3, cycle: 5, ...p });
+const S = (p: Partial<MemorySettings> = {}): MemorySettings => ({ capTokens: 100, expiryDays: 60, cycle: 5, ...p });
+const NOW = new Date("2026-06-01T12:00:00Z");
+const daysAgo = (n: number) => new Date(NOW.getTime() - n * 86_400_000);
 
 describe("estimateTokens / normalizeNoteText / isDuplicateNote", () => {
   it("estimates ≈4 characters per token", () => {
@@ -56,12 +61,28 @@ describe("memoryUsage / expiry", () => {
     assert.equal(u.remainingTokens, 80);
     assert.equal(u.fraction, 0.2);
   });
-  it("forgets learned notes unused for expiryCycles cycles; pinned and pending never expire", () => {
-    const notes = [pinned("p", "fact"), learned("old", "old", 2), learned("fresh", "fresh", 4), learned("pend", "pend", 0, "pending")];
-    assert.deepEqual(expiredNotes(notes, { cycle: 5, expiryCycles: 3 }).map((n) => n.id), ["old"]);
-    assert.deepEqual(expiredNotes(notes, { cycle: 4, expiryCycles: 3 }).map((n) => n.id), []);
-    assert.equal(cyclesUntilExpiry({ lastUsedCycle: 4 }, { cycle: 5, expiryCycles: 3 }), 1);
-    assert.equal(cyclesUntilExpiry({ lastUsedCycle: 3 }, { cycle: 5, expiryCycles: 3 }), 0);
+  it("forgets learned notes unused for expiryDays days — however many cycles ran; pinned and pending never expire", () => {
+    const notes: MemoryNote[] = [
+      { ...pinned("p", "fact"), lastUsedAt: daysAgo(400) },
+      { ...learned("old", "old", 0), lastUsedAt: daysAgo(61) },
+      // A daily agent ran 40 cycles since this monthly lesson was used — it's kept (days, not cycles).
+      { ...learned("monthly", "monthly", 0), lastUsedAt: daysAgo(40) },
+      { ...learned("pend", "pend", 0, "pending"), lastUsedAt: daysAgo(400) },
+    ];
+    assert.deepEqual(expiredNotes(notes, { expiryDays: 60 }, NOW).map((n) => n.id), ["old"]);
+    assert.deepEqual(expiredNotes(notes, { expiryDays: 90 }, NOW).map((n) => n.id), []);
+    assert.equal(daysUntilExpiry({ lastUsedAt: daysAgo(40) }, { expiryDays: 60 }, NOW), 20);
+    assert.equal(daysUntilExpiry({ lastUsedAt: daysAgo(75) }, { expiryDays: 60 }, NOW), 0);
+    assert.equal(daysSinceUse({ lastUsedAt: null }, NOW), 0);
+    assert.equal(DEFAULT_MEMORY_EXPIRY_DAYS, 60);
+  });
+  it("converts the old cycle setting to days by the agent's cadence, within limits", () => {
+    assert.equal(expiryDaysFromCycles(10), 10);
+    assert.equal(expiryDaysFromCycles(10, 7), 70);
+    assert.equal(expiryDaysFromCycles(3, 30), 90);
+    assert.equal(expiryDaysFromCycles(200, 30), 365);
+    assert.equal(expiryDaysFromCycles(2, 1 / 24), 1);
+    assert.equal(expiryDaysFromCycles(5, Number.NaN), 5);
   });
 });
 
@@ -110,9 +131,14 @@ describe("proposals", () => {
 
 describe("parseMemoryUpdate", () => {
   it("accepts every op and rejects bad shapes", () => {
-    const r = parseMemoryUpdate({ capTokens: "500", expiryCycles: 5, addPinned: "Use Stripe", edit: [{ id: "a", text: "t" }], delete: ["b"], approve: ["c", { id: "d", text: "e" }] });
+    const r = parseMemoryUpdate({ capTokens: "500", expiryDays: 45, addPinned: "Use Stripe", edit: [{ id: "a", text: "t" }], delete: ["b"], approve: ["c", { id: "d", text: "e" }] });
     assert.ok(r.ok);
-    assert.deepEqual(r.ok && r.value, { capTokens: 500, expiryCycles: 5, addPinned: ["Use Stripe"], edit: [{ id: "a", text: "t" }], delete: ["b"], approve: [{ id: "c" }, { id: "d", text: "e" }] });
+    assert.deepEqual(r.ok && r.value, { capTokens: 500, expiryDays: 45, addPinned: ["Use Stripe"], edit: [{ id: "a", text: "t" }], delete: ["b"], approve: [{ id: "c" }, { id: "d", text: "e" }] });
+    // The old field still works: converted to days by the agent's cadence; expiryDays wins when both are given.
+    assert.deepEqual(parseMemoryUpdate({ expiryCycles: 5 }, { daysPerCycle: 7 }), { ok: true, value: { expiryDays: 35 } });
+    assert.deepEqual(parseMemoryUpdate({ expiryCycles: 5, expiryDays: 20 }), { ok: true, value: { expiryDays: 20 } });
+    assert.equal(parseMemoryUpdate({ expiryDays: 0 }).ok, false);
+    assert.equal(parseMemoryUpdate({ expiryDays: 400 }).ok, false);
     assert.equal(parseMemoryUpdate({}).ok, false);
     assert.equal(parseMemoryUpdate({ capTokens: 5 }).ok, false);
     assert.equal(parseMemoryUpdate({ expiryCycles: 1.5 }).ok, false);
@@ -166,13 +192,16 @@ describe("serializeMemory", () => {
       { id: "n1", kind: "learned", status: "active", text: "x".repeat(40), lastUsedCycle: 4, createdAt: new Date(0), updatedAt: new Date(0) },
       { id: "n2", kind: "learned", status: "pending", text: "later", lastUsedCycle: 0, createdAt: new Date(0), updatedAt: new Date(0) },
     ];
-    const m = serializeMemory({ id: "a", memoryCapTokens: null, memoryExpiryCycles: 3, memoryCycle: 5 }, rows);
+    rows[1] = { ...rows[1], lastUsedAt: daysAgo(10) } as (typeof rows)[number];
+    const m = serializeMemory({ id: "a", memoryCapTokens: null, memoryExpiryDays: 30, memoryCycle: 5 }, rows, NOW);
     assert.equal(m.capTokens, DEFAULT_MEMORY_CAP_TOKENS);
     assert.deepEqual([m.pinned.length, m.notes.length, m.pending.length], [1, 1, 1]);
     assert.equal(m.notes[0].tokens, 10);
     assert.equal(m.notes[0].lastUsedCyclesAgo, 1);
-    assert.equal(m.notes[0].expiresInCycles, 1);
-    assert.equal(m.pinned[0].expiresInCycles, null);
+    assert.equal(m.notes[0].lastUsedDaysAgo, 10);
+    assert.equal(m.notes[0].expiresInDays, 20);
+    assert.equal(m.pinned[0].expiresInDays, null);
+    assert.equal(m.expiryDays, 30);
     assert.equal(m.usage.learnedTokens, 10);
     assert.match(m.block, /\[n1\]/);
   });
@@ -181,9 +210,15 @@ describe("serializeMemory", () => {
 describe("parseAgentInput memory settings", () => {
   const opts = { cronError: () => null };
   it("accepts the cap and expiry, and points the old free-text field at the memory API", () => {
-    const r = parseAgentInput({ memoryCapTokens: 1500, memoryExpiryCycles: 4 }, "update", opts);
+    const r = parseAgentInput({ memoryCapTokens: 1500, memoryExpiryDays: 90 }, "update", opts);
     assert.ok(r.ok);
-    assert.deepEqual(r.ok && r.value, { memoryCapTokens: 1500, memoryExpiryCycles: 4 });
+    assert.deepEqual(r.ok && r.value, { memoryCapTokens: 1500, memoryExpiryDays: 90 });
+    // The old memoryExpiryCycles still works, converted to days at the agent's cadence.
+    const old = parseAgentInput({ memoryExpiryCycles: 4 }, "update", { ...opts, daysPerCycle: 7 });
+    assert.deepEqual(old.ok && old.value, { memoryExpiryDays: 28 });
+    assert.equal(parseAgentInput({ memoryExpiryDays: 0 }, "update", opts).ok, false);
+    assert.deepEqual((parseAgentInput({ selfReviewEnabled: false }, "update", opts) as { value: unknown }).value, { selfReviewEnabled: false });
+    assert.equal(parseAgentInput({ selfReviewEnabled: "no" }, "update", opts).ok, false);
     assert.equal(parseAgentInput({ memoryCapTokens: 5 }, "update", opts).ok, false);
     const legacy = parseAgentInput({ memory: "notes" }, "update", opts);
     assert.equal(legacy.ok, false);
