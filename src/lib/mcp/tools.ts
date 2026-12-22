@@ -90,6 +90,7 @@ import { SUGGESTION_TOOLS } from "./suggestion-tools";
 import { TASK_PROPOSAL_TOOLS } from "./task-proposal-tools";
 import { AGENT_TOOLS as AGENT_MCP_TOOLS } from "./agent-tools";
 import { INBOX_TOOLS } from "./inbox-tools";
+import { CHAT_TOOLS } from "./chat-tools";
 import { RECENT_TOOLS } from "./recent-tools";
 import { assertMayCreateTasks, assertNotSelfApproval } from "./self-approval";
 import { APPROVAL_TOOLS } from "./approval-tools";
@@ -122,6 +123,13 @@ export interface McpToolContext {
    * Drives the agent self-modification guard (src/lib/mcp/agent-tools.ts).
    */
   callerTaskId?: string | null;
+  /**
+   * The account behind the MCP token (McpToken.createdByUserId: who created it in Settings → MCP
+   * or approved the OAuth grant), null when unknown. Set only by /api/mcp, for the chat tools
+   * (src/lib/mcp/chat-tools.ts), which act on that account's assistant chats. Kept apart from
+   * createdByUserId so tasks created over MCP keep their current ownership.
+   */
+  tokenUserId?: string | null;
 }
 
 type Tool = McpToolDefinition<McpToolContext>;
@@ -1722,6 +1730,9 @@ export const MCP_TOOLS: Tool[] = [
   ...AGENT_MCP_TOOLS,
   // The Inbox (everything waiting for a human): list_inbox, get_inbox_item (read); decide_inbox_item (write).
   ...INBOX_TOOLS,
+  // The platform assistant's chats: list_chats, get_chat (read); send_chat_message (write; left
+  // out of the assistant chat itself — CHAT_EXCLUDED_TOOLS).
+  ...CHAT_TOOLS,
   // Recent tasks and their per-user pins: list_recent (read);
   // pin_item, unpin_item (write).
   ...RECENT_TOOLS,

@@ -51,7 +51,7 @@ export async function POST(req: NextRequest) {
   config.tools = withEnabledWorkloads(config.tools, enabledPlugins);
   const response = await handleMcpPayload(payload, config, {
     access: auth.token.access,
-    ctx: { tokenId: auth.token.id, tokenName: auth.token.name, origin: requestOrigin(req), enabledPlugins, callerTaskId: auth.token.taskId ?? null },
+    ctx: { tokenId: auth.token.id, tokenName: auth.token.name, origin: requestOrigin(req), enabledPlugins, callerTaskId: auth.token.taskId ?? null, tokenUserId: auth.token.userId ?? null },
   });
 
   // Notifications / client responses only — nothing to send back.

@@ -14,6 +14,12 @@ export interface AuthedMcpToken {
    * self-modification guard (src/lib/mcp/agent-tools.ts).
    */
   taskId?: string | null;
+  /**
+   * The account that created the token (Settings → MCP) or approved the OAuth grant; null when
+   * unknown (created signed out with sign-in off, or before tokens recorded it). Scopes the chat
+   * tools (src/lib/mcp/chat-tools.ts).
+   */
+  userId?: string | null;
 }
 
 export type McpAuthResult =
@@ -48,5 +54,5 @@ export async function authenticateMcpRequest(authorization: string | null): Prom
   // Best-effort — auth must not fail because this write hiccups.
   prisma.mcpToken.update({ where: { id: row.id }, data: { lastUsedAt: new Date() } }).catch(() => {});
 
-  return { ok: true, token: { id: row.id, name: row.name, access: normalizeMcpAccess(row.access), taskId: row.taskId ?? null } };
+  return { ok: true, token: { id: row.id, name: row.name, access: normalizeMcpAccess(row.access), taskId: row.taskId ?? null, userId: row.createdByUserId ?? null } };
 }

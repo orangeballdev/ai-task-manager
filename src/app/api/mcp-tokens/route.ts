@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { generateMcpToken, isMcpAccess } from "@/lib/mcp/tokens";
+import { findSession } from "@/lib/auth/session";
+import { SESSION_COOKIE } from "@/lib/auth/policy";
 
 // Internal (UI-only, like the rest of src/app/api/*) CRUD for MCP access tokens,
 // managed from Settings -> MCP. The tokens authenticate MCP clients against /api/mcp.
@@ -33,7 +35,10 @@ export async function POST(req: NextRequest) {
   }
 
   const { token, keyHash, keyPrefix } = generateMcpToken();
-  const record = await prisma.mcpToken.create({ data: { name, keyHash, keyPrefix, access }, select: SELECT });
+  // The token acts for the account that created it (null while signed out with sign-in off):
+  // its chat tools (list_chats, get_chat, send_chat_message) reach that account's chats.
+  const createdByUserId = (await findSession(req.cookies.get(SESSION_COOKIE)?.value))?.user.id ?? null;
+  const record = await prisma.mcpToken.create({ data: { name, keyHash, keyPrefix, access, createdByUserId }, select: SELECT });
 
   // The plaintext token is returned exactly once; only its hash is stored.
   return NextResponse.json({ ...record, token }, { status: 201 });

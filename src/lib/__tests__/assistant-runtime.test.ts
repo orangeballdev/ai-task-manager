@@ -101,11 +101,11 @@ after(async () => {
 });
 
 describe("platform assistant", () => {
-  it("offers the MCP server's tools (all but create_task, which create_tasks wraps) plus create_tasks", async () => {
+  it("offers the MCP server's tools (all but create_task, which create_tasks wraps, and send_chat_message) plus create_tasks", async () => {
     const { MCP_TOOLS } = await import("../mcp/tools");
     const model = scriptedModel([[text("Hi!")]]);
     await runtime.runAssistantTurn({ conversation: await newConversation(), text: "hello", model, ctx: ctx(), emit: () => {} });
-    const expected = MCP_TOOLS.map((t) => t.name).filter((n) => n !== "create_task");
+    const expected = MCP_TOOLS.map((t) => t.name).filter((n) => n !== "create_task" && n !== "send_chat_message");
     assert.deepEqual(model.tools, [...expected, "create_tasks"]);
     // Every tool the old hand-written list or its descriptions pointed at is callable now.
     for (const name of [

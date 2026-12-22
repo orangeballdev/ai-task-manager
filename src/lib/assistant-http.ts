@@ -34,7 +34,12 @@ export async function callerUserId(req: NextRequest): Promise<string | null> {
 }
 
 export async function assistantToolContext(req: NextRequest, userId: string | null): Promise<AssistantToolContext> {
-  return { userId, origin: requestOrigin(req), enabledPlugins: await getEnabledPlugins(prisma) };
+  return assistantToolContextFor(requestOrigin(req), userId);
+}
+
+/** assistantToolContext() without a request: for callers that already know the origin (MCP send_chat_message). */
+export async function assistantToolContextFor(origin: string, userId: string | null): Promise<AssistantToolContext> {
+  return { userId, origin, enabledPlugins: await getEnabledPlugins(prisma) };
 }
 
 export interface ResolvedAssistantModel {

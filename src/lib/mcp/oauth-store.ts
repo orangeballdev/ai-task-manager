@@ -102,6 +102,8 @@ export async function createAuthorizationCode(input: {
   codeChallenge: string;
   access: McpAccess;
   resource: string | null;
+  /** The signed-in account approving (null while sign-in is off and nobody is signed in). */
+  createdByUserId?: string | null;
 }): Promise<string> {
   // Opportunistic cleanup — codes live 10 minutes, so this table stays tiny.
   await prisma.oAuthAuthCode.deleteMany({ where: { expiresAt: { lt: new Date() } } }).catch(() => {});
@@ -114,6 +116,7 @@ export async function createAuthorizationCode(input: {
       codeChallenge: input.codeChallenge,
       access: input.access,
       resource: input.resource,
+      createdByUserId: input.createdByUserId ?? null,
       expiresAt: new Date(Date.now() + OAUTH_CODE_TTL_SECONDS * 1000),
     },
   });
@@ -163,6 +166,8 @@ export async function exchangeAuthorizationCode(
       oauthClientId: client.id,
       refreshTokenHash: sha256Hex(refreshToken),
       refreshExpiresAt: refreshExpiry(),
+      // Who approved it: the chat tools act on this account's chats (src/lib/mcp/chat-tools.ts).
+      createdByUserId: row.createdByUserId ?? null,
     },
   });
   prisma.oAuthClient.update({ where: { id: client.id }, data: { lastUsedAt: new Date() } }).catch(() => {});

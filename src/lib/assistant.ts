@@ -54,7 +54,13 @@ export const CHAT_EXCLUDED_TOOLS: Readonly<Record<string, string>> = {
   create_task:
     "Wrapped by the chat's create_tasks (one task, an explicit list, or one per repository), which adds the " +
     "bulk-creation confirmation and embeds create_task's own schema and description.",
+  send_chat_message:
+    "Starts an assistant turn in a chat: offered in the chat it would let the assistant post to itself or start turns " +
+    "in the user's other chats (recursion, and turns the user never asked for). Its handler refuses the chat as well.",
 };
+
+/** The longest message a user can send to a chat (the Chat page and MCP send_chat_message). */
+export const MAX_CHAT_MESSAGE_CHARS = 20_000;
 
 /** true = always ask; false = run at once; a function decides from the arguments. */
 export type ConfirmationRule = boolean | ((args: Record<string, unknown>) => boolean);

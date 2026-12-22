@@ -499,6 +499,12 @@ model McpToken {
   /// The worker swaps the user's token for one of these when a run connects to this app's own
   /// MCP server, so /api/mcp knows which task is calling (see docs/architecture/agents.md).
   taskId           String?
+  /// The account that created the token in Settings → MCP or approved the OAuth grant (null =
+  /// unknown: created while signed out with sign-in off, or before this column existed). The
+  /// chat tools (src/lib/mcp/chat-tools.ts) act on this account's assistant chats; with sign-in
+  /// required, a token without one can't reach any chat. Plain id (no relation): a deleted
+  /// account just makes the owner unknown.
+  createdByUserId  String?
 
   @@index([taskId])
 }
@@ -531,6 +537,9 @@ model OAuthAuthCode {
   codeChallenge String
   access        String      @default("read")
   resource      String?
+  /// The signed-in account that approved the request (null while sign-in is off and nobody is
+  /// signed in); copied onto the grant's McpToken.createdByUserId.
+  createdByUserId String?
   expiresAt     DateTime
   createdAt     DateTime    @default(now())
 }

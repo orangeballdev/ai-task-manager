@@ -3,6 +3,8 @@ import { buildRedirect, checkAuthorizeRequest, readAuthorizeParams } from "@/lib
 import { createAuthorizationCode, findOAuthClient } from "@/lib/mcp/oauth-store";
 import { normalizeMcpAccess } from "@/lib/mcp/tokens";
 import { requestOrigin } from "@/lib/request-origin";
+import { findSession } from "@/lib/auth/session";
+import { SESSION_COOKIE } from "@/lib/auth/policy";
 
 // Consent form target for /oauth/authorize. Re-validates the whole request (the form's hidden
 // fields are user-controlled), then redirects back to the client with a code or access_denied.
@@ -73,6 +75,8 @@ export async function POST(req: NextRequest) {
     codeChallenge: params.codeChallenge!,
     access: normalizeMcpAccess(get("access")),
     resource: params.resource,
+    // The grant belongs to whoever approved it (its chat tools reach their chats).
+    createdByUserId: (await findSession(req.cookies.get(SESSION_COOKIE)?.value))?.user.id ?? null,
   });
   return NextResponse.redirect(buildRedirect(check.redirectUri, { code, state, iss: origin }), 303);
 }
