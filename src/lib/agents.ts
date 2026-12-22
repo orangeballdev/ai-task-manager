@@ -832,6 +832,61 @@ export function buildAgentTaskContext(agent: { id: string; name: string; goal: s
   return requestContext ? `${origin}\n\n${requestContext}` : origin;
 }
 
+/** A one-off task the user gives an agent directly, without a cycle. */
+export interface AgentTaskInput {
+  description: string;
+  title?: string;
+  context?: string;
+  /** Repository names or URLs; undefined = work them out, [] = none. */
+  repos?: string[];
+  outputType?: "repository" | "result";
+  /** false = leave it in the backlog. */
+  autoStart: boolean;
+}
+
+export function parseAgentTaskInput(body: unknown): ParseResult<AgentTaskInput> {
+  if (!body || typeof body !== "object" || Array.isArray(body)) return { ok: false, message: "The body must be a JSON object." };
+  const b = body as Record<string, unknown>;
+  if (typeof b.description !== "string" || !b.description.trim()) return { ok: false, message: "'description' is required: what the agent should do." };
+  const out: AgentTaskInput = { description: b.description.trim(), autoStart: true };
+  for (const key of ["title", "context"] as const) {
+    const v = b[key];
+    if (v === undefined || v === null) continue;
+    if (typeof v !== "string") return { ok: false, message: `'${key}' must be a string.` };
+    if (v.trim()) out[key] = v.trim();
+  }
+  if (b.repos !== undefined && b.repos !== null) {
+    if (!Array.isArray(b.repos) || !b.repos.every((r): r is string => typeof r === "string" && !!r.trim())) {
+      return { ok: false, message: "'repos' must be a list of repository names or URLs." };
+    }
+    if (b.repos.length > MAX_AGENT_REPOS) return { ok: false, message: `'repos' can list at most ${MAX_AGENT_REPOS} repositories.` };
+    out.repos = b.repos;
+  }
+  if (b.outputType !== undefined && b.outputType !== null) {
+    if (b.outputType !== "repository" && b.outputType !== "result") return { ok: false, message: "'outputType' must be 'repository' or 'result'." };
+    out.outputType = b.outputType;
+  }
+  if (b.autoStart !== undefined && b.autoStart !== null) {
+    if (typeof b.autoStart !== "boolean") return { ok: false, message: "'autoStart' must be true or false." };
+    out.autoStart = b.autoStart;
+  }
+  return { ok: true, value: out };
+}
+
+/** Context of a task the user gave the agent: who it is, its standing instructions and its memory. */
+export function buildAssignedTaskContext(
+  agent: { id: string; name: string; goal: string; instructions?: string | null },
+  memoryBlock: string,
+  requestContext?: string | null,
+): string {
+  return [
+    `You are the agent "${agent.name}" (agent ${agent.id}). The user gave you this one-off task directly. Do only the work described here; your long-term goal is background: ${clip(agent.goal, 400)}`,
+    agent.instructions?.trim() ? `## Your role and standing instructions\n${agent.instructions.trim()}` : "",
+    memoryBlock.trim() ? `## Your memory\n${memoryBlock.trim()}` : "",
+    requestContext?.trim() ? `## Context for this task\n${requestContext.trim()}` : "",
+  ].filter(Boolean).join("\n\n");
+}
+
 /** One recorded action of a cycle. */
 export interface CycleAction {
   type: "task" | "proposal" | "memory" | "metric" | "goal" | "warning";
@@ -1127,7 +1182,7 @@ export function selfApprovalRefusal(caller: AgentRunCaller | null | undefined, s
 }
 
 /** MCP tools a run may never call on its own agent (any agent, from a cycle run). */
-export const SELF_GUARDED_AGENT_TOOLS = ["update_agent", "resume_agent", "delete_agent", "wake_agent", "update_agent_memory"] as const;
+export const SELF_GUARDED_AGENT_TOOLS = ["update_agent", "resume_agent", "delete_agent", "wake_agent", "give_agent_task", "update_agent_memory"] as const;
 
 /** Whether the caller is a run of an agent (owned by one, or a cycle's planning run). */
 export function isAgentRun(caller: AgentRunCaller | null | undefined): caller is AgentRunCaller {
@@ -1146,7 +1201,7 @@ export function selfModificationRefusal(caller: AgentRunCaller | null | undefine
   const who = caller.isCycleRun && !own ? "an agent's cycle run" : "a task owned by this agent";
   return (
     `${tool} refused: this MCP session belongs to task ${caller.taskId}, ${who}. An agent's runs can't change its ` +
-    "budgets, status, rules, memory or permissions — ask the user to do it (Agents page, or MCP outside a task run)."
+    "budgets, status, rules, memory or permissions, or give it work — ask the user to do it (Agents page, or MCP outside a task run)."
   );
 }
 

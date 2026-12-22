@@ -1093,7 +1093,7 @@ const createTask: Tool = {
       },
       reviewMetadata: REVIEW_METADATA_SCHEMA,
       notes: { type: "string", description: "Private notes on the task (not shown to an agent)." },
-      agentId: { type: "string", description: "Make an agent (list_agents) own the task: its cost counts toward the agent's budgets and its outcome can wake the agent. Must exist." },
+      agentId: { type: "string", description: "Make an agent (list_agents) own the task: its cost counts toward the agent's budgets and its outcome can wake the agent. Must exist. This only sets the owner: to hand an agent a one-off task with its instructions, memory and repositories, use give_agent_task." },
     },
     required: ["description"],
     additionalProperties: false,
@@ -1715,7 +1715,7 @@ export const MCP_TOOLS: Tool[] = [
   // accept_task_proposal, dismiss_task_proposal (write).
   ...TASK_PROPOSAL_TOOLS,
   // Agents (long-lived, goal-driven owners of tasks): list_agents, get_agent, list_agent_cycles,
-  // get_agent_memory, list_mcp_servers, list_secrets (read); create_agent, update_agent, wake_agent,
+  // get_agent_memory, list_mcp_servers, list_secrets (read); create_agent, update_agent, wake_agent, give_agent_task,
   // pause_agent, resume_agent, set_agent_metric, delete_agent, update_agent_memory,
   // propose_memory_note, grant_agent_secret, revoke_agent_secret (write).
   ...AGENT_MCP_TOOLS,

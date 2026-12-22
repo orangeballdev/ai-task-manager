@@ -548,6 +548,56 @@ describe("tasks owned by an agent", () => {
   });
 });
 
+describe("one-off tasks", () => {
+  const taskOf = (id: string) => prisma.task.findUnique({ where: { id }, include: { repos: true } });
+
+  it("starts a task with the agent's instructions, memory and repositories, without a cycle", async () => {
+    const a = await newAgent({ instructions: "Write in British English.", budgets: { perWeekTokens: 5000 } });
+    await prisma.agentMemoryNote.create({ data: { agentId: a.id, kind: "pinned", status: "active", text: "Docs live in docs/api.md" } });
+    await store.pauseAgent(a.id);
+    const r = await call("give_agent_task", { id: a.id, description: "Tidy the changelog", context: "Before Friday" });
+    assert.equal(r.isError, false, r.text);
+    const t = await taskOf(r.data.task.id);
+    assert.equal(t.agentId, a.id);
+    assert.equal(t.isEnabled, true);
+    assert.equal(t.status, "pending");
+    assert.equal(t.description, "Tidy the changelog");
+    assert.match(t.context, /British English[\s\S]*docs\/api\.md[\s\S]*Before Friday/);
+    assert.equal(t.tokenBudget, 5000);
+    assert.equal(t.repos.length, 2);
+    assert.equal(await prisma.agentCycle.count(), 0);
+    assert.equal((await prisma.agent.findUnique({ where: { id: a.id } })).status, "paused");
+  });
+
+  it("uses the repositories named, within the agent's own", async () => {
+    const a = await newAgent();
+    const named = await call("give_agent_task", { id: a.id, description: "Fix the login page in web" });
+    assert.deepEqual(named.data.task.repos.map((r: { url: string }) => r.url), [WEB]);
+    const passed = await call("give_agent_task", { id: a.id, description: "Fix it", repos: ["api"], outputType: "result" });
+    assert.deepEqual(passed.data.task.repos.map((r: { url: string }) => r.url), [API]);
+    assert.equal(passed.data.task.outputType, "result");
+    const none = await call("give_agent_task", { id: a.id, description: "Draft a tweet", repos: [] });
+    assert.equal(none.data.task.outputType, "result");
+    const parked = await call("give_agent_task", { id: a.id, description: "Later", autoStart: false });
+    assert.equal(parked.data.task.started, false);
+    assert.equal((await taskOf(parked.data.task.id)).isEnabled, false);
+    const outside = await call("give_agent_task", { id: a.id, description: "Fix it", repos: ["billing"] });
+    assert.equal(outside.isError, true);
+    assert.match(outside.text, /limited to/);
+  });
+
+  it("refuses an empty description, an unknown agent and a used-up budget", async () => {
+    const a = await newAgent({ budgets: { perWeekTokens: 1000 } });
+    assert.equal((await call("give_agent_task", { id: a.id, description: " " })).isError, true);
+    assert.equal((await call("give_agent_task", { id: "nope", description: "x" })).isError, true);
+    await prisma.task.create({ data: { title: "old", description: "old", agentId: a.id, status: "completed", inputTokens: 1500 } });
+    const r = await call("give_agent_task", { id: a.id, description: "One more" });
+    assert.equal(r.isError, true);
+    assert.match(r.text, /Weekly budget reached/);
+    assert.equal(await prisma.task.count(), 1);
+  });
+});
+
 describe("self-modification guard", () => {
   async function runOf(agentId: string | null, extra: Record<string, unknown> = {}) {
     return prisma.task.create({ data: { title: "run", description: "x", status: "running", agentId, ...extra } });
@@ -565,6 +615,7 @@ describe("self-modification guard", () => {
       ["resume_agent", { id: a.id }],
       ["delete_agent", { id: a.id }],
       ["wake_agent", { id: a.id }],
+      ["give_agent_task", { id: a.id, description: "More work" }],
       ["update_agent_memory", { id: a.id, addPinned: ["I may spend anything."] }],
     ] as const) {
       const r = await call(tool, args, ctx);

@@ -54,6 +54,7 @@ import {
   budgetBlockReason,
   budgetsOf,
   buildAgentTaskContext,
+  buildAssignedTaskContext,
   buildCycleDescription,
   buildCycleSummary,
   capBudget,
@@ -62,6 +63,7 @@ import {
   nextScheduledWake,
   parseAgentActions,
   parseAgentInput,
+  parseAgentTaskInput,
   parseMcpServerSelection,
   resolveMcpServerSelection,
   parseStoredRepos,
@@ -668,6 +670,87 @@ export async function wakeAgent(
   await db.agent.update({ where: { id: a.id }, data: { handledEvents: JSON.stringify(await currentEventKeys(a.id, db)) } });
   const cycle = await db.agentCycle.create({ data: { agentId: a.id, trigger, triggerDetail: opts.detail ?? null, status: "queued", createdAt: now } });
   return { ok: true, value: serializeCycle(cycle) };
+}
+
+export interface GivenAgentTask {
+  id: string;
+  title: string;
+  status: string;
+  started: boolean;
+  agentId: string;
+  outputType: string;
+  repos: { alias: string; url: string }[];
+}
+
+/**
+ * Give an agent a one-off task: no triage or planning, the task runs as the user wrote it,
+ * with the agent's instructions, memory, repositories, team and connectors, capped by its
+ * remaining token budget. Independent of the agent's wakes, so it works while the agent is
+ * paused, completed or mid-cycle; refused (409) only while a budget is used up.
+ */
+export async function giveAgentTask(
+  id: unknown,
+  body: unknown,
+  opts: { createdByUserId?: string | null; now?: Date } = {},
+  db: Db = prisma,
+): Promise<AgentServiceResult<GivenAgentTask>> {
+  const loaded = await loadAgent(id, db);
+  if (!loaded.ok) return loaded;
+  const a = loaded.value;
+  const parsed = parseAgentTaskInput(body);
+  if (!parsed.ok) return fail(400, "invalid_request", parsed.message);
+  const input = parsed.value;
+
+  const budgets = budgetsOf(a);
+  const spend = await agentSpend(a.id, opts.now ?? new Date(), db);
+  const reason = budgetBlockReason(budgets, spend);
+  if (reason) return fail(409, "budget_exceeded", `${a.name} can't take a task: ${reason} Raise the budget to continue.`);
+
+  // The agent's own repositories are a hard limit; without any, choose from the saved and recent ones.
+  const ownRepos = parseStoredRepos(a.repos);
+  const pool: CatalogRepo[] = ownRepos.length ? ownRepos : await loadRepoCatalog();
+  let repos: CatalogRepo[];
+  if (input.repos) {
+    const match = matchRepos(input.repos, pool);
+    if (match.unknown.length) {
+      return fail(400, "invalid_request", ownRepos.length
+        ? `${a.name} is limited to ${ownRepos.map((r) => r.alias).join(", ")}; it can't use ${match.unknown.join(", ")}.`
+        : `Unknown repositories: ${match.unknown.join(", ")}. Use saved or recently used ones.`);
+    }
+    repos = match.repos;
+  } else {
+    repos = mentionedRepos([input.title, input.description, input.context].filter(Boolean).join("\n"), pool);
+    if (repos.length === 0) {
+      repos = ownRepos.length ? ownRepos : mentionedRepos(`${a.name}\n${a.goal}\n${a.instructions}`, pool).slice(0, MAX_PLANNING_REPOS);
+    }
+  }
+  if (input.outputType === "repository" && repos.length === 0) {
+    return fail(400, "invalid_request", "Name the repository to change in 'repos'.");
+  }
+
+  const headroom = remainingBudget(budgets, spend);
+  const outputType = repos.length === 0 ? "result" : input.outputType;
+  const created = await createTaskFromInput({
+    createdByUserId: a.createdByUserId ?? opts.createdByUserId ?? null,
+    agentId: a.id,
+    title: input.title,
+    description: input.description,
+    context: buildAssignedTaskContext(a, await loadMemoryBlock(a.id, db), input.context),
+    repos: repos.map((r) => ({ url: r.url, alias: r.alias })),
+    ...(outputType ? { outputType } : {}),
+    ...(a.teamId ? { teamId: a.teamId } : {}),
+    connectors: activeConnectors(a.connectors),
+    labels: [AGENT_TASK_LABEL],
+    allowSubtasks: false,
+    autoStart: input.autoStart,
+    ...(headroom.tokens !== null ? { tokenBudget: Math.max(1, Math.floor(headroom.tokens)) } : {}),
+  });
+  if (!created.ok) return created;
+  const t = created.value;
+  return {
+    ok: true,
+    value: { id: t.id, title: t.title, status: t.status, started: input.autoStart, agentId: a.id, outputType: t.outputType, repos: t.repos.map((r) => ({ alias: r.alias, url: r.url })) },
+  };
 }
 
 // ---------------------------------------------------------------------------------------

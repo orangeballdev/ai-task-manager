@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { AGENT_TRIGGER_LABELS, type PublicCycle } from "@/lib/agents";
 import type { AgentDetails } from "@/lib/agents-store";
 import { AgentLiveStatusWord, AgentStatusWord, CYCLE_EXPLAINER, CycleStatusWord, InfoTip, formatUsd, formatWhen } from "../agent-ui";
+import { GiveTaskCard } from "./GiveTaskCard";
 import { MemoryTab } from "./MemoryTab";
 import { ApprovalRulesPanel } from "@/components/approvals/ApprovalRulesPanel";
 import { ApprovalDecisionsLog } from "@/components/approvals/ApprovalDecisionsLog";
@@ -157,6 +158,8 @@ export default function AgentPage({ params }: { params: Promise<{ id: string }> 
       </div>
 
       <div role="tabpanel" id="agent-panel-overview" aria-labelledby="agent-tab-overview" hidden={tab !== "overview"} className="flex flex-col gap-6">
+      <GiveTaskCard agentId={agent.id} agentName={agent.name} onCreated={() => void load()} />
+
       <div className="grid gap-4 lg:grid-cols-3">
         <Card className="lg:col-span-2">
           <CardHeader><CardTitle>Goal</CardTitle></CardHeader>

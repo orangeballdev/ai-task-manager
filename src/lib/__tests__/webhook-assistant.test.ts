@@ -204,6 +204,13 @@ describe("WebhookRunGuard", () => {
     assert.equal(g.tasksReserved, 3);
   });
 
+  it("counts a task handed to an agent towards the cap", () => {
+    const g = new WebhookRunGuard(webhookPolicy({ allowedActions: '["create_tasks","give_agent_task"]', maxTasksPerEvent: 2 }), "x");
+    assert.equal(g.review({ toolName: "give_agent_task", input: {}, taskCount: 0 }), null);
+    assert.equal(g.review({ toolName: "create_tasks", input: {}, taskCount: 1 }), null);
+    assert.ok(g.review({ toolName: "give_agent_task", input: {}, taskCount: 0 }));
+  });
+
   it("a cap of 0 makes the webhook unable to create tasks", () => {
     const g = new WebhookRunGuard(webhookPolicy({ allowedActions: null, maxTasksPerEvent: 0 }), "x");
     assert.ok(g.review({ toolName: "create_tasks", input: {}, taskCount: 1 }));

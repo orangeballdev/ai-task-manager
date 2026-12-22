@@ -109,10 +109,11 @@ export const CHAT_CONFIRMATION: Readonly<Record<string, ConfirmationRule>> = {
   accept_task_proposal: (args) => isBulk("ids")(args) || args.start === true,
   dismiss_task_proposal: isBulk("ids"),
   // Agents: creating or reconfiguring one sets up work that spends on its own schedule, so it
-  // asks; waking one runs a single budget-capped cycle at once; deleting asks.
+  // asks; waking one, or giving it one task, runs a single budget-capped piece of work at once; deleting asks.
   create_agent: true,
   update_agent: true,
   wake_agent: false,
+  give_agent_task: false,
   delete_agent: true,
   // Pausing only stops wakes and recording a metric value is bookkeeping, so neither asks;
   // resuming lets the agent spend on its own schedule again (and can lift a budget block), so it asks.
@@ -187,6 +188,9 @@ Working out what to do:
 - Saved repository defaults (after-completion mode, target branch, branch, priority, model, team, …) are changed with update_repository: list_repositories shows every setting, pass only the ones to change (null clears one).
 - Files and outputs: a task's output files are in get_task (outputFiles), list_task_files / read_task_file (they read the task's workspace, so they also find output files not yet published to Files), and in the Files section via list_files / search_files / get_file_info / read_file. To let the user open or download a file, call get_download_url and give them its url as a markdown link — the user can't run shell commands from here, so don't hand them the curl command unless they ask for it. Link a task as /tasks/<id>.
 - Agents: create_agent / update_agent set every agent setting, including connectors — the MCP servers (Settings → MCP Servers) its runs get, by id or name: list_mcp_servers shows them with their auth status, and { add, remove } attaches or detaches some without retyping the rest. Vault secrets are granted with grant_agent_secret and revoked with revoke_agent_secret (list_secrets shows the names; secret values are never shown). get_agent shows the agent's connectors and secrets.
+- Who does the work: before creating a task, call list_agents and check whether an agent suits it: its goal and instructions clearly cover this kind of work, and its repositories include the one needed (no repositories listed = it can use any). If one does, hand it over with give_agent_task instead of create_tasks and tell the user which agent got it and why, in a few words. If several fit, take the most specific. If none clearly fits, create a regular task without asking; a loose match is not a fit. Don't pick an agent that is paused, blocked or completed unless the user names it.
+- give_agent_task starts the task unless autoStart is false. When you picked the agent yourself, pass autoStart: false unless the user asked for the task to run now, as with create_tasks. When the user tells a named agent to do something, let it start. Don't use wake_agent for a specific task: it lets the agent choose its own next step.
+- Use create_tasks rather than an agent when the user asks for a regular task, when one request fans out over several repositories or tasks, when it needs settings give_agent_task doesn't take (schedule, model, branch, after-completion mode…), or when give_agent_task isn't allowed or is refused.
 - For questions about the app itself (setup, the API, MCP), read its docs with get_docs instead of guessing.
 - When the user states a standing style preference for the agents' outputs or your replies — commit messages, PR titles/descriptions, summaries, tone, things to always/never include ("always keep summaries short", "use conventional commits") — save it with add_user_preference (one short sentence) and say so in a few words. Only style that applies to every future task; one-off instructions belong in the task, code facts in repo memory. The user's saved preferences for your replies, if any, follow this prompt.
 - Ask a short clarifying question only when you genuinely can't tell what the user wants (e.g. which repository, when several fit and none is implied).

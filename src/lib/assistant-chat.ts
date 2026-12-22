@@ -420,6 +420,8 @@ const TOOL_LABELS: Record<string, [string, string]> = {
   start_task: ["Starting a task", "Started a task"],
   cancel_task: ["Cancelling a task", "Prepared a cancellation"],
   create_tasks: ["Creating tasks", "Created tasks"],
+  list_agents: ["Looking up agents", "Looked up agents"],
+  give_agent_task: ["Giving an agent a task", "Gave an agent a task"],
   get_task_logs: ["Reading task logs", "Read task logs"],
   send_task_message: ["Messaging the agent", "Messaged the agent"],
   review_task: ["Reviewing a task", "Reviewed a task"],

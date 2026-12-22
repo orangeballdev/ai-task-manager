@@ -32,6 +32,7 @@ import {
   createAgent,
   deleteAgent,
   getAgent,
+  giveAgentTask,
   listAgents,
   listCycles,
   listCyclesPage,
@@ -275,6 +276,43 @@ const wakeAgentTool: Tool = {
     // Waking can also lift a block (status → active), and a run waking its own agent would loop.
     await assertNotSelfModifying(ctx, args.id, "wake_agent");
     return { woken: true, cycle: unwrap(await wakeAgent(args.id, { trigger: "manual" })) };
+  },
+};
+
+const giveAgentTaskTool: Tool = {
+  name: "give_agent_task",
+  title: "Give an agent a one-off task",
+  access: "write",
+  annotations: { destructiveHint: false, idempotentHint: false },
+  description:
+    "Gives an agent one specific task, outside its schedule and goal planning. It runs right away unless autoStart is false (no triage or planning) with " +
+    "the agent's instructions, memory, repositories, team, MCP servers and secrets, and counts toward its token budgets. Use this when the user " +
+    "asks a named agent to do something; use wake_agent to let it decide its own next step, and create_task with agentId for full control of " +
+    "the task's settings. Works on a paused or completed agent; refused while a budget is used up. " +
+    "Returns the task: follow it with get_task. Refused when called from a run of this agent.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      id: { type: "string", description: "Agent id (list_agents)." },
+      description: { type: "string", description: "What to do: specific and self-contained, the agent sees nothing of this conversation." },
+      title: { type: "string", description: "Short title (default: the start of the description)." },
+      context: { type: "string", description: "Extra background for this task." },
+      repos: {
+        type: "array",
+        items: { type: "string" },
+        description: "Repositories to work in, by name or URL: among the agent's own if it is limited to some, else saved or recently used ones. Omit to use the ones the task names, else the agent's; [] = none.",
+      },
+      outputType: { type: "string", enum: ["repository", "result"], description: "result = only report back, change no code (always the case without a repository). Default: repository." },
+      autoStart: { type: "boolean", description: "false = leave it in the backlog until started (start_task). Default true." },
+    },
+    required: ["id", "description"],
+    additionalProperties: false,
+  },
+  async handler(args, ctx) {
+    // A run giving its own agent more work would loop.
+    await assertNotSelfModifying(ctx, args.id, "give_agent_task");
+    const { id, ...body } = args;
+    return { created: true, task: unwrap(await giveAgentTask(id, body, { createdByUserId: userOf(ctx) })) };
   },
 };
 
@@ -629,6 +667,7 @@ export const AGENT_TOOLS: Tool[] = [
   createAgentTool,
   updateAgentTool,
   wakeAgentTool,
+  giveAgentTaskTool,
   pauseAgentTool,
   resumeAgentTool,
   setAgentMetricTool,

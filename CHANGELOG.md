@@ -9,6 +9,15 @@ user-noticeable fixes. Each entry is a `## YYYY-MM-DD · Title` heading, a one-p
 summary (shown on the homepage and in the feed), then optional detail. Link docs pages
 as root paths, e.g. `/docs/teams`.
 
+## 2026-12-21 · Give an agent a one-off task
+
+You can now hand an agent a specific task whenever you like, from its page or by asking the assistant. It starts right away, using what the agent already knows: its instructions, memory, repositories and team.
+
+- Ask the assistant for a task and it checks your agents first: if one suits the work, that agent gets it, otherwise it creates a regular task.
+- On the agent's page, use "Give it a task". In the chat, say something like "have the docs keeper fix the README in the api repo".
+- It works on paused agents too, and counts toward the agent's token limits.
+- Also available over [MCP](/docs/mcp) and the REST API.
+
 ## 2026-12-21 · Give agents MCP servers and secrets from the assistant
 
 The assistant and the MCP server can now attach MCP servers to an agent and grant it Vault secrets, so you no longer have to set these up by hand. An agent's runs get the servers attached to it, even one you've switched off for every other task.

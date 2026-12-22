@@ -1556,6 +1556,28 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     responseExample: JSON.stringify({ data: { ...CYCLE_EXAMPLE, trigger: "manual", triggerDetail: null, status: "queued", inputSummary: null, triage: null, taskId: null, tier: null, actions: [], summary: null, inputTokens: null, outputTokens: null, estimatedCost: null, finishedAt: null } }, null, 2),
   },
   {
+    id: "give-agent-task",
+    method: "POST",
+    path: "/api/v1/agents/{id}/tasks",
+    summary: "Give an agent a one-off task",
+    description:
+      "Creates one task, started right away unless `autoStart` is false, without a cycle, using the agent's instructions, memory, repositories and team. Its tokens " +
+      "count toward the agent's budgets. Works on a paused or completed agent. 400 `invalid_request` for an unknown repository or one " +
+      "outside the agent's own, 409 `budget_exceeded` when a budget is used up.",
+    pathParams: [AGENT_ID_PARAM],
+    bodyParams: [
+      { name: "description", type: "string", required: true, description: "What the agent should do." },
+      { name: "title", type: "string", description: "Short title (default: the start of the description)." },
+      { name: "context", type: "string", description: "Extra background for this task." },
+      { name: "repos", type: "string[]", description: "Repository names or URLs. Omit to use the ones the task names, else the agent's; `[]` = none." },
+      { name: "outputType", type: "string", description: "`repository` (default) or `result` (only report back, change no code). Always `result` without a repository." },
+      { name: "autoStart", type: "boolean", description: "false = leave it in the backlog until started (default true)." },
+    ],
+    bodyExample: JSON.stringify({ description: "Document GET /items in docs/api.md.", repos: ["api"] }, null, 2),
+    successStatus: 201,
+    responseExample: JSON.stringify({ data: { id: "clt9task0102", title: "Document GET /items in docs/api.md.", status: "pending", started: true, agentId: "cmagent0001", outputType: "repository", repos: [{ alias: "api", url: "https://github.com/acme/api.git" }] } }, null, 2),
+  },
+  {
     id: "list-agent-cycles",
     method: "GET",
     path: "/api/v1/agents/{id}/cycles",

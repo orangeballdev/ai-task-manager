@@ -368,7 +368,7 @@ export class WebhookRunGuard {
           "carry on with what you're allowed to do, or stop and say this needs a person.",
       );
     }
-    if (toolName === CREATE_TASKS_TOOL) {
+    if (toolName === CREATE_TASKS_TOOL || toolName === "give_agent_task") {
       const n = Math.max(1, call.taskCount);
       const max = this.policy.maxTasksPerEvent;
       if (this.tasksReserved + n > max) {
