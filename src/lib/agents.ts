@@ -63,6 +63,19 @@ export const IN_FLIGHT_CYCLE_STATUSES: readonly CycleStatus[] = ["queued", "tria
 
 /** Label on every planning run (read-only Task). */
 export const CYCLE_TASK_LABEL = "agent-cycle";
+
+/**
+ * The model for an agent's planning run: the strong tier of the connection it actually runs on,
+ * so a run handed to another provider gets that provider's strong model. Undefined for any other
+ * task, when the task names its own model, or when the connection maps no strong model.
+ */
+export function planningRunModel(
+  task: { agentId?: string | null; labels?: string | null; model?: string | null },
+  tierModels: { strong?: string },
+): string | undefined {
+  if (!task.agentId || task.model?.trim()) return undefined;
+  return parseStoredStringList(task.labels).includes(CYCLE_TASK_LABEL) ? tierModels.strong : undefined;
+}
 /** Label on the tasks an agent's cycles create. */
 export const AGENT_TASK_LABEL = "agent";
 /** Workspace-root file the planning run writes its decisions to. */

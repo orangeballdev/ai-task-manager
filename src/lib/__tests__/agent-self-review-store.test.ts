@@ -110,7 +110,7 @@ describe("feedback reaches the cycle summary", () => {
 
     await store.wakeAgent(a.id);
     const triage: CycleDeps["triage"] = async () => ({ text: JSON.stringify({ work: false, reason: "Nothing to do." }), model: "fast", inputTokens: 10, outputTokens: 5, cost: 0 });
-    await store.runAgentCycleTick(new Date(), { triage, resolveTier: async () => null, readActions: () => null, review: fakeCall({ summary: "", suggestions: [] }).fn });
+    await store.runAgentCycleTick(new Date(), { triage, readActions: () => null, review: fakeCall({ summary: "", suggestions: [] }).fn });
     const cycle = await prisma.agentCycle.findFirst({ where: { agentId: a.id } });
     const s: string = cycle.inputSummary;
     assert.match(s, /Document \/users \(completed, approved by the user, changes requested 1×/);

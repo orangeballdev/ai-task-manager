@@ -113,14 +113,11 @@ const STALE_CYCLE_MS = 15 * 60_000;
 
 /** The triage call; injectable for tests. Returns null when no model is usable. */
 export type TriageCall = (summary: string) => Promise<{ text: string; model: string; inputTokens: number; outputTokens: number; cost: number | null } | null>;
-/** Picks the provider + model for a planning run's tier; injectable for tests. */
-export type TierResolver = (tier: "fast" | "strong") => Promise<{ aiProviderId?: string; model?: string } | null>;
 
 export interface CycleDeps {
   triage?: TriageCall;
   /** The weekly self-review's model call (agent-self-review-store.ts); injectable for tests. */
   review?: ReviewCall;
-  resolveTier?: TierResolver;
   readActions?: (taskId: string) => string | null;
 }
 
@@ -137,12 +134,9 @@ async function defaultTriage(summary: string): ReturnType<TriageCall> {
  * The default connection's model for a tier (its saved tier mapping, else the built-in one for a
  * stock connection — the same rule team stages use). Null = leave the connection's default model.
  */
-async function defaultResolveTier(tier: "fast" | "strong"): ReturnType<TierResolver> {
-  const [{ getProvider }, { effectiveTierModels }] = await Promise.all([import("./smart-provider"), import("./model-tiers")]);
-  const { provider } = await getProvider({});
-  if (!provider) return null;
-  const model = effectiveTierModels(provider).map[tier];
-  return model ? { aiProviderId: provider.id, model } : null;
+/** Whether the global Smart Provider Picker is on (Settings → AI) — the same setting getProvider() reads. */
+async function smartProviderEnabled(db: Db): Promise<boolean> {
+  return (await db.setting.findUnique({ where: { key: "smart_provider_picker" } }))?.value === "true";
 }
 
 export function readActionsFile(taskId: string): string | null {
@@ -935,7 +929,6 @@ export async function processQueuedCycle(cycleId: string, deps: CycleDeps = {}, 
 
     // Planning: ONE read-only run on the strong tier, capped by the remaining headroom.
     const tier = "strong" as const;
-    const pick = await (deps.resolveTier ?? defaultResolveTier)(tier).catch(() => null);
     const headroom = remainingBudget(budgets, { week: addSpend(spend.week, cycleSpend), goal: addSpend(spend.goal, cycleSpend), cycle: cycleSpend });
     // Triage picks what to read; without its answer, use the repos the goal or instructions name.
     const repos = choosesRepos
@@ -958,8 +951,13 @@ export async function processQueuedCycle(cycleId: string, deps: CycleDeps = {}, 
       createPR: false,
       labels: [CYCLE_TASK_LABEL],
       autoStart: true,
-      ...(pick?.aiProviderId ? { aiProviderId: pick.aiProviderId } : {}),
-      ...(pick?.model ? { model: pick.model } : {}),
+      // No provider or model is written here: a stored provider would count as the user's pin, and
+      // the run would sit on a rate limit instead of moving on. The worker picks the provider when
+      // it runs (and hands off like any task), then that provider's strong model (planningRunModel()).
+      // Explicit nulls keep a saved repo's own provider/model defaults out.
+      aiProviderId: null,
+      useSmartProvider: await smartProviderEnabled(db),
+      model: null,
       ...(headroom.tokens !== null ? { tokenBudget: Math.floor(headroom.tokens) } : {}),
     });
     if (!created.ok) return finish({ status: "failed", error: `Couldn't start the planning run: ${created.message}`, estimatedCost: cycleSpend.usd || null });

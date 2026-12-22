@@ -31,6 +31,7 @@ import {
   tokensOf,
   type AgentBudgets,
   type SummaryInput,
+  planningRunModel,
 } from "../agents";
 import { budgetTokensOf } from "../token-budget";
 
@@ -428,5 +429,16 @@ describe("MCP servers attached to an agent (connectors)", () => {
     assert.match(agentRunPermissionsRefusal({ taskId: "c1", ownerAgentIds: [], isCycleRun: true }, "grant_agent_secret", "grant or revoke Vault secrets") ?? "", /grant or revoke Vault secrets/);
     assert.equal(agentRunPermissionsRefusal({ taskId: "p1", ownerAgentIds: [], isCycleRun: false }, "update_agent"), null);
     assert.equal(agentRunPermissionsRefusal(null, "update_agent"), null);
+  });
+});
+
+describe("planningRunModel", () => {
+  const run = { agentId: "a1", labels: JSON.stringify(["agent-cycle"]), model: null };
+  it("is the running connection's strong model, for planning runs only", () => {
+    assert.equal(planningRunModel(run, { strong: "big" }), "big");
+    assert.equal(planningRunModel(run, {}), undefined);
+    assert.equal(planningRunModel({ ...run, model: "chosen" }, { strong: "big" }), undefined);
+    assert.equal(planningRunModel({ ...run, labels: JSON.stringify(["agent"]) }, { strong: "big" }), undefined);
+    assert.equal(planningRunModel({ ...run, agentId: null }, { strong: "big" }), undefined);
   });
 });

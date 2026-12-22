@@ -49,7 +49,7 @@ const triage = (work: boolean, cost = 0.001): CycleDeps["triage"] => async () =>
 });
 
 function deps(p: Partial<CycleDeps> = {}): CycleDeps {
-  return { triage: triage(true), resolveTier: async () => null, readActions: () => null, ...p };
+  return { triage: triage(true), readActions: () => null, ...p };
 }
 
 async function newAgent(extra: Record<string, unknown> = {}) {
@@ -141,11 +141,24 @@ describe("wake and the cycle runner", () => {
     assert.equal(await prisma.task.count({}), 0);
   });
 
+  it("the planning run is a smart task when the Smart Provider Picker is on", async () => {
+    await prisma.setting.create({ data: { key: "smart_provider_picker", value: "true" } });
+    const a = await newAgent();
+    await store.wakeAgent(a.id);
+    await store.runAgentCycleTick(new Date(), deps());
+    const cycle = await prisma.agentCycle.findFirst({});
+    const plan = await prisma.task.findUnique({ where: { id: cycle.taskId } });
+    assert.equal(plan.useSmartProvider, true);
+    assert.equal(plan.aiProviderId, null);
+    const { isProviderPinned } = await import("../smart-provider");
+    assert.equal(isProviderPinned({ ...plan, aiProviderId: "p1" }), false);
+  });
+
   it("escalates to one read-only planning run, then turns its actions into agent-owned tasks and proposals", async () => {
     const team = await prisma.team.create({ data: { name: "Coder + reviewer" } });
     const a = await newAgent({ teamId: team.id, budgets: { perCycleTokens: 10000, perWeekTokens: 100000 } });
     await store.wakeAgent(a.id);
-    await store.runAgentCycleTick(new Date(), deps({ resolveTier: async () => ({ model: "strong-model" }) }));
+    await store.runAgentCycleTick(new Date(), deps());
 
     const cycle = await prisma.agentCycle.findFirst({});
     assert.equal(cycle.status, "planning");
@@ -154,7 +167,10 @@ describe("wake and the cycle runner", () => {
     assert.equal(plan.outputType, "result");
     assert.equal(plan.agentId, a.id);
     assert.equal(plan.teamId, null, "the planning run is a single agent");
-    assert.equal(plan.model, "strong-model");
+    // The worker picks both when it runs; a stored provider would pin the run to it.
+    assert.equal(plan.model, null);
+    assert.equal(plan.aiProviderId, null);
+    assert.equal(plan.useSmartProvider, false);
     assert.deepEqual(JSON.parse(plan.labels), ["agent-cycle"]);
     assert.equal(plan.repos.length, 2);
     // Capped by the tightest headroom: 10,000 tokens per cycle minus the triage call's 520. Never a cost cap.

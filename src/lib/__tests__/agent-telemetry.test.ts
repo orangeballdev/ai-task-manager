@@ -35,7 +35,6 @@ function deps(work: boolean, actions: unknown = {}): CycleDeps {
       trace.getTracer("test").startSpan("chat fast-model").end();
       return { text: JSON.stringify({ work, reason: "because" }), model: "fast-model", inputTokens: 500, outputTokens: 20, cost: 0.001 };
     },
-    resolveTier: async () => null,
     readActions: () => JSON.stringify(actions),
   };
 }

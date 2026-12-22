@@ -154,6 +154,7 @@ import {
 } from "../lib/smart-model";
 import { describeStageRun, memberWantsSmartEffort, resolveStageRun, type StageRunSettings } from "../lib/stage-run-settings";
 import { effectiveTierModels, normalizeModelTier } from "../lib/model-tiers";
+import { planningRunModel } from "../lib/agents";
 import { normalizeEffort } from "../lib/effort";
 import { claudeEntrypointEnv } from "@/lib/claude-entrypoint";
 import { undeliveredMessagesNote } from "@/lib/live-message";
@@ -1411,6 +1412,8 @@ async function runTaskOnce(taskId: string) {
     await log(taskId, `Task model "${taskModel}" isn't a ${providerMode} model — using provider "${providerName}"'s default instead.`, "system");
     taskModel = undefined;
   }
+  // An agent's planning run uses the strong model of whichever connection it landed on.
+  taskModel ??= planningRunModel(task, effectiveTierModels(resolvedAIProvider).map);
   const pkiCert = resolvedAIProvider.pkiCertData ? Buffer.from(resolvedAIProvider.pkiCertData) : undefined;
   const pkiPassphrase = resolvedAIProvider.pkiCertPassphrase || undefined;
   const proxyUrl = resolvedAIProvider.proxyUrl || undefined;
