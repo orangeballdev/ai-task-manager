@@ -17,10 +17,17 @@
  * src/lib/git-urls.ts) so `git@github.com:acme/foo.git` and
  * `https://github.com/acme/foo` count against the same limit.
  *
+ * An agent's planning run (see {@link isAgentPlanningRun}) is exempt from both
+ * limits: it only reads its repos and never commits, so it neither waits for a
+ * slot nor takes one away from normal tasks. Every other reason to wait (a
+ * schedule, a retry time, a dependency, rate limits, provider caps, budgets)
+ * still applies to it.
+ *
  * Kept free of DB/Prisma imports so the worker's scheduling decisions stay
  * unit-testable in isolation.
  */
 
+import { isInternalPlanningRun } from "./approval-rules";
 import { normalizeScope } from "./git-urls";
 
 /**
@@ -52,6 +59,52 @@ export interface RepoConcurrencySelection<T> {
   selected: T[];
   /** Tasks skipped because one of their repos is already at its limit. */
   blocked: RepoConcurrencyBlock<T>[];
+}
+
+/** The fields that tell an agent's planning run apart from any other task. */
+export interface PlanningRunCandidate {
+  id: string;
+  agentId?: string | null;
+  outputType?: string | null;
+  labels?: string | null;
+}
+
+/**
+ * `planning run task id -> agent id` for the agent cycles currently in their
+ * planning stage (AgentCycle rows with status "planning"). An agent can only
+ * have one cycle in flight (wakeAgent refuses a second), so this holds at most
+ * one task per agent.
+ */
+export function planningRunIndex(cycles: { taskId: string | null; agentId: string }[]): Map<string, string> {
+  const index = new Map<string, string>();
+  for (const c of cycles) if (c?.taskId && c.agentId) index.set(c.taskId, c.agentId);
+  return index;
+}
+
+/**
+ * Whether a task is an agent's read-only planning run (created by
+ * processQueuedCycle in src/lib/agents-store.ts), which is exempt from the
+ * global and per-repo concurrency limits.
+ *
+ * The "agent-cycle" label alone isn't enough — anyone can put it on a task — so
+ * the task must also be a "result" task owned by an agent, and that agent's
+ * in-flight cycle must name it as its planning run. Tasks an agent creates, and
+ * other read-only "result" tasks, are normal tasks.
+ */
+export function isAgentPlanningRun(task: PlanningRunCandidate, planningRuns: Map<string, string>): boolean {
+  if (!task.agentId || task.outputType !== "result") return false;
+  if (!isInternalPlanningRun(task.labels)) return false;
+  return planningRuns.get(task.id) === task.agentId;
+}
+
+/**
+ * Free global slots for normal tasks: the `concurrent_tasks` limit minus the
+ * tasks this worker is running, not counting exempt planning runs.
+ */
+export function availableTaskSlots(concurrentLimit: number, runningIds: Iterable<string>, exemptIds: Set<string>): number {
+  let used = 0;
+  for (const id of runningIds) if (!exemptIds.has(id)) used++;
+  return concurrentLimit - used;
 }
 
 /** Distinct normalized repo scopes a task touches (a task can span repos). */
@@ -107,6 +160,10 @@ export function countTasksPerRepo(tasks: ConcurrencyTask[]): Map<string, number>
  * Candidates beyond `availableSlots` are neither selected nor reported as
  * blocked — they're just next in line, which is normal queueing rather than
  * something the user configured.
+ *
+ * Candidates for which `isExempt` returns true (agent planning runs) are always
+ * selected: they don't need a global slot or a repo slot, and they don't use
+ * one up for the candidates after them.
  */
 export function selectTasksWithinRepoLimits<T extends ConcurrencyTask>(
   candidates: T[],
@@ -115,19 +172,26 @@ export function selectTasksWithinRepoLimits<T extends ConcurrencyTask>(
     /** Scope -> number of tasks already running against it. */
     running: Map<string, number>;
     availableSlots: number;
+    /** Tasks that ignore both limits (see isAgentPlanningRun). */
+    isExempt?: (task: T) => boolean;
   },
 ): RepoConcurrencySelection<T> {
-  const { limits, running, availableSlots } = options;
+  const { limits, running, availableSlots, isExempt } = options;
   const selected: T[] = [];
   const blocked: RepoConcurrencyBlock<T>[] = [];
-  if (availableSlots <= 0) return { selected, blocked };
+  let used = 0;
 
   // Local tally so tasks picked earlier in this same pass count against the
   // limit for the ones considered after them.
   const counts = new Map(running);
 
   for (const task of candidates) {
-    if (selected.length >= availableSlots) break;
+    if (isExempt?.(task)) {
+      selected.push(task);
+      continue;
+    }
+    // Keep scanning once the slots are full: an exempt task further down still starts.
+    if (used >= availableSlots) continue;
     const scopes = taskRepoScopes(task);
 
     let blocker: { scope: string; limit: number; running: number } | undefined;
@@ -147,6 +211,7 @@ export function selectTasksWithinRepoLimits<T extends ConcurrencyTask>(
     }
 
     selected.push(task);
+    used++;
     for (const scope of scopes) counts.set(scope, (counts.get(scope) ?? 0) + 1);
   }
 

@@ -51,11 +51,15 @@ import { getSavedRepos } from "../lib/repos";
 import { ensureRepoSettingsRemoved } from "../lib/repo-settings-removal-runtime";
 import { runAgentCycleTick } from "../lib/agents-store";
 import {
+  availableTaskSlots,
   buildRepoConcurrencyLimits,
   countTasksPerRepo,
+  isAgentPlanningRun,
+  planningRunIndex,
   repoLimitWaitMessage,
   selectTasksWithinRepoLimits,
   type ConcurrencyTask,
+  type PlanningRunCandidate,
   PARKED_TASK_STATUSES,
 } from "../lib/repo-concurrency";
 import { shouldResumeTask } from "../lib/resume";
@@ -3345,7 +3349,7 @@ async function updateWorkerHeartbeat(): Promise<void> {
  * fields the scheduling code actually reads. Declared explicitly because the
  * generated prisma client types `findMany` loosely here.
  */
-interface EligibleTask extends ConcurrencyTask {
+interface EligibleTask extends ConcurrencyTask, PlanningRunCandidate {
   title: string;
 }
 
@@ -3361,7 +3365,7 @@ interface EligibleTask extends ConcurrencyTask {
  */
 async function getInFlightTasksWithRepos(
   inProcessIds: Set<string>,
-): Promise<{ id: string; repos: { url: string }[] }[]> {
+): Promise<(ConcurrencyTask & PlanningRunCandidate)[]> {
   const ids = Array.from(inProcessIds);
   return prisma.task.findMany({
     where: {
@@ -3373,8 +3377,21 @@ async function getInFlightTasksWithRepos(
         ...(ids.length > 0 ? [{ id: { in: ids }, status: { notIn: [...PARKED_TASK_STATUSES] } }] : []),
       ],
     },
-    select: { id: true, repos: { select: { url: true } } },
+    select: { id: true, agentId: true, outputType: true, labels: true, repos: { select: { url: true } } },
   });
+}
+
+/**
+ * Agent planning runs currently in flight, as `task id -> agent id` (see
+ * isAgentPlanningRun in src/lib/repo-concurrency.ts). They skip both
+ * concurrency limits, so the worker needs to know which tasks they are.
+ */
+async function getPlanningRuns(): Promise<Map<string, string>> {
+  const cycles: { taskId: string | null; agentId: string }[] = await prisma.agentCycle.findMany({
+    where: { status: "planning", taskId: { not: null } },
+    select: { taskId: true, agentId: true },
+  });
+  return planningRunIndex(cycles);
 }
 
 async function loadAllSettings(): Promise<Record<string, string>> {
@@ -3615,9 +3632,15 @@ async function main() {
     // rather than waiting out the reset they were scheduled for.
     await releaseSmartTasksWaitingOnThrottle(prisma).catch((err) => console.error("Smart throttle release failed:", err));
 
-    const availableSlots = concurrentLimit - runningTasks.size;
+    // Agent planning runs are exempt from both concurrency limits (src/lib/repo-concurrency.ts):
+    // a running one doesn't use up a slot, and a queued one starts even when the worker is full.
+    const planningRuns = await getPlanningRuns();
+    const isPlanningRun = (t: PlanningRunCandidate) => isAgentPlanningRun(t, planningRuns);
+    const inFlight = await getInFlightTasksWithRepos(runningTasks);
+    const exemptInFlight = new Set(inFlight.filter(isPlanningRun).map((t) => t.id));
+    const availableSlots = availableTaskSlots(concurrentLimit, runningTasks, exemptInFlight);
 
-    if (availableSlots > 0) {
+    if (availableSlots > 0 || planningRuns.size > 0) {
       const now = new Date();
       // Fetch every eligible task (not just `take`) so we can rank by priority before
       // slicing to the number of open slots — Prisma's orderBy sorts the `priority`
@@ -3627,8 +3650,10 @@ async function main() {
       // review-only tickets, which must never run whatever their status.
       // Only workloads that are enabled *and* whose required tools this worker has.
       const workloads = runnableWorkloads(await getEnabledPlugins(prisma), workerCapabilities);
+      const runnable = runnableTaskWhere(now, Array.from(runningTasks), workloads);
       const eligibleTasks = await prisma.task.findMany({
-        where: runnableTaskWhere(now, Array.from(runningTasks), workloads),
+        // No free slot: only a planning run can start, so only look at those.
+        where: availableSlots > 0 ? runnable : { ...runnable, id: { in: Array.from(planningRuns.keys()) } },
         orderBy: { position: "asc" },
         include: { repos: { select: { url: true } } },
       });
@@ -3645,10 +3670,12 @@ async function main() {
       const { selected: tasks, blocked } = selectTasksWithinRepoLimits<EligibleTask>(ranked, {
         limits: repoLimits,
         // Only worth the extra query when at least one repo is actually capped.
+        // A running planning run never holds a repo slot.
         running: repoLimits.size > 0
-          ? countTasksPerRepo(await getInFlightTasksWithRepos(runningTasks))
+          ? countTasksPerRepo(inFlight.filter((t) => !exemptInFlight.has(t.id)))
           : new Map<string, number>(),
         availableSlots,
+        isExempt: isPlanningRun,
       });
 
       for (const block of blocked) {
