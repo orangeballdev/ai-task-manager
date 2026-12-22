@@ -9,6 +9,16 @@ user-noticeable fixes. Each entry is a `## YYYY-MM-DD · Title` heading, a one-p
 summary (shown on the homepage and in the feed), then optional detail. Link docs pages
 as root paths, e.g. `/docs/teams`.
 
+## 2026-12-22 · Continue assistant chats from Claude Code and other MCP clients
+
+Give Claude Code, Cursor or any other MCP client the id of a chat from the Chat page and it can read the conversation, add a message and read the assistant's reply. The message and the reply also show up on the Chat page.
+
+- A client can list your recent chats, so you don't need the id. Long chats come back a page at a time, newest first.
+- A message is answered on the chat's usual AI connection, model and effort. Actions that need your approval still wait for you in the chat or the Inbox.
+- Tokens and OAuth sign-ins now remember which account created or approved them, and only reach that account's chats. If sign-in is required, create a new token or reconnect older OAuth clients before using chats over MCP. Task and agent runs can't use these tools.
+
+See [MCP](/docs/mcp) for the tools.
+
 ## 2026-12-22 · Suggested tasks now live in the Inbox
 
 The separate Suggested tasks page is gone. Everything your agents propose waits in your Inbox with your other approvals, so there is one place to decide.

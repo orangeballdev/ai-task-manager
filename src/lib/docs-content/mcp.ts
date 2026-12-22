@@ -298,6 +298,26 @@ export const MCP_USE_CASES: { id: string; title: string; intro: string; prompts:
     ],
   },
   {
+    id: "chats",
+    title: "Pick up an assistant chat",
+    intro:
+      "Give your client a chat id from the Chat page (or ask it to find one with list_chats: your recent chats with their title, where " +
+      "they were started, when they were last active and whether a reply is running) and it can carry on that conversation. get_chat " +
+      "reads it: the turn state (a reply running, or how the last one ended, with its error), a readable transcript — your messages, the " +
+      "assistant's replies and a one-line summary of each tool it called — the actions waiting for your Approve / Reject and the names " +
+      "of attached files. Long chats come back a page at a time, newest first, with a clear note about what was left out. " +
+      "send_chat_message (Read & write) adds a message and starts the assistant's reply exactly as if you'd typed it on the Chat page, on " +
+      "the chat's last-used connection, model and effort; the client then reads the reply with get_chat, and both show up on the Chat page. " +
+      "A message is refused while a reply is already running. Sending never approves anything: bulk or destructive actions the assistant " +
+      "prepares still wait for you in the chat or the Inbox. The tools reach the chats of the account that created the token or approved " +
+      "the OAuth sign-in; task and agent runs can't use them, and the assistant can't send messages to chats itself.",
+    prompts: [
+      "Open chat cmabc123 and tell me where it got to.",
+      "In my chat about the release, ask the assistant to also create the changelog task, then show me its reply.",
+      "Which of my assistant chats have actions waiting for approval?",
+    ],
+  },
+  {
     id: "recent",
     title: "Recent tasks and pins",
     intro:
@@ -446,7 +466,8 @@ export const MCP_DOC = {
   tokenNote:
     "The token is shown once — copy it straight away. You can change a token's access or revoke it at any time; the " +
     "change applies to the client's next request. MCP tokens and REST API keys are separate: one never works in place " +
-    "of the other.",
+    "of the other. A token acts for the account that created it (an OAuth client for the account that approved it): " +
+    "its chat tools reach that account's assistant chats.",
 
   connectIntro:
     "Replace `tm_mcp_YOUR_TOKEN` with your token. The URL below already points at this deployment. (Creating a token " +
@@ -491,6 +512,7 @@ export const MCP_DOC = {
     ["OAuth sign-in doesn't start", "Make sure no `Authorization` header is configured for the server — a client with a header never tries OAuth. Also check the client can fetch `/.well-known/oauth-protected-resource/api/mcp`; a reverse proxy must forward `/.well-known/*` and the `Host`/`X-Forwarded-Proto` headers."],
     ["Consent page says “Unknown client_id”", "The client registered against a different server (or the database was reset). Remove the server from the client and add it again so it re-registers."],
     ["OAuth client keeps asking to sign in again", "It was disconnected in Settings → MCP, or hadn't connected for 30 days. Approve a new sign-in."],
+    ["“This MCP token isn't linked to an account”", "Sign-in is required and the token was created before tokens remembered their account (or its account was deleted). Create a new token in Settings → MCP while signed in, or disconnect the OAuth client there and approve a new sign-in."],
     ["“That's a REST API key”", "`tm_live_…` keys are for the REST API. Create an MCP token under Settings → MCP."],
     ["Write tools missing / “token is read-only”", "Switch the token to Read & write in Settings → MCP, then reconnect the client so it re-fetches the tool list."],
     ["Client can't connect at all", "Run the cURL snippet from the same machine as the client. If that fails, the client can't reach the server (firewall, VPN, localhost)."],
