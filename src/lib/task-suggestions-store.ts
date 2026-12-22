@@ -10,13 +10,17 @@
  */
 import { prisma } from "./db";
 import { normalizeScope } from "./git-urls";
-import { createTaskFromInput } from "./task-actions";
+import { agentSpend } from "./agents-store";
+import { budgetsOf, remainingBudget } from "./agents";
+import { createTaskFromInput, type CreateTaskInput } from "./task-actions";
 import {
   PROPOSAL_VIEWS,
   acceptedTaskContext,
   acceptedTaskText,
   isProposalView,
   normalizeDismissReason,
+  parseTaskPlan,
+  type TaskPlan,
 } from "./task-suggestions";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -48,12 +52,17 @@ export interface PublicProposal {
   scanId: string | null;
   /** The agent whose cycle proposed it (null on proposals from the old per-repo scans). */
   agentId: string | null;
+  /** A task the agent planned that needs approval (its `requireTaskApproval` setting), not just an idea. */
+  plannedTask: boolean;
+  /** Every repository the task gets (names). */
+  repos: string[];
   createdAt: string;
   decidedAt: string | null;
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function serializeProposal(p: any): PublicProposal {
+  const plan = parseTaskPlan(p.taskPlan);
   return {
     id: p.id,
     status: p.status,
@@ -68,6 +77,8 @@ function serializeProposal(p: any): PublicProposal {
     taskId: p.taskId ?? null,
     scanId: p.scanId ?? null,
     agentId: p.agentId ?? null,
+    plannedTask: plan !== null,
+    repos: plan ? plan.repos.map((r) => r.alias) : p.repoAlias ? [p.repoAlias] : [],
     createdAt: new Date(p.createdAt).toISOString(),
     decidedAt: p.decidedAt ? new Date(p.decidedAt).toISOString() : null,
   };
@@ -133,11 +144,33 @@ async function loadPending(id: unknown, db: Db) {
   return { ok: true as const, value: row };
 }
 
+/** What a planned task gets besides its text, repos and context — as if the cycle had created it. */
+async function plannedTaskFields(
+  plan: TaskPlan,
+  agentId: string | null,
+  db: Db,
+): Promise<ProposalServiceResult<{ createdByUserId: string | null; fields: Partial<CreateTaskInput> }>> {
+  const fields: Partial<CreateTaskInput> = { allowSubtasks: false };
+  if (plan.dependsOnProposalId) {
+    const prev = await db.taskProposal.findUnique({ where: { id: plan.dependsOnProposalId } });
+    if (prev?.status === "pending") return fail(409, "conflict", `This task builds on "${prev.title}" — decide that one first.`);
+    if (prev?.taskId && (await db.task.findUnique({ where: { id: prev.taskId }, select: { id: true } }))) fields.dependsOnTaskId = prev.taskId;
+  }
+  const agent = agentId ? await db.agent.findUnique({ where: { id: agentId } }) : null;
+  if (!agent) return { ok: true, value: { createdByUserId: null, fields } };
+  if (agent.teamId) fields.teamId = agent.teamId;
+  const headroom = remainingBudget({ ...budgetsOf(agent), cycleTokens: null }, await agentSpend(agent.id, new Date(), db));
+  if (headroom.tokens !== null) fields.tokenBudget = Math.max(1, Math.floor(headroom.tokens));
+  return { ok: true, value: { createdByUserId: agent.createdByUserId ?? null, fields } };
+}
+
 /**
  * Accept a proposal: creates a real task on the proposal's repo through createTaskFromInput(),
  * so the repo's saved defaults (priority, effort, budgets, provider/model, labels, team, git mode,
  * branch) apply exactly as for any other new task. `start: false` (default) parks it in the
  * backlog (disabled, To Do); `start: true` queues it at once. `title`/`description` edit it first.
+ * A task the agent planned (`taskPlan`) is created as planned: all its repos, context, the agent's
+ * team and budget headroom, and its dependency — which must be decided first.
  */
 export async function acceptProposal(
   id: unknown,
@@ -152,21 +185,26 @@ export async function acceptProposal(
   const text = acceptedTaskText(p, body);
   if (!text.ok) return fail(400, "invalid_request", text.message);
 
+  const plan = parseTaskPlan(p.taskPlan);
+  const planned = plan ? await plannedTaskFields(plan, p.agentId, db) : null;
+  if (planned && !planned.ok) return planned;
+
   // Claim it first so two clicks (or the page and the chat) can't create two tasks.
   const claimed = await db.taskProposal.updateMany({ where: { id: p.id, status: "pending" }, data: { status: "accepted", decidedAt: new Date() } });
   if (claimed.count !== 1) return fail(409, "conflict", "That suggestion was already decided.");
 
   const created = await createTaskFromInput({
-    createdByUserId,
+    createdByUserId: createdByUserId ?? (planned?.ok ? planned.value.createdByUserId : null),
     title: text.title,
     description: text.description,
-    context: acceptedTaskContext(p) ?? undefined,
+    context: (plan ? plan.context : acceptedTaskContext(p)) || undefined,
     // An agent's proposal may have no repo: it then runs as a read-only "result" task.
-    repos: p.repoUrl ? [{ url: p.repoUrl, alias: p.repoAlias }] : [],
+    repos: plan ? plan.repos : p.repoUrl ? [{ url: p.repoUrl, alias: p.repoAlias }] : [],
     ...(p.repoUrl ? {} : { outputType: "result" }),
     // Proposals from an agent's cycle become the agent's tasks (its budgets, its triggers).
     agentId: p.agentId ?? null,
     autoStart: body.start === true,
+    ...(planned?.ok ? planned.value.fields : {}),
   });
   if (!created.ok) {
     await db.taskProposal.update({ where: { id: p.id }, data: { status: "pending", decidedAt: null } });
@@ -216,7 +254,9 @@ export async function bulkProposalAction(
   if (body.ids.length > 100) return fail(400, "invalid_request", "At most 100 ids at once.");
   if (body.action !== "accept" && body.action !== "dismiss") return fail(400, "invalid_request", "'action' must be 'accept' or 'dismiss'.");
   const results: BulkOutcome[] = [];
-  for (const id of new Set(body.ids as string[])) {
+  // Oldest first, so a planned task is decided before the ones that build on it.
+  const known: { id: string }[] = await db.taskProposal.findMany({ where: { id: { in: body.ids } }, orderBy: { createdAt: "asc" }, select: { id: true } });
+  for (const id of new Set([...known.map((p) => p.id), ...(body.ids as string[])])) {
     if (body.action === "accept") {
       const r = await acceptProposal(id, { start: body.start }, createdByUserId, db);
       results.push(r.ok ? { id, ok: true, taskId: r.value.task.id } : { id, ok: false, error: r.message });

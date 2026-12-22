@@ -209,6 +209,7 @@ export interface AgentColumns {
   budgetGoalTokens?: number | null;
   maxNewTasksPerCycle?: number;
   triageEnabled?: boolean;
+  requireTaskApproval?: boolean;
   status?: AgentStatus;
   statusReason?: string | null;
   memoryCapTokens?: number;
@@ -386,6 +387,10 @@ export function parseAgentInput(body: unknown, mode: "create" | "update", opts: 
   if (has(b, "triageEnabled")) {
     if (typeof b.triageEnabled !== "boolean") return { ok: false, message: "'triageEnabled' must be true or false." };
     out.triageEnabled = b.triageEnabled;
+  }
+  if (has(b, "requireTaskApproval")) {
+    if (typeof b.requireTaskApproval !== "boolean") return { ok: false, message: "'requireTaskApproval' must be true or false." };
+    out.requireTaskApproval = b.requireTaskApproval;
   }
   if (has(b, "status")) {
     if (typeof b.status !== "string" || !(SETTABLE_AGENT_STATUSES as readonly string[]).includes(b.status)) {
@@ -712,7 +717,7 @@ export function parseTriageReply(reply: string): TriageVerdict {
 // ---------------------------------------------------------------------------------------
 
 /** Description (the agent's instructions) of a cycle's planning run. */
-export function buildCycleDescription(a: { name: string; maxActions: number; repoAliases: string[]; hasTeam: boolean; choosesRepos?: boolean }): string {
+export function buildCycleDescription(a: { name: string; maxActions: number; repoAliases: string[]; hasTeam: boolean; choosesRepos?: boolean; requireTaskApproval?: boolean }): string {
   const repoNote = a.choosesRepos
     ? `You choose your own repositories from "Available repositories" in the context below, by what the goal and instructions are about. ${a.repoAliases.length ? `${a.repoAliases.join(", ")} ${a.repoAliases.length === 1 ? "is" : "are"} cloned in the workspace as read-only context — don't change anything there: this run never commits or pushes.` : "None are cloned for this run."} For every task that needs code, list the repositories it works in by name in "repos" (and set "repo" on a proposal); they don't have to be cloned here. A task without "repos" runs without any code.`
     : a.repoAliases.length
@@ -720,7 +725,7 @@ export function buildCycleDescription(a: { name: string; maxActions: number; rep
     : "You have no repositories; tasks you create run without one.";
   return `You are "${a.name}", a long-lived agent working toward the goal in the context below. This is ONE short planning cycle, not the work itself: look at the summary (goal, memory, open to-dos, recent outcomes), check anything you need to, then decide the next 1–${a.maxActions} most valuable actions and exit. Don't repeat work that is already open, and don't create anything when nothing is needed.
 
-${repoNote}${a.hasTeam ? " The tasks you create run through your team pipeline." : ""}
+${repoNote} Those limits are for this run only: the tasks you create are separate runs that can change code, commit and push.${a.hasTeam ? " The tasks you create run through your team pipeline." : ""}
 
 Write your decisions as JSON to \`${ACTIONS_FILE}\` at the workspace root (not inside a repository):
 
@@ -742,7 +747,9 @@ Write your decisions as JSON to \`${ACTIONS_FILE}\` at the workspace root (not i
 }
 \`\`\`
 
-- "tasks" are queued and run right away; use "proposals" for anything risky, expensive, or that a human should decide.
+${a.requireTaskApproval
+    ? '- Your user approves every task before it is created. Write "tasks" as usual: each one waits in their Inbox and runs once approved. Pending proposals count as open work, so don\'t plan them again. Use "proposals" for ideas that still need a decision.'
+    : '- "tasks" are queued and run right away; use "proposals" for anything risky, expensive, or that a human should decide.'}
 - At most ${a.maxActions} tasks and proposals in total; extra ones are dropped. Empty lists are fine.
 - Set "metricCurrent" only when you measured the success metric; set "goalReached" only when the goal is clearly met.
 - Memory: list in "usedNotes" the ids of the learned notes you actually relied on — notes nobody uses are forgotten. Propose a "memoryNotes" entry (at most ${MAX_NOTES_PER_CYCLE}, each under ${MAX_NOTE_CHARS} characters) only for a durable lesson that will change what you do in future cycles (e.g. "the staging deploy needs X first"). Never note task status, results or history — that stays searchable with the task tools. Your user approves each note before it is kept, and memory has a hard size cap, so most cycles propose none.`;
@@ -925,6 +932,8 @@ export interface PublicAgent {
   budgets: Record<BudgetField, number | null>;
   maxNewTasksPerCycle: number;
   triageEnabled: boolean;
+  /** Tasks its cycles plan wait for the user's approval instead of being created. */
+  requireTaskApproval: boolean;
   status: string;
   statusReason: string | null;
   /** Learned-note cap (tokens) and how many planning cycles an unused note survives. */
@@ -961,6 +970,7 @@ export function serializeAgent(a: any): PublicAgent {
     },
     maxNewTasksPerCycle: a.maxNewTasksPerCycle ?? DEFAULT_MAX_NEW_TASKS_PER_CYCLE,
     triageEnabled: a.triageEnabled ?? true,
+    requireTaskApproval: a.requireTaskApproval ?? false,
     status: a.status,
     statusReason: a.statusReason ?? null,
     memoryCapTokens: a.memoryCapTokens ?? DEFAULT_MEMORY_CAP_TOKENS,
@@ -1205,7 +1215,14 @@ export function selfModificationRefusal(caller: AgentRunCaller | null | undefine
   );
 }
 
-/** The refusal for an agent run trying to change approval rules or decide approval requests. */
+/** The refusal for a run creating a task itself while its agent must ask first (Agent.requireTaskApproval). */
+export function taskApprovalRefusal(caller: AgentRunCaller, tool: string): string {
+  return (
+    `${tool} refused: this MCP session belongs to task ${caller.taskId}, run by an agent whose tasks need the user's approval. ` +
+    "In a planning cycle, list the task in .agent-actions.json; otherwise describe the follow-up work in your result."
+  );
+}
+
 /**
  * The refusal for an agent run changing what agents may reach — attaching or detaching MCP
  * servers (connectors) or granting / revoking Vault secrets, on its own agent or any other —
@@ -1219,6 +1236,7 @@ export function agentRunPermissionsRefusal(caller: AgentRunCaller | null | undef
   );
 }
 
+/** The refusal for an agent run trying to change approval rules or decide approval requests. */
 export function agentRunRulesRefusal(caller: AgentRunCaller | null | undefined, tool: string): string | null {
   if (!isAgentRun(caller)) return null;
   return (

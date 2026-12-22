@@ -289,6 +289,11 @@ describe("buildCycleDescription / serializeAgent", () => {
     assert.match(d, /1–2/);
     assert.match(d, /never commits or pushes/);
     assert.match(d, /team pipeline/);
+    assert.match(d, /can change code, commit and push/);
+    assert.match(d, /queued and run right away/);
+    const asks = buildCycleDescription({ name: "Docs bot", maxActions: 2, repoAliases: [], hasTeam: false, requireTaskApproval: true });
+    assert.match(asks, /approves every task before it is created/);
+    assert.doesNotMatch(asks, /run right away/);
   });
 
   it("exposes stored JSON columns as lists and budgets by their API names", () => {

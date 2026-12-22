@@ -91,7 +91,7 @@ import { TASK_PROPOSAL_TOOLS } from "./task-proposal-tools";
 import { AGENT_TOOLS as AGENT_MCP_TOOLS } from "./agent-tools";
 import { INBOX_TOOLS } from "./inbox-tools";
 import { RECENT_TOOLS } from "./recent-tools";
-import { assertNotSelfApproval } from "./self-approval";
+import { assertMayCreateTasks, assertNotSelfApproval } from "./self-approval";
 import { APPROVAL_TOOLS } from "./approval-tools";
 import { sumMemoryStats, taskMemoryStats } from "@/lib/repo-memory";
 import { sumPreferenceStats, taskPreferenceStats } from "@/lib/user-preferences";
@@ -1099,6 +1099,7 @@ const createTask: Tool = {
     additionalProperties: false,
   },
   async handler(args, ctx) {
+    await assertMayCreateTasks(ctx, "create_task");
     if (argBoolean(args, "reviewOnly")) {
       const extra = Object.keys(args).filter((k) => args[k] !== undefined && !["description", "title", "context", "priority", "labels", "notes", "reviewOnly", "reviewMetadata"].includes(k));
       if (extra.length) {

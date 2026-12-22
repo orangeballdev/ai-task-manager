@@ -9,6 +9,14 @@ user-noticeable fixes. Each entry is a `## YYYY-MM-DD · Title` heading, a one-p
 summary (shown on the homepage and in the feed), then optional detail. Link docs pages
 as root paths, e.g. `/docs/teams`.
 
+## 2026-12-21 · Approve an agent's tasks before they run
+
+You can now have an agent ask before it creates any task. Each task it plans waits in your Inbox with its full instructions, and only runs once you approve it.
+
+- Turn on "Ask me before creating tasks" when you create or edit an agent. It's off by default.
+- Dismiss a task with a reason and the agent sees it the next time it plans.
+- Tasks you give the agent yourself still start right away.
+
 ## 2026-12-21 · Agents ask before acting through your connections
 
 When an agent wants to change something through a connected service, such as replying to a support ticket or publishing a post, the app now blocks the call and shows you exactly what it would do. Nothing happens until you approve it in your Inbox.

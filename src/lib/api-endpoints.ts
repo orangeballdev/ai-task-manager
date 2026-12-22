@@ -141,6 +141,7 @@ const AGENT_EXAMPLE = {
   budgets: { perCycleTokens: 200000, perWeekTokens: 2000000, perGoalTokens: null },
   maxNewTasksPerCycle: 3,
   triageEnabled: true,
+  requireTaskApproval: false,
   status: "active",
   statusReason: null,
   memoryCapTokens: 2000,
@@ -221,6 +222,7 @@ const AGENT_FIELD_PARAMS: ApiParam[] = [
   { name: "budgets", type: "object | null", description: "Hard token limits, null = none (agents have no money limits; cost is reported, never capped): `perCycleTokens` (one wake's triage + planning run), `perWeekTokens` (rolling 7 days), `perGoalTokens` (all-time). Usage counts every task the agent owns plus triage calls. When one is reached the agent stops, its queued tasks are parked and its status becomes `blocked`. On PATCH only the keys given change; `null` clears them all." },
   { name: "maxNewTasksPerCycle", type: "number", description: "Tasks + proposals one cycle may create, 1–10 (default 3)." },
   { name: "triageEnabled", type: "boolean", description: "Cheap triage call on the fast model first; the strong-tier planning run only starts when it finds work. Default true." },
+  { name: "requireTaskApproval", type: "boolean", description: "Ask before creating tasks: every task a cycle plans waits in the Inbox and is only created once approved. Default false (tasks are created and start right away). Tasks you give the agent yourself are not affected." },
   { name: "memoryCapTokens", type: "number", description: "Hard cap on the total size of its approved learned notes, in tokens (100–20000, default 2000). Pinned facts and notes themselves are edited through `/agents/{id}/memory`." },
   { name: "memoryExpiryCycles", type: "number", description: "A learned note no planning cycle uses for this many cycles is forgotten (1–200, default 10)." },
 ];

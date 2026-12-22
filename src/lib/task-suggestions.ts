@@ -105,6 +105,37 @@ export function acceptedTaskText(
   return { ok: true, title, description };
 }
 
+/**
+ * A task an agent planned but may not create itself (Agent.requireTaskApproval), stored on its
+ * proposal (TaskProposal.taskPlan) so approving creates exactly the task that was planned.
+ */
+export interface TaskPlan {
+  repos: { url: string; alias: string }[];
+  context: string;
+  /** The proposal whose task must finish first. */
+  dependsOnProposalId: string | null;
+}
+
+export function serializeTaskPlan(plan: TaskPlan): string {
+  return JSON.stringify(plan);
+}
+
+/** The stored plan, or null for an ordinary proposal (or an unreadable value). */
+export function parseTaskPlan(raw: string | null | undefined): TaskPlan | null {
+  if (!raw) return null;
+  try {
+    const d = JSON.parse(raw) as Partial<TaskPlan> | null;
+    if (!d || !Array.isArray(d.repos)) return null;
+    return {
+      repos: d.repos.filter((r) => r && typeof r.url === "string" && typeof r.alias === "string"),
+      context: typeof d.context === "string" ? d.context : "",
+      dependsOnProposalId: typeof d.dependsOnProposalId === "string" ? d.dependsOnProposalId : null,
+    };
+  } catch {
+    return null;
+  }
+}
+
 /** The context an accepted task carries: why it was suggested (not shown as instructions). */
 export function acceptedTaskContext(p: { rationale: string; category: string; size: string; agentId?: string | null }): string | null {
   const why = p.rationale.trim();

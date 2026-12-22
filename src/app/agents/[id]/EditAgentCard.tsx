@@ -31,6 +31,7 @@ function draftOf(a: AgentDetails) {
     perGoalTokens: str(a.budgets.perGoalTokens),
     maxNewTasksPerCycle: String(a.maxNewTasksPerCycle),
     triageEnabled: a.triageEnabled,
+    requireTaskApproval: a.requireTaskApproval,
   };
 }
 type Draft = ReturnType<typeof draftOf>;
@@ -44,6 +45,7 @@ function changesBetween(before: Draft, after: Draft, repos: Repo[]): Record<stri
   if (changed("schedule")) body.schedule = after.schedule.trim() || null;
   if (changed("triggers")) body.triggers = after.triggers;
   if (changed("triageEnabled")) body.triageEnabled = after.triageEnabled;
+  if (changed("requireTaskApproval")) body.requireTaskApproval = after.requireTaskApproval;
   if (changed("maxNewTasksPerCycle")) body.maxNewTasksPerCycle = num(after.maxNewTasksPerCycle) ?? 3;
   if (changed("repos")) {
     // A repository that was already there keeps its alias.
@@ -103,6 +105,10 @@ export function EditAgentCard({ agent, onClose, onSaved }: { agent: AgentDetails
           <div className="grid gap-1.5"><Label htmlFor="ea-week">Token limit per week (optional)</Label><Input id="ea-week" type="number" min={1} step={1} placeholder="no limit" value={draft.perWeekTokens} onChange={(e) => set("perWeekTokens", e.target.value)} /></div>
           <div className="grid gap-1.5"><Label htmlFor="ea-goalb">Token limit for the goal (optional)</Label><Input id="ea-goalb" type="number" min={1} step={1} placeholder="no limit" value={draft.perGoalTokens} onChange={(e) => set("perGoalTokens", e.target.value)} /></div>
           <div className="grid gap-1.5"><Label htmlFor="ea-max">Max new tasks per cycle</Label><Input id="ea-max" type="number" min={1} max={10} value={draft.maxNewTasksPerCycle} onChange={(e) => set("maxNewTasksPerCycle", e.target.value)} /></div>
+          <label className="flex items-start gap-2 text-sm md:col-span-2">
+            <input type="checkbox" className="mt-1" checked={draft.requireTaskApproval} onChange={(e) => set("requireTaskApproval", e.target.checked)} />
+            <span>Ask me before creating tasks<span className="block text-xs text-muted-foreground">Each task it plans waits in your Inbox and only runs once you approve it. When off, its tasks start right away.</span></span>
+          </label>
           <label className="flex items-start gap-2 text-sm md:col-span-2">
             <input type="checkbox" className="mt-1" checked={draft.triageEnabled} onChange={(e) => set("triageEnabled", e.target.checked)} />
             <span>Triage on the fast model first<span className="block text-xs text-muted-foreground">A cheap check that skips the planning run when nothing seems to need doing. It can&apos;t look inside MCP servers, so turn it off for an agent that watches one.</span></span>

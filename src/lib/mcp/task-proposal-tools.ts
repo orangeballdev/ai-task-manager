@@ -3,6 +3,8 @@
 // (src/lib/task-suggestions-store.ts) as the Suggested page and /api/v1/task-proposals.
 import { CONNECTORS_ENABLED } from "@/lib/connectors/registry";
 import { McpToolError, type McpToolDefinition } from "./protocol";
+import { agentRunRulesRefusal } from "@/lib/agents";
+import { agentRunCaller } from "@/lib/agents-store";
 import { PROPOSAL_VIEWS } from "@/lib/task-suggestions";
 import {
   acceptProposal,
@@ -12,7 +14,7 @@ import {
   type ProposalServiceResult,
 } from "@/lib/task-suggestions-store";
 
-type Ctx = { createdByUserId?: string | null };
+type Ctx = { createdByUserId?: string | null; callerTaskId?: string | null };
 type Tool = McpToolDefinition<unknown>;
 
 function unwrap<T>(result: ProposalServiceResult<T>): T {
@@ -21,6 +23,13 @@ function unwrap<T>(result: ProposalServiceResult<T>): T {
 }
 
 const userOf = (ctx: unknown): string | null => ((ctx ?? {}) as Ctx).createdByUserId ?? null;
+
+/** Deciding a proposal is the user's job: an agent's run may not accept its own (or any) work. */
+async function assertNotAgentRun(ctx: unknown, tool: string): Promise<void> {
+  const taskId = ((ctx ?? {}) as Ctx).callerTaskId;
+  const refusal = taskId ? agentRunRulesRefusal(await agentRunCaller(taskId), tool) : null;
+  if (refusal) throw new McpToolError(refusal);
+}
 
 const listTaskProposalsTool: Tool = {
   name: "list_task_proposals",
@@ -32,7 +41,8 @@ const listTaskProposalsTool: Tool = {
     "proposes it instead of creating a task. Each proposal has a title, an agent-ready description, a rationale, a " +
     "size (xs/s/m/l), a category, the repository it's for (may be empty) and agentId. Older proposals may come from " +
     "the per-repository scans that no longer exist (scanId set, agentId null); they can still be accepted or " +
-    "dismissed. Defaults to pending proposals.",
+    "dismissed. plannedTask: true marks a task the agent wants to run that needs approval (its requireTaskApproval setting). " +
+    "Defaults to pending proposals.",
   inputSchema: {
     type: "object",
     properties: {
@@ -57,7 +67,7 @@ const acceptTaskProposalTool: Tool = {
     "Turns a proposal into a real task on its repository, with the repo's saved defaults (an agent's proposal becomes " +
     "that agent's task, with its " + (CONNECTORS_ENABLED ? "connectors and " : "") + "budgets). By default it's parked in " +
     "the backlog (To Do, not started); start: true queues it at once. title/description edit it first. Pass ids " +
-    "(instead of id) to accept several at once.",
+    "(instead of id) to accept several at once. Refused from an agent's own run.",
   inputSchema: {
     type: "object",
     properties: {
@@ -70,6 +80,7 @@ const acceptTaskProposalTool: Tool = {
     additionalProperties: false,
   },
   async handler(args, ctx) {
+    await assertNotAgentRun(ctx, "accept_task_proposal");
     const { id, ids, ...body } = args as Record<string, unknown>;
     if (ids !== undefined) return unwrap(await bulkProposalAction({ ids, action: "accept", start: body.start }, userOf(ctx)));
     if (id === undefined) throw new McpToolError("Pass id (or ids).");
@@ -93,7 +104,8 @@ const dismissTaskProposalTool: Tool = {
     },
     additionalProperties: false,
   },
-  async handler(args) {
+  async handler(args, ctx) {
+    await assertNotAgentRun(ctx, "dismiss_task_proposal");
     const { id, ids, reason } = args as Record<string, unknown>;
     if (ids !== undefined) return unwrap(await bulkProposalAction({ ids, action: "dismiss", reason }));
     if (id === undefined) throw new McpToolError("Pass id (or ids).");

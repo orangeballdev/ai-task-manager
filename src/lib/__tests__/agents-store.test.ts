@@ -255,6 +255,69 @@ describe("wake and the cycle runner", () => {
     assert.equal(await prisma.taskProposal.count({}), 0);
   });
 
+  it("with requireTaskApproval, planned tasks wait for approval and are created as planned", async () => {
+    const { acceptProposal, bulkProposalAction } = await import("../task-suggestions-store");
+    const { decideInboxItem } = await import("../inbox-store");
+    const a = await newAgent({ requireTaskApproval: true, budgets: { perWeekTokens: 50000 } });
+    assert.equal(a.requireTaskApproval, true);
+    const plan = async () => {
+      await store.wakeAgent(a.id);
+      await store.runAgentCycleTick(new Date(), deps());
+      const cycle = await prisma.agentCycle.findFirst({ where: { status: "planning" } });
+      await finishTask(cycle.taskId);
+      await store.runAgentCycleTick(new Date(), deps({ readActions: () => JSON.stringify({ tasks: [
+        { title: "First", description: "Do one", context: "Extra detail" },
+        { title: "Second", description: "Do two", repos: ["web"], dependsOnPrevious: true },
+      ] }) }));
+      return cycle.taskId as string;
+    };
+    const planning = await plan();
+    assert.equal(await prisma.task.count({ where: { agentId: a.id, id: { not: planning } } }), 0, "nothing is created before approval");
+    const [first, second] = await prisma.taskProposal.findMany({ where: { status: "pending" }, orderBy: { createdAt: "asc" } });
+
+    const early = await acceptProposal(second.id, { start: true });
+    assert.equal(!early.ok && early.status, 409);
+    const viaInbox = await decideInboxItem({ id: `proposal:${first.id}`, decision: "approve" }, { userId: null });
+    assert.ok(viaInbox.ok, JSON.stringify(viaInbox));
+    const one = await prisma.task.findFirst({ where: { title: "First" }, include: { repos: true } });
+    assert.equal(one.isEnabled, true);
+    assert.equal(one.agentId, a.id);
+    assert.deepEqual(one.repos.map((r: { alias: string }) => r.alias).sort(), ["api", "web"]);
+    assert.match(one.context, /Extra detail/);
+    assert.ok(one.tokenBudget > 0 && one.tokenBudget < 50000);
+    assert.ok((await acceptProposal(second.id, { start: true })).ok);
+    const two = await prisma.task.findFirst({ where: { title: "Second" }, include: { repos: true } });
+    assert.equal(two.dependsOnTaskId, one.id);
+    assert.deepEqual(two.repos.map((r: { alias: string }) => r.alias), ["web"]);
+
+    // Bulk accept decides them in the planned order, whatever order the ids come in.
+    await plan();
+    const more = await prisma.taskProposal.findMany({ where: { status: "pending" }, orderBy: { createdAt: "desc" } });
+    const bulk = await bulkProposalAction({ ids: more.map((p: { id: string }) => p.id), action: "accept" });
+    assert.ok(bulk.ok && bulk.value.results.length === 2 && bulk.value.results.every((r) => r.ok), JSON.stringify(bulk));
+  });
+
+  it("an agent that must ask can't create tasks or accept proposals from its own runs", async () => {
+    const a = await newAgent({ requireTaskApproval: true });
+    const free = await newAgent({ name: "Free" });
+    const run = (agentId: string) => prisma.task.create({ data: { title: "run", description: "x", status: "running", agentId } });
+    const ctx = { callerTaskId: (await run(a.id)).id };
+    const p = await prisma.taskProposal.create({ data: { agentId: a.id, repoUrl: "", repoKey: "", repoAlias: "", title: "p", description: "d", rationale: "" } });
+    for (const [tool, args] of [
+      ["create_task", { description: "More", outputType: "result" }],
+      ["give_agent_task", { id: free.id, description: "More" }],
+      ["accept_task_proposal", { id: p.id }],
+      ["dismiss_task_proposal", { id: p.id }],
+      ["update_agent", { id: a.id, requireTaskApproval: false }],
+    ] as const) {
+      const r = await call(tool, args, ctx);
+      assert.equal(r.isError, true, `${tool} must be refused`);
+      assert.match(r.text, new RegExp(`${tool} refused`));
+    }
+    const ok = await call("create_task", { description: "More", outputType: "result" }, { callerTaskId: (await run(free.id)).id });
+    assert.equal(ok.isError, false, ok.text);
+  });
+
   it("skips triage when it's turned off and records a failed planning run", async () => {
     const a = await newAgent({ triageEnabled: false });
     await store.wakeAgent(a.id);

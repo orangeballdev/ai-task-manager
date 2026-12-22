@@ -27,6 +27,7 @@ import fs from "fs";
 import path from "path";
 import { prisma } from "./db";
 import { normalizeScope } from "./git-urls";
+import { serializeTaskPlan } from "./task-suggestions";
 import { getWorkspacePath } from "./workspace";
 import { createTaskFromInput } from "./task-actions";
 import { cronExpressionError, nextCronAfter } from "./cron-schedule";
@@ -881,7 +882,7 @@ export async function processQueuedCycle(cycleId: string, deps: CycleDeps = {}, 
       createdByUserId: a.createdByUserId ?? null,
       agentId: a.id,
       title: `Agent cycle: ${a.name}`,
-      description: buildCycleDescription({ name: a.name, maxActions: a.maxNewTasksPerCycle, repoAliases: repos.map((r) => r.alias), hasTeam: !!a.teamId, choosesRepos: available.length > 0 }),
+      description: buildCycleDescription({ name: a.name, maxActions: a.maxNewTasksPerCycle, repoAliases: repos.map((r) => r.alias), hasTeam: !!a.teamId, choosesRepos: available.length > 0, requireTaskApproval: a.requireTaskApproval }),
       context: triageNote ? `${summary}\n\n(${triageNote})` : summary,
       repos: repos.map((r) => ({ url: r.url, alias: r.alias })),
       workload: "coding",
@@ -971,8 +972,31 @@ export async function finalizeCycle(cycleId: string, deps: CycleDeps = {}, now: 
       const headroom = remainingBudget(budgets, spend);
       const share = (v: number | null) => (v === null || parsed.tasks.length === 0 ? null : v / parsed.tasks.length);
       let prevId: string | null = null;
-      for (const t of parsed.tasks) {
+      for (const [i, t] of parsed.tasks.entries()) {
         const taskRepos = t.repos ? repos.filter((r) => t.repos!.includes(r.alias)) : choosesRepos ? [] : repos;
+        if (a.requireTaskApproval) {
+          // The agent must ask first: the whole task waits as a proposal, created on approval (acceptProposal()).
+          const row: { id: string } = await db.taskProposal.create({
+            data: {
+              agentId: a.id,
+              repoUrl: taskRepos[0]?.url ?? "",
+              repoKey: taskRepos[0] ? normalizeScope(taskRepos[0].url) : "",
+              repoAlias: taskRepos[0]?.alias ?? "",
+              title: t.title,
+              description: t.description,
+              rationale: "",
+              taskPlan: serializeTaskPlan({
+                repos: taskRepos.map((r) => ({ url: r.url, alias: r.alias })),
+                context: buildAgentTaskContext(a, t.context),
+                dependsOnProposalId: t.dependsOnPrevious ? prevId : null,
+              }),
+              createdAt: new Date(Date.now() + i), // keeps the planned order
+            },
+          });
+          prevId = row.id;
+          actions.push({ type: "proposal", id: row.id, title: t.title, detail: "Waiting for your approval." });
+          continue;
+        }
         const tokenBudget = capBudget(undefined, share(headroom.tokens));
         const created = await createTaskFromInput({
           createdByUserId: a.createdByUserId ?? null,

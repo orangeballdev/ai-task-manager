@@ -202,6 +202,7 @@ export default function AgentPage({ params }: { params: Promise<{ id: string }> 
             <p><span className="text-muted-foreground">Vault secrets: </span>{agent.secrets?.length ? agent.secrets.map((g) => g.name).join(", ") : "none"}</p>
             <p><span className="text-muted-foreground">Max new tasks per cycle <InfoTip text={CYCLE_EXPLAINER} label="What is a cycle?" />: </span>{agent.maxNewTasksPerCycle}</p>
             <p><span className="text-muted-foreground">Triage on the fast model: </span>{agent.triageEnabled ? "on" : "off"}</p>
+            <p><span className="text-muted-foreground">New tasks: </span>{agent.requireTaskApproval ? "wait for your approval" : "start right away"}</p>
             <table className="mt-2 w-full text-left">
               <thead><tr className="text-muted-foreground"><th className="font-normal">Token limit</th><th className="font-normal">Limit</th><th className="font-normal">Used</th></tr></thead>
               <tbody>

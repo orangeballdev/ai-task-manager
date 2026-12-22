@@ -1,5 +1,6 @@
 // MCP tools for Agents — long-lived, goal-driven team members that own tasks (src/lib/agents.ts).
 // Same service layer (src/lib/agents-store.ts) as /api/v1/agents* and the Agents page.
+import { assertMayCreateTasks } from "./self-approval";
 import { McpToolError, type McpToolDefinition } from "./protocol";
 import {
   AGENT_STATUSES,
@@ -156,6 +157,7 @@ const AGENT_FIELDS = {
   },
   maxNewTasksPerCycle: { type: "number", minimum: 1, maximum: MAX_NEW_TASKS_PER_CYCLE_LIMIT, description: "Tasks + proposals one cycle may create (default 3)." },
   triageEnabled: { type: "boolean", description: "Cheap triage call on the fast model first; the strong-tier planning run only starts when it finds work (default true)." },
+  requireTaskApproval: { type: "boolean", description: "Ask before creating tasks: every task a cycle plans waits in the Inbox and is only created once the user approves it (default false: tasks are created and start right away). Tasks the user gives it (give_agent_task) are not affected." },
   memoryCapTokens: {
     type: "number", minimum: MIN_MEMORY_CAP_TOKENS, maximum: MAX_MEMORY_CAP_TOKENS,
     description: `Hard cap on the total size of its approved learned notes, in tokens (default ${DEFAULT_MEMORY_CAP_TOKENS}).`,
@@ -311,6 +313,7 @@ const giveAgentTaskTool: Tool = {
   async handler(args, ctx) {
     // A run giving its own agent more work would loop.
     await assertNotSelfModifying(ctx, args.id, "give_agent_task");
+    await assertMayCreateTasks(ctx, "give_agent_task");
     const { id, ...body } = args;
     return { created: true, task: unwrap(await giveAgentTask(id, body, { createdByUserId: userOf(ctx) })) };
   },

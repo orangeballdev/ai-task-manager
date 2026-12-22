@@ -1462,6 +1462,9 @@ model TaskProposal {
   taskId        String?
   // Set when an Agent's cycle proposed it (instead of a repo scan). Plain id, no FK.
   agentId       String?
+  // Set when it is a task the agent planned but may not create itself (Agent.requireTaskApproval):
+  // JSON { repos: [{ url, alias }], context, dependsOnProposalId } — the rest of the task to create.
+  taskPlan      String?
   createdAt     DateTime  @default(now())
   updatedAt     DateTime  @updatedAt
 
@@ -1510,6 +1513,8 @@ model Agent {
   maxNewTasksPerCycle Int       @default(3)
   // Cheap triage pass on the fast model before the planning run.
   triageEnabled       Boolean   @default(true)
+  // Every task a cycle plans waits for the user as a TaskProposal (with taskPlan) instead of being created.
+  requireTaskApproval Boolean   @default(false)
   // active | paused | blocked | completed
   status              String    @default("active")
   statusReason        String?

@@ -9,7 +9,7 @@
 // src/lib/agents.ts.
 import { McpToolError } from "./protocol";
 import { prisma } from "@/lib/db";
-import { selfApprovalRefusal, type ApprovalSubject } from "@/lib/agents";
+import { selfApprovalRefusal, taskApprovalRefusal, type ApprovalSubject } from "@/lib/agents";
 import { agentRunCaller } from "@/lib/agents-store";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -41,4 +41,15 @@ export async function assertNotSelfApproval(
   const resolved = typeof subject === "function" ? await subject() : subject;
   const refusal = selfApprovalRefusal(caller, await approvalSubject(resolved, db), tool);
   if (refusal) throw new McpToolError(refusal);
+}
+
+/** Throws when the calling run belongs to an agent that must ask before creating tasks (Agent.requireTaskApproval). */
+export async function assertMayCreateTasks(ctx: unknown, tool: string, db: Db = prisma): Promise<void> {
+  const callerTaskId = ((ctx ?? {}) as { callerTaskId?: string | null }).callerTaskId;
+  if (!callerTaskId) return;
+  const caller = await agentRunCaller(callerTaskId, db);
+  const agentIds = [...new Set([...(caller?.ownerAgentIds ?? []), ...(caller?.cycleAgentIds ?? [])])];
+  if (!caller || agentIds.length === 0) return;
+  const asks = await db.agent.count({ where: { id: { in: agentIds }, requireTaskApproval: true } });
+  if (asks > 0) throw new McpToolError(taskApprovalRefusal(caller, tool));
 }

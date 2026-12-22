@@ -19,6 +19,7 @@
 // INBOX_KINDS with its type, write a builder here that returns an InboxItem, and register an
 // InboxProvider (load + decide) in src/lib/inbox-store.ts. Nothing else changes: the page,
 // the badge, the agent status and the API/MCP read the same list.
+import { parseTaskPlan } from "./task-suggestions";
 import { awaitingApprovalIndex, parseTeamProgress } from "./team-progress";
 import { parseToolRequestState, type ToolRequestItem } from "./agent-packages";
 import { recentRowContext } from "./shell";
@@ -200,6 +201,8 @@ export interface InboxProposalRow {
   repoAlias: string;
   repoUrl: string;
   agentId: string | null;
+  /** Set on a task the agent planned that needs approval (task-suggestions.ts TaskPlan). */
+  taskPlan?: string | null;
   createdAt: Date;
 }
 
@@ -409,11 +412,13 @@ export function withTaskResults(items: InboxItem[], results: ReadonlyMap<string,
 
 /** A pending proposal from an agent's cycle → one item. */
 export function proposalItem(p: InboxProposalRow, agent: InboxAgentRef | null): InboxItem {
+  const plan = parseTaskPlan(p.taskPlan);
+  const repos = plan ? plan.repos.map((r) => r.alias) : p.repoAlias ? [p.repoAlias] : [];
   return {
     id: `proposal:${p.id}`,
     kind: "proposal",
     type: "proposal",
-    tag: `Proposal · ${p.repoAlias || "no repo"}`,
+    tag: `${plan ? "New task" : "Proposal"} · ${repos.join(", ") || "no repo"}`,
     title: p.title,
     summary: clip(p.rationale || firstParagraph(p.description), SUMMARY_LIMIT),
     body: clip(p.description, BODY_LIMIT) || null,
@@ -422,11 +427,13 @@ export function proposalItem(p: InboxProposalRow, agent: InboxAgentRef | null): 
     tone: "review",
     agent,
     task: null,
-    workload: p.repoAlias ? "coding" : null,
-    repos: p.repoAlias ? [p.repoAlias] : [],
+    workload: repos.length ? "coding" : null,
+    repos,
     href: agent ? agent.href : "/suggested-tasks",
     actions: {
-      primary: { decision: "approve", label: "Accept", feedback: "none", done: "Accepted" },
+      primary: plan
+        ? { decision: "approve", label: "Approve & start", feedback: "none", done: "Approved" }
+        : { decision: "approve", label: "Accept", feedback: "none", done: "Accepted" },
       secondary: { decision: "reject", label: "Dismiss", feedback: "optional", done: "Dismissed" },
       reply: null,
     },
