@@ -112,6 +112,6 @@ The worker must be running for tasks to execute, so use `npm run dev` rather tha
 
 - **Tasks stay in "pending".** The worker isn't running. In Docker, check `docker compose logs worker`. If the card says **Waiting for a worker with ffmpeg** (or similar), the task's workload needs tools this worker doesn't have; **Settings → Plugins** shows the steps to fix it.
 - **"Claude CLI not found" / "Codex CLI not found".** The binary isn't on the worker's `PATH`. Set `CLAUDE_PATH` / `CODEX_PATH`. The Docker image includes both.
-- **A login expired.** **Settings → AI providers** shows a **Sign in** button on the affected connection, and **Settings → Provider Health** (the stethoscope icon in the top bar) shows each provider's status.
+- **A login expired.** **Settings → AI providers** shows a **Sign in** button on the affected connection, and **Settings → Provider Health** (also in the **You** menu at the bottom of the navigation bar) shows each provider's status.
 - **Push fails with "Permission denied (publickey)".** The task's account has no SSH key with access to the repo. Add one in **Settings → Account → SSH keys**. Tasks from email or MCP, and from Slack while sign-in is off, use the shared key in **Settings → Git**.
 - **No pull request was opened.** Add a GitHub token in **Settings → Git**. The task log says why.
