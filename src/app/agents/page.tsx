@@ -71,13 +71,14 @@ export default function AgentsPage() {
       ) : agents.length === 0 ? (
         <Card><CardContent className="py-10 text-center text-sm text-muted-foreground"><Bot className="mx-auto mb-2 size-6" />No agents yet.</CardContent></Card>
       ) : (
-        <div className="grid gap-3">
+        <div className="grid gap-3 lg:grid-cols-2">
           {agents.map((a) => (
-            <Card key={a.id}>
+            // The name's link is stretched over the whole card; other controls sit above it (z-10).
+            <Card key={a.id} className="relative transition-colors hover:bg-muted/50">
               <CardContent className="flex flex-wrap items-start justify-between gap-4 py-4">
                 <div className="min-w-0 flex-1">
-                  <Link href={`/agents/${a.id}`} className="text-base font-semibold hover:underline">{a.name}</Link>
-                  <div className="text-sm">{a.liveStatus ? <AgentLiveStatusWord live={a.liveStatus} agentId={a.id} inboxCount={a.inboxCount} /> : <AgentStatusWord status={a.status} reason={a.statusReason} />}</div>
+                  <Link href={`/agents/${a.id}`} className="text-base font-semibold outline-none after:absolute after:inset-0 after:rounded-xl focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-ring">{a.name}</Link>
+                  <div className="text-sm [&_a]:relative [&_a]:z-10">{a.liveStatus ? <AgentLiveStatusWord live={a.liveStatus} agentId={a.id} inboxCount={a.inboxCount} /> : <AgentStatusWord status={a.status} reason={a.statusReason} />}</div>
                   <p className="mt-1 text-sm text-muted-foreground line-clamp-2">{a.goal}</p>
                   <p className="mt-1 text-xs text-muted-foreground">
                     {a.openTaskCount} open task{a.openTaskCount === 1 ? "" : "s"} · {formatUsd(a.spend.week.usd)} this week
@@ -85,9 +86,12 @@ export default function AgentsPage() {
                     {a.lastCycle ? ` · last cycle ${a.lastCycle.status} ${formatWhen(a.lastCycle.createdAt)}` : ""}
                   </p>
                 </div>
-                <Button size="sm" variant="outline" onClick={() => wake(a)} disabled={busy === a.id || a.status === "completed"}>
-                  <Zap className="size-4" /> Wake now
-                </Button>
+                {/* The wrapper also catches clicks on the disabled button, so they don't open the agent. */}
+                <div className="relative z-10">
+                  <Button size="sm" variant="outline" onClick={() => wake(a)} disabled={busy === a.id || a.status === "completed"}>
+                    <Zap className="size-4" /> Wake now
+                  </Button>
+                </div>
               </CardContent>
             </Card>
           ))}
