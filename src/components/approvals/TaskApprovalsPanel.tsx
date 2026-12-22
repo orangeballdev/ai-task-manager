@@ -1,21 +1,25 @@
 "use client";
 // The task page's "Approvals" tab: what this task's approval rules stopped (what would happen,
-// why), with Approve / Reject for the ones waiting, and its history. Decisions go through
+// why), with Approve / Always allow this tool / Reject for the ones waiting, and its history. Decisions go through
 // POST /api/approval-requests/[id]/decide → decideApprovalRequest() (the same as the Inbox).
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { Check, ShieldAlert, X } from "lucide-react";
+import { Check, CheckCheck, ShieldAlert, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { StatusWord } from "@/components/shell/StatusWord";
+import { alwaysAllowTarget } from "@/lib/approval-rules";
 import type { PublicApprovalRequest } from "@/lib/approval-rules-store";
+import { confirmAlwaysAllow } from "./confirm-always-allow";
 
 function PendingRequest({ request, onDone }: { request: PublicApprovalRequest; onDone: () => void }) {
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState<"approve" | "reject" | null>(null);
 
-  async function decide(decision: "approve" | "reject") {
+  const tool = alwaysAllowTarget(request);
+
+  async function decide(decision: "approve" | "reject", alwaysAllow = false) {
     if (decision === "reject" && !note.trim()) {
       toast.error("Say why you're rejecting it — the agent gets your reason.");
       return;
@@ -25,7 +29,7 @@ function PendingRequest({ request, onDone }: { request: PublicApprovalRequest; o
       const res = await fetch(`/api/approval-requests/${request.id}/decide`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ decision, note: note.trim() || undefined }),
+        body: JSON.stringify({ decision, note: note.trim() || undefined, alwaysAllow: alwaysAllow || undefined }),
       });
       const body = (await res.json().catch(() => null)) as { error?: string; outcome?: string } | null;
       if (!res.ok) {
@@ -54,8 +58,13 @@ function PendingRequest({ request, onDone }: { request: PublicApprovalRequest; o
       </div>
       {request.details && <pre className="max-h-80 overflow-auto whitespace-pre-wrap rounded bg-background p-2 text-xs">{request.details}</pre>}
       <Textarea value={note} onChange={(e) => setNote(e.target.value)} placeholder="A note for the agent — required to reject" className="min-h-16" />
-      <div className="flex gap-2">
+      <div className="flex flex-wrap gap-2">
         <Button size="sm" disabled={!!busy} onClick={() => void decide("approve")}><Check className="size-3.5" /> Approve</Button>
+        {tool && (
+          <Button size="sm" variant="outline" disabled={!!busy} onClick={() => void confirmAlwaysAllow(tool).then((ok) => { if (ok) void decide("approve", true); })}>
+            <CheckCheck className="size-3.5" /> Always allow this tool
+          </Button>
+        )}
         <Button size="sm" variant="outline" disabled={!!busy} onClick={() => void decide("reject")}><X className="size-3.5" /> Reject</Button>
       </div>
     </div>

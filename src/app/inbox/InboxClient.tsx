@@ -19,6 +19,7 @@ import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { AlertTriangle, Brain, CheckCircle2, Columns2, Hand, HelpCircle, Inbox as InboxIcon, Lightbulb, List, ListFilter, Mail, MailOpen, MessageSquare, PenLine, Send, Wrench, X } from "lucide-react";
 import {
+  ALWAYS_ALLOW_ACTION,
   NO_INBOX_FILTERS,
   READ_DWELL_MS,
   UNDO_WINDOW_MS,
@@ -58,6 +59,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { MarkdownContent } from "@/components/MarkdownContent";
+import { confirmAlwaysAllow } from "@/components/approvals/confirm-always-allow";
 import { TaskResultPanel, ViewTaskButton } from "./InboxTaskResult";
 
 const POLL_MS = 10_000;
@@ -242,6 +244,17 @@ interface ActProps {
   onToggleRead: (item: InboxItem) => void;
 }
 
+/** "Always allow this tool" on an external tool's approval: confirmed first, then an approve that adds the rule. */
+function AlwaysAllowButton({ item, className, onConfirmed }: { item: InboxItem; className: string; onConfirmed: (spec: InboxActionSpec) => void }) {
+  const target = item.alwaysAllow;
+  if (!target) return null;
+  return (
+    <button type="button" className={className} onClick={() => void confirmAlwaysAllow(target, item.agent?.name).then((ok) => { if (ok) onConfirmed(ALWAYS_ALLOW_ACTION); })}>
+      {ALWAYS_ALLOW_ACTION.label}
+    </button>
+  );
+}
+
 /** List mode: every item expanded, actions inline; Reply / a change request opens a box under it. */
 function InboxCard({ item, pending, onAct, onUndo, onToggleRead, selected, now, cardRef, onSelect }: ActProps & { selected: boolean; now: Date; cardRef: (el: HTMLElement | null) => void; onSelect: () => void }) {
   const [composer, setComposer] = useState<InboxActionSpec | null>(null);
@@ -315,6 +328,7 @@ function InboxCard({ item, pending, onAct, onUndo, onToggleRead, selected, now, 
               ) : (
                 <>
                   <button type="button" className={`${item.destructive ? btnDanger : btnPri} h-[30px] px-[11px] text-[13px]`} onClick={() => press(primary)}>{primary.label}</button>
+                  <AlwaysAllowButton item={item} className={`${btnSec} h-[30px] px-[11px] text-[13px]`} onConfirmed={press} />
                   <button type="button" className={`${btnSec} h-[30px] px-[11px] text-[13px]`} onClick={() => press(secondary)}>{secondary.label}</button>
                   {reply ? <button type="button" className={`${btnGhost} h-[30px] px-[11px] text-[13px]`} onClick={() => setComposer(reply)}>Reply</button> : null}
                   {item.kind === "voice_rule" && primary.feedback === "optional" ? (
@@ -402,6 +416,7 @@ function InboxDetail({ item, pending, onAct, onUndo, onToggleRead, now, replyRef
         <>
           <div className="mt-6 flex flex-wrap gap-2.5 border-t border-line pt-5">
             <button type="button" className={`${item.destructive ? btnDanger : btnPri} h-10 px-[18px] text-[14.5px]`} onClick={() => run(primary)}>{primary.label}</button>
+            <AlwaysAllowButton item={item} className={`${btnSec} h-10 px-[18px] text-[14.5px]`} onConfirmed={run} />
             <button type="button" className={`${btnSec} h-10 px-[18px] text-[14.5px]`} onClick={() => run(secondary)}>{secondary.label}</button>
             <span className="ml-auto"><ViewTaskButton item={item} large /></span>
           </div>
@@ -558,7 +573,7 @@ export function InboxClient({ initial, initialFilters = NO_INBOX_FILTERS }: { in
       const res = await fetch("/api/inbox/decide", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id: item.id, decision: spec.decision, feedback }),
+        body: JSON.stringify({ id: item.id, decision: spec.decision, feedback, alwaysAllow: spec.alwaysAllow }),
         keepalive,
       });
       const out = await res.json().catch(() => ({}));
@@ -612,7 +627,7 @@ export function InboxClient({ initial, initialFilters = NO_INBOX_FILTERS }: { in
       for (const [id, p] of Object.entries(pendingRef.current)) {
         if (p.sending || !p.timer) continue;
         clearTimeout(p.timer);
-        void fetch("/api/inbox/decide", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id, decision: p.spec.decision, feedback: p.feedback }), keepalive: true });
+        void fetch("/api/inbox/decide", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id, decision: p.spec.decision, feedback: p.feedback, alwaysAllow: p.spec.alwaysAllow }), keepalive: true });
       }
     };
     window.addEventListener("pagehide", flush);

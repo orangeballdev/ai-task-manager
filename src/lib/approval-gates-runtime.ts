@@ -391,7 +391,14 @@ export function mcpToolGate(prisma: PrismaLike, task: GateTask | null, opts: { p
     if (opts.planning && !call.readOnly) {
       return { allowed: false, message: `${name} can change something, and this planning run is read-only. Don't work around it: create a task that does it.` };
     }
-    if (!evaluation.required) return { allowed: true };
+    if (!evaluation.required) {
+      // Approved with "Always allow this tool": use the approval up too, so it can't be replayed
+      // if the rule is removed later.
+      if (task && !call.readOnly) {
+        await prisma.approvalRequest.updateMany({ where: { taskId: task.id, fingerprint: externalCallFingerprint(call), status: "approved", consumedAt: null }, data: { consumedAt: new Date() } });
+      }
+      return { allowed: true };
+    }
     if (!task || opts.planning) {
       return { allowed: false, message: `${name} needs the user's approval (${evaluation.reason}), which can't be asked for here. Don't work around it.` };
     }

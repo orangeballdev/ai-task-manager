@@ -31,7 +31,8 @@ export const APPROVALS_DOC = {
     "A rule either **needs approval** or **allows** an action. The most specific matching rule wins: agent over global, " +
     "and *needs approval* over *allowed* at the same level. So rules that need approval add up, and an *allowed* rule " +
     "on an agent exempts its tasks from a broader one — for example, a global \"tasks over $2 need approval\" with an " +
-    "agent rule \"allow up to $10\".",
+    "agent rule \"allow up to $10\". For external connections, a rule that names a tool beats a broader one at the same " +
+    "level, so you can allow one tool globally and keep asking for the rest.",
   repoRulesNote:
     "Rules aren't set per repository. Guardrails for a repository's work belong to the agents that work in it. When " +
     "repository rules were removed, each one that needed approval became a rule on every agent whose repositories " +
@@ -58,8 +59,9 @@ export const APPROVALS_DOC = {
   agentNote:
     "Gmail's send tool, pushes to protected branches and calls to external MCP servers are enforced by the app itself: " +
     "agents reach those servers only through the app, never get their credentials, and a call that needs approval isn't " +
-    "passed on. An approval works for one call with exactly those arguments. If you trust a tool, add an *allowed* rule for " +
-    "it, such as `support/set_ticket_status` or `support/*`. Agents can still run commands on the worker, so this isn't a " +
+    "passed on. An approval works for one call with exactly those arguments. If you trust a tool, choose *Always allow " +
+    "this tool* on its request: that approves the call and allows the tool for that agent (for every task if no agent " +
+    "asked). Or add an *allowed* rule yourself, such as `support/set_ticket_status` or `support/*`. Agents can still run commands on the worker, so this isn't a " +
     "sandbox: don't rely on it against an agent that sets out to get around it. MCP servers set up outside the app " +
     "aren't covered: a repository's `.mcp.json` and the Claude account's own connectors are ignored, but servers in " +
     "Codex's own configuration are not.",

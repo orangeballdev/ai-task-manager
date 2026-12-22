@@ -38,8 +38,8 @@ import { validateWorkloadTask, type ValidatedWorkloadTask } from "@/lib/workload
 import { loadWorkloadContext } from "@/lib/workload-settings";
 import { parseToolRequestState, type ToolRequestState } from "@/lib/agent-packages";
 import { approveToolRequest } from "@/lib/tool-request-approval";
-import { decisionWord, outcomeAfterDecision } from "@/lib/approval-rules";
-import { toPublicRequest, type ApprovalRequestRow, type PublicApprovalRequest } from "@/lib/approval-rules-store";
+import { MAX_RULE_NOTE_CHARS, alwaysAllowTarget, decisionWord, evaluateRules, outcomeAfterDecision } from "@/lib/approval-rules";
+import { createApprovalRule, deleteApprovalRule, loadRulesForTask, toPublicRequest, type ApprovalRequestRow, type PublicApprovalRequest } from "@/lib/approval-rules-store";
 import { SMART_CHOICE } from "@/lib/effort";
 import { changedFollowUpSettings, describeFollowUpSettings, followUpSettingsData, type FollowUpSettings, type FollowUpSettingsData } from "@/lib/follow-up-settings";
 import { modelFitsProvider } from "@/lib/slack-provider";
@@ -842,6 +842,32 @@ export interface ApprovalDecisionContext {
   userId?: string | null;
   /** Where it was decided, for the audit log ("Inbox", "Task page", "API · key", "MCP · token"). */
   via?: string;
+  /**
+   * With "approve" on a call to an external tool: also add a rule that allows that tool from now
+   * on. Only the signed-in app's routes set it; the API and MCP have their own rule endpoints.
+   */
+  alwaysAllow?: boolean;
+}
+
+/**
+ * The rule behind "Always allow this tool": the exact tool, for the request's agent (every task
+ * when it has none). Returns the new rule's id, or null when the rules already allow it. Refused
+ * when a rule that names the tool would still ask, so the button never claims more than it did.
+ */
+async function allowToolOfRequest(row: ApprovalRequestRow, userId: string | null): Promise<ActionResult<{ tool: string; ruleId: string | null }>> {
+  const target = alwaysAllowTarget(row);
+  if (!target) return fail(400, "invalid_request", "Only a call to an external tool can be always allowed.");
+  const { tool, scope, agentId } = target;
+  const rules = await loadRulesForTask({ agentId });
+  const asks = (list: Parameters<typeof evaluateRules>[0]) => evaluateRules(list, { agentId }, { action: "external_tool", tool, readOnly: false }).required;
+  if (!asks(rules)) return { ok: true, value: { tool, ruleId: null } };
+  const rule = { scope, agentId, action: "external_tool", effect: "allow" };
+  if (asks([...rules, { ...rule, id: "new", config: { tools: [tool] }, enabled: true }])) {
+    return fail(409, "rule_conflict", `Another rule asks for ${tool} by name, so it would keep asking. Change that rule under Settings → Rules & Permissions, or approve just this call.`);
+  }
+  const note = `Added with "Always allow this tool" on "${row.taskTitle}"`.slice(0, MAX_RULE_NOTE_CHARS);
+  const created = await createApprovalRule({ scope, ...(agentId ? { agentId } : {}), action: "external_tool", effect: "allow", config: { tools: [tool] }, note }, userId);
+  return created.ok ? { ok: true, value: { tool, ruleId: created.value.id } } : created;
 }
 
 /**
@@ -861,6 +887,10 @@ export async function decideApprovalRequest(
   const existing = await prisma.approvalRequest.findUnique({ where: { id } });
   if (!existing) return fail(404, "not_found", `No approval request found with id '${id}'.`);
   if (existing.status !== "pending") return fail(409, "invalid_state", `This request was already ${existing.status}.`);
+  if (ctx.alwaysAllow && decision !== "approve") return fail(400, "invalid_request", "'alwaysAllow' only goes with \"approve\".");
+  // The rule first: if it can't be added, nothing is decided.
+  const allowed = ctx.alwaysAllow ? await allowToolOfRequest(existing as ApprovalRequestRow, ctx.userId ?? null) : null;
+  if (allowed && !allowed.ok) return allowed;
   const text = note?.trim().slice(0, 4000) || null;
   const status = decision === "approve" ? "approved" : "rejected";
   const now = new Date();
@@ -868,13 +898,16 @@ export async function decideApprovalRequest(
     where: { id, status: "pending" },
     data: { status, decisionNote: text, decidedAt: now, decidedByUserId: ctx.userId ?? null, decidedVia: ctx.via ?? null },
   });
-  if (updated.count === 0) return fail(409, "invalid_state", "This request was decided meanwhile.");
+  if (updated.count === 0) {
+    if (allowed?.value.ruleId) await deleteApprovalRule(allowed.value.ruleId);
+    return fail(409, "invalid_state", "This request was decided meanwhile.");
+  }
   const row = (await prisma.approvalRequest.findUnique({ where: { id } })) as ApprovalRequestRow;
 
   const task = await prisma.task.findUnique({ where: { id: row.taskId }, select: { id: true, status: true } });
   if (task) {
     await prisma.taskLog.create({
-      data: { taskId: task.id, content: `${decisionWord(status)}: ${row.title}${ctx.via ? ` (${ctx.via})` : ""}${text ? `\n\nNote: ${text}` : ""}`, level: "user" },
+      data: { taskId: task.id, content: `${decisionWord(status)}: ${row.title}${ctx.via ? ` (${ctx.via})` : ""}${allowed ? `\n\n${allowed.value.tool} is always allowed from now on.` : ""}${text ? `\n\nNote: ${text}` : ""}`, level: "user" },
     });
   }
   if (!task || task.status !== AWAITING_APPROVAL_STATUS) {

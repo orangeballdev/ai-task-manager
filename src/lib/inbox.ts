@@ -22,6 +22,7 @@
 import { awaitingApprovalIndex, parseTeamProgress } from "./team-progress";
 import { parseToolRequestState, type ToolRequestItem } from "./agent-packages";
 import { recentRowContext } from "./shell";
+import type { AlwaysAllowTarget } from "./approval-rules";
 import { deriveAlias, type ActionSummary } from "./assistant";
 
 // ---------------------------------------------------------------------------------------
@@ -119,6 +120,8 @@ export interface InboxActionSpec {
   feedback: "none" | "optional" | "required";
   /** Past tense for the collapsed item ("Approved", "Changes requested"). */
   done: string;
+  /** "Always allow this tool": approve, and allow the tool from now on. */
+  alwaysAllow?: boolean;
 }
 
 export interface InboxItem {
@@ -147,6 +150,8 @@ export interface InboxItem {
   repos: string[];
   /** chat_action only: the conversation it came from (Open goes there). */
   conversation?: InboxConversationRef | null;
+  /** rule_approval on an external tool: what the Inbox page's "Always allow this tool" would allow. */
+  alwaysAllow?: AlwaysAllowTarget | null;
   /** It deletes / cancels something that can't be undone (shown with a warning). */
   destructive?: boolean;
   /** Whether the caller has opened it since it last changed (set by the store per user; absent = unread). */
@@ -540,6 +545,7 @@ export interface InboxRuleApprovalRow {
   reason: string;
   /** What rejecting does (APPROVAL_ACTION_META[action].onReject). */
   onReject: string;
+  alwaysAllow?: AlwaysAllowTarget | null;
   requestedAt: Date;
 }
 
@@ -565,6 +571,7 @@ export function ruleApprovalItem(r: InboxRuleApprovalRow, task: InboxTaskRow | n
     task: task ? taskRef(task) : null,
     ...taskFacets(task),
     href: task ? `/tasks/${task.id}#approvals` : "/settings/approvals",
+    alwaysAllow: r.alwaysAllow ?? null,
     actions: {
       primary: { decision: "approve", label: "Approve", feedback: "optional", done: "Approved" },
       secondary: { decision: "reject", label: "Reject", feedback: "required", done: "Rejected" },
@@ -935,6 +942,9 @@ export function inboxSummary(c: InboxCounts, opts: { unread?: number; shown?: nu
   if (c.question) parts.push(`${c.question} question${c.question === 1 ? "" : "s"}`);
   return parts.join(" · ");
 }
+
+/** The Inbox page's "Always allow this tool" button: an approve that also adds the rule. */
+export const ALWAYS_ALLOW_ACTION: InboxActionSpec = { decision: "approve", label: "Always allow this tool", feedback: "optional", done: "Always allowed", alwaysAllow: true };
 
 /** The action spec a decision uses on an item, or null when the item doesn't offer it. */
 export function actionFor(item: Pick<InboxItem, "actions">, decision: InboxDecision): InboxActionSpec | null {

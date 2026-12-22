@@ -15,7 +15,7 @@ When an agent wants to change something through a connected service, such as rep
 
 - On by default for every task and every MCP server. Looking things up still works without asking.
 - An approval covers that one call, once. If the agent changes a word, it asks again.
-- Trust a tool? Add an "Allowed" rule for it, for everyone or for one agent, under Rules & Permissions.
+- Trust a tool? Choose "Always allow this tool" on its request, or add an "Allowed" rule under Rules & Permissions.
 - Agents no longer receive the credentials of your MCP servers, and ignore MCP servers configured in a repository's own files.
 
 See [Approval rules](/docs/approvals).

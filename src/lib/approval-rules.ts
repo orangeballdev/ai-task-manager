@@ -329,7 +329,8 @@ export interface RuleEvaluation {
 
 /**
  * Whether `subject` needs approval for this task. Of the rules that apply and match, the most
- * specific scope (agent > global) decides; within it a "require" beats an "allow". So requires
+ * specific scope (agent > global) decides; within it a "require" beats an "allow" (for external_tool,
+ * after the rules naming the tool most closely are picked). So requires
  * add up across scopes, and an "allow" on an agent exempts its tasks from a broader global
  * "require".
  */
@@ -338,7 +339,17 @@ export function evaluateRules(rules: ApprovalRuleLike[], task: TaskRuleScope, su
   if (matching.length === 0) return { required: false, deciding: [], reason: "" };
   const rank = (r: ApprovalRuleLike) => SCOPE_RANK[r.scope as RuleScope] ?? 0;
   const top = Math.max(...matching.map(rank));
-  const deciding = matching.filter((r) => rank(r) === top);
+  let deciding = matching.filter((r) => rank(r) === top);
+  if (subject.action === "external_tool") {
+    // The default rule asks for every tool, so within a scope the rule that names the tool most
+    // closely decides: an exact name, then a pattern, then "any". A tie still asks.
+    const closeness = (r: ApprovalRuleLike) => {
+      const list = configOf(r).tools ?? [];
+      return list.includes(subject.tool) ? 2 : list.some((p) => p !== "*") ? 1 : 0;
+    };
+    const closest = Math.max(...deciding.map(closeness));
+    deciding = deciding.filter((r) => closeness(r) === closest);
+  }
   const requires = deciding.filter((r) => r.effect === "require");
   if (requires.length === 0) {
     return { required: false, deciding, reason: deciding.map((r) => describeRule(r)).join("; ") };
@@ -753,6 +764,25 @@ export function buildApprovalDecisionsPromptSection(decided: RequestRowLike[]): 
 // ---------------------------------------------------------------------------------------
 // After a decision
 // ---------------------------------------------------------------------------------------
+
+/** What "Always allow this tool" on a request would allow: one tool, for its agent or every task. */
+export interface AlwaysAllowTarget {
+  /** "<server>/<tool>", never a pattern. */
+  tool: string;
+  scope: RuleScope;
+  agentId: string | null;
+}
+
+/** The target of "Always allow this tool", or null when the request isn't a call to a nameable external tool. */
+export function alwaysAllowTarget(r: { action: string; agentId: string | null; payload: unknown }): AlwaysAllowTarget | null {
+  if (r.action !== "external_tool") return null;
+  const p = (typeof r.payload === "string" ? parsePayload(r.payload) : r.payload ?? {}) as { server?: unknown; tool?: unknown };
+  if (typeof p.server !== "string" || typeof p.tool !== "string") return null;
+  const tool = `${p.server}/${p.tool}`;
+  // The server picks its tools' names: one with a "*" would turn into a rule for more than this tool.
+  if (tool.includes("*") || !normalizeRuleConfig("external_tool", "allow", { tools: [tool] }).ok) return null;
+  return { tool, scope: r.agentId ? "agent" : "global", agentId: r.agentId };
+}
 
 export type DecisionOutcome =
   | { kind: "wait" }

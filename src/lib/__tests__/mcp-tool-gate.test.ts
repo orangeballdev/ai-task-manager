@@ -129,6 +129,74 @@ describe("external tool gate", () => {
     assert.equal((await gates.mcpToolGate(prisma, owned, { planning: true })({ ...call, tool: "get", readOnly: true })).allowed, true);
   });
 
+  it("lets the rule that names the tool most closely decide within a scope", async () => {
+    const allowed = async (tool: string) => (await gates.mcpToolGate(prisma, gateTask())({ server: "support", tool, args: {}, readOnly: false })).allowed;
+    const rule = (effect: string, ...tools: string[]) => prisma.approvalRule.create({ data: { action: "external_tool", effect, config: JSON.stringify({ tools }) } });
+    await rule("allow", "support/set_status");
+    assert.deepEqual([await allowed("set_status"), await allowed("reply")], [true, false]);
+    await rule("allow", "support/*");
+    await rule("require", "support/reply");
+    assert.deepEqual([await allowed("other"), await allowed("reply")], [true, false]);
+    await rule("require", "support/set_status");
+    assert.equal(await allowed("set_status"), false);
+  });
+
+  describe("always allow this tool", () => {
+    const call = (over = {}) => ({ server: "support", tool: "reply", args: { body: "Hi" }, readOnly: false, ...over });
+    const block = async (t: any, over = {}) => {
+      assert.equal((await gates.mcpToolGate(prisma, t)(call(over))).allowed, false);
+      await prisma.task.update({ where: { id: task.id }, data: { status: "awaiting_approval" } });
+      return prisma.approvalRequest.findFirst({ where: { taskId: task.id, status: "pending" }, orderBy: { requestedAt: "desc" } });
+    };
+    const allowRules = () => prisma.approvalRule.findMany({ where: { effect: "allow" } });
+
+    it("approves the call and allows exactly that tool for its agent only", async () => {
+      const { decideApprovalRequest } = await import("../task-actions");
+      const [a, b] = await Promise.all(["A", "B"].map((name) => prisma.agent.create({ data: { name, goal: "g" } })));
+      const owned = { ...gateTask(), agentId: a.id };
+      const req = await block(owned);
+      const r = await decideApprovalRequest(req.id, "approve", null, { via: "Inbox", alwaysAllow: true });
+      assert.ok(r.ok && r.value.outcome === "queued");
+      const [rule] = await allowRules();
+      assert.deepEqual([rule.scope, rule.agentId, rule.config], ["agent", a.id, '{"tools":["support/reply"]}']);
+      const gate = gates.mcpToolGate(prisma, owned);
+      assert.equal((await gate(call())).allowed, true);
+      assert.equal((await gate(call({ args: { body: "Something else" } }))).allowed, true);
+      assert.equal((await gate(call({ tool: "delete" }))).allowed, false);
+      assert.equal((await gates.mcpToolGate(prisma, { ...owned, agentId: b.id })(call({ args: {} }))).allowed, false);
+      // The approval was used up by the first call, so removing the rule asks again.
+      await prisma.approvalRule.delete({ where: { id: rule.id } });
+      assert.equal((await gate(call())).allowed, false);
+    });
+
+    it("is global without an agent, and adds no second rule", async () => {
+      const { decideApprovalRequest } = await import("../task-actions");
+      const first = await block(gateTask());
+      const second = await block(gateTask(), { args: { body: "Bye" } });
+      for (const id of [first.id, second.id]) assert.ok((await decideApprovalRequest(id, "approve", null, { alwaysAllow: true })).ok);
+      const rules = await allowRules();
+      assert.deepEqual(rules.map((x: any) => x.scope), ["global"]);
+    });
+
+    it("decides nothing when it can't be allowed", async () => {
+      const { decideApprovalRequest } = await import("../task-actions");
+      const named = await prisma.approvalRule.create({ data: { action: "external_tool", effect: "require", config: '{"tools":["support/reply"]}' } });
+      const req = await block(gateTask());
+      const refused = async (id: string, decision: "approve" | "reject") => {
+        const r = await decideApprovalRequest(id, decision, "why", { alwaysAllow: true });
+        return r.ok ? "ok" : r.code;
+      };
+      assert.equal(await refused(req.id, "approve"), "rule_conflict");
+      assert.equal(await refused(req.id, "reject"), "invalid_request");
+      await prisma.approvalRule.delete({ where: { id: named.id } });
+      // A tool can't name itself into a pattern.
+      const wild = await block(gateTask(), { tool: "*" });
+      assert.equal(await refused(wild.id, "approve"), "invalid_request");
+      assert.equal((await allowRules()).length, 0);
+      assert.equal(await prisma.approvalRequest.count({ where: { status: "pending" } }), 2);
+    });
+  });
+
   it("refuses a call too long to show in full", async () => {
     const r = await gates.mcpToolGate(prisma, gateTask())({ server: "support", tool: "reply", args: { body: "x".repeat(17_000) }, readOnly: false });
     assert.match((r as any).message, /too long/);

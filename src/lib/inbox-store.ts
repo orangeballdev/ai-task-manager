@@ -51,7 +51,7 @@ import {
 } from "./inbox";
 import { decideApprovalRequest, decideTeamApproval, decideToolRequest, reviewTask, sendTaskMessage } from "./task-actions";
 import { loadPendingApprovalRequests } from "./approval-rules-store";
-import { APPROVAL_ACTION_META, isApprovalAction } from "./approval-rules";
+import { alwaysAllowTarget, APPROVAL_ACTION_META, isApprovalAction } from "./approval-rules";
 import { acceptProposal, dismissProposal } from "./task-suggestions-store";
 import { approveMemoryNote, discardMemoryNote, loadPendingMemoryNotes } from "./agent-memory-store";
 import { estimateTokens } from "./agent-memory";
@@ -84,6 +84,8 @@ export interface InboxContext {
   userId?: string | null;
   /** How the decision is labelled in task notes ("Inbox", "MCP · laptop"). */
   via?: string;
+  /** rule_approval only: also allow the tool from now on (ApprovalDecisionContext.alwaysAllow). */
+  alwaysAllow?: boolean;
 }
 
 /**
@@ -246,6 +248,7 @@ const ruleApprovalProvider: InboxProvider = {
         title: r.title,
         details: r.details,
         reason: r.reason,
+        alwaysAllow: alwaysAllowTarget(r),
         onReject: isApprovalAction(r.action) ? APPROVAL_ACTION_META[r.action].onReject : "The task goes back to the agent with your reason.",
         requestedAt: r.requestedAt,
       },
@@ -260,7 +263,7 @@ const ruleApprovalProvider: InboxProvider = {
       return reply(req.taskId, feedback);
     }
     if (decision === "reject" && !feedback) return fail(400, "invalid_request", "Say why you're rejecting it — the agent gets your reason.");
-    return done(await decideApprovalRequest(ref, decision, feedback, { userId: ctx.userId ?? null, via: ctx.via ?? "Inbox" }), (v) =>
+    return done(await decideApprovalRequest(ref, decision, feedback, { userId: ctx.userId ?? null, via: ctx.via ?? "Inbox", alwaysAllow: ctx.alwaysAllow }), (v) =>
       v.outcome === "cancelled" ? "Rejected — the task is cancelled."
         : v.outcome === "waiting" ? `${decision === "approve" ? "Approved" : "Rejected"} — the task still waits on another approval.`
         : decision === "approve" ? "Approved — the task carries on." : "Rejected — the task goes back to the agent with your reason.");
