@@ -933,7 +933,8 @@ async function runTaskOnce(taskId: string) {
   // gets to run the task; the others see count 0 and walk away without touching it.
   const claim = await prisma.task.updateMany({
     where: { id: taskId, status: { in: ["pending", "paused", "throttled"] } },
-    data: { status: "running", hasConflict: false, conflictMessage: null, workerId: WORKER_ID },
+    // A card hidden on the board shows again once it runs, so its result can't land in In Review unseen.
+    data: { status: "running", hasConflict: false, conflictMessage: null, workerId: WORKER_ID, hiddenOnBoard: false },
   });
   if (claim.count === 0) {
     console.log(`Task ${taskId} was claimed by another worker (or is no longer queued) — skipping.`);

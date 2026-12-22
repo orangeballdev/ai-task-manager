@@ -154,7 +154,7 @@ describe("columnFor", () => {
   });
 });
 
-describe("hidden To Do cards", () => {
+describe("hidden cards", () => {
   it("hides a pending task flagged hiddenOnBoard", () => {
     const task = makeTask({ status: "pending", hiddenOnBoard: true });
     assert.equal(isHiddenOnBoard(task), true);
@@ -172,9 +172,14 @@ describe("hidden To Do cards", () => {
     assert.equal(isHiddenOnBoard(task), false);
   });
 
-  it("shows a hidden task again once it leaves To Do", () => {
+  it("hides a flagged task in In Review", () => {
+    assert.equal(isHiddenOnBoard(makeTask({ status: "completed", hiddenOnBoard: true })), true);
+    assert.equal(isHiddenOnBoard(makeTask({ status: "completed", reviewStatus: "in_review", hiddenOnBoard: true })), true);
+    assert.equal(isHiddenOnBoard(makeTask({ status: "completed" })), false);
+  });
+
+  it("never hides a running or done task", () => {
     assert.equal(isHiddenOnBoard(makeTask({ status: "running", hiddenOnBoard: true })), false);
-    assert.equal(isHiddenOnBoard(makeTask({ status: "completed", hiddenOnBoard: true })), false);
     assert.equal(isHiddenOnBoard(makeTask({ status: "completed", reviewStatus: "done", hiddenOnBoard: true })), false);
   });
 

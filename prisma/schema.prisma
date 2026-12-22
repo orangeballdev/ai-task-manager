@@ -303,8 +303,9 @@ model Task {
   // the worker's pick-up query excludes it and every re-queue path refuses it — and
   // is created as status "completed" + reviewStatus "in_review". See src/lib/review-only.ts.
   reviewOnly            Boolean   @default(false)
-  // Hidden from the board's To Do column ("not now" tasks the user wants out of the way).
-  // Purely a display flag — it never changes whether or when the worker runs the task.
+  // Hidden from the board's To Do or In Review column (tasks the user wants out of the way).
+  // Purely a display flag — it never changes whether or when the worker runs the task. The
+  // worker clears it when a run starts, so the task's result shows up in In Review.
   // Toggled per card or in bulk on the board; Board Settings → "Show hidden tasks" reveals them.
   hiddenOnBoard         Boolean   @default(false)
   // Review metadata the person attaches (all optional, editable later): the repo

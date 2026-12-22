@@ -48,7 +48,7 @@ import { useIsMobile } from "@/hooks/useIsMobile";
 import { toggleKanbanColumnCollapsed, useCollapsedKanbanColumns } from "@/lib/use-layout-preferences";
 import type { Task } from "@/lib/types";
 import { comparePriorityThenPosition } from "@/lib/priority";
-import { columnFor, hasNothingToReview, isAgentCycleOnBoard, isAwaitingApproval, isHiddenOnBoard, visibleOnBoard, type ColumnKey } from "@/lib/kanban-column";
+import { canHideInColumn, columnFor, hasNothingToReview, isAgentCycleOnBoard, isAwaitingApproval, isHiddenOnBoard, visibleOnBoard, type ColumnKey } from "@/lib/kanban-column";
 import { githubCommitUrl, readReviewMetadata, shortSha } from "@/lib/review-only";
 import { beginDelete, endDelete } from "@/lib/delete-lock";
 import { getAnalytics } from "@/components/WebAnalytics";
@@ -161,7 +161,7 @@ type SwimLaneField = "repo" | "label" | "provider" | "template";
 interface KanbanSettings {
   swimLanesEnabled: boolean;
   swimLaneField: SwimLaneField;
-  // Whether To Do cards the user hid ("not now" tasks, Task.hiddenOnBoard) are shown,
+  // Whether To Do and In Review cards the user hid (Task.hiddenOnBoard) are shown,
   // dimmed with a "Hidden" badge. Off by default — hiding them is the point.
   showHiddenTasks: boolean;
   // Whether To Do cards queued for a future time (Task.scheduledFor) are shown.
@@ -339,12 +339,12 @@ function KanbanSettingsModal({
         )}
       </div>
 
-      {/* Hidden To Do cards */}
+      {/* Hidden cards */}
       <div className="flex flex-col gap-3">
         <div>
           <h3 className="text-sm font-semibold">Hidden Tasks</h3>
           <p className="text-xs text-muted-foreground mt-0.5">
-            To Do cards you&apos;ve hidden for later. Hiding only tidies the board, it doesn&apos;t stop a queued task from running.
+            To Do and In Review cards you&apos;ve hidden for later. Hiding only tidies the board, it doesn&apos;t stop a queued task from running.
           </p>
         </div>
         <div className="flex items-center gap-3">
@@ -547,7 +547,7 @@ function KanbanCard({ task, column: col, onRequestChange, onUpdateStatus, onReba
   onToggleEnabled?: (id: string, enabled: boolean) => Promise<void>;
   onDisableTask?: (id: string) => Promise<void>;
   onRetry?: (id: string) => Promise<void>;
-  // Hides/unhides To Do cards on the board (Task.hiddenOnBoard). Only offered in To Do.
+  // Hides/unhides cards on the board (Task.hiddenOnBoard). Only offered in To Do and In Review.
   onSetHidden?: (ids: string[], hidden: boolean) => Promise<void>;
   deleting?: boolean;
   selected?: boolean;
@@ -589,8 +589,8 @@ function KanbanCard({ task, column: col, onRequestChange, onUpdateStatus, onReba
   const [disablingTask, setDisablingTask] = useState(false);
   const [retrying, setRetrying] = useState(false);
   const [togglingHidden, setTogglingHidden] = useState(false);
-  // Only To Do cards can be hidden — anything running or awaiting review stays visible.
-  const canHide = col === "todo" && Boolean(onSetHidden);
+  // Only To Do and In Review cards can be hidden — anything running stays visible.
+  const canHide = canHideInColumn(col) && Boolean(onSetHidden);
   const hidden = isHiddenOnBoard(task);
   // Terminal tasks can be re-run in one click, matching the list and detail views. A
   // completed/no_changes task lands in In Review/Done; failed/killed/timed-out sits in To Do.
@@ -841,7 +841,11 @@ function KanbanCard({ task, column: col, onRequestChange, onUpdateStatus, onReba
             // taking this dialog with it — close it explicitly so its state is reset.
             if (!hidden) setDetailsOpen(false);
           }}
-          title={hidden ? "Show this card in the To Do column again" : "Hide this card from the To Do column until you need it. It still runs if it's queued."}
+          title={
+            hidden
+              ? `Show this card in the ${STATUS_LABELS[col]} column again`
+              : `Hide this card from the ${STATUS_LABELS[col]} column until you need it.${col === "todo" ? " It still runs if it's queued." : ""}`
+          }
         >
           {togglingHidden ? <Loader2 className="size-3.5 animate-spin" /> : hidden ? <Eye className="size-3.5" /> : <EyeOff className="size-3.5" />}
           {togglingHidden ? (hidden ? "Unhiding…" : "Hiding…") : hidden ? "Unhide from board" : "Hide from board"}
@@ -1372,7 +1376,7 @@ function KanbanColumn({ col, tasks, collapsed, onToggleCollapsed, ...cardProps }
   onDisableTask?: (id: string) => Promise<void>;
   onRetry?: (id: string) => Promise<void>;
   onSetHidden?: (ids: string[], hidden: boolean) => Promise<void>;
-  // To Do only: how many cards (after the repo/search filter) are hidden, whether
+  // To Do and In Review only: how many cards (after the repo/search filter) are hidden, whether
   // they're currently shown, and a toggle to reveal/conceal them without opening Board Settings.
   hiddenCount?: number;
   showHidden?: boolean;
@@ -1435,7 +1439,7 @@ function KanbanColumn({ col, tasks, collapsed, onToggleCollapsed, ...cardProps }
         </button>
         {!isCollapsed && (tasks.length > 0 || (cardProps.hiddenCount ?? 0) > 0) && (
           <div className="flex items-center gap-1">
-            {col.key === "todo" && (cardProps.hiddenCount ?? 0) > 0 && (
+            {(cardProps.hiddenCount ?? 0) > 0 && (
               <Button
                 size="sm"
                 variant="ghost"
@@ -2031,7 +2035,7 @@ export function KanbanBoard({ tasks: initialTasks, initialWorkload, workloads: e
     }
   };
 
-  // Hide (or unhide) To Do cards — one card from its detail dialog, or the whole
+  // Hide (or unhide) cards — one card from its detail dialog, or the whole
   // selection from the header. Display only: hiddenOnBoard never affects the worker.
   const setTasksHidden = useCallback(async (ids: string[], hidden: boolean) => {
     if (ids.length === 0) return;
@@ -2055,11 +2059,11 @@ export function KanbanBoard({ tasks: initialTasks, initialWorkload, workloads: e
 
   const toggleShowHidden = () => handleSettingsChange({ ...settings, showHiddenTasks: !settings.showHiddenTasks });
 
-  // Bulk hide/unhide acts on the selected cards that are in To Do — the only column
-  // where hiding applies (see isHiddenOnBoard()).
-  const selectedTodoTasks = tasks.filter((t) => selectedIds.has(t.id) && columnFor(t) === "todo");
-  const selectedToHide = selectedTodoTasks.filter((t) => !t.hiddenOnBoard).map((t) => t.id);
-  const selectedToUnhide = selectedTodoTasks.filter((t) => t.hiddenOnBoard).map((t) => t.id);
+  // Bulk hide/unhide acts on the selected cards in To Do and In Review — the only
+  // columns where hiding applies (see isHiddenOnBoard()).
+  const selectedHideable = tasks.filter((t) => selectedIds.has(t.id) && canHideInColumn(columnFor(t)));
+  const selectedToHide = selectedHideable.filter((t) => !t.hiddenOnBoard).map((t) => t.id);
+  const selectedToUnhide = selectedHideable.filter((t) => t.hiddenOnBoard).map((t) => t.id);
 
   const bulkSetHidden = async (ids: string[], hidden: boolean) => {
     await setTasksHidden(ids, hidden);
@@ -2101,12 +2105,12 @@ export function KanbanBoard({ tasks: initialTasks, initialWorkload, workloads: e
     }
     return true;
   });
-  // Hidden To Do cards are dropped unless Board Settings → "Show hidden tasks" is on,
+  // Hidden cards are dropped unless Board Settings → "Show hidden tasks" is on,
   // and future-scheduled ones unless "Show scheduled tasks" is on.
   const showHidden = settings.showHiddenTasks;
   const boardVisibility = { showHidden, showScheduled: settings.showScheduledTasks };
   const filteredTasks = visibleOnBoard(matchingTasks, boardVisibility);
-  const hiddenTodoCount = matchingTasks.filter(isHiddenOnBoard).length;
+  const hiddenTasks = matchingTasks.filter(isHiddenOnBoard);
 
   const grouped: Record<ColumnKey, Task[]> = { todo: [], in_progress: [], in_review: [], done: [] };
   for (const task of filteredTasks) {
@@ -2282,13 +2286,13 @@ export function KanbanBoard({ tasks: initialTasks, initialWorkload, workloads: e
     activeDragId,
   };
 
-  const renderColumns = (taskSubset: Record<ColumnKey, Task[]>, hiddenCount: number) =>
+  const renderColumns = (taskSubset: Record<ColumnKey, Task[]>, hiddenSubset: Task[]) =>
     COLUMNS.map((col) => (
       <KanbanColumn
         key={col.key}
         col={col}
         tasks={taskSubset[col.key]}
-        hiddenCount={col.key === "todo" ? hiddenCount : 0}
+        hiddenCount={hiddenSubset.filter((t) => columnFor(t) === col.key).length}
         showHidden={showHidden}
         onToggleShowHidden={toggleShowHidden}
         collapsed={collapsedColumns.includes(col.key)}
@@ -2355,7 +2359,7 @@ export function KanbanBoard({ tasks: initialTasks, initialWorkload, workloads: e
               variant="outline"
               className="h-7 gap-1 shrink-0"
               onClick={() => bulkSetHidden(selectedToHide, true)}
-              title="Hide the selected To Do cards from the board (they still run if queued)"
+              title="Hide the selected To Do and In Review cards from the board (queued ones still run)"
             >
               <EyeOff className="size-3.5" />
               Hide {selectedToHide.length}
@@ -2545,7 +2549,7 @@ export function KanbanBoard({ tasks: initialTasks, initialWorkload, workloads: e
                     <div className="flex flex-col gap-4 md:flex-row md:overflow-x-auto pb-2">
                       {renderColumns(
                         groupTasksIntoColumns(laneTasks),
-                        laneSource.filter((t) => isHiddenOnBoard(t) && getSwimLaneKey(t, settings.swimLaneField) === laneKey).length,
+                        laneSource.filter((t) => isHiddenOnBoard(t) && getSwimLaneKey(t, settings.swimLaneField) === laneKey),
                       )}
                     </div>
                   </div>
@@ -2555,7 +2559,7 @@ export function KanbanBoard({ tasks: initialTasks, initialWorkload, workloads: e
           ) : (
             // Standard flat layout
             <div className="flex flex-col gap-4 md:flex-row md:overflow-x-auto pb-4">
-              {renderColumns(grouped, hiddenTodoCount)}
+              {renderColumns(grouped, hiddenTasks)}
             </div>
           )}
         </SortableContext>

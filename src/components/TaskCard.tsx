@@ -24,12 +24,12 @@ function WorkloadBadge({ workload }: { workload?: string | null }) {
   );
 }
 
-// Marks a To Do task the user hid from the board, so it stands out when the list shows hidden tasks.
+// Marks a task the user hid from the board, so it stands out when the list shows hidden tasks.
 function HiddenBadge({ task }: { task: Task }) {
   if (!isHiddenOnBoard(task)) return null;
   return (
     <span
-      title="Hidden from the board's To Do column"
+      title="Hidden from the board"
       className="inline-flex items-center gap-1 text-xs bg-muted text-muted-foreground px-1.5 py-0.5 rounded-full border border-border shrink-0"
     >
       <EyeOff className="size-3" />

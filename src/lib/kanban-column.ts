@@ -71,15 +71,23 @@ export function isAwaitingApproval(task: Pick<Task, "status">): boolean {
 }
 
 /**
- * True when the task is a To Do card the user has hidden from the board ("not now"
- * work they don't want cluttering the column). Hiding only applies to To Do: once a
- * hidden task starts running or finishes it shows up again in its new column, so
- * nothing in flight or awaiting review can disappear. Display only — the worker
- * ignores `hiddenOnBoard`.
+ * Columns whose cards can be hidden: "not now" work in To Do, and finished work in In
+ * Review the user doesn't want to look at yet.
+ */
+export function canHideInColumn(column: ColumnKey | null): boolean {
+  return column === "todo" || column === "in_review";
+}
+
+/**
+ * True when the task is a To Do or In Review card the user has hidden from the board.
+ * Running and Done cards always show. The worker clears `hiddenOnBoard` when a run
+ * starts, so a task hidden in To Do comes back when it runs and its result is never
+ * hidden in In Review unless the user hides it there. Otherwise display only: it never
+ * changes whether or when a task runs.
  */
 export function isHiddenOnBoard(task: Task): boolean {
   // A card waiting for the user's approval is never hidden — it needs their attention.
-  return Boolean(task.hiddenOnBoard) && columnFor(task) === "todo" && !isAwaitingApproval(task);
+  return Boolean(task.hiddenOnBoard) && canHideInColumn(columnFor(task)) && !isAwaitingApproval(task);
 }
 
 /**
@@ -104,14 +112,14 @@ export function isAgentCycleOnBoard(task: Pick<Task, "labels" | "status">): bool
 }
 
 export interface BoardVisibility {
-  /** Show To Do cards the user hid (Task.hiddenOnBoard). */
+  /** Show To Do and In Review cards the user hid (Task.hiddenOnBoard). */
   showHidden: boolean;
   /** Show To Do cards scheduled to run in the future. */
   showScheduled: boolean;
 }
 
 /**
- * Drops hidden To Do cards unless the board is set to show them, and future-scheduled
+ * Drops hidden cards unless the board is set to show them, and future-scheduled
  * cards unless the board is set to show those. Passing a boolean is shorthand for
  * `{ showHidden, showScheduled: true }`.
  */
