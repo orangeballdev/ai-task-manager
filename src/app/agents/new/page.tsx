@@ -8,7 +8,7 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { AGENT_TRIGGERS, AGENT_TRIGGER_LABELS, type AgentTrigger } from "@/lib/agents";
+import { AGENT_TRIGGERS, AGENT_TRIGGER_LABELS, MAX_NEW_TASKS_PER_CYCLE_LIMIT, type AgentTrigger } from "@/lib/agents";
 import { CYCLE_EXPLAINER, InfoTip } from "../agent-ui";
 
 // The create form for an agent; the list is /agents.
@@ -92,7 +92,7 @@ export default function NewAgentPage() {
           <div className="grid gap-1.5"><Label htmlFor="ag-cycle">Token limit per cycle <InfoTip text={CYCLE_EXPLAINER} label="What is a cycle?" /> (optional)</Label><Input id="ag-cycle" type="number" min={1} step={1000} placeholder="no limit" value={draft.perCycleTokens} onChange={(e) => set("perCycleTokens", e.target.value)} /></div>
           <div className="grid gap-1.5"><Label htmlFor="ag-week">Token limit per week (optional)</Label><Input id="ag-week" type="number" min={1} step={1000} placeholder="no limit" value={draft.perWeekTokens} onChange={(e) => set("perWeekTokens", e.target.value)} /></div>
           <div className="grid gap-1.5"><Label htmlFor="ag-goalb">Token limit for the goal (optional)</Label><Input id="ag-goalb" type="number" min={1} step={1000} placeholder="no limit" value={draft.perGoalTokens} onChange={(e) => set("perGoalTokens", e.target.value)} /></div>
-          <div className="grid gap-1.5"><Label htmlFor="ag-max">Max new tasks per cycle <InfoTip text={CYCLE_EXPLAINER} label="What is a cycle?" /></Label><Input id="ag-max" type="number" min={1} max={10} value={draft.maxNewTasksPerCycle} onChange={(e) => set("maxNewTasksPerCycle", e.target.value)} /></div>
+          <div className="grid gap-1.5"><Label htmlFor="ag-max">Max new tasks per cycle <InfoTip text={CYCLE_EXPLAINER} label="What is a cycle?" /></Label><Input id="ag-max" type="number" min={1} max={MAX_NEW_TASKS_PER_CYCLE_LIMIT} value={draft.maxNewTasksPerCycle} onChange={(e) => set("maxNewTasksPerCycle", e.target.value)} /></div>
           <label className="flex items-start gap-2 text-sm md:col-span-2">
             <input type="checkbox" className="mt-1" checked={draft.requireTaskApproval} onChange={(e) => set("requireTaskApproval", e.target.checked)} />
             <span>Ask me before creating tasks<span className="block text-xs text-muted-foreground">Each task it plans waits in your Inbox and only runs once you approve it. When off, its tasks start right away.</span></span>

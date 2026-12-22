@@ -66,7 +66,7 @@ export const AGENT_TASK_LABEL = "agent";
 export const ACTIONS_FILE = ".agent-actions.json";
 
 export const DEFAULT_MAX_NEW_TASKS_PER_CYCLE = 3;
-export const MAX_NEW_TASKS_PER_CYCLE_LIMIT = 10;
+export const MAX_NEW_TASKS_PER_CYCLE_LIMIT = 25;
 export const MAX_AGENT_REPOS = 20;
 /** Event triggers never wake an agent more often than this. */
 export const EVENT_WAKE_MIN_INTERVAL_MS = 5 * 60_000;

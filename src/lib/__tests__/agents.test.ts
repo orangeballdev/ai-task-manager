@@ -91,7 +91,8 @@ describe("parseAgentInput", () => {
 
   it("bounds maxNewTasksPerCycle and only lets callers set active/paused/completed", () => {
     assert.equal(parseAgentInput({ maxNewTasksPerCycle: 0 }, "update", opts).ok, false);
-    assert.equal(parseAgentInput({ maxNewTasksPerCycle: 11 }, "update", opts).ok, false);
+    assert.equal(parseAgentInput({ maxNewTasksPerCycle: 25 }, "update", opts).ok, true);
+    assert.equal(parseAgentInput({ maxNewTasksPerCycle: 26 }, "update", opts).ok, false);
     assert.equal(parseAgentInput({ status: "blocked" }, "update", opts).ok, false);
     const r = parseAgentInput({ status: "active" }, "update", opts);
     assert.ok(r.ok);
