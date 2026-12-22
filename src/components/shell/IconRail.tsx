@@ -1,6 +1,6 @@
 "use client";
-// The app's one nav bar. On desktop a dark ~52px icon rail: Search (command palette), Inbox,
-// Assistant, Task board, Agents, pending suggestions,
+// The app's one nav bar. On desktop a dark ~52px icon rail: Search (command palette), Task board,
+// Inbox, Assistant, Agents, pending suggestions,
 // Files, Skills, Repositories, Vault, Analytics, Teams, Webhooks, and at the foot New task and the "You" menu (the only home of Settings). Items are icon-only there, so
 // each has an aria-label and a tooltip (hover and keyboard focus). Below 900px the same bar is
 // the drawer opened from the page header, wide enough to show each item's label.
@@ -123,6 +123,14 @@ export function IconRail({ data, active, onSearch, onNavigate, taskBoardEnabled 
           <Label>Search</Label>
         </button>
         <RailLink
+          href={taskBoardEnabled ? "/tasks/kanban" : "/tasks"}
+          label={`${tasksLabel} (${data.taskCount})`}
+          name={`${tasksLabel}, ${data.taskCount} tasks`}
+          icon={icon(taskBoardEnabled ? "board" : "tasks")}
+          on={active === "tasks" || active === "task-list"}
+          onNavigate={onNavigate}
+        />
+        <RailLink
           href="/inbox"
           label="Inbox"
           icon={icon("inbox")}
@@ -132,14 +140,6 @@ export function IconRail({ data, active, onSearch, onNavigate, taskBoardEnabled 
         />
         {/* While chat actions wait for a decision, Assistant opens the conversation with the oldest one. */}
         <RailLink href={chatBadge ? data.chatApprovals!.href : "/chat"} label="Assistant" icon={icon("chat")} on={active === "chat"} badge={chatBadge} onNavigate={onNavigate} />
-        <RailLink
-          href={taskBoardEnabled ? "/tasks/kanban" : "/tasks"}
-          label={`${tasksLabel} (${data.taskCount})`}
-          name={`${tasksLabel}, ${data.taskCount} tasks`}
-          icon={icon(taskBoardEnabled ? "board" : "tasks")}
-          on={active === "tasks" || active === "task-list"}
-          onNavigate={onNavigate}
-        />
         <RailLink
           href="/agents"
           label="Agents"
