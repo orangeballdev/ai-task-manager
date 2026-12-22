@@ -747,6 +747,8 @@ export interface InboxFilter {
   repo?: string | null;
   /** Unread items only. */
   unread?: boolean | null;
+  /** Item ids the unread filter leaves in although they're read (the page: ones opened while it's on). */
+  keep?: ReadonlySet<string> | null;
 }
 
 const isAll = (v: string | null | undefined) => !v || v === "all";
@@ -757,7 +759,7 @@ export function filterInbox(items: InboxItem[], f: InboxFilter): InboxItem[] {
     && (isAll(f.source) || sourceKeyOf(it) === f.source)
     && (isAll(f.workload) || it.workload === f.workload)
     && (isAll(f.repo) || (it.repos ?? []).includes(f.repo!))
-    && (!f.unread || !it.read));
+    && (!f.unread || !it.read || !!f.keep?.has(it.id)));
 }
 
 /** Whether any filter narrows the list (the header then says "3 of 12"). */
@@ -820,7 +822,8 @@ export function unreadCount(items: InboxItem[]): number {
 }
 
 // ---------------------------------------------------------------------------------------
-// Filters in the URL (?type=&agent=&workload=&repo=&unread=1)
+// Filters in the URL (?type=&agent=&workload=&repo=&unread=0). Unread is the page's default, so
+// only All (unread=0) is spelled out.
 // ---------------------------------------------------------------------------------------
 
 export interface InboxUrlFilters {
@@ -831,7 +834,8 @@ export interface InboxUrlFilters {
   unread: boolean;
 }
 
-export const NO_INBOX_FILTERS: InboxUrlFilters = { type: null, agent: null, workload: null, repo: null, unread: false };
+/** What the page opens with: the Unread tab, nothing else narrowed. */
+export const NO_INBOX_FILTERS: InboxUrlFilters = { type: null, agent: null, workload: null, repo: null, unread: true };
 
 type ParamsLike = { get(name: string): string | null } | Record<string, string | string[] | undefined>;
 
@@ -850,7 +854,7 @@ export function parseInboxFilters(p: ParamsLike): InboxUrlFilters {
     agent: param(p, "agent"),
     workload: param(p, "workload"),
     repo: param(p, "repo"),
-    unread: unread === "1" || unread === "true",
+    unread: unread !== "0" && unread !== "false",
   };
 }
 
@@ -861,7 +865,7 @@ export function inboxFilterQuery(f: Partial<InboxUrlFilters>): string {
   if (f.agent) q.set("agent", f.agent);
   if (f.workload) q.set("workload", f.workload);
   if (f.repo) q.set("repo", f.repo);
-  if (f.unread) q.set("unread", "1");
+  if (f.unread === false) q.set("unread", "0");
   return q.toString();
 }
 

@@ -10,8 +10,9 @@
 // Like an email inbox: new items are unread (bold title, blue dot); opening one — clicking it in
 // the list, Enter, or keeping it selected in the split view for READ_DWELL_MS — marks it read
 // (POST /api/inbox/read, stored per user) but leaves it here until it's decided. Filters (type,
-// from, workload, repository, unread) combine and live in the URL: All / Unread tabs, and one Filter
-// menu for the rest, whose picks show as removable chips.
+// from, workload, repository, unread) combine and live in the URL: Unread (the default) / All tabs,
+// and one Filter menu for the rest, whose picks show as removable chips. An item opened on the
+// Unread tab stays listed until the filters change, so it doesn't vanish while it's being read.
 // Pure rules in src/lib/inbox.ts.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
@@ -500,7 +501,12 @@ export function InboxClient({ initial, initialFilters = NO_INBOX_FILTERS }: { in
   const [listing, setListing] = useState<InboxListing>(initial);
   const [filters, setFilters] = useState<InboxUrlFilters>(initialFilters);
   const { type, agent: source, workload, repo, unread: unreadOnly } = filters;
+  // Items opened while the Unread tab is on: kept in the list although they're read now. Without
+  // this the split view would select, read and drop one item after another on its own.
+  const [kept, setKept] = useState<ReadonlySet<string>>(() => new Set());
+  const keep = useCallback((id: string) => setKept((k) => (k.has(id) ? k : new Set(k).add(id))), []);
   const setFilter = useCallback(<K extends keyof InboxUrlFilters>(key: K, value: InboxUrlFilters[K]) => {
+    setKept(new Set());
     setFilters((f) => {
       const next = { ...f, [key]: value };
       // The Repository filter belongs to coding items: picking another workload clears it.
@@ -634,9 +640,10 @@ export function InboxClient({ initial, initialFilters = NO_INBOX_FILTERS }: { in
     return () => { window.removeEventListener("pagehide", flush); flush(); };
   }, []);
 
-  const filterSpec = useMemo(() => ({ type, source, workload, repo, unread: unreadOnly }), [type, source, workload, repo, unreadOnly]);
+  const filterSpec = useMemo(() => ({ type, source, workload, repo, unread: unreadOnly, keep: kept }), [type, source, workload, repo, unreadOnly, kept]);
   const shown = useMemo(() => filterInbox(listing.items, filterSpec), [listing.items, filterSpec]);
-  const filtered = hasActiveFilter(filterSpec);
+  // The Unread tab is the normal view, not a filter to report in the header.
+  const filtered = hasActiveFilter({ ...filterSpec, unread: false });
   const ids = useMemo(() => shown.map((i) => i.id), [shown]);
   const prevIds = useRef<string[]>(ids);
   useEffect(() => {
@@ -653,16 +660,16 @@ export function InboxClient({ initial, initialFilters = NO_INBOX_FILTERS }: { in
     if (view !== "split" || !selected) return;
     const t = setTimeout(() => {
       const it = selectedRef.current;
-      if (it && it.id === selected && !it.read) markRead([it.id], true);
+      if (it && it.id === selected && !it.read) { keep(it.id); markRead([it.id], true); }
     }, READ_DWELL_MS);
     return () => clearTimeout(t);
-  }, [selected, view, markRead]);
+  }, [selected, view, markRead, keep]);
 
   /** Opening an item from the list (a click on it, or on its title) marks it read at once. */
   const openItem = useCallback((item: InboxItem) => {
     setSelected(item.id);
-    if (!item.read) markRead([item.id], true);
-  }, [markRead]);
+    if (!item.read) { keep(item.id); markRead([item.id], true); }
+  }, [markRead, keep]);
 
   // j/k/↑/↓ move the selection, Enter opens it (split: into the reply box; list: the item's
   // page), u toggles read / unread on it.
@@ -686,7 +693,7 @@ export function InboxClient({ initial, initialFilters = NO_INBOX_FILTERS }: { in
         const item = shown.find((i) => i.id === selected);
         if (!item) return;
         e.preventDefault();
-        if (!item.read) markRead([item.id], true);
+        if (!item.read) { keep(item.id); markRead([item.id], true); }
         if (view === "split") replyRef.current?.focus();
         else router.push(item.href);
         return;
@@ -702,7 +709,7 @@ export function InboxClient({ initial, initialFilters = NO_INBOX_FILTERS }: { in
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [ids, selected, shown, view, router, markRead]);
+  }, [ids, selected, shown, view, router, markRead, keep]);
 
   const counts = listing.counts;
   const unreadTotal = unreadCount(listing.items);
@@ -714,10 +721,10 @@ export function InboxClient({ initial, initialFilters = NO_INBOX_FILTERS }: { in
   const agentLabel = (key: string) => listing.sources.find((s) => s.key === key)?.name ?? key;
   // Unread has its own tab, so only the Filter menu's picks show as chips.
   const chips = activeFilterChips({ ...filters, unread: false }, { workload: workloadLabel, agent: agentLabel });
-  const clearFilters = () => setFilters(NO_INBOX_FILTERS);
+  const clearFilters = () => { setKept(new Set()); setFilters({ ...NO_INBOX_FILTERS, unread: unreadOnly }); };
   const tabs = [
-    { label: "All", on: !unreadOnly, count: counts.all, unread: false },
     { label: "Unread", on: unreadOnly, count: unreadTotal, unread: true },
+    { label: "All", on: !unreadOnly, count: counts.all, unread: false },
   ];
 
   const filtersUi = (
@@ -783,7 +790,7 @@ export function InboxClient({ initial, initialFilters = NO_INBOX_FILTERS }: { in
             </span>
           ))}
           {chips.length > 1 && (
-            <button type="button" onClick={() => setFilters({ ...NO_INBOX_FILTERS, unread: unreadOnly })} className="ml-1 rounded px-1 text-[12.5px] text-muted-foreground underline-offset-2 outline-none hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring">
+            <button type="button" onClick={clearFilters} className="ml-1 rounded px-1 text-[12.5px] text-muted-foreground underline-offset-2 outline-none hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring">
               Clear
             </button>
           )}
@@ -795,9 +802,14 @@ export function InboxClient({ initial, initialFilters = NO_INBOX_FILTERS }: { in
   const empty = (
     <div className="flex flex-col items-center gap-2 rounded-card border border-dashed border-line2 px-6 py-14 text-center" data-testid="inbox-empty">
       <InboxIcon className="size-7 text-faint" aria-hidden="true" />
-      <p className="font-[550]">{counts.all === 0 ? "You're all caught up" : "Nothing matches these filters"}</p>
+      <p className="font-[550]">{counts.all === 0 ? "You're all caught up" : filtered ? "Nothing matches these filters" : "Nothing unread"}</p>
       {counts.all === 0 ? (
         <p className="text-sm text-muted-foreground">Approvals, chat actions, finished work to review and agent proposals show up here.</p>
+      ) : !filtered ? (
+        <>
+          <p className="text-sm text-muted-foreground">{counts.all === 1 ? "1 item you've read still needs you." : `${counts.all} items you've read still need you.`}</p>
+          <button type="button" onClick={() => setFilter("unread", false)} className={`${btnSec} mt-1 h-8 px-3 text-[13px]`}>Show all</button>
+        </>
       ) : (
         <button type="button" onClick={clearFilters} className={`${btnSec} mt-1 h-8 px-3 text-[13px]`}>Clear filters</button>
       )}
@@ -825,7 +837,7 @@ export function InboxClient({ initial, initialFilters = NO_INBOX_FILTERS }: { in
   const markAll = unreadShown > 0 ? (
     <button
       type="button"
-      onClick={() => markRead(idsToMarkRead(shown), true)}
+      onClick={() => { setKept(new Set()); markRead(idsToMarkRead(shown), true); }}
       data-testid="inbox-mark-all-read"
       title={filtered ? "Mark every item these filters show as read" : "Mark every item as read"}
       className={`${btnGhost} h-8 px-2.5 text-[13px]`}

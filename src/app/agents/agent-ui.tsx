@@ -47,7 +47,7 @@ export function AgentLiveStatusWord({ live, agentId, inboxCount = 0 }: { live: A
       {live.detail && !(live.state === "needs_you" && inboxCount > 0) ? <span className="text-muted-foreground">· {live.detail}</span> : null}
       {inboxCount > 0 ? (
         <span className="text-muted-foreground">
-          · <Link href={`/inbox?agent=${encodeURIComponent(agentId)}`} className="text-status-needs hover:underline">{inboxCount} in your inbox</Link>
+          · <Link href={`/inbox?agent=${encodeURIComponent(agentId)}&unread=0`} className="text-status-needs hover:underline">{inboxCount} in your inbox</Link>
         </span>
       ) : null}
     </span>

@@ -426,10 +426,18 @@ describe("filters in the URL", () => {
   it("parse and serialise round-trip; junk is dropped", () => {
     const f = parseInboxFilters(new URLSearchParams("type=approval&workload=coding&repo=api&unread=1&agent=ag1"));
     assert.deepEqual(f, { type: "approval", agent: "ag1", workload: "coding", repo: "api", unread: true });
-    assert.equal(inboxFilterQuery(f), "type=approval&agent=ag1&workload=coding&repo=api&unread=1");
+    assert.equal(inboxFilterQuery(f), "type=approval&agent=ag1&workload=coding&repo=api");
     assert.deepEqual(parseInboxFilters(new URLSearchParams(inboxFilterQuery(f))), f);
     assert.deepEqual(parseInboxFilters({ type: "nope", workload: "all", unread: "0", repo: ["web", "x"] }), { type: null, agent: null, workload: null, repo: "web", unread: false });
     assert.equal(inboxFilterQuery({}), "");
+  });
+
+  it("opens on Unread; only All is in the URL", () => {
+    assert.equal(parseInboxFilters({}).unread, true);
+    assert.equal(inboxFilterQuery(parseInboxFilters({})), "");
+    const all = { ...parseInboxFilters({}), unread: false };
+    assert.equal(inboxFilterQuery(all), "unread=0");
+    assert.deepEqual(parseInboxFilters(new URLSearchParams("unread=0")), all);
   });
 
   it("active filters become removable chips", () => {
@@ -464,6 +472,8 @@ describe("read / unread", () => {
     const read = applyReadState(items, new Map([["review:t1", inboxItemVersion(items[0])]]));
     assert.deepEqual(filterInbox(read, { unread: true }).map((i) => i.id), ["chat_action:a1"]);
     assert.deepEqual(filterInbox(read, { unread: true, type: "review" }), []);
+    const opened = read.find((i) => i.read)!;
+    assert.ok(filterInbox(read, { unread: true, keep: new Set([opened.id]) }).some((i) => i.id === opened.id), "an opened item stays");
     assert.deepEqual(idsToMarkRead(read), ["chat_action:a1"]);
     assert.deepEqual(idsToMarkRead(filterInbox(read, { type: "review" })), []);
   });
