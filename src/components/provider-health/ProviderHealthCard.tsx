@@ -5,7 +5,7 @@
 // a ProviderHealthRow (src/lib/provider-health-view.ts).
 import { useState } from "react";
 import Link from "next/link";
-import { AlertTriangle, Settings2 } from "lucide-react";
+import { AlertTriangle, ChevronRight, Settings2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { OAuthUsageWindow, OAuthExtraUsage } from "@/lib/health-check";
 import type { LocalProviderUsage, TokenTotals } from "@/lib/local-provider-usage";
@@ -106,9 +106,23 @@ function ExtraUsageLine({ extra }: { extra: OAuthExtraUsage }) {
   );
 }
 
-function UsageBar({ label, window: w }: { label: string; window: OAuthUsageWindow }) {
+function usageLevel(w: OAuthUsageWindow): { pct: number; tone: HealthTone } {
   const pct = Math.min(100, Math.max(0, w.utilization));
-  const tone: HealthTone = pct >= 90 ? "bad" : pct >= 60 ? "warn" : "ok";
+  return { pct, tone: pct >= 90 ? "bad" : pct >= 60 ? "warn" : "ok" };
+}
+
+// The window's figure on the collapsed Usage header, so a nearly full window shows without opening it.
+function UsageGlance({ label, window: w }: { label: string; window: OAuthUsageWindow }) {
+  const { pct, tone } = usageLevel(w);
+  return (
+    <span className="text-muted-foreground">
+      {label} <span className={`font-semibold tabular-nums ${TONE_TEXT[tone]}`}>{Math.round(pct)}%</span>
+    </span>
+  );
+}
+
+function UsageBar({ label, window: w }: { label: string; window: OAuthUsageWindow }) {
+  const { pct, tone } = usageLevel(w);
   return (
     <div className="flex flex-col gap-1">
       <div className="flex items-center justify-between text-xs">
@@ -280,8 +294,20 @@ export function ProviderHealthCard({ row, now = new Date() }: { row: ProviderHea
       </div>
 
       {hasUsage && (
-        <Section title="Usage">
-          <div className="flex flex-col gap-3">
+        <details className="group min-w-0" data-testid="provider-usage">
+          <summary className="flex cursor-pointer list-none flex-wrap items-center gap-x-3 gap-y-1 rounded text-xs [&::-webkit-details-marker]:hidden">
+            <span className="inline-flex items-center gap-1">
+              <ChevronRight className="size-3.5 text-muted-foreground transition-transform group-open:rotate-90" aria-hidden="true" />
+              <h3 className="font-semibold uppercase tracking-wide text-muted-foreground">Usage</h3>
+            </span>
+            {s?.usageMetrics && (
+              <span className="ml-auto inline-flex gap-3 group-open:hidden">
+                <UsageGlance label="5-hour" window={s.usageMetrics.five_hour} />
+                <UsageGlance label="7-day" window={s.usageMetrics.seven_day} />
+              </span>
+            )}
+          </summary>
+          <div className="mt-2 flex flex-col gap-3">
             {freshness && <p className={`text-xs ${freshness.tone === "warn" ? "text-status-needs" : "text-muted-foreground"}`}>{freshness.text}</p>}
             {s?.usageMetrics && (
               <div className="grid gap-3 sm:grid-cols-2">
@@ -292,7 +318,7 @@ export function ProviderHealthCard({ row, now = new Date() }: { row: ProviderHea
             {s?.usageMetrics?.extra_usage && <ExtraUsageLine extra={s.usageMetrics.extra_usage} />}
             {row.localUsage && <LocalUsageLines usage={row.localUsage} />}
           </div>
-        </Section>
+        </details>
       )}
 
       <Section title="Recent errors">

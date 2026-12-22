@@ -167,6 +167,7 @@ test("the page renders each connection's health, usage, models, errors and actio
     assert.ok(html.includes(text), `shows ${text}`);
   }
   assert.match(html, /aria-valuenow="42"/);
+  assert.match(html, /<details(?![^>]*\bopen\b)[^>]*data-testid="provider-usage"/, "usage starts collapsed");
   assert.match(html, /href="\/tasks\/t9"/);
   assert.match(html, /href="\/settings\/ai#provider-p1"/, "links to the provider's settings");
   assert.match(html, /<time datetime="/i);
