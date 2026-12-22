@@ -269,6 +269,13 @@ export type ShellIcon =
   | "home" | "inbox" | "tasks" | "board" | "new" | "chat" | "files" | "skills" | "repos" | "connectors"
   | "settings" | "analytics" | "teams" | "webhooks" | "suggestions" | "docs" | "task" | "agents";
 
+/** The Vault page's route, name and summary (nav bar, page header, command palette). */
+export const VAULT_HREF = "/vault";
+export const VAULT_PAGE_TITLE = CONNECTORS_ENABLED ? "Connectors & Vault" : "Vault";
+export const VAULT_PAGE_DESCRIPTION = CONNECTORS_ENABLED
+  ? "Google Calendar, Gmail, Google Drive and Notion accounts agents can use (read-only by default), and the encrypted secrets granted to the tasks and agents that need them."
+  : "Encrypted API keys and other secrets, granted to the tasks and agents that need them.";
+
 const PAGE_META: { prefix: string; title: string; icon: ShellIcon; exact?: boolean }[] = [
   { prefix: "/inbox", title: "Inbox", icon: "inbox" },
   { prefix: "/tasks/kanban", title: "Tasks", icon: "board" },
@@ -280,7 +287,7 @@ const PAGE_META: { prefix: string; title: string; icon: ShellIcon; exact?: boole
   { prefix: "/skills/voice", title: "Voice", icon: "skills" },
   { prefix: "/skills", title: "Skills & Voice", icon: "skills" },
   { prefix: "/repositories", title: "Repositories", icon: "repos" },
-  { prefix: "/settings/connectors", title: CONNECTORS_ENABLED ? "Connectors & Vault" : "Vault", icon: "connectors" },
+  { prefix: VAULT_HREF, title: VAULT_PAGE_TITLE, icon: "connectors" },
   { prefix: "/settings/approvals", title: "Rules & Permissions", icon: "settings" },
   { prefix: "/settings", title: "Settings", icon: "settings" },
   { prefix: "/analytics", title: "Analytics", icon: "analytics" },
@@ -348,7 +355,7 @@ export function activeNavKey(pathname: string): string | null {
   if (path.startsWith("/files")) return "files";
   if (path.startsWith("/skills")) return "skills";
   if (path.startsWith("/repositories")) return "repos";
-  if (path.startsWith("/settings/connectors")) return "connectors";
+  if (path === VAULT_HREF || path.startsWith(`${VAULT_HREF}/`)) return "connectors";
   if (path.startsWith("/settings")) return "settings";
   return null;
 }
@@ -494,7 +501,7 @@ export function buildPaletteItems(opts: {
     { id: "skills", group: "Jump to", label: "Skills", href: "/skills", icon: "skills" },
     { id: "voice", group: "Jump to", label: "Voice", href: "/skills/voice", icon: "skills", keywords: "writing style tone onboarding" },
     { id: "repos", group: "Jump to", label: "Repositories", href: "/repositories", icon: "repos" },
-    { id: "connectors", group: "Jump to", label: CONNECTORS_ENABLED ? "Connectors & Vault" : "Vault", href: "/settings/connectors", icon: "connectors" },
+    { id: "connectors", group: "Jump to", label: VAULT_PAGE_TITLE, href: VAULT_HREF, icon: "connectors", keywords: "secrets api keys connectors" },
     { id: "settings", group: "Jump to", label: "Settings", href: "/settings", icon: "settings" },
     { id: "provider-health", group: "Jump to", label: "Provider health", href: "/settings/ai/health", icon: "settings", keywords: "ai providers status rate limit usage quota unhealthy" },
     { id: "approvals", group: "Jump to", label: "Rules & Permissions", href: "/settings/approvals", icon: "settings", keywords: "approval rules permissions audit protected branch" },

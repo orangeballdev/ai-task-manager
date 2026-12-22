@@ -7,8 +7,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { Bot, Plus, Search, X } from "lucide-react";
-import type { ShellData, ShellIcon } from "@/lib/shell";
-import { CONNECTORS_ENABLED } from "@/lib/connectors/registry";
+import { VAULT_HREF, VAULT_PAGE_TITLE, type ShellData, type ShellIcon } from "@/lib/shell";
 import { chatApprovalsBadge } from "@/lib/assistant-approvals";
 import { ShellIconView } from "./icons";
 import { YouMenu, type YouMenuProps } from "./YouMenu";
@@ -158,7 +157,7 @@ export function IconRail({ data, active, onSearch, onNavigate, taskBoardEnabled 
         <RailLink href="/files" label="Files" icon={icon("files")} on={active === "files"} onNavigate={onNavigate} />
         <RailLink href="/skills" label="Skills" icon={icon("skills")} on={active === "skills"} onNavigate={onNavigate} />
         <RailLink href="/repositories" label="Repositories" icon={icon("repos")} on={active === "repos"} onNavigate={onNavigate} />
-        <RailLink href="/settings/connectors" label={CONNECTORS_ENABLED ? "Connectors & Vault" : "Vault"} icon={icon("connectors")} on={active === "connectors"} onNavigate={onNavigate} />
+        <RailLink href={VAULT_HREF} label={VAULT_PAGE_TITLE} icon={icon("connectors")} on={active === "connectors"} onNavigate={onNavigate} />
         <Sep />
         <RailLink href="/analytics" label="Analytics" icon={icon("analytics")} on={active === "analytics"} onNavigate={onNavigate} />
         <RailLink href="/teams" label="Teams" icon={icon("teams")} on={active === "teams"} onNavigate={onNavigate} />

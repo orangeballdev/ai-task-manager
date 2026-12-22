@@ -5,8 +5,6 @@
 // results can deep-link and scroll straight to it. Keep this in sync when
 // adding or removing settings on the pages below.
 
-import { CONNECTORS_ENABLED } from "@/lib/connectors/registry";
-
 export interface SettingsIndexEntry {
   /** The setting's display title (matches the card heading on the page). */
   title: string;
@@ -496,39 +494,6 @@ export const SETTINGS_INDEX: SettingsIndexEntry[] = [
     anchor: "mcp-servers",
     description: "Connect external MCP servers (stdio commands or remote HTTP/SSE) whose tools agents can use while running tasks.",
     keywords: ["mcp", "model context protocol", "server", "connection", "connector", "agent", "tools", "stdio", "http", "sse", "integration"],
-  },
-  // ---- Connectors ----
-  ...(CONNECTORS_ENABLED ? [{
-    title: "Connected Accounts",
-    href: "/settings/connectors",
-    section: "Connectors",
-    anchor: "connected-accounts",
-    description: "Connect Google Calendar, Gmail, Google Drive and Notion so tasks that select them can use them as tools.",
-    keywords: ["connector", "google", "gmail", "email", "calendar", "drive", "notion", "oauth", "account", "integration"],
-  },
-  {
-    title: "Connector Defaults Per Workload",
-    href: "/settings/connectors",
-    section: "Connectors",
-    anchor: "connector-defaults",
-    description: "Connectors new tasks of each workload get pre-selected.",
-    keywords: ["connector", "default", "workload", "general"],
-  },
-  {
-    title: "Connector OAuth Apps",
-    href: "/settings/connectors",
-    section: "Connectors",
-    anchor: "oauth-apps",
-    description: "Google and Notion OAuth client id/secret and the redirect URI to register.",
-    keywords: ["oauth", "client id", "client secret", "redirect uri", "google cloud", "notion integration"],
-  }] : []),
-  {
-    title: "Vault",
-    href: "/settings/connectors",
-    section: CONNECTORS_ENABLED ? "Connectors" : "Vault",
-    anchor: "vault",
-    description: "Encrypted API keys and other secrets, granted to tasks and agents and injected as environment variables at run time; per-use approval and the access log.",
-    keywords: ["vault", "secret", "api key", "token", "password", "credential", "env", "environment variable", "stripe", "encrypt", "audit"],
   },
   // ---- MCP ----
   {

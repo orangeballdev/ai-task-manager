@@ -14,7 +14,7 @@
  *   2. its tools in src/lib/connectors/tools/<type>.ts, registered in
  *      src/lib/connectors/tools/index.ts (write tools name the capability they need),
  *   3. a `testConnection` branch in src/lib/connectors/service-runtime.ts.
- * The Settings → Connectors page, the task form, the API/MCP validation and the worker
+ * The Connectors & Vault page (/vault), the task form, the API/MCP validation and the worker
  * all read the registry, so nothing else needs to change.
  */
 

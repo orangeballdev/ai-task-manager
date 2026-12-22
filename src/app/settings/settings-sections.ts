@@ -1,8 +1,8 @@
 // The structure of /settings: every settings page, grouped into the sections
 // the sidebar shows. Pure data (no React) so the search index and its test can
 // check against it. Add a page here when adding a new /settings/* route.
-
-import { CONNECTORS_ENABLED } from "@/lib/connectors/registry";
+// Pages linked from the nav bar (the Vault, Files, Skills, Teams…) are top-level routes of
+// their own and are not listed here.
 
 export interface SettingsPage {
   /** Route, e.g. "/settings/general". */
@@ -76,13 +76,6 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
         href: "/settings/mcp-servers",
         label: "MCP Servers",
         description: "MCP servers attached to every agent run.",
-      },
-      {
-        href: "/settings/connectors",
-        label: CONNECTORS_ENABLED ? "Connectors" : "Vault",
-        description: CONNECTORS_ENABLED
-          ? "Google Calendar, Gmail, Google Drive and Notion accounts agents can use, read-only by default."
-          : "Encrypted API keys and other secrets, granted to the tasks and agents that need them.",
       },
       {
         href: "/settings/approvals",

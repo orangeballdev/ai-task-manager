@@ -13,7 +13,7 @@ export const CONNECTORS_DOC = {
 
   setupIntro:
     "Connectors sign in with OAuth through apps you own. Configure each provider once, either with environment " +
-    "variables on **both the app and the worker** (they win) or under **OAuth apps** on **Settings → Connectors**:",
+    "variables on **both the app and the worker** (they win) or under **OAuth apps** on the **Connectors & Vault** page:",
   envHead: ["Variable", "What it is"],
   envRows: [
     ["`CONNECTORS_GOOGLE_CLIENT_ID` / `CONNECTORS_GOOGLE_CLIENT_SECRET`", "Google OAuth client (Calendar, Gmail and Drive share it)."],
@@ -23,7 +23,7 @@ export const CONNECTORS_DOC = {
   ],
   redirect:
     "The redirect URI to register with both providers is `<your app address>/api/connectors/oauth/callback` " +
-    "(Settings → Connectors shows it with a copy button). It must match the address you open the app at.",
+    "(the Connectors & Vault page shows it with a copy button). It must match the address you open the app at.",
   googleSteps: [
     "In the [Google Cloud console](https://console.cloud.google.com/apis/credentials), pick or create a project and enable the **Google Calendar API**, **Gmail API** and **Google Drive API**.",
     "Configure the **OAuth consent screen**. While the app is in *Testing*, add your Google account as a test user (refresh tokens of testing apps expire after 7 days, so publish it for long-lived use).",
@@ -35,7 +35,7 @@ export const CONNECTORS_DOC = {
     "When you connect, Notion asks which pages to share: the agent only ever sees those pages and the pages under them.",
   ],
 
-  connectingIntro: "On **Settings → Connectors**, click **Connect** on a card and sign in. Each card then shows:",
+  connectingIntro: "On the **Connectors & Vault** page, click **Connect** on a card and sign in. Each card then shows:",
   connectingPoints: [
     "**Status** — *connected*, *expired* (the sign-in was revoked or the refresh token ran out: click **Reconnect**) or *error*.",
     "The account it's signed in as, the **granted scopes**, and when it was last used and tested.",
@@ -64,7 +64,7 @@ export const CONNECTORS_DOC = {
     "**New/edit task form**: Advanced options → **Connectors**.",
     "**REST API**: `connectors` on `POST /api/v1/tasks` and `PATCH /api/v1/tasks/{id}`, e.g. `\"connectors\": [\"gmail\", \"notion\"]`.",
     "**MCP**: `connectors` on `create_task` (and the assistant's `create_tasks`) and `update_task`.",
-    "**Defaults**: Settings → Connectors → *Defaults per workload*. They're copied onto the task when it's created and only apply when the caller leaves `connectors` out; `[]` means none. An agent's tasks get the agent's connectors. Saved repositories have no connector default.",
+    "**Defaults**: Connectors & Vault → *Defaults per workload*. They're copied onto the task when it's created and only apply when the caller leaves `connectors` out; `[]` means none. An agent's tasks get the agent's connectors. Saved repositories have no connector default.",
   ],
   usingProviders:
     "Connectors reach the agent as an MCP server named `connectors`, so they work with the **Claude CLI** and " +
@@ -118,7 +118,7 @@ export const CONNECTORS_DOC = {
 
   vaultIntro:
     "When a task needs a Stripe restricted key, a SendGrid key or an internal API token, store it in the " +
-    (CONNECTORS_ENABLED ? "**Vault** section of **Settings → Connectors & Vault**" : "**Settings → Vault**") +
+    (CONNECTORS_ENABLED ? "**Vault** section of **Connectors & Vault**" : "the **Vault** page") +
     " instead of pasting it into the task." +
     (CONNECTORS_ENABLED ? " Prefer a connector whenever one exists: with a connector the agent never holds the token at all." : ""),
   vaultPoints: [
@@ -135,7 +135,7 @@ export const CONNECTORS_DOC = {
   troubleshooting: [
     "**A vault secret wasn't injected.** The task log's `Vault — …` line says why: not granted, rejected or waiting for approval, a login (browser only), or another secret uses the same variable.",
     "**Connect is greyed out.** The provider's OAuth app isn't configured: set the env vars or fill in *OAuth apps*.",
-    "**redirect_uri_mismatch.** Register exactly the redirect URI Settings → Connectors shows, for the address you opened the app at.",
+    "**redirect_uri_mismatch.** Register exactly the redirect URI the Connectors & Vault page shows, for the address you opened the app at.",
     "**A Google connector keeps expiring after a week.** The OAuth consent screen is in *Testing*; publish the app.",
     "**The task log says a connector is not available.** It isn't connected for the task's owner, or it's expired — reconnect it. Tasks run with the API providers can't use connectors.",
     "**Notion returns \"not found\".** The page isn't shared with the integration: reconnect and share it, or use *Connections* on the page in Notion.",

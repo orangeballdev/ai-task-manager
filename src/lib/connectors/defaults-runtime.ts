@@ -1,7 +1,7 @@
 /**
  * Resolves the connectors a new task gets: an explicit `connectors` value (validated
  * strictly; an agent's tasks pass the agent's connectors here), else the workload default from
- * Settings → Connectors (`connector_workload_defaults`). The result is stored on the
+ * the Connectors & Vault page (`connector_workload_defaults`). The result is stored on the
  * task, so the worker never enables a connector the task didn't ask for.
  */
 import { prisma } from "@/lib/db";

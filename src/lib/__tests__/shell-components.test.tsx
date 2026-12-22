@@ -57,9 +57,11 @@ test("the icon rail labels every item and gives it a tooltip", () => {
     assert.ok(html.includes(`aria-label="${label}"`), label);
   }
   assert.match(html, /data-tip="Search  ⌘K"/);
-  for (const href of ["/inbox", "/chat", "/tasks/kanban", "/agents", "/files", "/skills", "/repositories", "/settings/connectors", "/analytics", "/teams", "/webhooks", "/tasks/new"]) {
+  for (const href of ["/inbox", "/chat", "/tasks/kanban", "/agents", "/files", "/skills", "/repositories", "/vault", "/analytics", "/teams", "/webhooks", "/tasks/new"]) {
     assert.ok(html.includes(`href="${href}"`), href);
   }
+  // Nav bar pages are top-level routes, never Settings sub-pages (Settings lives in the You menu).
+  assert.doesNotMatch(html, /href="\/settings\//);
   // Workloads are the board's own filter chips, not rail items.
   assert.doesNotMatch(html, /workload=/);
   assert.equal(count(html, 'aria-current="page"'), 1);

@@ -197,7 +197,7 @@ The model must be able to say "log in to the supplier portal" without ever holdi
 
 ## 8. Surfaces
 
-- **Settings → Connectors & Vault** (`/settings/connectors`): a Vault section listing secrets (name, kind, env var, hint, last used, grants), add/replace/delete, per-use approval switch, and the access log. No reveal.
+- **Connectors & Vault** (`/vault`): a Vault section listing secrets (name, kind, env var, hint, last used, grants), add/replace/delete, per-use approval switch, and the access log. No reveal.
 - **Task API**: `secrets` on `POST /api/tasks` (array of secret names) creates task grants (unknown names → 400); task, agent and template grants can also be added on the vault page. A picker on the new-task form is a follow-up.
 - **REST (session)**: `GET/POST /api/vault/secrets`, `PATCH/DELETE /api/vault/secrets/[id]`, `POST /api/vault/secrets/[id]/grants`, `DELETE /api/vault/secrets/[id]/grants/[grantId]`, `GET /api/vault/access`. All mutations go through `src/lib/vault/store.ts`.
 - **MCP / v1 API** (follow-up): `list_vault_secrets` (names/metadata only), `grant_vault_secret`; never a value. Creating a secret over MCP is deliberately not offered (the value would pass through a model).

@@ -93,7 +93,7 @@ export type FormSection =
   | "team"
   | "subtasks"
   | "toolAccess"
-  /** Connected accounts (Settings → Connectors) the agent may use. */
+  /** Connected accounts (the Connectors & Vault page) the agent may use. */
   | "connectors"
   | "validationTask";
 

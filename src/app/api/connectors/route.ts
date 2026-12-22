@@ -12,7 +12,7 @@ import type { NextRequest } from "next/server";
 export const dynamic = "force-dynamic";
 
 /**
- * Settings → Connectors: the connector types, the signed-in account's connected
+ * The Connectors & Vault page (/vault): the connector types, the signed-in account's connected
  * accounts (never their credentials), the OAuth app status per provider and the
  * per-workload defaults. With sign-in off, connectors are shared by the install.
  */

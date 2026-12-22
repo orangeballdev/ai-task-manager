@@ -56,13 +56,13 @@ export function checkToolAccess(tool: ConnectorToolDef, connector: RunConnector 
   if (!connector.capabilities.includes(cap.id)) {
     return {
       allowed: false,
-      reason: `"${cap.label}" isn't enabled for ${type.name}. The user must turn it on in Settings → Connectors; until then this connector is read-only. Don't try to work around it — say in your summary what you would have done.`,
+      reason: `"${cap.label}" isn't enabled for ${type.name}. The user must turn it on in Connectors & Vault (/vault); until then this connector is read-only. Don't try to work around it — say in your summary what you would have done.`,
     };
   }
   if (!capabilityGranted(type, cap.id, connector.capabilities, connector.scopes)) {
     return {
       allowed: false,
-      reason: `"${cap.label}" is enabled for ${type.name} but the account hasn't granted the permission yet (the user must reconnect it in Settings → Connectors).`,
+      reason: `"${cap.label}" is enabled for ${type.name} but the account hasn't granted the permission yet (the user must reconnect it on the Connectors & Vault page).`,
     };
   }
   return { allowed: true };

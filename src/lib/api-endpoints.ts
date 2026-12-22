@@ -455,7 +455,7 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
       { name: "effort", type: "string", description: "'low' | 'medium' | 'high' | 'xhigh' | 'max'. Omit to use the repo's default, else the provider default." },
       { name: "model", type: "string", description: "Override model id. Omit to use the repo's default, else the configured default." },
       { name: "toolAccess", type: "object", description: "Per-task external tool access, e.g. { \"github-cli\": true } to let the agent use the GitHub CLI, or false to deny it. Tools left out follow Settings → Agent Tools." },
-      ...(CONNECTORS_ENABLED ? [{ name: "connectors", type: "array", description: "Connected accounts the agent may use as tools: any of 'google-calendar', 'gmail', 'google-drive', 'notion' (connect them in Settings → Connectors). Omit to use the saved repo's or workload's default; [] = none. Write actions also need write access enabled on the connector." }] : []),
+      ...(CONNECTORS_ENABLED ? [{ name: "connectors", type: "array", description: "Connected accounts the agent may use as tools: any of 'google-calendar', 'gmail', 'google-drive', 'notion' (connect them on the Connectors & Vault page). Omit to use the saved repo's or workload's default; [] = none. Write actions also need write access enabled on the connector." }] : []),
       { name: "labels", type: "array", description: "Freeform string labels, e.g. [\"bug\", \"backend\"]. Omit to use the repo's default labels." },
       { name: "pushToMain", type: "boolean", description: "Push directly to the default branch instead of opening a PR." },
       { name: "createPR", type: "boolean", description: "Open a pull request when the task finishes." },

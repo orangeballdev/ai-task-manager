@@ -217,8 +217,8 @@ export async function prepareConnectors(opts: {
   for (const type of selected) {
     const row = rows.find((r) => r.type === type);
     const name = getConnectorType(type)?.name ?? type;
-    if (!row || !row.credentials) unavailable.push({ type, reason: `no ${name} account is connected${ownerUserId ? " for the task's owner" : ""} (Settings → Connectors).` });
-    else if (row.status === "expired") unavailable.push({ type, reason: "the sign-in expired; the user must reconnect it in Settings → Connectors." });
+    if (!row || !row.credentials) unavailable.push({ type, reason: `no ${name} account is connected${ownerUserId ? " for the task's owner" : ""} (the Connectors & Vault page).` });
+    else if (row.status === "expired") unavailable.push({ type, reason: "the sign-in expired; the user must reconnect it on the Connectors & Vault page." });
     else {
       const rc = toRunConnector(row);
       if (rc) connectors.push(rc);
@@ -254,7 +254,7 @@ export async function prepareConnectors(opts: {
   return {
     server: {
       name: CONNECTORS_MCP_SERVER_NAME,
-      description: "The user's connected accounts (Settings → Connectors).",
+      description: "The user's connected accounts (the Connectors & Vault page).",
       transport: "http",
       args: [],
       env: {},

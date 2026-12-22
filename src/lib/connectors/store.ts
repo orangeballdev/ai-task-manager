@@ -119,7 +119,7 @@ export async function markConnectorStatus(id: string, status: "connected" | "exp
 export async function requestConnectorTokens(providerId: OAuthProviderId, params: Record<string, string>) {
   const provider = OAUTH_PROVIDERS[providerId];
   const client = await getOAuthClient(providerId);
-  if (!client) throw new ConnectorExpiredError(`The ${provider.name} OAuth app isn't configured (Settings → Connectors).`);
+  if (!client) throw new ConnectorExpiredError(`The ${provider.name} OAuth app isn't configured (set it up on the Connectors & Vault page).`);
   const req = connectorTokenRequest(provider, client, params);
   const res = await httpFetch(provider.tokenEndpoint, { method: "POST", headers: req.headers, body: req.body, signal: AbortSignal.timeout(30_000) });
   const json = await res.json().catch(() => ({}));
@@ -155,7 +155,7 @@ async function refreshAndStore(row: ConnectorRow, creds: ConnectorCredentials, f
     const latest = await prisma.connector.findUnique({ where: { id: row.id } });
     if (latest?.credentials && latest.credentials !== row.credentials) return openCredentials(latest.credentials, loadConnectorKey());
     if (isPermanentGrantError(err) || err instanceof ConnectorExpiredError) {
-      await markConnectorStatus(row.id, "expired", `${err instanceof Error ? err.message : String(err)} Reconnect the account in Settings → Connectors.`);
+      await markConnectorStatus(row.id, "expired", `${err instanceof Error ? err.message : String(err)} Reconnect the account on the Connectors & Vault page.`);
     } else {
       await markConnectorStatus(row.id, "error", err instanceof Error ? err.message : String(err));
     }
@@ -167,7 +167,7 @@ async function refreshAndStore(row: ConnectorRow, creds: ConnectorCredentials, f
 export async function getConnectorAccessToken(connectorId: string, opts: { force?: boolean } = {}): Promise<string> {
   const row: ConnectorRow | null = await prisma.connector.findUnique({ where: { id: connectorId } });
   if (!row) throw new Error("The connector was removed.");
-  if (!row.credentials) throw new ConnectorExpiredError("The account isn't signed in. Connect it in Settings → Connectors.");
+  if (!row.credentials) throw new ConnectorExpiredError("The account isn't signed in. Connect it on the Connectors & Vault page.");
   const creds = openCredentials(row.credentials, loadConnectorKey());
   const key = `${connectorId}:${opts.force ? "force" : "fresh"}`;
   let p = inflight.get(key);

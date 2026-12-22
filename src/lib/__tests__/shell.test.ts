@@ -124,7 +124,7 @@ test("every existing page gets a header title and icon", () => {
   assert.deepEqual(pageMetaFor("/agents/new"), { title: "New agent", icon: "agents" });
   assert.deepEqual(pageMetaFor("/tasks/abc123"), { title: "Task", icon: "task" });
   assert.deepEqual(pageMetaFor("/tasks/abc123/edit"), { title: "Task", icon: "task" });
-  assert.equal(pageMetaFor("/settings/connectors").title, "Vault");
+  assert.equal(pageMetaFor("/vault").title, "Vault");
   assert.equal(pageMetaFor("/settings/general").title, "Settings");
   assert.equal(pageMetaFor("/skills").title, "Skills & Voice");
   // The nav's jump entry for the Skills page reads just "Skills".
@@ -142,7 +142,10 @@ test("the active rail item follows the route", () => {
   assert.equal(activeNavKey("/inbox"), "inbox");
   assert.equal(activeNavKey("/tasks/kanban"), "tasks");
   assert.equal(activeNavKey("/tasks"), "task-list");
-  assert.equal(activeNavKey("/settings/connectors"), "connectors");
+  // The Vault is its own page, not a Settings sub-page: its rail item lights, Settings doesn't.
+  assert.equal(activeNavKey("/vault"), "connectors");
+  assert.equal(activeNavKey("/vault/"), "connectors");
+  assert.equal(activeNavKey("/vaults"), null);
   assert.equal(activeNavKey("/settings/ai"), "settings");
   assert.equal(activeNavKey("/files"), "files");
   for (const key of ["agents", "analytics", "teams", "webhooks"]) assert.equal(activeNavKey(`/${key}`), key);

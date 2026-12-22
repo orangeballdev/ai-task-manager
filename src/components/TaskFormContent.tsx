@@ -364,7 +364,7 @@ export interface TaskFormContentProps {
   toolAccess?: ToolAccessMap;
   onToolAccessChange?: (v: ToolAccessMap) => void;
 
-  // Connected accounts (Settings → Connectors) the agent may use. See src/lib/connectors/registry.ts.
+  // Connected accounts (the Connectors & Vault page) the agent may use. See src/lib/connectors/registry.ts.
   connectors?: string[];
   onConnectorsChange?: (v: string[]) => void;
 

@@ -65,6 +65,16 @@ test("search index anchors exist on their page", () => {
   }
 });
 
+test("nav bar pages are top-level pages, not Settings sub-pages", () => {
+  // The Vault used to be /settings/connectors; that route now only redirects to /vault.
+  const nav = readFileSync(path.join(__dirname, "..", "..", "components", "shell", "IconRail.tsx"), "utf8");
+  assert.doesNotMatch(nav, /href="\/settings\//);
+  assert.equal(findSettingsPage("/settings/connectors"), undefined);
+  assert.ok(!SETTINGS_PAGES.some((p) => /vault|connector/i.test(p.label)));
+  assert.ok(!SETTINGS_INDEX.some((e) => e.href === "/settings/connectors"));
+  assert.match(readFileSync(path.join(SETTINGS_DIR, "connectors", "page.tsx"), "utf8"), /redirect\(/);
+});
+
 test("findSettingsPage matches exact and nested routes only", () => {
   assert.equal(findSettingsPage("/settings/mcp")?.label, "MCP Access");
   assert.equal(findSettingsPage("/settings/mcp-servers")?.label, "MCP Servers");

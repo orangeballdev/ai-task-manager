@@ -142,7 +142,7 @@ const AGENT_FIELDS = {
       "Every server named must exist. Its runs (cycles and the tasks it owns) get these servers on top of the ones enabled " +
       "for every task — even a server that is switched off for everyone else. Refused when called from any agent's run.",
   },
-  ...(CONNECTORS_ENABLED && { connectorTypes: { type: ["array", "null"], items: { type: "string", enum: [...CONNECTOR_TYPE_IDS] }, description: "Account connectors (Settings → Connectors) its runs may use." } }),
+  ...(CONNECTORS_ENABLED && { connectorTypes: { type: ["array", "null"], items: { type: "string", enum: [...CONNECTOR_TYPE_IDS] }, description: "Account connectors (the Connectors & Vault page) its runs may use." } }),
   teamId: { type: ["string", "null"], description: "Team pipeline the tasks it creates run through (list_teams); null = a single agent." },
   schedule: { type: ["string", "null"], description: "Cron expression for scheduled wakes, e.g. \"0 9 * * 1-5\"; null = triggers / wake_agent only." },
   triggers: { type: ["array", "null"], items: { type: "string", enum: [...AGENT_TRIGGERS] }, description: "Events that wake it: one of its tasks finished or failed, or one of its proposals was decided." },
@@ -556,7 +556,7 @@ const listSecretsTool: Tool = {
   access: "read",
   annotations: { readOnlyHint: true },
   description:
-    "The secrets in the Vault (Settings → Vault), by name — never their values or any part of them. Each has its name, " +
+    "The secrets in the Vault (the Vault page, /vault), by name — never their values or any part of them. Each has its name, " +
     "kind (api_key | generic | login), description, envVar (the env var runs get it as), requireApproval, hasValue, and " +
     "grants (who may use it: scope task | agent, the task or agent id and its title / name, an env var override). " +
     "grant_agent_secret and revoke_agent_secret change an agent's grants. With agentId: only the secrets granted to that agent.",

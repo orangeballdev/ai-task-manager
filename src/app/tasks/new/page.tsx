@@ -150,7 +150,7 @@ function NewTaskPageContent() {
       .catch(() => {});
     return () => { cancelled = true; };
   }, []);
-  // The workload's default connectors (Settings → Connectors), until the user chose.
+  // The workload's default connectors (the Connectors & Vault page), until the user chose.
   useEffect(() => {
     if (connectorsTouchedRef.current) return;
     setConnectorsState(normalizeConnectorSelection(connectorWorkloadDefaults[workload] ?? []));

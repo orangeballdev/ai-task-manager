@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * Settings → Connectors & Vault → Vault: stored secrets (API keys, other values, website
+ * The Vault page (/vault) → Vault section: stored secrets (API keys, other values, website
  * logins), their grants to tasks/agents, per-use approval, and the access log. Values are
  * write-only: the API never returns them. See docs/design/secrets-vault.md.
  */

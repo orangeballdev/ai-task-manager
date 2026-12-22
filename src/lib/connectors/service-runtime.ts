@@ -103,7 +103,7 @@ export async function completeConnectorSignIn(opts: {
 }): Promise<{ type: string }> {
   const row: ConnectorRow & { oauthCodeVerifier: string | null; oauthPendingCapabilities: string | null; oauthStateExpiresAt: Date | null } | null =
     await prisma.connector.findUnique({ where: { oauthState: opts.state } });
-  if (!row) throw new ConnectorServiceError("This sign-in link is unknown or was already used. Start again from Settings → Connectors.");
+  if (!row) throw new ConnectorServiceError("This sign-in link is unknown or was already used. Start again from the Connectors & Vault page.");
   // Single use: clear the pending state whatever happens next.
   await prisma.connector.update({
     where: { id: row.id },

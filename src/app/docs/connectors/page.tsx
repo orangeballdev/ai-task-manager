@@ -18,8 +18,8 @@ function VaultDocs() {
         <h1 className="text-3xl font-bold">{VAULT_DOC_TITLE}</h1>
         <Prose text={d.vaultIntro} className="text-muted-foreground" />
         <p className="text-sm text-muted-foreground">
-          Manage secrets in{" "}
-          <Link href="/settings/connectors" className="text-primary hover:underline">Settings → Vault</Link>.
+          Manage secrets on the{" "}
+          <Link href="/vault" className="text-primary hover:underline">Vault</Link> page.
         </p>
       </section>
       <section id="vault" className="scroll-mt-6 flex flex-col gap-3">
@@ -42,8 +42,8 @@ export default function ConnectorsDocsPage() {
         <h1 className="text-3xl font-bold">{d.title}</h1>
         <Prose text={d.intro} className="text-muted-foreground" />
         <p className="text-sm text-muted-foreground">
-          Manage them in{" "}
-          <Link href="/settings/connectors" className="text-primary hover:underline">Settings → Connectors</Link>.
+          Manage them on the{" "}
+          <Link href="/vault" className="text-primary hover:underline">Connectors &amp; Vault</Link> page.
         </p>
       </section>
 

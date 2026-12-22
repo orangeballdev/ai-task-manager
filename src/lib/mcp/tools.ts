@@ -1071,9 +1071,9 @@ const createTask: Tool = {
       ...(CONNECTORS_ENABLED && { connectors: {
         type: "array",
         items: { type: "string", enum: [...CONNECTOR_TYPE_IDS] },
-        description: "Connected accounts the agent may use as tools (Settings → Connectors): " +
+        description: "Connected accounts the agent may use as tools (the Connectors & Vault page): " +
           CONNECTOR_TYPES.map((t) => `${t.id} (${t.name})`).join(", ") +
-          ". Read-only unless write access is enabled on the connector. Omit to use the workload's default (Settings → Connectors); [] = none.",
+          ". Read-only unless write access is enabled on the connector. Omit to use the workload's default (the Connectors & Vault page); [] = none.",
       } }),
       createValidationTask: { type: "boolean", description: "Spawn a follow-up validation task once this one completes. Omit to use the repo's default." },
       tokenBudget: { type: "integer", minimum: 1, description: "Max total tokens. Omit to use the repo's default." },

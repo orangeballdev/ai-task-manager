@@ -1569,7 +1569,7 @@ async function runTaskOnce(taskId: string) {
   // External MCP servers (Settings → MCP Servers): every enabled server is handed to
   // the agent CLI. A broken config is logged and skipped rather than failing the task —
   // unlike tool access, leaving MCP servers out never widens what the agent can do.
-  // Connectors (Settings → Connectors): only the ones this task selected (Task.connectors),
+  // Connectors (the Connectors & Vault page): only the ones this task selected (Task.connectors),
   // for the task owner's connected accounts, served by the worker's localhost connectors
   // MCP server under a per-run token — the OAuth tokens never reach the agent. Like MCP
   // servers, a failure is logged and the run continues without them.

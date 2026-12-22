@@ -37,7 +37,7 @@ export interface PublicTask {
   effort: string | null;
   /** Explicit per-task tool grants/denials; tools absent follow the global default. */
   toolAccess: Record<string, boolean> | null;
-  /** Connector types the task may use (Settings → Connectors), e.g. ["gmail"]. */
+  /** Connector types the task may use (the Connectors & Vault page), e.g. ["gmail"]. */
   connectors: string[];
   /** Whether the agent may queue subtasks of its own. */
   allowSubtasks: boolean;

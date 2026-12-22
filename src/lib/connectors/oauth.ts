@@ -4,7 +4,7 @@
  * src/lib/connectors/store.ts (token refresh) and src/lib/connectors/oauth-runtime.ts
  * (sign-in). Unit-tested in src/lib/__tests__/connectors.test.ts.
  *
- * OAuth apps are configured with env vars (which win) or Settings → Connectors:
+ * OAuth apps are configured with env vars (which win) or the Connectors & Vault page:
  *   Google: CONNECTORS_GOOGLE_CLIENT_ID / CONNECTORS_GOOGLE_CLIENT_SECRET
  *   Notion: CONNECTORS_NOTION_CLIENT_ID / CONNECTORS_NOTION_CLIENT_SECRET
  * The redirect URI to register with the provider is `<app origin>/api/connectors/oauth/callback`.

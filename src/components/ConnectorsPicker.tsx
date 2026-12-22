@@ -2,7 +2,7 @@
 
 /**
  * Per-task connectors (Advanced Options → Connectors): which of the user's connected
- * accounts (Settings → Connectors) the agent may use as tools for this task. Nothing is
+ * accounts (the Connectors & Vault page) the agent may use as tools for this task. Nothing is
  * enabled that isn't ticked here; write tools also need write access on the connector.
  */
 import { useEffect, useState } from "react";
@@ -40,7 +40,7 @@ export function ConnectorsPicker({ value, onChange }: ConnectorsPickerProps) {
       <Label>Connectors</Label>
       <p className="text-xs text-muted-foreground mt-0.5 mb-2">
         Connected accounts the agent may use for this task. Read-only unless write access is switched on in{" "}
-        <Link href="/settings/connectors" className="underline">Settings → Connectors</Link>. Every call is recorded in the task log.
+        <Link href="/vault" className="underline">Connectors &amp; Vault</Link>. Every call is recorded in the task log.
       </p>
       <div className="flex flex-col gap-2">
         {CONNECTOR_TYPES.map((type) => {
@@ -68,7 +68,7 @@ export function ConnectorsPicker({ value, onChange }: ConnectorsPickerProps) {
                   <p className="mt-1 flex items-center gap-1 text-xs text-amber-500">
                     <TriangleAlert className="size-3" />
                     Not usable yet —{" "}
-                    <Link href="/settings/connectors" className="underline">connect it in Settings</Link>
+                    <Link href="/vault" className="underline">connect it on the Connectors &amp; Vault page</Link>
                     , otherwise the agent is told it&apos;s unavailable.
                   </p>
                 )}
