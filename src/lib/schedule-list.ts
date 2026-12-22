@@ -386,6 +386,14 @@ export function formatRelative(at: Date, now: Date): string {
   return diff >= 0 ? `in ${text}` : `${text} ago`;
 }
 
+/**
+ * A next run, relative: a slot already past is "due now" (the worker starts it on its next
+ * poll), never "… ago".
+ */
+export function formatNextRun(at: Date, now: Date): string {
+  return at.getTime() <= now.getTime() ? "due now" : formatRelative(at, now);
+}
+
 // ── Agenda ───────────────────────────────────────────────────────────────────────────────
 
 export interface AgendaEntry<T extends ScheduleItem> {

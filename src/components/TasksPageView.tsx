@@ -1,17 +1,15 @@
 "use client";
 
-import { RecurringTemplateList } from "@/components/RecurringTemplateList";
+import { ScheduledTasksView } from "@/components/ScheduledTasksView";
 import { TaskList } from "@/components/TaskList";
 import { UpcomingTasks } from "@/components/UpcomingTasks";
 import { taskListFilter, type TaskListFilter } from "@/lib/tasks-tabs";
 import type { Task } from "@/lib/types";
-import Link from "next/link";
-import { Flame, LayoutGrid, LayoutList, List, Table2, Webhook, Zap } from "lucide-react";
-import { useState, useMemo, useCallback } from "react";
-import { toast } from "sonner";
-import { useRouter, useSearchParams } from "next/navigation";
+import { LayoutGrid, LayoutList, List, Table2, Webhook, Zap } from "lucide-react";
+import { useMemo } from "react";
+import { useSearchParams } from "next/navigation";
 import { setViewMode, useViewMode, type ViewMode } from "@/lib/use-layout-preferences";
-import { getAnalytics } from "@/components/WebAnalytics";
+import type { RecurringSchedulesData } from "@/lib/recurring-schedules-store";
 
 export type { ViewMode } from "@/lib/use-layout-preferences";
 
@@ -78,62 +76,34 @@ function LayoutToggle({ value }: { value: ViewMode }) {
   );
 }
 
-export type InstanceStats = Record<string, { completed: number; failed: number; total: number }>;
-
 export function TasksPageView({
   tasks,
   scheduledTasks,
   webhookTasks,
   upcoming,
-  recurringTemplates,
-  instanceStats = {},
+  schedules,
+  renderedAt,
 }: {
   tasks: Task[];
   scheduledTasks: Task[];
   webhookTasks: Task[];
   /** One-off tasks waiting for their scheduled time, soonest first. */
   upcoming: Task[];
-  recurringTemplates: Task[];
-  instanceStats?: InstanceStats;
+  /** Recurring templates with their projects and latest runs (src/lib/recurring-schedules-store.ts). */
+  schedules: RecurringSchedulesData;
+  /** When the server rendered the page, so relative times match on hydration. */
+  renderedAt: string;
 }) {
-  const router = useRouter();
   const searchParams = useSearchParams();
   // The page's tab and the list's filter both live in ?tab=, so Back restores them.
   const tab = searchParams.get("tab");
   const scheduled = tab === "scheduled";
   const filter = taskListFilter(tab);
-  const [runningHailMary, setRunningHailMary] = useState(false);
   const viewMode = useViewMode();
 
   // Everything is already loaded, so a filter only changes the URL (no server round trip).
   const selectFilter = (next: TaskListFilter) =>
     window.history.replaceState(null, "", next === "all" ? "/tasks" : `/tasks?tab=${next}`);
-
-  const enabledCount = recurringTemplates.filter((t) => t.isEnabled).length;
-  const hailMaryCount = recurringTemplates.filter((t) => t.isHailMary && t.isEnabled).length;
-
-  const handleRunAllHailMary = useCallback(async () => {
-    setRunningHailMary(true);
-    try {
-      const res = await fetch("/api/tasks/bulk-hail-mary", { method: "POST" });
-      if (res.ok) {
-        const data = await res.json() as { count: number };
-        if (data.count === 0) {
-          toast.info("No enabled Hail Mary tasks to run");
-        } else {
-          getAnalytics()?.capture("task_action", { action: "hail_mary", count: data.count });
-          toast.success(`${data.count} Hail Mary task instance${data.count !== 1 ? "s" : ""} queued`);
-          router.refresh();
-        }
-      } else {
-        toast.error("Failed to run Hail Mary tasks");
-      }
-    } catch {
-      toast.error("Failed to run Hail Mary tasks");
-    } finally {
-      setRunningHailMary(false);
-    }
-  }, [router]);
 
   // "no_changes" tasks ran to completion (just without code changes), so treat them as
   // inactive alongside the other terminal statuses when counting active tasks per tab.
@@ -151,8 +121,11 @@ export function TasksPageView({
 
   return (
     <div>
+      {/* The scheduled tab has its own Table / Agenda switch (ScheduledTasksView); the saved
+          List / Grid / Table preference only applies to the other tabs. */}
+      {!scheduled && (
       <div className="mb-5 flex flex-wrap items-center gap-2">
-        {!scheduled && (
+        {(
           <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filter by source">
             <FilterChip active={filter === "all"} onClick={() => selectFilter("all")}>
               <List className="size-3.5" aria-hidden="true" />
@@ -173,6 +146,7 @@ export function TasksPageView({
         )}
         <div className="ml-auto"><LayoutToggle value={viewMode} /></div>
       </div>
+      )}
 
       {!scheduled && filter === "all" && (
         <TaskList initialTasks={allTasks} viewMode={viewMode} />
@@ -190,35 +164,7 @@ export function TasksPageView({
               <UpcomingTasks tasks={upcoming} />
             </section>
           )}
-          {recurringTemplates.length === 0 ? (
-            <div className="text-center py-16 text-muted-foreground">
-              {upcoming.length > 0 ? "No recurring tasks yet." : "No scheduled tasks yet."}{" "}
-              <Link href="/tasks/new" className="text-blue-400 hover:text-blue-300 underline">
-                Create a recurring task
-              </Link>
-            </div>
-          ) : (
-            <div className="flex flex-col gap-6">
-              <div className="flex items-center gap-2">
-                <h2 className="text-sm font-medium text-foreground">
-                  Recurring <span className="text-muted-foreground font-normal">· {enabledCount} of {recurringTemplates.length} enabled</span>
-                </h2>
-                {hailMaryCount > 0 && (
-                  <button
-                    type="button"
-                    disabled={runningHailMary}
-                    onClick={() => void handleRunAllHailMary()}
-                    className="flex items-center gap-1.5 text-xs font-medium text-orange-400 hover:text-orange-300 transition-colors disabled:opacity-50 disabled:cursor-not-allowed ml-auto"
-                    title={`Run all ${hailMaryCount} Hail Mary task${hailMaryCount !== 1 ? "s" : ""} now`}
-                  >
-                    <Flame size={13} />
-                    {runningHailMary ? "Running…" : `Run Hail Mary (${hailMaryCount})`}
-                  </button>
-                )}
-              </div>
-              <RecurringTemplateList initialTemplates={recurringTemplates} instanceStats={instanceStats} viewMode={viewMode} />
-            </div>
-          )}
+          <ScheduledTasksView initial={schedules} renderedAt={renderedAt} />
         </div>
       )}
 

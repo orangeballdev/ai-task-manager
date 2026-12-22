@@ -9,6 +9,17 @@ user-noticeable fixes. Each entry is a `## YYYY-MM-DD · Title` heading, a one-p
 summary (shown on the homepage and in the feed), then optional detail. Link docs pages
 as root paths, e.g. `/docs/teams`.
 
+## 2026-12-22 · A scheduled tasks page that scales to dozens of jobs
+
+The Scheduled tab now groups your recurring tasks by project in a compact table, so you can see at a glance what runs next, what runs today and whether the last run of each job worked, even with 50 or more schedules.
+
+- Schedules read in plain English ("Daily at 08:30", "Thursdays at 10:00"), with the cron expression and the server's time zone on hover.
+- Each project's header shows how many schedules it has, how many are on, the next run, and a warning when a latest run failed or is waiting for approval. Collapse the ones you don't need; the page remembers.
+- Search by name and filter by project, on/off or "needs attention". Filters are kept in the link, so Back and shared links work.
+- An Agenda view lists the runs coming up in the next 7 days, day by day, across projects.
+- Select a whole project to switch it off, run it or edit it in one go. "Select all" only picks what the filters show.
+- New and deleted schedules appear without reloading, and phones get compact two-line rows.
+
 ## 2026-12-22 · Run a recurring task now from MCP, the API and the chat
 
 You can now start a recurring task on demand from Claude Code or any other MCP client, the REST API or the assistant chat, just like the Run now button. It's the quickest way to try out a new scheduled job without making a one-off copy of it.

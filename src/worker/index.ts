@@ -3133,6 +3133,8 @@ async function triggerRecurringTasks() {
       // allotted number of instances it stays in the list (so the UI can show "5 / 5 runs")
       // but never fires again unless the user raises the cap or resets the counter.
       if (hasReachedRunLimit(t)) continue;
+      // The scheduled tasks page shows this same slot as the next run: keep nextRunAt() in
+      // src/lib/schedule-list.ts in step with any change here.
       const interval = CronExpressionParser.parse(t.cronExpression!, {
         currentDate: t.lastScheduledAt ?? t.createdAt,
       });

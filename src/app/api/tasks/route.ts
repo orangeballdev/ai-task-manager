@@ -16,6 +16,7 @@ import { existingTeamId } from "@/lib/teams";
 import { createTaskFromInput } from "@/lib/task-actions";
 import { getCurrentSession } from "@/lib/auth/session";
 import { reviewSearchClauses } from "@/lib/review-only";
+import { loadRecurringSchedules } from "@/lib/recurring-schedules-store";
 
 type TaskWithProvider = { aiProvider?: { isEnabled?: boolean } | null; [key: string]: unknown };
 
@@ -52,6 +53,11 @@ export async function GET(req: NextRequest) {
       take: 20,
     });
     return NextResponse.json(tasks);
+  }
+
+  // The scheduled tasks page's poll: templates with their project, latest run and the server's zone.
+  if (type === "recurring-schedules") {
+    return NextResponse.json(await loadRecurringSchedules());
   }
 
   if (type === "recurring-templates") {

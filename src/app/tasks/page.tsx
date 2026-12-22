@@ -6,13 +6,10 @@ import { RememberTasksView } from "@/components/RememberTasksView";
 import { TasksTabs } from "@/components/TasksTabs";
 import { loadTasksTabs } from "@/lib/tasks-tabs-store";
 import { upcomingTasks } from "@/lib/tasks-tabs";
+import { loadRecurringSchedules } from "@/lib/recurring-schedules-store";
 import type { Task } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
-
-function thirtyDaysAgo(): Date {
-  return new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
-}
 
 export default async function TasksPage({ searchParams }: { searchParams: Promise<{ tab?: string }> }) {
   const [{ tab }, tabs] = await Promise.all([searchParams, loadTasksTabs()]);
@@ -25,7 +22,7 @@ export default async function TasksPage({ searchParams }: { searchParams: Promis
 
   const taskInclude = { repos: true, aiProvider: { select: { name: true, type: true, model: true } }, dependsOn: { select: { id: true, title: true, status: true } } };
 
-  const [adHocTasks, scheduledTasks, webhookTasks, recurringTemplates, defaultProvider, recentInstances, smartPickerSetting] = await Promise.all([
+  const [adHocTasks, scheduledTasks, webhookTasks, schedules, defaultProvider, smartPickerSetting] = await Promise.all([
     prisma.task.findMany({
       where: {
         isRecurringTemplate: false,
@@ -47,20 +44,8 @@ export default async function TasksPage({ searchParams }: { searchParams: Promis
           orderBy: { updatedAt: "desc" },
         })
       : Promise.resolve([]),
-    prisma.task.findMany({
-      where: { isRecurringTemplate: true },
-      include: { repos: true, aiProvider: { select: { name: true, type: true, model: true } } },
-      orderBy: [{ isEnabled: "desc" }, { createdAt: "desc" }],
-    }),
+    loadRecurringSchedules(),
     getProvider().then((r) => r.provider),
-    prisma.task.findMany({
-      where: {
-        isRecurringTemplate: false,
-        recurringTemplateId: { not: null },
-        createdAt: { gte: thirtyDaysAgo() },
-      },
-      select: { recurringTemplateId: true, status: true },
-    }),
     prisma.setting.findUnique({ where: { key: "smart_provider_picker" } }),
   ]);
 
@@ -78,17 +63,6 @@ export default async function TasksPage({ searchParams }: { searchParams: Promis
     return { ...t, aiProvider: defaultProvider ?? null };
   });
 
-  // Aggregate per-template instance success/failure counts (last 30 days)
-  const instanceStats: Record<string, { completed: number; failed: number; total: number }> = {};
-  for (const inst of recentInstances as { recurringTemplateId: string | null; status: string }[]) {
-    if (!inst.recurringTemplateId) continue;
-    const s = instanceStats[inst.recurringTemplateId] ?? { completed: 0, failed: 0, total: 0 };
-    s.total += 1;
-    if (inst.status === "completed" || inst.status === "no_changes") s.completed += 1;
-    else if (inst.status === "failed" || inst.status === "killed" || inst.status === "timedout") s.failed += 1;
-    instanceStats[inst.recurringTemplateId] = s;
-  }
-
   return (
     <div className="w-full">
       <RememberTasksView view="list" />
@@ -102,8 +76,8 @@ export default async function TasksPage({ searchParams }: { searchParams: Promis
         scheduledTasks={injectProvider(scheduledTasks) as unknown as Task[]}
         webhookTasks={injectProvider(webhookTasks) as unknown as Task[]}
         upcoming={upcomingTasks([...adHocTasks, ...scheduledTasks, ...webhookTasks] as unknown as Task[])}
-        recurringTemplates={recurringTemplates as unknown as Task[]}
-        instanceStats={instanceStats}
+        schedules={schedules}
+        renderedAt={new Date().toISOString()}
       />
     </div>
   );

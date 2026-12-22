@@ -7,6 +7,7 @@ import {
   dayKey,
   filterSchedules,
   formatExactTime,
+  formatNextRun,
   formatRelative,
   groupSchedules,
   lastRunState,
@@ -211,6 +212,8 @@ describe("times", () => {
     assert.equal(formatRelative(new Date(NOW.getTime() + 20 * 3_600_000), NOW), "in 20 h");
     assert.equal(formatRelative(new Date(NOW.getTime() - 2 * 86_400_000), NOW), "2 days ago");
     assert.equal(formatExactTime(new Date("2026-12-22T08:30:00Z"), UTC), "Tue 22 Dec 2026, 08:30 (UTC)");
+    assert.equal(formatNextRun(new Date(NOW.getTime() - 3_600_000), NOW), "due now");
+    assert.equal(formatNextRun(new Date(NOW.getTime() + 5 * 60_000), NOW), "in 5 min");
     assert.equal(dayKey(new Date("2026-12-22T23:30:00Z"), "Asia/Tokyo"), "2026-12-23");
   });
 });
