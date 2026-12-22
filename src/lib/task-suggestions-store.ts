@@ -167,8 +167,8 @@ async function plannedTaskFields(
 /**
  * Accept a proposal: creates a real task on the proposal's repo through createTaskFromInput(),
  * so the repo's saved defaults (priority, effort, budgets, provider/model, labels, team, git mode,
- * branch) apply exactly as for any other new task. `start: false` (default) parks it in the
- * backlog (disabled, To Do); `start: true` queues it at once. `title`/`description` edit it first.
+ * branch) apply exactly as for any other new task. Accepting is the go-ahead, so the task is queued
+ * at once; `start: false` parks it in the backlog instead (disabled, To Do). `title`/`description` edit it first.
  * A task the agent planned (`taskPlan`) is created as planned: all its repos, context, the agent's
  * team and budget headroom, and its dependency — which must be decided first.
  */
@@ -203,7 +203,7 @@ export async function acceptProposal(
     ...(p.repoUrl ? {} : { outputType: "result" }),
     // Proposals from an agent's cycle become the agent's tasks (its budgets, its triggers).
     agentId: p.agentId ?? null,
-    autoStart: body.start === true,
+    autoStart: body.start !== false,
     ...(planned?.ok ? planned.value.fields : {}),
   });
   if (!created.ok) {

@@ -244,6 +244,16 @@ describe("decide_inbox_item", () => {
     assert.equal((await prisma.approvalRequest.findUnique({ where: { id: req.id } })).status, "approved");
   });
 
+  it("approving a proposal enables and queues its task straight away", async () => {
+    const agent = await newAgent();
+    const p = await newProposal(agent.id);
+    const r = await call("decide_inbox_item", { id: `proposal:${p.id}`, decision: "approve" });
+    assert.equal(r.isError, false, r.text);
+    const accepted = await prisma.taskProposal.findUnique({ where: { id: p.id } });
+    const task = await prisma.task.findUnique({ where: { id: accepted.taskId } });
+    assert.deepEqual([task.isEnabled, task.status, task.agentId], [true, "pending", agent.id]);
+  });
+
   it("dismisses a proposal (no replies), saves a memory note and dismisses a voice rule", async () => {
     const agent = await newAgent();
     const p = await newProposal(agent.id);

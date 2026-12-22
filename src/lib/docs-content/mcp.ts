@@ -211,7 +211,7 @@ export const MCP_USE_CASES: { id: string; title: string; intro: string; prompts:
       "proposed regularly, create an agent with that repository, a goal and a schedule (create_agent). Repositories " +
       "have no scans of their own. Each proposal has a title, agent-ready instructions, why it's worth doing, a size " +
       "(XS–L), a category and the agent that proposed it. list_task_proposals reads them (filter by status, repoUrl or " +
-      "agentId); accept_task_proposal turns one into a backlog task for that agent (start: true runs it at once, " +
+      "agentId); accept_task_proposal turns one into a task for that agent and queues it at once (start: false leaves it in the backlog, " +
       "title/description edit it first); dismiss_task_proposal declines it with an optional reason. Proposals left by " +
       "the old per-repository scans can still be accepted or dismissed.",
     prompts: [

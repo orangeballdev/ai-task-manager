@@ -132,9 +132,9 @@ describe("items from rows", () => {
     assert.deepEqual(itemsForTask(task({ status: "awaiting_approval", toolRequest: toolRequest("installing") }), AGENT), []);
   });
 
-  it("an agent proposal becomes a proposal item with Accept / Dismiss and no reply", () => {
+  it("an agent proposal becomes a proposal item with Approve & start / Dismiss and no reply", () => {
     const it = proposalItem({ id: "p1", title: "Add tests", description: "Write tests for X.", rationale: "X is untested.", size: "s", category: "tests", repoAlias: "api", repoUrl: "u", agentId: "ag1", createdAt: NOW }, AGENT);
-    assert.deepEqual([it.id, it.type, it.summary, it.actions.primary.label, it.actions.secondary.label, it.actions.reply], ["proposal:p1", "proposal", "X is untested.", "Accept", "Dismiss", null]);
+    assert.deepEqual([it.id, it.type, it.summary, it.actions.primary.label, it.actions.secondary.label, it.actions.reply], ["proposal:p1", "proposal", "X is untested.", "Approve & start", "Dismiss", null]);
     assert.equal(it.href, "/agents/ag1");
   });
 

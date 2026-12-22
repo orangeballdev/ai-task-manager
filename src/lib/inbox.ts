@@ -431,9 +431,7 @@ export function proposalItem(p: InboxProposalRow, agent: InboxAgentRef | null): 
     repos,
     href: agent ? agent.href : "/suggested-tasks",
     actions: {
-      primary: plan
-        ? { decision: "approve", label: "Approve & start", feedback: "none", done: "Approved" }
-        : { decision: "approve", label: "Accept", feedback: "none", done: "Accepted" },
+      primary: { decision: "approve", label: "Approve & start", feedback: "none", done: "Approved" },
       secondary: { decision: "reject", label: "Dismiss", feedback: "optional", done: "Dismissed" },
       reply: null,
     },

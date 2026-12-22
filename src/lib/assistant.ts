@@ -105,8 +105,8 @@ export const CHAT_CONFIRMATION: Readonly<Record<string, ConfirmationRule>> = {
   dismiss_rule_suggestion: false,
   snooze_rule_suggestion: (args) => args.id === undefined,
   // Suggested tasks: accepting one into the backlog or dismissing one is a single reversible
-  // decision; several at once, or starting the task (it spends), asks.
-  accept_task_proposal: (args) => isBulk("ids")(args) || args.start === true,
+  // decision; several at once, or starting the task (the default — it spends), asks.
+  accept_task_proposal: (args) => isBulk("ids")(args) || args.start !== false,
   dismiss_task_proposal: isBulk("ids"),
   // Agents: creating or reconfiguring one sets up work that spends on its own schedule, so it
   // asks; waking one, or giving it one task, runs a single budget-capped piece of work at once; deleting asks.

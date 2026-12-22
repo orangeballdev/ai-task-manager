@@ -53,7 +53,6 @@ import { decideApprovalRequest, decideTeamApproval, decideToolRequest, reviewTas
 import { loadPendingApprovalRequests } from "./approval-rules-store";
 import { alwaysAllowTarget, APPROVAL_ACTION_META, isApprovalAction } from "./approval-rules";
 import { acceptProposal, dismissProposal } from "./task-suggestions-store";
-import { parseTaskPlan } from "./task-suggestions";
 import { approveMemoryNote, discardMemoryNote, loadPendingMemoryNotes } from "./agent-memory-store";
 import { estimateTokens } from "./agent-memory";
 import { approveVoiceSuggestion, dismissVoiceSuggestion, loadPendingVoiceSuggestions } from "./voice-store";
@@ -176,10 +175,8 @@ const proposalProvider: InboxProvider = {
   async decide(_kind, ref, decision, feedback, ctx) {
     if (decision === "reply") return fail(400, "invalid_request", "A proposal can't be replied to — dismiss it with a reason instead.");
     if (decision === "approve") {
-      // A task the agent planned starts on approval, as it would have without the setting; an idea goes to the backlog.
-      const row = await prisma.taskProposal.findUnique({ where: { id: ref }, select: { taskPlan: true } });
-      const start = parseTaskPlan(row?.taskPlan) !== null;
-      return done(await acceptProposal(ref, { start }, ctx.userId ?? null), start ? "Approved — the task is queued." : "Accepted — it's in the backlog as a task.");
+      // Approving is the go-ahead: the task is enabled and queued straight away.
+      return done(await acceptProposal(ref, { start: true }, ctx.userId ?? null), "Approved — the task is queued.");
     }
     return done(await dismissProposal(ref, { reason: feedback ?? undefined }), "Dismissed.");
   },

@@ -1174,16 +1174,15 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     summary: "Accept a suggested task",
     description:
       "Creates a real task on the proposal's repository with the repo's saved defaults (priority, effort, budgets, " +
-      "provider/model, labels, team, git mode); an agent's proposal becomes that agent's task. By default it's parked in " +
-      "the backlog (To Do, not started); `start: true` " +
-      "queues it at once. Pass `title` / `description` to edit it first. 409 if the proposal was already decided.",
+      "provider/model, labels, team, git mode); an agent's proposal becomes that agent's task. The task is queued at once; " +
+      "`start: false` parks it in the backlog instead (To Do, not started). Pass `title` / `description` to edit it first. 409 if the proposal was already decided.",
     pathParams: [{ name: "id", type: "string", required: true, description: "Proposal id." }],
     bodyParams: [
-      { name: "start", type: "boolean", description: "Start the task immediately (default false: backlog)." },
+      { name: "start", type: "boolean", description: "Queue the task at once (default true); false leaves it in the backlog." },
       { name: "title", type: "string", description: "Edited title." },
       { name: "description", type: "string", description: "Edited description (the agent's instructions)." },
     ],
-    bodyExample: JSON.stringify({ start: true }, null, 2),
+    bodyExample: JSON.stringify({ title: "Upgrade lodash to v5" }, null, 2),
     successStatus: 200,
     responseExample: JSON.stringify({ data: { proposal: { ...PROPOSAL_EXAMPLE, status: "accepted", taskId: "clt9task0001", decidedAt: "2026-12-21T09:00:00.000Z" }, task: { id: "clt9task0001", title: PROPOSAL_EXAMPLE.title, status: "pending", isEnabled: true } } }, null, 2),
   },
@@ -1209,7 +1208,7 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     bodyParams: [
       { name: "ids", type: "string[]", required: true, description: "Proposal ids." },
       { name: "action", type: "string", required: true, description: "accept or dismiss." },
-      { name: "start", type: "boolean", description: "accept: start the tasks at once." },
+      { name: "start", type: "boolean", description: "accept: queue the tasks at once (default true); false leaves them in the backlog." },
       { name: "reason", type: "string", description: "dismiss: the reason, for all of them." },
     ],
     bodyExample: JSON.stringify({ ids: ["cmprop0001", "cmprop0002"], action: "dismiss", reason: "Not now" }, null, 2),

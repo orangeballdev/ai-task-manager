@@ -76,13 +76,13 @@ async function seedProposal(title = "Fix XSS in comment renderer") {
 }
 
 describe("accept and dismiss", () => {
-  it("accept creates a disabled backlog task with the repo's defaults; twice is a conflict (a proposal from the old per-repo scans)", async () => {
+  it("accept queues a task with the repo's defaults; twice is a conflict (a proposal from the old per-repo scans)", async () => {
     await saveRepo(API, { defaultPriority: "high", defaultLabels: ["backend"] });
     const p = await seedProposal();
     const r = await store.acceptProposal(p.id);
     assert.ok(r.ok, JSON.stringify(r));
     const task = await prisma.task.findUnique({ where: { id: r.value.task.id }, include: { repos: true } });
-    assert.equal(task.isEnabled, false);
+    assert.equal(task.isEnabled, true);
     assert.equal(task.status, "pending");
     assert.equal(task.priority, "high");
     assert.match(task.labels, /backend/);
@@ -94,6 +94,14 @@ describe("accept and dismiss", () => {
 
     const again = await store.acceptProposal(p.id);
     assert.ok(!again.ok && again.status === 409);
+  });
+
+  it("start: false parks the task in the backlog", async () => {
+    await saveRepo(API);
+    const p = await seedProposal();
+    const r = await store.acceptProposal(p.id, { start: false });
+    assert.ok(r.ok);
+    assert.equal((await prisma.task.findUnique({ where: { id: r.value.task.id } })).isEnabled, false);
   });
 
   it("accept & start queues the task, with the user's edits", async () => {

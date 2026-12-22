@@ -1851,7 +1851,7 @@ export const MCP_INSTRUCTIONS = [
     "its later tasks within a token budget. list_repo_memory reads them; add_repo_memory, update_repo_memory " +
     "(edit, pin, archive) and delete_repo_memory manage them; update_repository memoryEnabled switches it per repo.",
   "Agents can propose to-do tasks instead of creating them (suggested tasks). list_task_proposals reads them; " +
-    "accept_task_proposal turns one into a task (backlog by default, start: true to run it) and dismiss_task_proposal " +
+    "accept_task_proposal turns one into a task (queued at once; start: false leaves it in the backlog) and dismiss_task_proposal " +
     "declines it with an optional reason. Repositories have no suggested-task scans, default connectors or approval " +
     "rules of their own: proposing work, connectors (MCP servers, list_mcp_servers) and guardrails are set on agents (create_agent, update_agent, " +
     "create_approval_rule with scope agent), and Vault secrets are granted to them with grant_agent_secret / revoke_agent_secret.",

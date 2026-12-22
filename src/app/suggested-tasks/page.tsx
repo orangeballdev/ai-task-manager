@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { Check, ChevronDown, Lightbulb, Pencil, Play, X } from "lucide-react";
+import { ChevronDown, Lightbulb, Pencil, Play, X } from "lucide-react";
 import { fetchJson } from "@/lib/fetch-json";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -114,7 +114,7 @@ export default function SuggestedTasksPage() {
           <h1 className="text-2xl font-bold">Suggested tasks</h1>
           <p className="text-sm text-muted-foreground mt-0.5">
             To-dos your <Link href="/agents" className="underline underline-offset-2">agents</Link> proposed instead of
-            starting them. Accept one to add it to the backlog as that agent&apos;s task (or start it straight away), or
+            starting them. Approve one to start it straight away as that agent&apos;s task, add it to the backlog for later, or
             dismiss it. To have a repository&apos;s work proposed regularly, give an agent that repository, a goal and a schedule.
           </p>
         </div>
@@ -156,7 +156,7 @@ export default function SuggestedTasksPage() {
           {selected.size > 0 && (
             <>
               <Button size="sm" disabled={bulkBusy} onClick={() => void bulk("accept")}>
-                <Check className="size-4 mr-1.5" />Accept selected
+                <Play className="size-4 mr-1.5" />Approve &amp; start selected
               </Button>
               <Button size="sm" variant="ghost" disabled={bulkBusy} onClick={() => void bulk("dismiss")}>
                 <X className="size-4 mr-1.5" />Dismiss selected
@@ -217,7 +217,7 @@ function ProposalCard({ p, selected, onSelect, onDone }: { p: PublicProposal; se
       if (!res.ok) { toast.error(data.error ?? "Failed"); return; }
       if (action === "accept") {
         const taskId = data.task?.id as string | undefined;
-        toast.success(body.start ? "Task created and started" : "Task added to the backlog", {
+        toast.success(body.start ? "Approved — the task is queued" : "Task added to the backlog", {
           action: taskId ? { label: "Open", onClick: () => router.push(`/tasks/${taskId}`) } : undefined,
         });
       } else {
@@ -310,11 +310,11 @@ function ProposalCard({ p, selected, onSelect, onDone }: { p: PublicProposal; se
 
         {pending && !dismissing && (
           <div className="flex flex-wrap gap-2">
-            <Button size="sm" disabled={busy || (editing && !description.trim())} onClick={() => void act("accept", { ...edits, start: false })}>
-              <Check className="size-4 mr-1.5" />Accept
+            <Button size="sm" disabled={busy || (editing && !description.trim())} onClick={() => void act("accept", { ...edits, start: true })}>
+              <Play className="size-4 mr-1.5" />Approve &amp; start
             </Button>
-            <Button size="sm" variant="outline" disabled={busy || (editing && !description.trim())} onClick={() => void act("accept", { ...edits, start: true })}>
-              <Play className="size-4 mr-1.5" />Accept &amp; start
+            <Button size="sm" variant="outline" disabled={busy || (editing && !description.trim())} onClick={() => void act("accept", { ...edits, start: false })}>
+              Add to backlog
             </Button>
             {editing ? (
               <Button size="sm" variant="ghost" disabled={busy} onClick={() => { setEditing(false); setTitle(p.title); setDescription(p.description); }}>

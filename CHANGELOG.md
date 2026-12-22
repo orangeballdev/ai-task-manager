@@ -14,6 +14,7 @@ as root paths, e.g. `/docs/teams`.
 You can now have an agent ask before it creates any task. Each task it plans waits in your Inbox with its full instructions, and only runs once you approve it.
 
 - Turn on "Ask me before creating tasks" when you create or edit an agent. It's off by default.
+- Approving an agent's own suggestion now starts it straight away too, instead of leaving it in the backlog.
 - Dismiss a task with a reason and the agent sees it the next time it plans.
 - Tasks you give the agent yourself still start right away.
 
