@@ -367,7 +367,9 @@ export class CliProvider implements Provider {
       const cliArgs = ["--system-prompt", prompt.system, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--dangerously-skip-permissions"];
       if (this.model) cliArgs.push("--model", this.model);
       if (this.effort) cliArgs.push("--effort", this.effort);
-      // Settings → MCP Servers: additive to any .mcp.json the cloned repos bring along.
+      // Settings → MCP Servers, through the worker's relay — and nothing else: a repo's .mcp.json or
+      // the signed-in account's own connectors would bypass the approval rules.
+      cliArgs.push("--strict-mcp-config");
       if (this.mcp?.claudeConfigPath) cliArgs.push("--mcp-config", this.mcp.claudeConfigPath);
       if (resume) {
         cliArgs.push("--resume", resume.sessionId);

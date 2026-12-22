@@ -14,7 +14,7 @@
 // Vocabulary
 // ---------------------------------------------------------------------------------------
 
-export const APPROVAL_ACTIONS = ["push_protected_branch", "public_post", "external_message", "cost_over", "use_secret"] as const;
+export const APPROVAL_ACTIONS = ["push_protected_branch", "public_post", "external_message", "cost_over", "use_secret", "external_tool"] as const;
 export type ApprovalAction = (typeof APPROVAL_ACTIONS)[number];
 
 /** When the gate for an action runs. */
@@ -74,6 +74,12 @@ export const APPROVAL_ACTION_META: Record<ApprovalAction, ApprovalActionMeta> = 
     description: "Before a task runs with access to a connected account, an MCP server's credentials, an agent tool token or a vault secret, it asks.",
     phase: "before_run",
     onReject: "The task runs without those credentials, and the agent is told why.",
+  },
+  external_tool: {
+    label: "Act through an external connection",
+    description: "Before an agent uses an MCP server's tool that can change something, the app blocks the call and asks with the exact details. Tools the server marks as read-only aren't affected.",
+    phase: "during_run",
+    onReject: "The call isn't made; the task goes back to the agent with your reason.",
   },
 };
 
@@ -148,6 +154,8 @@ export interface RuleConfig {
   requireWhenUnknown?: boolean;
   /** use_secret: secret ids or globs ("connector:gmail", "mcp:*", "tool:github-cli", "vault:stripe-*"); empty = any. */
   secrets?: string[];
+  /** external_tool: "<server>/<tool>" names or globs ("whosfree/*"); empty = any. */
+  tools?: string[];
 }
 
 type Ok<T> = { ok: true; value: T };
@@ -209,6 +217,16 @@ export function normalizeRuleConfig(action: ApprovalAction, effect: RuleEffect, 
     }
     return { ok: true, value: { secrets: s.value } };
   }
+  if (action === "external_tool") {
+    const t = stringList(obj.tools, "config.tools", 100, 300);
+    if (!t.ok) return t;
+    for (const id of t.value) {
+      if (id !== "*" && !/^[A-Za-z0-9_*-]+\/[^\s/][^\s]*$/.test(id)) {
+        return { ok: false, error: `'${id}' isn't a tool — use <server>/<tool>, e.g. support/reply_to_ticket or support/* (* matches anything).` };
+      }
+    }
+    return { ok: true, value: { tools: t.value } };
+  }
   return { ok: true, value: {} };
 }
 
@@ -248,7 +266,8 @@ export type ApprovalSubject =
   | { action: "public_post" }
   | { action: "external_message" }
   | { action: "cost_over"; estimateUsd: number | null }
-  | { action: "use_secret"; secret: string };
+  | { action: "use_secret"; secret: string }
+  | { action: "external_tool"; tool: string; readOnly: boolean };
 
 /** Glob with `*` only (matches any run of characters, slashes included). */
 export function globMatch(pattern: string, value: string, caseInsensitive = false): boolean {
@@ -288,6 +307,12 @@ export function ruleMatchesSubject(rule: ApprovalRuleLike, subject: ApprovalSubj
     case "use_secret": {
       const list = c.secrets ?? [];
       return list.length === 0 || list.some((p) => globMatch(p, subject.secret, true));
+    }
+    case "external_tool": {
+      const list = c.tools ?? [];
+      // A read-only tool is only covered when a rule names it exactly.
+      if (subject.readOnly) return list.includes(subject.tool);
+      return list.length === 0 || list.some((p) => globMatch(p, subject.tool));
     }
     default:
       return true;
@@ -360,6 +385,11 @@ export function describeRule(rule: ApprovalRuleLike, scopeName?: string | null):
     case "use_secret": {
       const s = c.secrets?.length ? c.secrets.join(", ") : "any stored secret";
       what = allow ? `using ${s} is allowed without approval` : `using ${s} needs approval`;
+      break;
+    }
+    case "external_tool": {
+      const t = c.tools?.length ? c.tools.join(", ") : "any external connection's tools that can change something";
+      what = allow ? `using ${t} is allowed without approval` : `using ${t} needs approval`;
       break;
     }
     default:
@@ -648,6 +678,8 @@ export function buildApprovalRulesPromptSection(input: {
   protectedBranches?: string[];
   /** Connector tools that are blocked until approved (e.g. gmail_send_message). */
   gatedTools?: string[];
+  /** MCP server tools that can change something are blocked until approved. */
+  externalTools?: boolean;
 }): string {
   const agentActions = input.actions.filter((a) => ACTION_PROMPT[a]);
   const lines: string[] = [];
@@ -670,6 +702,13 @@ export function buildApprovalRulesPromptSection(input: {
     lines.push(
       "",
       `These tools are blocked until the user approves each call: ${input.gatedTools.map((t) => `\`${t}\``).join(", ")}. Calling one submits that exact call for approval and returns an error saying so — don't retry it; finish the rest of your work and end your turn. Once it's approved, call it again with exactly the same arguments.`,
+    );
+  }
+  if (input.externalTools) {
+    lines.push(
+      "",
+      "Tools of the connected MCP servers that can change something are blocked by the app until the user approves the exact call; read-only tools work as usual. When you need one, call it once with its final arguments: that submits it for approval and returns an error saying so. " +
+        `Don't also describe that call in \`${APPROVAL_REQUESTS_FILE}\`, don't retry it and don't look for another way to do it. Finish the rest of your work and end your turn. Once it's approved you're given the exact arguments to call it with; an approval works for one call.`,
     );
   }
   if (input.protectedBranches && input.protectedBranches.length > 0) {
@@ -695,7 +734,10 @@ export function buildApprovalDecisionsPromptSection(decided: RequestRowLike[]): 
         : r.action === "use_secret"
         ? "You have that access in this run."
         : "";
-      return `- **Approved:** ${r.title}.${how ? ` ${how}` : ""}${note ? ` The user's note: ${note}` : ""}`;
+      // A resumed run may be a new session that no longer has the call it asked for.
+      const args = r.action === "external_tool" ? parsePayload<{ args?: unknown }>(r.payload).args : undefined;
+      const exact = args !== undefined ? `\n  Arguments: \`\`${JSON.stringify(args)}\`\`` : "";
+      return `- **Approved:** ${r.title}.${how ? ` ${how}` : ""}${note ? ` The user's note: ${note}` : ""}${exact}`;
     }
     const reason = note ? ` Reason: ${note}` : " No reason was given.";
     const after = r.action === "use_secret"

@@ -12,7 +12,8 @@
  *
  * `prepareConnectors()` resolves a task's selection against the task owner's connected
  * accounts and returns the MCP server entry, prompt section and log summary for
- * runTask(). Every tool call is written to the task log (formatAuditLine()).
+ * runTask(). The MCP relay (src/lib/mcp-relay-runtime.ts) registers a run's external MCP
+ * servers on the same host. Every tool call is written to the task log (formatAuditLine()).
  */
 import http from "http";
 import crypto from "crypto";
@@ -35,11 +36,18 @@ import {
 import { getConnectorType, normalizeConnectorSelection, type ConnectorRow } from "./registry";
 import { createConnectorApi, ownerWhere, toRunConnector } from "./store";
 
-const MAX_BODY_BYTES = 2 * 1024 * 1024;
+const MAX_BODY_BYTES = 16 * 1024 * 1024;
+/** A reply slower than this switches to an event stream with keep-alives, so clients don't time out. */
+const SLOW_REPLY_MS = 10_000;
+
+/** What a run token leads to: the connectors server, or the relay in front of one external server. */
+export interface HostedMcpServer {
+  handle(payload: unknown): ReturnType<ConnectorMcpServer["handle"]>;
+}
 
 interface RunEntry {
   taskId: string;
-  server: ConnectorMcpServer;
+  server: HostedMcpServer;
 }
 
 const runs = new Map<string, RunEntry>();
@@ -75,6 +83,19 @@ function send(res: http.ServerResponse, status: number, body?: unknown) {
   res.writeHead(status, { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(json) }).end(json);
 }
 
+async function streamReply(res: http.ServerResponse, work: ReturnType<HostedMcpServer["handle"]>) {
+  res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache" });
+  res.write(": waiting\n\n");
+  const beat = setInterval(() => res.write(": waiting\n\n"), SLOW_REPLY_MS);
+  try {
+    const reply = await work;
+    for (const m of reply === null ? [] : Array.isArray(reply) ? reply : [reply]) res.write(`event: message\ndata: ${JSON.stringify(m)}\n\n`);
+  } finally {
+    clearInterval(beat);
+    res.end();
+  }
+}
+
 async function handle(req: http.IncomingMessage, res: http.ServerResponse) {
   const url = new URL(req.url ?? "/", "http://127.0.0.1");
   if (url.pathname !== "/mcp") return send(res, 404, { error: "not found" });
@@ -90,7 +111,16 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse) {
   } catch {
     return send(res, 400, parseErrorResponse());
   }
-  const reply = await entry.server.handle(payload);
+  const work = entry.server.handle(payload);
+  if (/text\/event-stream/i.test(req.headers.accept ?? "")) {
+    let timer: NodeJS.Timeout | undefined;
+    const slow = await Promise.race([
+      work.then(() => false),
+      new Promise<true>((resolve) => { timer = setTimeout(() => resolve(true), SLOW_REPLY_MS); }),
+    ]).finally(() => clearTimeout(timer));
+    if (slow) return streamReply(res, work);
+  }
+  const reply = await work;
   if (reply === null) return send(res, 202);
   return send(res, 200, reply);
 }
@@ -121,7 +151,7 @@ function ensureServer(): Promise<{ port: number }> {
 }
 
 /** Registers a run's connectors; returns the URL + bearer token for the agent and a release function. */
-export async function registerConnectorRun(taskId: string, server: ConnectorMcpServer): Promise<{ url: string; token: string; release: () => void }> {
+export async function registerConnectorRun(taskId: string, server: HostedMcpServer): Promise<{ url: string; token: string; release: () => void }> {
   const { port } = await ensureServer();
   const token = crypto.randomBytes(32).toString("base64url");
   const key = tokenKey(token);

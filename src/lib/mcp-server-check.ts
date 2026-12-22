@@ -15,6 +15,9 @@
  *
  * Runs in the app process, so stdio commands are started on the app host — the
  * same image as the worker in the Docker/Helm deployments.
+ *
+ * The same sessions carry agent runs' calls through the MCP relay (openMcpSession(), used by
+ * src/lib/mcp-relay-runtime.ts).
  */
 import { httpFetch } from "./http-fetch";
 import { spawn } from "child_process";
@@ -41,10 +44,25 @@ type JsonRpcMessage = {
 };
 
 /** One connected session: send a request and wait for its answer, or send a notification. */
-interface McpSession {
+export interface McpSession {
   request(method: string, params: unknown): Promise<unknown>;
   notify(method: string, params?: unknown): Promise<void>;
   close(): Promise<void>;
+}
+
+/** The server itself answered with a JSON-RPC error (the connection works). */
+export class McpRpcError extends McpTestError {}
+
+export interface McpSessionOptions {
+  /** stdio only: working directory and base environment of the command (default: this process's). */
+  cwd?: string;
+  env?: NodeJS.ProcessEnv;
+}
+
+/** Opens a session over the server's transport. The caller sends `initialize` and closes it. */
+export async function openMcpSession(server: McpServerConfig, signal: AbortSignal, opts: McpSessionOptions = {}): Promise<McpSession> {
+  if (server.transport === "stdio") return openStdioSession(server, signal, opts);
+  return server.transport === "sse" ? openSseSession(server, signal) : openHttpSession(server, signal);
 }
 
 const CLIENT_INFO = { name: "ai-task-manager", version: "1.0.0" };
@@ -61,11 +79,7 @@ export async function testMcpServer(server: McpServerConfig, timeoutMs = MCP_TES
 
   try {
     const run = async (): Promise<McpTestResult> => {
-      session = server.transport === "stdio"
-        ? openStdioSession(server, controller.signal)
-        : server.transport === "sse"
-          ? await openSseSession(server, controller.signal)
-          : openHttpSession(server, controller.signal);
+      session = await openMcpSession(server, controller.signal);
 
       const init = (await session.request("initialize", {
         protocolVersion: MCP_TEST_PROTOCOL_VERSION,
@@ -112,19 +126,20 @@ function toTestError(err: unknown): McpTestError {
   return new McpTestError(`Couldn't connect: ${msg}${cause && !msg.includes(cause) ? ` (${cause})` : ""}`);
 }
 
-function rpcError(method: string, error: NonNullable<JsonRpcMessage["error"]>): McpTestError {
+function rpcError(method: string, error: NonNullable<JsonRpcMessage["error"]>): McpRpcError {
   const text = `${method} returned error ${error.code}: ${error.message}`;
-  return new McpTestError(text, isAuthErrorMessage(error.message) ? "auth_required" : "error");
+  return new McpRpcError(text, isAuthErrorMessage(error.message) ? "auth_required" : "error");
 }
 
 // ---------------------------------------------------------------------------
 // stdio
 // ---------------------------------------------------------------------------
 
-function openStdioSession(server: McpServerConfig, signal: AbortSignal): McpSession {
+function openStdioSession(server: McpServerConfig, signal: AbortSignal, opts: McpSessionOptions = {}): McpSession {
   if (!server.command) throw new McpTestError("No command configured.");
   const child = spawn(server.command, server.args, {
-    env: { ...process.env, ...server.env },
+    env: { ...(opts.env ?? process.env), ...server.env },
+    cwd: opts.cwd,
     stdio: ["pipe", "pipe", "pipe"],
   });
   let stderr = "";
@@ -140,6 +155,10 @@ function openStdioSession(server: McpServerConfig, signal: AbortSignal): McpSess
   };
   const stderrTail = () => stderr.trim().split(/\r?\n/).slice(-3).join(" | ").slice(0, 300);
 
+  // Whole characters only: a multi-byte one can be split across chunks.
+  child.stdout.setEncoding("utf8");
+  // Writing to a server that just died is reported through "exit", not as an uncaught error.
+  child.stdin.on("error", () => {});
   child.on("error", (err: NodeJS.ErrnoException) => {
     failAll(new McpTestError(err.code === "ENOENT"
       ? `Command not found: "${server.command}". It must be installed on the host running the task manager.`
@@ -154,8 +173,8 @@ function openStdioSession(server: McpServerConfig, signal: AbortSignal): McpSess
   child.stderr.on("data", (d: Buffer) => {
     stderr = (stderr + d.toString()).slice(-4000);
   });
-  child.stdout.on("data", (d: Buffer) => {
-    buffer += d.toString();
+  child.stdout.on("data", (d: string) => {
+    buffer += d;
     let nl: number;
     while ((nl = buffer.indexOf("\n")) !== -1) {
       const line = buffer.slice(0, nl).trim();
@@ -163,7 +182,16 @@ function openStdioSession(server: McpServerConfig, signal: AbortSignal): McpSess
       if (!line) continue;
       let msg: JsonRpcMessage;
       try { msg = JSON.parse(line); } catch { continue; } // servers sometimes log to stdout
-      if (typeof msg.id !== "number" || msg.method) continue;
+      if (msg.method) {
+        // A request from the server: answer pings, decline the rest (no client features offered).
+        if (msg.id !== undefined && msg.id !== null) {
+          try {
+            write({ jsonrpc: "2.0", id: msg.id, ...(msg.method === "ping" ? { result: {} } : { error: { code: -32601, message: "Method not found" } }) });
+          } catch { /* it exited */ }
+        }
+        continue;
+      }
+      if (typeof msg.id !== "number") continue;
       const p = pending.get(msg.id);
       if (!p) continue;
       pending.delete(msg.id);

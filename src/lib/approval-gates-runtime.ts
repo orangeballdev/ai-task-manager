@@ -9,20 +9,25 @@
 //    and, once, what the user decided.
 //  - connectorApprovalGate(): a connector tool that is an action under a rule (Gmail's send) is
 //    blocked until an approval grants that exact call; the blocked call becomes a request.
+//  - mcpToolGate(): the same for external MCP servers: the relay (src/lib/mcp-relay.ts) asks it
+//    about every tool call, and one an external_tool rule covers waits for approval.
 //  - collectAgentApprovalRequests(): after a run, `.approval-requests.json` (public posts and
 //    external messages the agent prepared) plus any blocked connector calls park the task.
 //  - pushApprovalGate(): before the worker pushes to a protected branch it asks; an approved push
 //    makes the next run push-only (pushOnlyApproval()).
+import { createHash } from "crypto";
 import fs from "fs";
 import path from "path";
 import {
   APPROVAL_ACTION_META,
   APPROVAL_REQUESTS_FILE,
   APPROVAL_REQUESTS_PROCESSED_FILE,
+  MAX_AGENT_REQUESTS_PER_RUN,
   CONNECTOR_TOOL_ACTIONS,
   actionMayNeedApproval,
   buildApprovalDecisionsPromptSection,
   buildApprovalRulesPromptSection,
+  canonicalJson,
   costFingerprint,
   declaredFingerprint,
   estimateTaskCost,
@@ -46,6 +51,7 @@ import { activeConnectors, getConnectorType, serializeConnectors } from "./conne
 import { resolveToolAccess } from "./agent-tools";
 import { loadAgentToolDefaults } from "./agent-tools-runtime";
 import { providerSupportsMcp } from "./mcp-servers";
+import { MAX_CALL_DETAILS_CHARS, describeExternalCall, type RelayGateResult, type RelayToolCall } from "./mcp-relay";
 import { AWAITING_APPROVAL_STATUS } from "./team-progress";
 import { listTaskVaultSecrets } from "./vault/runtime";
 
@@ -280,7 +286,7 @@ export async function preRunApprovalGate(prisma: PrismaLike, task: GateTask, opt
  * The run's approval sections: how to ask for actions rules cover, and — once — the decisions
  * made since the agent last heard (marked told).
  */
-export async function approvalPromptSections(prisma: PrismaLike, task: GateTask, workspacePath: string, opts: { pushBranch: string | null }): Promise<string[]> {
+export async function approvalPromptSections(prisma: PrismaLike, task: GateTask, workspacePath: string, opts: { pushBranch: string | null; externalTools?: boolean }): Promise<string[]> {
   const state = await loadTaskApprovalState(prisma, task);
   const actions = (["public_post", "external_message"] as ApprovalAction[]).filter((a) => actionMayNeedApproval(state.rules, state.scope, a));
   const selected = new Set(activeConnectors(task.connectors));
@@ -291,7 +297,7 @@ export async function approvalPromptSections(prisma: PrismaLike, task: GateTask,
   const protectedBranches = opts.pushBranch && evaluateRules(state.rules, state.scope, { action: "push_protected_branch", branch: opts.pushBranch }).required
     ? [opts.pushBranch]
     : [];
-  const sections = [buildApprovalRulesPromptSection({ workspacePath, actions, gatedTools, protectedBranches })];
+  const sections = [buildApprovalRulesPromptSection({ workspacePath, actions, gatedTools, protectedBranches, externalTools: opts.externalTools === true && actionMayNeedApproval(state.rules, state.scope, "external_tool") })];
   const untold = state.requests.filter((r) => (r.status === "approved" || r.status === "rejected") && !r.toldAt);
   if (untold.length > 0) {
     sections.push(buildApprovalDecisionsPromptSection(untold));
@@ -354,6 +360,67 @@ export function connectorApprovalGate(prisma: PrismaLike, task: GateTask): (tool
         `This call needs the user's approval (${APPROVAL_ACTION_META[action].label.toLowerCase()} — ${evaluation.reason}). It has been submitted for approval. ` +
         "Don't retry it or work around it: finish the rest of your work and end your turn. The task continues once the user decides, and you'll be told the outcome.",
     };
+  };
+}
+
+// ---------------------------------------------------------------------------------------
+// During the run: external MCP servers
+// ---------------------------------------------------------------------------------------
+
+/** Ties an approval to one exact call. SHA-256: here the fingerprint is what keeps a call out. */
+export function externalCallFingerprint(call: Pick<RelayToolCall, "server" | "tool" | "args">): string {
+  return `tool:mcp:${call.server}/${call.tool}:${createHash("sha256").update(canonicalJson([call.server, call.tool, call.args])).digest("hex")}`;
+}
+
+/**
+ * Gate for every tool call an agent makes to an external MCP server. A call an external_tool
+ * rule covers passes only with an unused approval of exactly that call, used up *before* the call
+ * is made, so it can never happen twice. Otherwise it becomes a request and the task parks when
+ * the run ends. Rules are read on every call, so a changed rule applies at once.
+ *
+ * `task: null` is a caller with no task to park (the LLM gateway), and `planning` one of the
+ * app's own read-only planning runs: both are simply refused.
+ */
+export function mcpToolGate(prisma: PrismaLike, task: GateTask | null, opts: { planning?: boolean } = {}): (call: RelayToolCall) => Promise<RelayGateResult> {
+  return async (call) => {
+    const name = `${call.server}/${call.tool}`;
+    const scope: TaskRuleScope = task ? taskRuleScope(task) : { agentId: null };
+    const rules = await loadRulesForTask(scope, prisma);
+    const evaluation = evaluateRules(rules, scope, { action: "external_tool", tool: name, readOnly: call.readOnly });
+    // A planning run never changes anything outside, whatever the rules allow.
+    if (opts.planning && !call.readOnly) {
+      return { allowed: false, message: `${name} can change something, and this planning run is read-only. Don't work around it: create a task that does it.` };
+    }
+    if (!evaluation.required) return { allowed: true };
+    if (!task || opts.planning) {
+      return { allowed: false, message: `${name} needs the user's approval (${evaluation.reason}), which can't be asked for here. Don't work around it.` };
+    }
+
+    const fingerprint = externalCallFingerprint(call);
+    const same: ApprovalRequestRow[] = await prisma.approvalRequest.findMany({ where: { taskId: task.id, fingerprint }, orderBy: { requestedAt: "asc" } });
+    const grant = findGrant(same, fingerprint);
+    if (grant) {
+      const used = await prisma.approvalRequest.updateMany({ where: { id: grant.id, status: "approved", consumedAt: null }, data: { consumedAt: new Date() } });
+      if (used.count === 1) return { allowed: true };
+      return { allowed: false, message: "The approval for this call was just used. Don't call it again." };
+    }
+    const waiting = "Don't retry it or work around it: finish the rest of your work and end your turn. The task continues once the user decides, and you'll be told the outcome.";
+    if (same.some((r) => r.status === "pending")) return { allowed: false, message: `This exact call is already waiting for the user's approval. ${waiting}` };
+    const rejected = same.filter((r) => r.status === "rejected").pop();
+    if (rejected) {
+      return { allowed: false, message: `The user rejected this exact call${rejected.decisionNote ? `: ${rejected.decisionNote}` : ""}. Don't retry it.` };
+    }
+    const { title, details } = describeExternalCall(call.server, call.tool, call.args);
+    if (details.length > MAX_CALL_DETAILS_CHARS) {
+      return { allowed: false, message: `This call needs the user's approval, but its arguments are too long to be shown in full (${details.length} characters, the limit is ${MAX_CALL_DETAILS_CHARS}). Make it shorter or split it up.` };
+    }
+    const pending: number = await prisma.approvalRequest.count({ where: { taskId: task.id, status: "pending" } });
+    if (pending >= MAX_AGENT_REQUESTS_PER_RUN) {
+      return { allowed: false, message: `This call needs the user's approval, but ${pending} requests of this task are already waiting, which is the most at a time. End your turn; ask for this one after they're decided.` };
+    }
+    await createRequest(prisma, task, { action: "external_tool", phase: "during_run", title, details, evaluation, payload: { server: call.server, tool: call.tool, args: call.args }, fingerprint });
+    await prisma.taskLog.create({ data: { taskId: task.id, content: `Needs approval: ${title} — ${evaluation.reason}`, level: "system" } }).catch(() => {});
+    return { allowed: false, message: `This call needs the user's approval (${evaluation.reason}). It has not been made; it was submitted for approval. ${waiting}` };
   };
 }
 

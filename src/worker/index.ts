@@ -73,6 +73,7 @@ import { integrationsInWorker } from "../lib/deployment";
 // but the "don't send a gpt-* id to an Anthropic connection" rule is not Slack-specific.
 import { modelFitsProvider } from "../lib/slack-provider";
 import { prepareAgentTools, type PreparedAgentTools } from "../lib/agent-tools-runtime";
+import { applyEnvOverlay } from "../lib/agent-tools";
 import { prepareMcpServers, type PreparedMcpServers } from "../lib/mcp-servers-runtime";
 import { prepareConnectors, type PreparedConnectors } from "../lib/connectors/mcp-host-runtime";
 import { prepareVaultSecrets, redactTaskLog, redactTaskValues, releaseVaultRun } from "../lib/vault/runtime";
@@ -100,6 +101,7 @@ import { advanceToolRequests, collectToolRequest, toolRequestPromptSections } fr
 import {
   approvalPromptSections,
   collectAgentApprovalRequests,
+  mcpToolGate,
   connectorApprovalGate,
   deniedSecretOverrides,
   preRunApprovalGate,
@@ -1587,7 +1589,15 @@ async function runTaskOnce(taskId: string) {
 
   let mcpServers: PreparedMcpServers = { mcp: undefined, promptSection: "", serverNames: [], summary: "", cleanup: async () => {} };
   try {
-    mcpServers = await prepareMcpServers(taskId, providerMode, connectors.server ? [connectors.server] : [], deniedSecretOverrides(gateTask, deniedSecrets).mcpExclude);
+    mcpServers = await prepareMcpServers(taskId, providerMode, connectors.server ? [connectors.server] : [], deniedSecretOverrides(gateTask, deniedSecrets).mcpExclude, {
+      // Every call to an external server passes through the worker: approval rules decide.
+      gate: mcpToolGate(prisma, gateTask, { planning: isInternalPlanningRun(task.labels) }),
+      audit: async (call, outcome) => {
+        if (!call.readOnly && outcome !== "blocked") await log(taskId, `External connection · ${call.server} · ${call.tool}${outcome === "error" ? " failed" : ""}`, "system").catch(() => {});
+      },
+      cwd: getWorkspacePath(taskId),
+      env: applyEnvOverlay({ ...process.env }, agentTools.env),
+    });
   } catch (err) {
     await log(taskId, `Failed to prepare MCP servers, continuing without them: ${err instanceof Error ? err.message : String(err)}`, "error");
   }
@@ -1655,6 +1665,7 @@ async function runTaskOnce(taskId: string) {
   try {
     approvalSections = await approvalPromptSections(prisma, gateTask, getWorkspacePath(taskId), {
       pushBranch: workOnExistingBranch && !isReadOnly ? branch : null,
+      externalTools: mcpServers.serverNames.some((n) => n !== connectors.server?.name),
     });
   } catch (err) {
     await log(taskId, `Couldn't prepare the approval-rule instructions, continuing without them: ${err instanceof Error ? err.message : String(err)}`, "error");

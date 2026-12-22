@@ -27,10 +27,11 @@ interface Draft {
   usd: string;
   requireWhenUnknown: boolean;
   secrets: string;
+  tools: string;
   note: string;
 }
 
-const EMPTY: Draft = { id: null, action: "push_protected_branch", effect: "require", branches: "main, master", usd: "", requireWhenUnknown: false, secrets: "", note: "" };
+const EMPTY: Draft = { id: null, action: "push_protected_branch", effect: "require", branches: "main, master", usd: "", requireWhenUnknown: false, secrets: "", tools: "", note: "" };
 
 /** One-click starting points for an empty scope. */
 const PRESETS: { label: string; body: Record<string, unknown> }[] = [
@@ -39,6 +40,7 @@ const PRESETS: { label: string; body: Record<string, unknown> }[] = [
   { label: "Approve external messages", body: { action: "external_message" } },
   { label: "Approve tasks over $5", body: { action: "cost_over", config: { usd: 5 } } },
   { label: "Approve secret use", body: { action: "use_secret", config: { secrets: [] } } },
+  { label: "Approve external connections", body: { action: "external_tool", config: { tools: [] } } },
 ];
 
 function listOf(text: string): string[] {
@@ -54,6 +56,7 @@ function draftFrom(rule: PublicApprovalRule): Draft {
     usd: rule.config.usd !== undefined ? String(rule.config.usd) : "",
     requireWhenUnknown: !!rule.config.requireWhenUnknown,
     secrets: (rule.config.secrets ?? []).join(", "),
+    tools: (rule.config.tools ?? []).join(", "),
     note: rule.note ?? "",
   };
 }
@@ -66,6 +69,8 @@ function configOf(d: Draft): Record<string, unknown> {
       return { ...(d.usd.trim() ? { usd: Number(d.usd) } : {}), ...(d.effect === "require" && d.requireWhenUnknown ? { requireWhenUnknown: true } : {}) };
     case "use_secret":
       return { secrets: listOf(d.secrets) };
+    case "external_tool":
+      return { tools: listOf(d.tools) };
     default:
       return {};
   }
@@ -256,6 +261,15 @@ export function ApprovalRulesPanel({ scope, agentId }: { scope: RuleScope; agent
               <p className="text-xs text-muted-foreground">
                 {CONNECTORS_ENABLED && <><code>connector:&lt;type&gt;</code> for a connected account, </>}<code>mcp:&lt;server&gt;</code> for an MCP server&apos;s credentials,{" "}
                 <code>tool:&lt;id&gt;</code> for an agent tool&apos;s token, <code>vault:&lt;name&gt;</code> for a vault secret. Asked once per task, before it starts.
+              </p>
+            </div>
+          )}
+          {draft.action === "external_tool" && (
+            <div className="flex flex-col gap-1.5">
+              <Label className="text-xs" htmlFor="rule-tools">Tools</Label>
+              <Input id="rule-tools" className="h-9 sm:h-8" value={draft.tools} onChange={(e) => setDraft({ ...draft, tools: e.target.value })} placeholder="Blank = any · support/*, support/set_ticket_status" />
+              <p className="text-xs text-muted-foreground">
+                Comma-separated <code>server/tool</code> names from Settings → MCP Servers; <code>*</code> matches anything. Read-only tools are only covered when named exactly.
               </p>
             </div>
           )}

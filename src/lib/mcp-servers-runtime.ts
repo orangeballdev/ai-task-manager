@@ -4,10 +4,12 @@
  * `prepareMcpServers()` loads the enabled servers from Settings → MCP Servers and
  * turns them into what the task's provider needs:
  *   - Claude CLI: a `--mcp-config` JSON file in a private (0700) per-run temp dir,
- *     so the env/header secrets never land in the workspace or a repo,
+ *     so the run's tokens never land in the workspace or a repo,
  *   - Codex CLI: `--config mcp_servers.<name>.…` overrides,
  * plus a prompt section and a log summary. API-based providers run their own tool
  * loop and can't use MCP servers, so they get nothing (and a log line saying so).
+ *
+ * What the agent is given is a relay, not the server: see src/lib/mcp-relay-runtime.ts.
  *
  * A run of an agent's task (the task, or one of its parents, has `agentId`) also gets the
  * servers attached to that agent (`Agent.mcpServers`, the MCP tools' `connectors`), even
@@ -32,6 +34,7 @@ import {
 import { MCP_OAUTH_RUN_REFRESH_MARGIN_MS } from "@/lib/mcp-server-oauth";
 import { configWithAuth } from "@/lib/mcp-server-oauth-runtime";
 import { withRunTokens } from "@/lib/mcp/run-tokens";
+import { relayMcpServers, type RelayOptions } from "@/lib/mcp-relay-runtime";
 import { parseStoredStringList } from "@/lib/agents";
 
 export interface PreparedMcpServers {
@@ -91,12 +94,26 @@ export async function loadEnabledMcpServers(alsoIds: string[] = []): Promise<{ s
   return { servers, unavailable };
 }
 
+/** How a run's calls to external servers are controlled. */
+export interface RunMcpOptions {
+  /** Decides each tool call (mcpToolGate()). Without one, only read-only tools work. */
+  gate?: RelayOptions["gate"];
+  audit?: RelayOptions["audit"];
+  /** Working directory and environment for local (stdio) servers. */
+  cwd?: string;
+  env?: NodeJS.ProcessEnv;
+}
+
+const READ_ONLY_GATE: RelayOptions["gate"] = async (call) => call.readOnly
+  ? { allowed: true }
+  : { allowed: false, message: "Only read-only tools are available here." };
+
 /**
  * `extraServers` are servers the worker itself provides for this run (the connectors
  * server, src/lib/connectors/mcp-host-runtime.ts). They're attached alongside the
  * user's servers but listed in the prompt by their own section, not this one.
  */
-export async function prepareMcpServers(taskId: string, providerType: string, extraServers: McpServerConfig[] = [], excludeNames: string[] = []): Promise<PreparedMcpServers> {
+export async function prepareMcpServers(taskId: string, providerType: string, extraServers: McpServerConfig[] = [], excludeNames: string[] = [], run: RunMcpOptions = {}): Promise<PreparedMcpServers> {
   const empty = { mcp: undefined, promptSection: "", serverNames: [], summary: "", cleanup: NOOP };
   const agentServerIds = await agentMcpServerIdsForTask(taskId).catch(() => [] as string[]);
   if (!providerSupportsMcp(providerType)) {
@@ -118,7 +135,20 @@ export async function prepareMcpServers(taskId: string, providerType: string, ex
   // This app's own tokens are swapped for per-run tokens tied to this task, so /api/mcp knows
   // which run is calling (agent self-modification guard) — src/lib/mcp/run-tokens.ts.
   const runTokens = await withRunTokens(taskId, allowedUserServers);
-  const userServers = runTokens.servers;
+  // The agent gets a localhost relay per server instead of the server's address and credentials;
+  // the relay checks every tool call (src/lib/mcp-relay-runtime.ts).
+  let relayed: Awaited<ReturnType<typeof relayMcpServers>>;
+  try {
+    relayed = await relayMcpServers(taskId, runTokens.servers, { gate: run.gate ?? READ_ONLY_GATE, audit: run.audit, cwd: run.cwd, env: run.env });
+  } catch (err) {
+    await runTokens.cleanup();
+    throw err;
+  }
+  const userServers = relayed.servers;
+  const release = async () => {
+    await relayed.cleanup();
+    await runTokens.cleanup();
+  };
   const unavailable = [
     ...loaded.unavailable,
     ...loaded.servers.filter((s) => excluded.has(s.name)).map((s) => ({ name: s.name, reason: "its credentials weren't approved for this task" })),
@@ -129,7 +159,7 @@ export async function prepareMcpServers(taskId: string, providerType: string, ex
     : "";
   const servers = [...userServers, ...extraServers];
   if (servers.length === 0) {
-    await runTokens.cleanup();
+    await release();
     return { ...empty, summary: unavailableNote };
   }
   const names = userServers.map((s) => s.name).join(", ");
@@ -147,7 +177,7 @@ export async function prepareMcpServers(taskId: string, providerType: string, ex
         skipped.length > 0 ? `skipped (Codex doesn't support SSE servers): ${skipped.join(", ")}` : "",
         unavailableNote,
       ].filter(Boolean).join(" | "),
-      cleanup: runTokens.cleanup,
+      cleanup: release,
     };
   }
 
@@ -161,7 +191,7 @@ export async function prepareMcpServers(taskId: string, providerType: string, ex
     summary: [names ? `MCP servers: ${names}` : "", unavailableNote].filter(Boolean).join(" | "),
     cleanup: async () => {
       await fs.rm(root, { recursive: true, force: true }).catch(() => {});
-      await runTokens.cleanup();
+      await release();
     },
   };
 }

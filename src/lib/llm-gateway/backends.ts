@@ -48,6 +48,7 @@ import {
 } from "./convert";
 import { applyCliToolCalls, buildCliPrompt, resolveGatewayModel, type CliPrompt } from "./routing";
 import { prepareMcpServers } from "@/lib/mcp-servers-runtime";
+import { mcpToolGate } from "@/lib/approval-gates-runtime";
 import { claudeEntrypointEnv } from "@/lib/claude-entrypoint";
 
 type AEvent = Anthropic.RawMessageStreamEvent;
@@ -238,7 +239,10 @@ const NO_MCP: PreparedMcpServers = { serverNames: [], promptSection: "", cleanup
 async function prepareGatewayMcp(providerType: "cli" | "codex-cli"): Promise<PreparedMcpServers> {
   const none = NO_MCP;
   try {
-    const prepared = await prepareMcpServers(`llm-${Date.now().toString(36)}`, providerType);
+    const prepared = await prepareMcpServers(`llm-${Date.now().toString(36)}`, providerType, [], [], {
+      // No task to park, so a call that needs approval is refused.
+      gate: mcpToolGate(prisma, null),
+    });
     if (!prepared.mcp) {
       await prepared.cleanup();
       return none;

@@ -18,6 +18,7 @@ export const APPROVALS_DOC = {
     ["**Send an external message** (email, support replies)", "While the agent works. Gmail's send tool is blocked until you approve that exact email; other channels are asked for by the agent with the exact message.", "Nothing is sent; the agent gets your reason."],
     ["**Expensive task** (estimated over $X)", "Before the task starts. The estimate is the task's cost budget when it has one, else the median cost of similar finished tasks (same agent, repository or workload).", "The task is cancelled before it spends anything."],
     ["**Use a stored secret** (a connected account, an MCP server's credentials, an agent tool's token, a vault secret — `vault:<name>`)", "Before the task starts, once per task (a vault secret marked *Ask before every use*: before every run, even without a rule).", "The task runs without those credentials, and the agent is told why."],
+    ["**Act through an external connection** (an MCP server's tool that can change something: reply to a ticket, publish a post, edit a record)", "While the agent works. The app blocks the call and shows you the connection, the tool and every argument. Tools the server marks as read-only work without asking. **On by default** for every task.", "The call isn't made; the agent gets your reason."],
   ],
 
   scopesIntro:
@@ -55,9 +56,13 @@ export const APPROVALS_DOC = {
     "themselves — a `.approval-requests.json` file in the workspace with a one-line summary, the target and the exact " +
     "content — and end their turn. The next run is told each decision, with your note.",
   agentNote:
-    "Gmail's send tool and pushes to protected branches are enforced by the app itself. Posting through an external MCP " +
-    "server (for example a social media manager) relies on the agent asking first, so also keep that server's own " +
-    "approval settings or guardrails on.",
+    "Gmail's send tool, pushes to protected branches and calls to external MCP servers are enforced by the app itself: " +
+    "agents reach those servers only through the app, never get their credentials, and a call that needs approval isn't " +
+    "passed on. An approval works for one call with exactly those arguments. If you trust a tool, add an *allowed* rule for " +
+    "it, such as `support/set_ticket_status` or `support/*`. Agents can still run commands on the worker, so this isn't a " +
+    "sandbox: don't rely on it against an agent that sets out to get around it. MCP servers set up outside the app " +
+    "aren't covered: a repository's `.mcp.json` and the Claude account's own connectors are ignored, but servers in " +
+    "Codex's own configuration are not.",
 
   auditIntro:
     "Every request is recorded with what would happen, the rules behind it, the decision, the note, who decided and " +

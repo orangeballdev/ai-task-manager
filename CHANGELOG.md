@@ -9,6 +9,17 @@ user-noticeable fixes. Each entry is a `## YYYY-MM-DD · Title` heading, a one-p
 summary (shown on the homepage and in the feed), then optional detail. Link docs pages
 as root paths, e.g. `/docs/teams`.
 
+## 2026-12-21 · Agents ask before acting through your connections
+
+When an agent wants to change something through a connected service, such as replying to a support ticket or publishing a post, the app now blocks the call and shows you exactly what it would do. Nothing happens until you approve it in your Inbox.
+
+- On by default for every task and every MCP server. Looking things up still works without asking.
+- An approval covers that one call, once. If the agent changes a word, it asks again.
+- Trust a tool? Add an "Allowed" rule for it, for everyone or for one agent, under Rules & Permissions.
+- Agents no longer receive the credentials of your MCP servers, and ignore MCP servers configured in a repository's own files.
+
+See [Approval rules](/docs/approvals).
+
 ## 2026-12-21 · Give an agent a one-off task
 
 You can now hand an agent a specific task whenever you like, from its page or by asking the assistant. It starts right away, using what the agent already knows: its instructions, memory, repositories and team.

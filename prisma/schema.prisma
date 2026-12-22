@@ -1619,11 +1619,11 @@ model ApprovalRule {
   repoUrl     String?
   agentId     String?
   agent       Agent?    @relation(fields: [agentId], references: [id], onDelete: Cascade)
-  // push_protected_branch | public_post | external_message | cost_over | use_secret
+  // push_protected_branch | public_post | external_message | cost_over | use_secret | external_tool
   action      String
   // "require" (ask first) | "allow" (exempt from a broader rule)
   effect      String    @default("require")
-  // Action-specific JSON (branches, usd, secrets) — normalizeRuleConfig().
+  // Action-specific JSON (branches, usd, secrets, tools) — normalizeRuleConfig().
   config      String    @default("{}")
   note        String?
   enabled     Boolean   @default(true)

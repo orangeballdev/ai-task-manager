@@ -40,16 +40,19 @@ const ACTIONS_DOC =
   "public_post (posting/scheduling/replying publicly, e.g. social media), external_message (email, support replies; Gmail's send " +
   "tool is blocked until approved), cost_over (a task estimated over config.usd dollars before it starts — from its cost budget or " +
   "the median of similar tasks; config.requireWhenUnknown also asks when there's no estimate), use_secret (a run being handed stored " +
-  "credentials: " + (CONNECTORS_ENABLED ? "connector:<type>, " : "") + "mcp:<server>, tool:<id>, globs allowed; config.secrets empty = any).";
+  "credentials: " + (CONNECTORS_ENABLED ? "connector:<type>, " : "") + "mcp:<server>, tool:<id>, globs allowed; config.secrets empty = any), external_tool (an agent calling an MCP server's tool that " +
+  "can change something — blocked by the app until that exact call is approved; config.tools: <server>/<tool>, globs allowed, empty = any; " +
+  "read-only tools only when named exactly).";
 
 const CONFIG_SCHEMA = {
   type: "object",
-  description: "Action-specific settings: { branches: string[] } | { usd: number, requireWhenUnknown?: boolean } | { secrets: string[] } | {}.",
+  description: "Action-specific settings: { branches: string[] } | { usd: number, requireWhenUnknown?: boolean } | { secrets: string[] } | { tools: string[] } | {}.",
   properties: {
     branches: { type: "array", items: { type: "string" } },
     usd: { type: "number", minimum: 0 },
     requireWhenUnknown: { type: "boolean" },
     secrets: { type: "array", items: { type: "string" } },
+    tools: { type: "array", items: { type: "string" } },
   },
   additionalProperties: false,
 };

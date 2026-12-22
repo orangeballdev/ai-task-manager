@@ -1380,7 +1380,8 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     description:
       "Rules that make risky actions wait for a human: `push_protected_branch` (the worker pushing straight to a branch in " +
       "`config.branches`), `public_post`, `external_message` (Gmail's send tool is blocked until approved), `cost_over` (a task " +
-      "estimated over `config.usd` before it starts) and `use_secret` (a run being handed stored credentials matching " +
+      "estimated over `config.usd` before it starts), `external_tool` (an MCP server's tool that can change something, blocked until " +
+      "that exact call is approved; `config.tools`: `<server>/<tool>`, globs allowed, empty = any) and `use_secret` (a run being handed stored credentials matching " +
       "`config.secrets`: " + (CONNECTORS_ENABLED ? "`connector:<type>`, " : "") + "`mcp:<server>`, `tool:<id>`, globs allowed, empty = any). Each rule has a `scope` " +
       "(`global`, or `agent` with `agentId`: that agent's tasks in every repository it works in) and an `effect`: `require` asks " +
       "first, `allow` exempts from a broader rule. The most specific matching rule decides (agent > global; `require` beats " +
@@ -1400,11 +1401,11 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     summary: "Create an approval rule",
     description: "Adds a rule. An agent rule needs an existing `agentId`. A `cost_over` rule that requires approval needs `config.usd`. Scope `repository` and `repoUrl` are refused (400): repository rules were removed — use a global rule or a rule on the agent that works in the repository.",
     bodyParams: [
-      { name: "action", type: "string", required: true, description: "push_protected_branch, public_post, external_message, cost_over or use_secret." },
+      { name: "action", type: "string", required: true, description: "push_protected_branch, public_post, external_message, cost_over, use_secret or external_tool." },
       { name: "scope", type: "string", description: "global (default) or agent." },
       { name: "agentId", type: "string", description: "For scope agent." },
       { name: "effect", type: "string", description: "require (default) or allow." },
-      { name: "config", type: "object", description: "{ branches } | { usd, requireWhenUnknown } | { secrets } | {}." },
+      { name: "config", type: "object", description: "{ branches } | { usd, requireWhenUnknown } | { secrets } | { tools } | {}." },
       { name: "note", type: "string", description: "Why the rule exists (shown with every request it raises)." },
       { name: "enabled", type: "boolean", description: "Default true." },
     ],
