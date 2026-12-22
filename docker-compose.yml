@@ -89,6 +89,11 @@ services:
       CONNECTORS_NOTION_CLIENT_ID: ${CONNECTORS_NOTION_CLIENT_ID:-}
       CONNECTORS_NOTION_CLIENT_SECRET: ${CONNECTORS_NOTION_CLIENT_SECRET:-}
       CONNECTORS_ENCRYPTION_KEY: ${CONNECTORS_ENCRYPTION_KEY:-}
+      # Secrets vault: the key stored secrets are encrypted with. Unset = a random key in
+      # vault.key next to the database. The app and the worker must get the same values.
+      SECRETS_MASTER_KEY: ${SECRETS_MASTER_KEY:-}
+      SECRETS_MASTER_KEY_ID: ${SECRETS_MASTER_KEY_ID:-}
+      SECRETS_PREVIOUS_KEYS: ${SECRETS_PREVIOUS_KEYS:-}
     ports:
       # AI_TASK_MANAGER_PORT picks another host port (the installer passes it through).
       - "${AI_TASK_MANAGER_PORT:-3000}:3000"
@@ -141,6 +146,11 @@ services:
       CONNECTORS_NOTION_CLIENT_ID: ${CONNECTORS_NOTION_CLIENT_ID:-}
       CONNECTORS_NOTION_CLIENT_SECRET: ${CONNECTORS_NOTION_CLIENT_SECRET:-}
       CONNECTORS_ENCRYPTION_KEY: ${CONNECTORS_ENCRYPTION_KEY:-}
+      # Secrets vault: the key stored secrets are encrypted with. Unset = a random key in
+      # vault.key next to the database. The app and the worker must get the same values.
+      SECRETS_MASTER_KEY: ${SECRETS_MASTER_KEY:-}
+      SECRETS_MASTER_KEY_ID: ${SECRETS_MASTER_KEY_ID:-}
+      SECRETS_PREVIOUS_KEYS: ${SECRETS_PREVIOUS_KEYS:-}
 
     volumes:
       - workspaces:/workspaces
