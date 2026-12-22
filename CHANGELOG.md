@@ -9,6 +9,17 @@ user-noticeable fixes. Each entry is a `## YYYY-MM-DD · Title` heading, a one-p
 summary (shown on the homepage and in the feed), then optional detail. Link docs pages
 as root paths, e.g. `/docs/teams`.
 
+## 2026-12-22 · Finished tasks no longer fill up your disk
+
+The repository copies that finished tasks leave behind are now removed automatically after a day, so you no longer have to delete tasks to get disk space back. The tasks, their logs and their files stay.
+
+- A follow-up on a finished task clones the repository again. Copies holding work that was never pushed are kept.
+- Choose how long to keep them, or free the space straight away, in Settings → Data → Disk Space.
+- Deleting an agent's tasks no longer lowers its recorded token usage, so its budgets hold.
+- Agents also remember the outcome of recently deleted tasks, so they don't repeat finished work.
+
+See [Files](/docs/files).
+
 ## 2026-12-22 · Runs can flag a result that needs you
 
 A task can now flag its result for your attention, so an important finding reaches you even when the run changed no code. A daily health check that spots a serious problem, or can't read its monitoring data, lands in your Inbox instead of sitting unseen in Done.

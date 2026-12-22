@@ -164,6 +164,11 @@ export async function agentSpend(agentId: string, now: Date = new Date(), db: Db
     });
     return { usd: a._sum.estimatedCost ?? 0, tokens: budgetTokensOf(a._sum) };
   };
+  // Tasks deleted since: their usage still counts (agent-history.ts).
+  const sumDeleted = async (where: Record<string, unknown>): Promise<Spend> => {
+    const a = await db.agentTaskRecord.aggregate({ where: { agentId, ...where }, _sum: { estimatedCost: true, inputTokens: true, outputTokens: true, cacheCreationTokens: true } });
+    return { usd: a._sum.estimatedCost ?? 0, tokens: budgetTokensOf(a._sum) };
+  };
   const sumTriage = async (where: Record<string, unknown>): Promise<Spend> => {
     const a = await db.agentCycle.aggregate({ where: { agentId, ...where }, _sum: { triageCost: true, triageInputTokens: true, triageOutputTokens: true } });
     return { usd: a._sum.triageCost ?? 0, tokens: (a._sum.triageInputTokens ?? 0) + (a._sum.triageOutputTokens ?? 0) };
@@ -173,15 +178,19 @@ export async function agentSpend(agentId: string, now: Date = new Date(), db: Db
     const a = await db.agentReview.aggregate({ where: { agentId, ...where }, _sum: { cost: true, inputTokens: true, outputTokens: true } });
     return { usd: a._sum.cost ?? 0, tokens: (a._sum.inputTokens ?? 0) + (a._sum.outputTokens ?? 0) };
   };
-  const [wt, wc, wr, gt, gc, gr] = await Promise.all([
+  const [wt, wc, wr, gt, gc, gr, wd, gd, expired] = await Promise.all([
     sumTasks({ createdAt: { gte: since } }),
     sumTriage({ createdAt: { gte: since } }),
     sumReviews({ createdAt: { gte: since } }),
     sumTasks({}),
     sumTriage({}),
     sumReviews({}),
+    sumDeleted({ taskCreatedAt: { gte: since } }),
+    sumDeleted({}),
+    db.agent.findUnique({ where: { id: agentId }, select: { expiredTaskTokens: true, expiredTaskCost: true } }),
   ]);
-  return { week: addSpend(addSpend(wt, wc), wr), goal: addSpend(addSpend(gt, gc), gr) };
+  const old: Spend = { usd: expired?.expiredTaskCost ?? 0, tokens: expired?.expiredTaskTokens ?? 0 };
+  return { week: [wt, wc, wr, wd].reduce(addSpend), goal: [gt, gc, gr, gd, old].reduce(addSpend) };
 }
 
 /** Writes a cycle's final state and reports it to telemetry. Every path that ends a cycle goes through here. */
@@ -809,7 +818,7 @@ async function lastResultLine(taskId: string, db: Db): Promise<string | null> {
 async function buildSummaryFor(a: any, cycle: any, spend: { week: Spend; goal: Spend }, availableRepos: CatalogRepo[], now: Date, db: Db): Promise<string> {
   const exclude = await cycleTaskIds(a.id, db);
   const taskSelect = { id: true, title: true, status: true, reviewStatus: true, prUrl: true, prUrls: true, changeRequestCount: true, updatedAt: true };
-  const [open, ended, pending, decided, cycles, memoryBlock] = await Promise.all([
+  const [open, live, pending, decided, cycles, memoryBlock, deleted] = await Promise.all([
     db.task.findMany({ where: { agentId: a.id, id: { notIn: exclude }, isRecurringTemplate: false, status: { in: ACTIVE_TASK_STATUSES } }, select: taskSelect, orderBy: { createdAt: "asc" }, take: 30 }),
     db.task.findMany({
       where: { agentId: a.id, id: { notIn: exclude }, isRecurringTemplate: false, status: { in: [...FINISHED_TASK_STATUSES] }, updatedAt: { gte: new Date(now.getTime() - OUTCOME_LOOKBACK_MS) } },
@@ -823,7 +832,15 @@ async function buildSummaryFor(a: any, cycle: any, spend: { week: Spend; goal: S
     db.agentCycle.findMany({ where: { agentId: a.id, id: { not: cycle.id }, status: { in: ["completed", "idle", "failed", "blocked"] } }, orderBy: { createdAt: "desc" }, take: 3, select: { createdAt: true, status: true, summary: true, triageReason: true, error: true } }),
     // Pinned facts + approved learned notes only — task history stays out of memory.
     loadMemoryBlock(a.id, db),
+    db.agentTaskRecord.findMany({
+      where: { agentId: a.id, isCycle: false, status: { in: [...FINISHED_TASK_STATUSES] }, taskUpdatedAt: { gte: new Date(now.getTime() - OUTCOME_LOOKBACK_MS) } },
+      orderBy: { taskUpdatedAt: "desc" }, take: 30,
+    }),
   ]);
+  // Finished tasks, with the ones deleted since in their place.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const ended: any[] = [...live, ...deleted.map((r: any) => ({ ...r, id: r.taskId, updatedAt: r.taskUpdatedAt, deleted: true }))]
+    .sort((x, y) => y.updatedAt.getTime() - x.updatedAt.getTime()).slice(0, 30);
   const outcomes: SummaryTask[] = [];
   // The user's decisions on these tasks: approvals (and by whom) and review comments.
   const shown = ended.slice(0, 12);
@@ -832,11 +849,12 @@ async function buildSummaryFor(a: any, cycle: any, spend: { week: Spend; goal: S
     const f = feedback.get(t.id);
     outcomes.push({
       id: t.id, title: t.title, status: t.status, reviewStatus: t.reviewStatus, prUrl: t.prUrl, updatedAt: t.updatedAt,
-      result: await lastResultLine(t.id, db),
+      result: t.deleted ? t.result : await lastResultLine(t.id, db),
+      deleted: t.deleted,
       approval: f?.approval ?? null,
       changeRequests: t.changeRequestCount ?? 0,
       reviewComments: f?.comments ?? [],
-      prMerged: allPrsMerged(t.prUrls),
+      prMerged: t.deleted ? t.prMerged : allPrsMerged(t.prUrls),
     });
   }
   return buildCycleSummary({

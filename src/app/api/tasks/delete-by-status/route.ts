@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { deleteOutputRows, planTaskOutputDeletion, releaseTaskResourcesInBackground, resourcesOfTasks } from "@/lib/task-cleanup-store";
+import { deleteTaskRows } from "@/lib/task-delete-store";
 import { cleanWorkspacesInBackground } from "@/lib/workspace";
 import { deleteByStatusWhere, isDeleteByStatusChoice } from "@/lib/task-cleanup";
 
@@ -17,7 +18,7 @@ export async function DELETE(req: NextRequest) {
   const ids: string[] = (await prisma.task.findMany({ where, select: { id: true } })).map((t: { id: string }) => t.id);
   const resources = await resourcesOfTasks(prisma, { id: { in: ids } });
   if (deleteOutputs === true) await deleteOutputRows(prisma, await planTaskOutputDeletion(prisma, ids));
-  const { count } = await prisma.task.deleteMany({ where: { id: { in: ids } } });
+  const count = await deleteTaskRows(prisma, ids);
   cleanWorkspacesInBackground(ids);
   releaseTaskResourcesInBackground(prisma, resources);
   return NextResponse.json({ ok: true, count });

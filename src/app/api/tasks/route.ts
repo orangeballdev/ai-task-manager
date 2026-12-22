@@ -1,6 +1,7 @@
 import { resolveConnectorsForNewTask } from "@/lib/connectors/defaults-runtime";
 import { grantSecretsToTask } from "@/lib/vault/store";
 import { NextRequest, NextResponse } from "next/server";
+import { deleteTaskRows } from "@/lib/task-delete-store";
 import { prisma } from "@/lib/db";
 import { releaseTaskResourcesInBackground, resourcesOfTasks } from "@/lib/task-cleanup-store";
 import { getProvider } from "@/lib/smart-provider";
@@ -112,7 +113,8 @@ export async function GET(req: NextRequest) {
 
 export async function DELETE() {
   const resources = await resourcesOfTasks(prisma, { isRecurringTemplate: false });
-  await prisma.task.deleteMany({ where: { isRecurringTemplate: false } });
+  const ids: string[] = (await prisma.task.findMany({ where: { isRecurringTemplate: false }, select: { id: true } })).map((t: { id: string }) => t.id);
+  await deleteTaskRows(prisma, ids);
   releaseTaskResourcesInBackground(prisma, resources);
   return NextResponse.json({ ok: true });
 }

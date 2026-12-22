@@ -605,6 +605,8 @@ export interface SummaryTask {
   reviewComments?: string[];
   /** Every PR of the task is known to be merged (stored PR data — no GitHub call). */
   prMerged?: boolean;
+  /** The task was deleted since: only its record is left, so it can't be looked up. */
+  deleted?: boolean;
 }
 
 export type ReviewApprovalSource = "user" | "pr_merged" | "auto";
@@ -692,7 +694,7 @@ export function buildCycleSummary(s: SummaryInput): string {
   out.push("", a.memoryBlock.trim() || "## Memory\n(empty)");
 
   const taskLine = (t: SummaryTask) => {
-    const bits = [t.status, ...reviewBits(t), t.prUrl ? `PR ${t.prUrl}` : null, daysAgo(t.updatedAt, s.now)]
+    const bits = [t.status, ...reviewBits(t), t.prUrl ? `PR ${t.prUrl}` : null, t.deleted ? "task since deleted" : null, daysAgo(t.updatedAt, s.now)]
       .filter(Boolean).join(", ");
     const res = t.result ? ` — ${clip(t.result, 160)}` : "";
     const comments = (t.reviewComments ?? []).slice(0, SUMMARY_COMMENTS_PER_TASK).map((c) => `\n  - User's review comment: "${clip(c, COMMENT_MAX)}"`).join("");

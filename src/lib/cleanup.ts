@@ -1,3 +1,4 @@
+import { deleteTaskRows, pruneAgentHistory } from "./task-delete-store";
 import { cleanWorkspace } from "./workspace";
 import { sweepOrphanUploads } from "./local-uploads";
 import { releaseTaskResources, resourcesOfTasks, sweepOrphanAttachments, sweepOrphanTaskFiles } from "./task-cleanup-store";
@@ -49,10 +50,16 @@ export async function runCleanup(prisma: any): Promise<{ deleted: number }> {
     if (ids.length > 0) {
       await Promise.all(ids.map((id: string) => cleanWorkspace(id)));
       const resources = await resourcesOfTasks(prisma, { id: { in: ids } });
-      await prisma.task.deleteMany({ where: { id: { in: ids } } });
+      await deleteTaskRows(prisma, ids);
       await releaseTaskResources(prisma, resources);
       deleted += ids.length;
     }
+  }
+
+  try {
+    await pruneAgentHistory(prisma);
+  } catch (err) {
+    console.error("Cleanup: failed to prune agents' history of deleted tasks", err);
   }
 
   // Clean up old File records — skipping anything protected (see

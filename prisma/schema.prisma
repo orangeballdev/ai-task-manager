@@ -1565,12 +1565,43 @@ model Agent {
   instructionVersions AgentInstructionVersion[]
   approvalRules       ApprovalRule[]
   vaultGrants         VaultGrant[]
+  taskRecords         AgentTaskRecord[]
+  // Usage of AgentTaskRecord rows that have expired, so the all-time total never drops.
+  expiredTaskTokens   Float     @default(0)
+  expiredTaskCost     Float     @default(0)
 
   @@index([status])
 }
 
 // One piece of an agent's memory: a pinned fact (user-written, permanent) or a learned note
 // (proposed by the agent, approved in the Inbox, capped and expiring). See src/lib/agent-memory.ts.
+// What an agent keeps of a deleted task: its usage (budgets) and a short outcome (cycle summary,
+// self-review). Written as the task is deleted (src/lib/task-delete-store.ts); limited by age and
+// count (src/lib/agent-history.ts).
+model AgentTaskRecord {
+  taskId              String   @id
+  agentId             String
+  agent               Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  // A cycle's planning run rather than work: counts toward budgets, isn't listed as an outcome.
+  isCycle             Boolean  @default(false)
+  title               String
+  status              String
+  reviewStatus        String?
+  result              String?
+  prUrl               String?
+  prMerged            Boolean  @default(false)
+  changeRequestCount  Int      @default(0)
+  inputTokens         Int      @default(0)
+  outputTokens        Int      @default(0)
+  cacheCreationTokens Int      @default(0)
+  estimatedCost       Float    @default(0)
+  taskCreatedAt       DateTime
+  taskUpdatedAt       DateTime
+  deletedAt           DateTime @default(now())
+
+  @@index([agentId, taskUpdatedAt])
+}
+
 model AgentMemoryNote {
   id            String    @id @default(cuid())
   agentId       String

@@ -65,12 +65,13 @@ export const FILES_DOC = {
     "one-hour link (plus a ready-to-run `curl` command) for any of these files, including large or binary ones. " +
     "All of them are read-only. See [MCP server](/docs/mcp).",
 
-  cleanupIntro: "Files can grow large, especially with video. There are four ways things get removed:",
+  cleanupIntro: "Files can grow large, especially with video. There are five ways things get removed:",
   cleanupHead: ["How", "What it removes"],
   cleanup: [
     ["Deleting a task", "Nothing in Files, unless you tick **Also delete its output files** in the delete dialog, which shows how many files and how much space that is. The same checkbox is on the board's **Clear all** for Done and on the task list's bulk delete. Images pasted or attached to the task are always deleted with it, unless another task still uses them."],
     ["**Clean up deleted tasks' outputs**", "A button in Task outputs that deletes every output folder whose task no longer exists."],
     ["**Settings → Data → File Retention**", "The daily cleanup deletes files and folders older than the chosen period (30 days by default; **Disabled** turns it off). This covers everything in Files, including your own uploads. You get an email listing what will go first, if file-deletion notifications are on."],
+    ["**Settings → Data → Disk Space**", "Nothing in Files. It removes the copies of your repositories that finished tasks worked in, one day after the task's last activity by default. The task, its logs and its files stay, and a follow-up clones the repository again. A copy holding work that was never pushed is kept until you delete the task. **Free Space Now** shows how much you'd get back before removing anything."],
     ["Deleting by hand", "Select and delete. Deleting a folder deletes everything inside it, and frees the disk space straight away."],
   ],
   cleanupProtect:

@@ -47,6 +47,7 @@ import { changedFollowUpSettings, describeFollowUpSettings, followUpSettingsData
 import { modelFitsProvider } from "@/lib/slack-provider";
 import { copyAttachmentsToWorkspace, describeMessageAttachments, mergeMessageAttachments, type MessageAttachment } from "@/lib/attachments";
 import { cleanWorkspacesInBackground, getWorkspacePath } from "@/lib/workspace";
+import { deleteTaskRows } from "@/lib/task-delete-store";
 import { deleteOutputRows, planTaskOutputDeletion, releaseTaskResourcesInBackground, resourcesOfTasks } from "@/lib/task-cleanup-store";
 
 export type ActionResult<T> =
@@ -521,11 +522,7 @@ export async function deleteTask(id: string, options: DeleteTaskOptions = {}): P
 
   const resources = await resourcesOfTasks(prisma, { id });
   if (options.deleteOutputs) await deleteOutputRows(prisma, await planTaskOutputDeletion(prisma, [id]));
-  // Explicitly null out self-referential FKs before deleting to avoid constraint
-  // issues with SQLite's foreign key handling in the better-sqlite3 adapter.
-  await prisma.task.updateMany({ where: { recurringTemplateId: id }, data: { recurringTemplateId: null } });
-  await prisma.task.updateMany({ where: { dependsOnTaskId: id }, data: { dependsOnTaskId: null } });
-  await prisma.task.delete({ where: { id } });
+  await deleteTaskRows(prisma, [id]);
   // Uploaded inputs and image attachments no other task uses.
   releaseTaskResourcesInBackground(prisma, resources);
   // Don't block on removing the on-disk clone — it can take minutes for big repos.

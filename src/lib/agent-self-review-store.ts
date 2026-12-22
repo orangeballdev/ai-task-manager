@@ -294,7 +294,7 @@ async function lastResultLine(taskId: string, db: Db): Promise<string | null> {
 /** Everything a review reads, since `since` (feedback) — bounded by REVIEW_INPUT_CAPS when rendered. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export async function loadReviewInput(a: any, since: Date, now: Date, db: Db = prisma): Promise<ReviewInput> {
-  const [proposals, feedback, failed, cycles, notes, rejected] = await Promise.all([
+  const [proposals, feedback, failed, cycles, notes, rejected, deletedFailed] = await Promise.all([
     db.taskProposal.findMany({
       where: { agentId: a.id, status: { in: ["accepted", "dismissed"] }, decidedAt: { gt: since } },
       select: { id: true, title: true, status: true, dismissReason: true, decidedAt: true }, orderBy: { decidedAt: "desc" }, take: 40,
@@ -307,13 +307,23 @@ export async function loadReviewInput(a: any, since: Date, now: Date, db: Db = p
     db.agentCycle.findMany({ where: { agentId: a.id, status: { in: ["completed", "idle", "failed", "blocked"] } }, orderBy: { createdAt: "desc" }, take: 5, select: { createdAt: true, status: true, summary: true, triageReason: true, error: true } }),
     activeNotes(a.id, db),
     db.agentSuggestion.findMany({ where: { agentId: a.id, status: "rejected" }, orderBy: { decidedAt: "desc" }, take: 10 }),
+    // Failed tasks deleted since, from their records (agent-history.ts).
+    db.agentTaskRecord.findMany({ where: { agentId: a.id, isCycle: false, status: { in: ["failed", "timedout"] }, taskUpdatedAt: { gt: since } }, orderBy: { taskUpdatedAt: "desc" }, take: 10 }),
   ]);
   const taskIds = [...new Set(feedback.map((f: { taskId: string }) => f.taskId))] as string[];
-  const titles = new Map<string, string>(
-    taskIds.length ? (await db.task.findMany({ where: { id: { in: taskIds } }, select: { id: true, title: true } })).map((t: { id: string; title: string }) => [t.id, t.title]) : [],
-  );
+  const titles = new Map<string, string>();
+  if (taskIds.length) {
+    const [live, deleted] = await Promise.all([
+      db.task.findMany({ where: { id: { in: taskIds } }, select: { id: true, title: true } }),
+      db.agentTaskRecord.findMany({ where: { taskId: { in: taskIds } }, select: { taskId: true, title: true } }),
+    ]);
+    for (const t of live) titles.set(t.id, t.title);
+    for (const t of deleted) titles.set(t.taskId, t.title);
+  }
   const failures: FeedbackFailure[] = [];
   for (const t of failed) failures.push({ id: t.id, title: t.title, status: t.status, result: await lastResultLine(t.id, db), at: t.updatedAt });
+  for (const r of deletedFailed) failures.push({ id: r.taskId, title: r.title, status: r.status, result: r.result, at: r.taskUpdatedAt });
+  failures.sort((x, y) => y.at.getTime() - x.at.getTime()).splice(10);
   return {
     agentName: a.name,
     goal: a.goal,

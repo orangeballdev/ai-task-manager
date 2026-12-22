@@ -36,6 +36,7 @@ import { resolveTaskOwnerId } from "../lib/ssh-keys-store";
 import { isFileBasedOutput, isReadOnlyOutput } from "../lib/output-type";
 import { getRepoDest, getWorkspacePath, ensureWorkspace } from "../lib/workspace";
 import { runCleanup } from "../lib/cleanup";
+import { sweepWorkspaces } from "../lib/workspace-cleanup-store";
 import { addUsage, findPricing, isSubscriptionProvider, usageCost, ZERO_USAGE, type TokenUsage } from "../lib/token-cost";
 import { parseCustomPricing, type CustomPricing } from "../lib/custom-pricing";
 import { recordProviderAuthFailure } from "../lib/provider-auth-otel";
@@ -3452,6 +3453,10 @@ async function main() {
   const repoLimitNotified = new Set<string>();
   let lastCleanupAt = 0;
   const CLEANUP_INTERVAL_MS = 24 * 60 * 60 * 1000;
+  // Finished tasks' repo clones (Settings → Data → Disk space). One pass at a time.
+  let lastWorkspaceSweepAt = 0;
+  let workspaceSweepRunning = false;
+  const WORKSPACE_SWEEP_INTERVAL_MS = 30 * 60 * 1000;
   let lastCredRefreshAt = 0;
   // Claude CLI OAuth access tokens are short-lived (issued for a few hours) and the
   // refresh token only gets exercised when we actually run the CLI. A 4-hour cadence
@@ -3542,6 +3547,15 @@ async function main() {
       runCleanup(prisma)
         .then(({ deleted }) => { if (deleted > 0) console.log(`Cleanup: removed ${deleted} old task(s)`); })
         .catch((err) => console.error("Cleanup error:", err));
+    }
+
+    if (!workspaceSweepRunning && Date.now() - lastWorkspaceSweepAt >= WORKSPACE_SWEEP_INTERVAL_MS) {
+      lastWorkspaceSweepAt = Date.now();
+      workspaceSweepRunning = true;
+      sweepWorkspaces(prisma)
+        .then((removed) => { if (removed > 0) console.log(`Cleanup: removed ${removed} finished task repo clone(s)`); })
+        .catch((err) => console.error("Workspace sweep error:", err))
+        .finally(() => { workspaceSweepRunning = false; });
     }
 
     if (Date.now() - lastCredRefreshAt >= CRED_REFRESH_INTERVAL_MS) {

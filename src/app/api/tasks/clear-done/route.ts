@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { deleteOutputRows, planTaskOutputDeletion, releaseTaskResourcesInBackground, resourcesOfTasks } from "@/lib/task-cleanup-store";
+import { deleteTaskRows } from "@/lib/task-delete-store";
 import { cleanWorkspacesInBackground } from "@/lib/workspace";
 
 // Bulk-delete a set of tasks (used by the Kanban "Clear all" button on the
@@ -26,14 +27,9 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    // Null out self-referential FKs in bulk before deleting (same reasoning
-    // as the single-task DELETE route: avoids constraint issues with SQLite
-    // under the better-sqlite3 adapter).
     const resources = await resourcesOfTasks(prisma, { id: { in: ids } });
     if (deleteOutputs === true) await deleteOutputRows(prisma, await planTaskOutputDeletion(prisma, ids));
-    await prisma.task.updateMany({ where: { recurringTemplateId: { in: ids } }, data: { recurringTemplateId: null } });
-    await prisma.task.updateMany({ where: { dependsOnTaskId: { in: ids } }, data: { dependsOnTaskId: null } });
-    const { count } = await prisma.task.deleteMany({ where: { id: { in: ids } } });
+    const count = await deleteTaskRows(prisma, ids);
     // Workspace dirs are removed after responding — see cleanWorkspacesInBackground.
     cleanWorkspacesInBackground(ids);
     releaseTaskResourcesInBackground(prisma, resources);

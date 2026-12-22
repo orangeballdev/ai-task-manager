@@ -41,6 +41,19 @@ const FILE_RETENTION_OPTIONS = [
   { value: "0", label: "Disabled" },
 ] as const;
 
+const WORKSPACE_RETENTION_OPTIONS = [
+  { value: "1", label: "1 hour" },
+  { value: "24", label: "1 day" },
+  { value: "72", label: "3 days" },
+  { value: "168", label: "7 days" },
+  { value: "0", label: "Until the task is deleted" },
+] as const;
+
+function formatBytes(bytes: number): string {
+  if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(1)} GB`;
+  return `${Math.round(bytes / 1024 ** 2)} MB`;
+}
+
 type StatusOption = (typeof STATUS_OPTIONS)[number]["value"];
 
 export default function DataSettingsPage() {
@@ -52,6 +65,9 @@ export default function DataSettingsPage() {
   const [savingRetentionScope, setSavingRetentionScope] = useState(false);
   const [fileRetentionDays, setFileRetentionDays] = useState("30");
   const [savingFileRetention, setSavingFileRetention] = useState(false);
+  const [workspaceHours, setWorkspaceHours] = useState("24");
+  const [savingWorkspaceHours, setSavingWorkspaceHours] = useState(false);
+  const [freeingSpace, setFreeingSpace] = useState(false);
   const [runningCleanup, setRunningCleanup] = useState(false);
   const [downloadingBackup, setDownloadingBackup] = useState(false);
   const [restoring, setRestoring] = useState(false);
@@ -64,6 +80,7 @@ export default function DataSettingsPage() {
         if (data.task_retention_days !== undefined) setRetentionDays(data.task_retention_days);
         if (data.task_retention_scope !== undefined) setRetentionScope(data.task_retention_scope === "done" ? "done" : "all");
         if (data.file_retention_days !== undefined) setFileRetentionDays(data.file_retention_days);
+        if (data.workspace_retention_hours !== undefined) setWorkspaceHours(data.workspace_retention_hours);
       })
       .catch(() => {});
   }, []);
@@ -119,6 +136,54 @@ export default function DataSettingsPage() {
       toast.error("Failed to save setting");
     } finally {
       setSavingFileRetention(false);
+    }
+  }
+
+  async function saveWorkspaceHours(value: string) {
+    const previous = workspaceHours;
+    setWorkspaceHours(value);
+    setSavingWorkspaceHours(true);
+    try {
+      const res = await fetch("/api/settings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ key: "workspace_retention_hours", value }),
+      });
+      if (!res.ok) throw new Error();
+      toast.success("Disk space setting saved");
+    } catch {
+      setWorkspaceHours(previous);
+      toast.error("Failed to save setting");
+    } finally {
+      setSavingWorkspaceHours(false);
+    }
+  }
+
+  async function freeSpaceNow() {
+    setFreeingSpace(true);
+    try {
+      const res = await fetch("/api/tasks/workspaces");
+      if (!res.ok) throw new Error();
+      const { clones, bytes, kept } = await res.json() as { clones: number; bytes: number; kept: number };
+      const keptNote = kept > 0 ? ` ${kept} more ${kept === 1 ? "holds" : "hold"} work that was never pushed and will be kept.` : "";
+      if (clones === 0) {
+        toast.success(`Nothing to free.${keptNote}`);
+        return;
+      }
+      const ok = await confirm({
+        title: `Free ${formatBytes(bytes)}?`,
+        description: `This removes ${clones} repository ${clones === 1 ? "copy" : "copies"} left by finished tasks. The tasks, their logs and their files stay.${keptNote}`,
+        confirmLabel: "Free space",
+      });
+      if (!ok) return;
+      const done = await fetch("/api/tasks/workspaces", { method: "POST" });
+      if (!done.ok) throw new Error();
+      const { removed } = await done.json() as { removed: number };
+      toast.success(`Removed ${removed} repository ${removed === 1 ? "copy" : "copies"}`);
+    } catch {
+      toast.error("Failed to free disk space");
+    } finally {
+      setFreeingSpace(false);
     }
   }
 
@@ -312,6 +377,45 @@ export default function DataSettingsPage() {
             </div>
             <Button variant="outline" onClick={runCleanupNow} disabled={runningCleanup || retentionDays === "0"}>
               {runningCleanup ? "Running…" : "Run Now"}
+            </Button>
+          </div>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle id="disk-space" className="text-base scroll-mt-24">Disk Space</CardTitle>
+        </CardHeader>
+        <CardContent className="flex flex-col gap-4">
+          <p className="text-sm text-muted-foreground">
+            Each task works in its own copy of its repositories. These copies are removed once a task has finished, and the
+            task, its logs and its files stay. A follow-up on the task clones them again. A copy holding work that was never
+            pushed is kept until you delete the task.
+          </p>
+          <div className="flex flex-wrap items-end gap-3">
+            <div className="flex flex-col gap-2">
+              <span className="text-sm font-medium">Keep repository copies for</span>
+              <Select
+                value={workspaceHours}
+                onValueChange={(v) => { if (v) void saveWorkspaceHours(v); }}
+                disabled={savingWorkspaceHours}
+              >
+                <SelectTrigger className="w-56">
+                  <span className="flex-1 text-left">
+                    {WORKSPACE_RETENTION_OPTIONS.find((o) => o.value === workspaceHours)?.label ?? `${workspaceHours} hours`}
+                  </span>
+                </SelectTrigger>
+                <SelectContent>
+                  {WORKSPACE_RETENTION_OPTIONS.map((o) => (
+                    <SelectItem key={o.value} value={o.value}>
+                      {o.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <Button variant="outline" onClick={freeSpaceNow} disabled={freeingSpace}>
+              {freeingSpace ? "Working…" : "Free Space Now"}
             </Button>
           </div>
         </CardContent>
