@@ -16,32 +16,47 @@ import {
   skillFieldsFromAgentFile,
   type AgentSkill,
 } from "./skills";
+import { copySkillFile } from "./skill-files-disk";
 import { createSkill, findSkill, updateSkill, type Db } from "./skills-store";
 
 export interface StagedSkills {
   skills: AgentSkill[];
   promptSection: string;
+  /** Attached files that couldn't be copied, for the task's log. */
+  warnings: string[];
 }
 
 /**
- * Writes every library skill to `<workspace>/.claude/skills/<dir>/SKILL.md` and returns the
- * prompt section naming them. The directory is replaced on every run, so a resumed task sees
+ * Writes every library skill to `<workspace>/.claude/skills/<dir>/SKILL.md`, with its attached
+ * files beside it, and returns the prompt section naming them. The directory is replaced on every run, so a resumed task sees
  * edits made since and never a skill that was deleted. `allowUpdates` adds the instructions
  * for SKILL_UPDATES_FILE (applied after the run by applyRequestedSkillUpdates()).
  */
 export async function stageSkillsForTask(workspacePath: string, options: { allowUpdates?: boolean } = {}): Promise<StagedSkills> {
   // Built-in skills (Voice) aren't staged for every task: the Voice skill goes into the prompt
   // of external-communication tasks only (src/lib/voice-store.ts, resolveVoiceForTask()).
-  const rows = await prisma.skill.findMany({ where: { builtIn: null }, select: { name: true, description: true, content: true } });
+  const rows = await prisma.skill.findMany({ where: { builtIn: null }, select: { name: true, description: true, content: true, files: { orderBy: { path: "asc" } } } });
   const skills = planAgentSkills(rows);
   const root = path.join(workspacePath, AGENT_SKILLS_DIR);
+  const warnings: string[] = [];
   await fs.rm(root, { recursive: true, force: true });
   for (const skill of skills) {
     const dir = path.join(root, skill.dir);
     await fs.mkdir(dir, { recursive: true });
     await fs.writeFile(path.join(dir, "SKILL.md"), agentSkillFile(skill), "utf8");
+    const missing = new Set<string>();
+    for (const file of skill.files) {
+      try {
+        await copySkillFile(file, dir);
+      } catch (err) {
+        missing.add(file.id);
+        warnings.push(`Couldn't give the agent "${file.path}" from the skill "${skill.name}": ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+    // The prompt only names files that are really there.
+    skill.files = skill.files.filter((f) => !missing.has(f.id));
   }
-  return { skills, promptSection: buildSkillsPrompt(skills, (s) => path.join(root, s.dir, "SKILL.md"), options) };
+  return { warnings, skills, promptSection: buildSkillsPrompt(skills, (s) => path.join(root, s.dir, "SKILL.md"), options) };
 }
 
 /**

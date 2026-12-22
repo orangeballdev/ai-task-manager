@@ -42,7 +42,7 @@ describe("MCP skill tools", () => {
   it("are registered in the server's tool list", async () => {
     const { MCP_TOOLS } = await import("../mcp/tools");
     const names = MCP_TOOLS.map((t) => t.name);
-    for (const n of ["list_skills", "get_skill", "create_skill", "update_skill", "delete_skill"]) assert.ok(names.includes(n), n);
+    for (const n of ["list_skills", "get_skill", "create_skill", "update_skill", "delete_skill", "get_skill_file", "add_skill_file", "remove_skill_file"]) assert.ok(names.includes(n), n);
     assert.equal(new Set(names).size, names.length, "no duplicate tool names");
   });
 
@@ -50,7 +50,7 @@ describe("MCP skill tools", () => {
     const res = await handleMcpMessage({ jsonrpc: "2.0", id: 0, method: "tools/list" }, config, { access: "read", ctx: {} });
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const names = (res as any).result.tools.map((t: { name: string }) => t.name);
-    assert.deepEqual(names.sort(), ["get_skill", "list_skills"]);
+    assert.deepEqual(names.sort(), ["get_skill", "get_skill_file", "list_skills"]);
     const denied = await call("create_skill", { name: "x" }, "read");
     assert.equal(denied.isError, true);
     assert.equal(await prisma.skill.count(), 0);

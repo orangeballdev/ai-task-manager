@@ -1773,7 +1773,7 @@ export const MCP_TOOLS: Tool[] = [
   decideToolRequestTool,
   sendMessage,
   reviewTask,
-  // Skills Library: list_skills, get_skill (read); create_skill, update_skill, delete_skill (write).
+  // Skills Library: list_skills, get_skill, get_skill_file (read); create_skill, update_skill, delete_skill, add_skill_file, remove_skill_file (write).
   ...SKILL_TOOLS,
   // Voice (the built-in writing-style skill): get_voice, start_voice_onboarding (read);
   // draft_voice_skill, update_voice, rollback_voice, learn_voice_from_edit (write).
@@ -1887,7 +1887,8 @@ export const MCP_INSTRUCTIONS = [
     "delete_team, add_team_member, update_team_member, remove_team_member and reorder_team_members create and edit " +
     "them. A member with requiresApproval pauses the pipeline after its stage until approved (approve_team_stage).",
   "The Skills Library holds reusable agent instructions: list_skills/get_skill read them, and create_skill, " +
-    "update_skill and delete_skill manage manual ones. Skills synced from a Git repository are read-only.",
+    "update_skill and delete_skill manage manual ones. A skill can have attached files (pictures, templates, scripts): get_skill lists them, get_skill_file " +
+    "reads one, add_skill_file and remove_skill_file change them. Skills synced from a Git repository are read-only.",
   "The built-in Voice skill describes how the user writes. Read it with get_voice whenever you write emails, posts, replies " +
     "or captions as the user. If it isn't set up, offer start_voice_onboarding (ask its questions, collect 3–5 samples, then " +
     "draft_voice_skill). When the user edits text you wrote for them, call learn_voice_from_edit with before/after — the " +

@@ -1,6 +1,6 @@
 "use client";
 
-import ReactMarkdown from "react-markdown";
+import ReactMarkdown, { defaultUrlTransform } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { Components } from "react-markdown";
 import { markdownTableComponents } from "@/components/markdown-tables";
@@ -8,6 +8,8 @@ import { markdownTableComponents } from "@/components/markdown-tables";
 interface MarkdownContentProps {
   content: string;
   className?: string;
+  /** Rewrites link and image URLs before they're sanitized (e.g. a skill's relative paths to its attachments). */
+  resolveUrl?: (url: string) => string;
 }
 
 const components: Components = {
@@ -51,10 +53,14 @@ const components: Components = {
   ...markdownTableComponents,
 };
 
-export function MarkdownContent({ content, className }: MarkdownContentProps) {
+export function MarkdownContent({ content, className, resolveUrl }: MarkdownContentProps) {
   return (
     <div className={`text-sm text-card-foreground break-words ${className ?? ""}`}>
-      <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>
+      <ReactMarkdown
+        remarkPlugins={[remarkGfm]}
+        components={components}
+        urlTransform={resolveUrl ? (url) => defaultUrlTransform(resolveUrl(url)) : undefined}
+      >
         {content}
       </ReactMarkdown>
     </div>

@@ -1640,6 +1640,7 @@ async function runTaskOnce(taskId: string) {
     // after the run by applyRequestedSkillUpdates()).
     const staged = await stageSkillsForTask(getWorkspacePath(taskId), { allowUpdates: !isRebaseOnly && !isReviewPr });
     skillsPrompt = staged.promptSection;
+    for (const w of staged.warnings) await log(taskId, w, "error");
     if (staged.skills.length > 0) await log(taskId, `Skills: ${staged.skills.map((s) => s.name).join(", ")}`, "system");
   } catch (err) {
     await log(taskId, `Couldn't prepare the Skills Library, continuing without it: ${err instanceof Error ? err.message : String(err)}`, "error");

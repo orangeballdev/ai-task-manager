@@ -10,6 +10,8 @@
 // which skills a sync creates, updates and deletes. The DB half is skills-store.ts, the
 // Git half skills-sync.ts.
 
+import { describeSkillFiles, publicSkillFile, type SkillFileRecord } from "./skill-files";
+
 export const SKILL_SOURCES = ["manual", "git"] as const;
 export type SkillSource = (typeof SKILL_SOURCES)[number];
 
@@ -42,6 +44,8 @@ export interface SkillRecord {
   commitSha: string | null;
   /** Built-in system skill key ("voice"); null/absent for ordinary skills. */
   builtIn?: string | null;
+  /** Attached files (skill-files.ts), when the query included them. */
+  files?: SkillFileRecord[];
   createdAt: Date;
   updatedAt: Date;
 }
@@ -60,6 +64,7 @@ export function publicSkill(skill: SkillRecord) {
     repoUrl: skill.repoUrl,
     repoPath: skill.repoPath,
     commitSha: skill.commitSha,
+    files: (skill.files ?? []).map(publicSkillFile),
     createdAt: skill.createdAt.toISOString(),
     updatedAt: skill.updatedAt.toISOString(),
   };
@@ -540,6 +545,8 @@ export interface AgentSkill {
   dir: string;
   description: string;
   content: string;
+  /** Files copied next to its SKILL.md. */
+  files: SkillFileRecord[];
 }
 
 /** A Claude Code–style skill id for a library name: "Release Notes v2" → "release-notes-v2". */
@@ -560,7 +567,7 @@ export function agentSkillSlug(name: string): string {
  * library but slugs may not be ("Deploy" and "deploy!"), so a clash gets "-2", "-3", ….
  * Sorted by name so the directories don't shuffle between runs.
  */
-export function planAgentSkills(skills: Pick<SkillRecord, "name" | "description" | "content">[]): AgentSkill[] {
+export function planAgentSkills(skills: Pick<SkillRecord, "name" | "description" | "content" | "files">[]): AgentSkill[] {
   const used = new Set<string>();
   return [...skills]
     .sort((a, b) => a.name.localeCompare(b.name))
@@ -572,7 +579,7 @@ export function planAgentSkills(skills: Pick<SkillRecord, "name" | "description"
         dir = `${base.slice(0, AGENT_SKILL_DIR_MAX - suffix.length).replace(/-+$/g, "")}${suffix}`;
       }
       used.add(dir);
-      return { name: s.name, dir, description: s.description.trim(), content: s.content };
+      return { name: s.name, dir, description: s.description.trim(), content: s.content, files: s.files ?? [] };
     });
 }
 
@@ -613,10 +620,16 @@ export function buildSkillsPrompt(
       "The user keeps reusable instructions (skills) in the task manager's Skills Library, and they're available to you on this machine. Before you start, look through the list below. When a skill's description fits the task or part of it, read its SKILL.md in full and follow it. Ignore skills that don't apply. Don't modify, move or delete these files: they're copies, rewritten from the library on every run, so editing them changes nothing.",
       "",
     );
+    if (skills.some((s) => s.files.length > 0)) {
+      lines.push(
+        "Some skills have attached files (reference pictures, templates, scripts, …), named after the skill's path. They're in the same folder as its SKILL.md, so relative paths in the skill work from there. When you follow a skill, open the attachments it relies on, pictures included.",
+        "",
+      );
+    }
     for (const s of skills) {
       let description = agentSkillDescription(s);
       if (description.length > PROMPT_DESCRIPTION_MAX) description = `${description.slice(0, PROMPT_DESCRIPTION_MAX - 1).trimEnd()}…`;
-      lines.push(`- **${s.name}** — ${description} (\`${pathOf(s)}\`)`);
+      lines.push(`- **${s.name}** — ${description} (\`${pathOf(s)}\`)${describeSkillFiles(s.files)}`);
     }
   } else {
     lines.push("The user's Skills Library (reusable instructions for agents) is empty.");
@@ -707,6 +720,7 @@ export function buildSkillUpdatesSection(): string {
 When the user asks you to change a skill or add one to the Skills Library (and only then), you can do it from this task:
 - Write the complete new SKILL.md somewhere in the workspace, e.g. copy the skill's file above to \`work/skills/<name>/SKILL.md\` and edit the copy. Keep the frontmatter \`description\` up to date (leave it out to keep the current one); the body replaces the skill's whole content.
 - List it in \`${SKILL_UPDATES_FILE}\` at the workspace root: \`[{"skill": "<name as listed above>", "path": "work/skills/<name>/SKILL.md"}]\`. A name that isn't in the library creates a new skill (give it a description).
+- Only the text changes: files attached to the skill stay as they are, and can't be added or removed this way (the user does that on the Skills page).
 - It's applied once you finish successfully, so don't wait for it. Skills synced from a Git repository are read-only: change their SKILL.md in that repository instead (or tell the user).
 - Say in your summary which skills you changed or added and what changed.`;
 }

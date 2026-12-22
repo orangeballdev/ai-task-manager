@@ -25,6 +25,8 @@ import {
   type SkillSyncPlan,
 } from "@/lib/skills";
 import type { Db, SkillRepoRecord } from "@/lib/skills-store";
+import { GIT_ROOT_SKILL_DIRS, checkSkillFileFits, normalizeSkillFilePath, type SkillFileRecord } from "@/lib/skill-files";
+import { hashFile, removeSkillFileBytes, removeSkillFilesDir, storeSkillFileCopy } from "@/lib/skill-files-disk";
 
 export function getSkillReposDir(): string {
   const configured = process.env.SKILL_REPOS_PATH?.trim();
@@ -78,6 +80,91 @@ export async function collectSkillFiles(root: string, subdirectory: string): Pro
   return out;
 }
 
+/** A file in a skill's folder that becomes one of its attachments. */
+export interface SkillAttachmentEntry {
+  /** Relative to the skill's folder. */
+  path: string;
+  absPath: string;
+  size: number;
+  executable: boolean;
+}
+
+/**
+ * The files that belong to the skill at `repoPath`: everything in its folder except hidden
+ * files, node_modules, symlinks and subfolders that are skills themselves. A SKILL.md at the
+ * repository's root only takes the conventional folders (GIT_ROOT_SKILL_DIRS), not the whole
+ * repository. Files over the limits are reported in `problems` and left out.
+ */
+export async function collectSkillAttachments(
+  root: string,
+  repoPath: string,
+): Promise<{ files: SkillAttachmentEntry[]; problems: SkillSyncPlan["problems"] }> {
+  const files: SkillAttachmentEntry[] = [];
+  const problems: SkillSyncPlan["problems"] = [];
+  const folder = path.posix.dirname(repoPath);
+  const base = path.join(root, folder);
+  const atRepoRoot = folder === ".";
+  const isSkillFile = (name: string) => name.toLowerCase() === SKILL_FILE_NAME.toLowerCase();
+
+  async function walk(dir: string, depth: number): Promise<void> {
+    if (depth > MAX_WALK_DEPTH) return;
+    const entries = await fs.readdir(dir, { withFileTypes: true });
+    if (depth > 0 && entries.some((e) => e.isFile() && isSkillFile(e.name))) return; // another skill
+    for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+      if (entry.name.startsWith(".") || entry.name === "node_modules" || entry.isSymbolicLink()) continue;
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        if (depth === 0 && atRepoRoot && !GIT_ROOT_SKILL_DIRS.includes(entry.name.toLowerCase())) continue;
+        await walk(full, depth + 1);
+        continue;
+      }
+      if (!entry.isFile() || (depth === 0 && (atRepoRoot || isSkillFile(entry.name)))) continue;
+      const stat = await fs.stat(full);
+      const rel = path.relative(base, full).split(path.sep).join("/");
+      const normalized = normalizeSkillFilePath(rel);
+      const error = normalized.ok ? checkSkillFileFits(files, normalized.value, stat.size) : normalized.error;
+      if (error || !normalized.ok) problems.push({ repoPath: path.relative(root, full).split(path.sep).join("/"), error: error ?? "" });
+      else files.push({ path: normalized.value, absPath: full, size: stat.size, executable: (stat.mode & 0o111) !== 0 });
+    }
+  }
+  await walk(base, 0);
+  return { files, problems };
+}
+
+/** Makes a Git skill's attachments match `files`. Returns how many were added, changed or removed. */
+async function syncSkillAttachments(skillId: string, files: SkillAttachmentEntry[], db: Db): Promise<number> {
+  const rows: SkillFileRecord[] = await db.skillFile.findMany({ where: { skillId } });
+  const wanted = new Set(files.map((f) => f.path));
+  let changed = 0;
+  // Removals first: a renamed file may differ only in case, or take over a folder's name.
+  for (const row of rows.filter((r) => !wanted.has(r.path))) {
+    await db.skillFile.delete({ where: { id: row.id } });
+    await removeSkillFileBytes(row);
+    changed++;
+  }
+  for (const f of files) {
+    const row = rows.find((r) => r.path === f.path);
+    const sha256 = await hashFile(f.absPath);
+    if (row && row.sha256 === sha256 && row.executable === f.executable) continue;
+    const data = { size: f.size, sha256, executable: f.executable };
+    if (row) {
+      await storeSkillFileCopy(row, f.absPath);
+      await db.skillFile.update({ where: { id: row.id }, data });
+    } else {
+      const created: SkillFileRecord = await db.skillFile.create({ data: { skillId, path: f.path, ...data } });
+      try {
+        await storeSkillFileCopy(created, f.absPath);
+      } catch (err) {
+        // Without the row, the next sync tries again.
+        await db.skillFile.delete({ where: { id: created.id } });
+        throw err;
+      }
+    }
+    changed++;
+  }
+  return changed;
+}
+
 // ---------------------------------------------------------------------------
 // Applying a sync to the DB
 // ---------------------------------------------------------------------------
@@ -92,13 +179,15 @@ export interface SkillSyncOutcome {
 /**
  * Upserts/deletes one repo's skills to match the files found at `commitSha`. Pure planning
  * is planSkillSync(); this only loads its inputs and writes the result. Deletes go first,
- * so a skill whose file moved (same name, new path) can be re-created under its name.
+ * so a skill whose file moved (same name, new path) can be re-created under its name. With
+ * `root` (the checkout) each skill's attached files are synced too.
  */
 export async function applySkillSync(
   repo: Pick<SkillRepoRecord, "id" | "url">,
   files: SkillFileEntry[],
   commitSha: string,
   db: Db = prisma,
+  root?: string,
 ): Promise<SkillSyncOutcome> {
   const existing = await db.skill.findMany({ where: { repoId: repo.id } });
   const others: { name: string; source: string; repoUrl: string | null }[] = await db.skill.findMany({
@@ -111,6 +200,7 @@ export async function applySkillSync(
   const plan = planSkillSync({ repoUrl: repo.url, files, existing, takenNames });
 
   if (plan.delete.length) await db.skill.deleteMany({ where: { id: { in: plan.delete }, repoId: repo.id } });
+  for (const id of plan.delete) await removeSkillFilesDir(id);
   for (const s of plan.update) {
     await db.skill.update({
       where: { id: s.id },
@@ -122,7 +212,27 @@ export async function applySkillSync(
       data: { ...s, source: "git", repoId: repo.id, repoUrl: repo.url, commitSha },
     });
   }
-  return { plan, summary: summarizeSyncPlan(plan), warning: describeSyncProblems(plan.problems) };
+
+  let attachmentsChanged = 0;
+  if (root) {
+    // A skill whose SKILL.md was skipped keeps its attachments as they were, like its text.
+    const skipped = new Set(plan.problems.map((p) => p.repoPath));
+    const skills: { id: string; repoPath: string }[] = await db.skill.findMany({
+      where: { repoId: repo.id },
+      select: { id: true, repoPath: true },
+      orderBy: { repoPath: "asc" },
+    });
+    for (const skill of skills.filter((s) => !skipped.has(s.repoPath))) {
+      const found = await collectSkillAttachments(root, skill.repoPath);
+      plan.problems.push(...found.problems);
+      const changed = await syncSkillAttachments(skill.id, found.files, db);
+      if (changed) await db.skill.update({ where: { id: skill.id }, data: { commitSha } });
+      attachmentsChanged += changed;
+    }
+  }
+  const summary = summarizeSyncPlan(plan)
+    + (attachmentsChanged ? `, ${attachmentsChanged} attached file${attachmentsChanged === 1 ? "" : "s"} changed` : "");
+  return { plan, summary, warning: describeSyncProblems(plan.problems) };
 }
 
 // ---------------------------------------------------------------------------
@@ -229,7 +339,7 @@ export async function syncSkillRepo(id: string, deps: SyncDeps = {}): Promise<Sy
     }
     const { dir, commitSha } = await checkout(repo);
     const files = await collectSkillFiles(dir, repo.subdirectory);
-    const outcome = await applySkillSync(repo, files, commitSha, db);
+    const outcome = await applySkillSync(repo, files, commitSha, db, dir);
     const status = outcome.warning ? "warning" : "success";
     await db.skillRepo.update({
       where: { id },

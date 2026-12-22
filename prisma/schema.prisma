@@ -1150,10 +1150,30 @@ model Skill {
   // — see src/lib/voice.ts.
   builtIn     String?    @unique
   versions    SkillVersion[]
+  files       SkillFile[]
   createdAt   DateTime   @default(now())
   updatedAt   DateTime   @updatedAt
 
   @@index([repoId])
+}
+
+// A file attached to a skill (picture, template, script), copied next to its SKILL.md on every
+// run. Added by hand for manual skills, synced from the skill's folder for Git ones. The bytes
+// are at <ATTACHMENTS_PATH>/skills/<skillId>/<id>. See src/lib/skill-files.ts.
+model SkillFile {
+  id         String   @id @default(cuid())
+  skillId    String
+  skill      Skill    @relation(fields: [skillId], references: [id], onDelete: Cascade)
+  // Relative to the skill's folder, forward slashes: "images/example.png".
+  path       String
+  size       Int
+  // Git-synced files only: tells a sync whether the bytes changed.
+  sha256     String?
+  executable Boolean  @default(false)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@unique([skillId, path])
 }
 
 // One saved version of a built-in skill (the Voice skill's changelog). Written on every change

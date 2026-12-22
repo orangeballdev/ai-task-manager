@@ -9,6 +9,15 @@ user-noticeable fixes. Each entry is a `## YYYY-MM-DD · Title` heading, a one-p
 summary (shown on the homepage and in the feed), then optional detail. Link docs pages
 as root paths, e.g. `/docs/teams`.
 
+## 2026-12-22 · Attach files to a skill
+
+Skills can now carry files as well as text: reference pictures, templates, scripts, PDFs or anything else. Every agent that uses the skill gets them, so you can show it what you want instead of describing it.
+
+- Add files when you create or edit a skill on the Skills page, and mention them by name in the instructions.
+- Skills synced from a Git repository bring along the other files in their folder.
+- Up to 25 MB a file, and 100 files or 100 MB a skill.
+- Assistants connected to the [MCP server](/docs/mcp) can read, add and remove a skill's files too.
+
 ## 2026-12-22 · Ask for changes to a task an agent suggests
 
 You can now ask for changes to a task an agent suggests, instead of only approving or dismissing it. Say what you want different, and the rewritten version comes back to your Inbox for you to check before anything runs.

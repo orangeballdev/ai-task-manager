@@ -16,6 +16,11 @@ import {
   type SkillRecord,
 } from "@/lib/skills";
 
+import { removeSkillFilesDir } from "@/lib/skill-files-disk";
+
+/** Every read of a skill carries its attached files (rows only, the bytes are on disk). */
+const WITH_FILES = { files: { orderBy: { path: "asc" } } } as const;
+
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type Db = any;
 
@@ -34,6 +39,7 @@ export async function listSkills(filter: SkillListFilter = {}, db: Db = prisma):
   const rows: SkillRecord[] = await db.skill.findMany({
     where: filter.source ? { source: filter.source } : undefined,
     orderBy: { name: "asc" },
+    include: WITH_FILES,
   });
   // Search is done here rather than in SQL so it's case-insensitive on SQLite for non-ASCII too.
   return filterSkills(rows, filter);
@@ -41,7 +47,7 @@ export async function listSkills(filter: SkillListFilter = {}, db: Db = prisma):
 
 /** Looks a skill up by id, falling back to its (unique) name — agents usually know the name. */
 export async function findSkill(idOrName: string, db: Db = prisma): Promise<SkillRecord | null> {
-  return (await db.skill.findUnique({ where: { id: idOrName } })) ?? (await db.skill.findUnique({ where: { name: idOrName } }));
+  return (await db.skill.findUnique({ where: { id: idOrName }, include: WITH_FILES })) ?? (await db.skill.findUnique({ where: { name: idOrName }, include: WITH_FILES }));
 }
 
 export async function createSkill(body: unknown, db: Db = prisma): Promise<SkillResult<SkillRecord>> {
@@ -103,7 +109,7 @@ export async function updateSkill(idOrName: string, body: unknown, db: Db = pris
     }
   }
   try {
-    const skill = await db.skill.update({ where: { id: existing.id }, data: input.value });
+    const skill = await db.skill.update({ where: { id: existing.id }, data: input.value, include: WITH_FILES });
     if (isBuiltInSkill(existing)) await recordSkillVersion(existing, skill, meta, db);
     return { ok: true, value: skill };
   } catch (err) {
@@ -120,6 +126,7 @@ export async function deleteSkill(idOrName: string, db: Db = prisma): Promise<Sk
   }
   if (isBuiltInSkill(existing)) return fail(403, BUILT_IN_SKILL_PROTECTED);
   await db.skill.delete({ where: { id: existing.id } });
+  await removeSkillFilesDir(existing.id);
   return { ok: true, value: { id: existing.id, name: existing.name } };
 }
 
@@ -183,8 +190,9 @@ export async function updateSkillRepo(id: string, body: unknown, db: Db = prisma
 export async function deleteSkillRepo(id: string, db: Db = prisma): Promise<SkillResult<{ id: string; removedSkills: number }>> {
   const existing = await db.skillRepo.findUnique({ where: { id } });
   if (!existing) return fail(404, "Repository not found");
-  const removedSkills: number = await db.skill.count({ where: { repoId: id } });
+  const skills: { id: string }[] = await db.skill.findMany({ where: { repoId: id }, select: { id: true } });
   await db.skill.deleteMany({ where: { repoId: id } });
   await db.skillRepo.delete({ where: { id } });
-  return { ok: true, value: { id, removedSkills } };
+  for (const s of skills) await removeSkillFilesDir(s.id);
+  return { ok: true, value: { id, removedSkills: skills.length } };
 }

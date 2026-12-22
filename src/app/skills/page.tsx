@@ -14,6 +14,7 @@ import {
   ExternalLink,
   GitBranch,
   Lock,
+  Paperclip,
   Pencil,
   Plus,
   RefreshCw,
@@ -31,7 +32,10 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { confirm } from "@/components/ui/confirm-dialog";
 import { MarkdownContent } from "@/components/MarkdownContent";
+import { SkillAttachmentsField, SkillFileList, type PendingSkillFile } from "@/components/SkillAttachments";
+import { uploadInChunks } from "@/lib/chunked-upload-client";
 import { fetchJson } from "@/lib/fetch-json";
+import { skillAttachmentUrl } from "@/lib/skill-files";
 import { DEFAULT_SYNC_INTERVAL_MINUTES, skillWebLinks, type PublicSkill } from "@/lib/skills";
 
 interface SkillRepo {
@@ -79,16 +83,56 @@ function SkillDialog({
   onOpenChange,
   skill,
   onSubmit,
+  onFilesChanged,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   skill: PublicSkill | null;
-  onSubmit: (data: { name: string; description: string; content: string }) => Promise<boolean>;
+  /** Saves the text (creating the skill when `id` is null) and returns the skill's id, or null when it failed. */
+  onSubmit: (id: string | null, data: { name: string; description: string; content: string }) => Promise<string | null>;
+  onFilesChanged: () => Promise<void>;
 }) {
   const [name, setName] = useState(skill?.name ?? "");
   const [description, setDescription] = useState(skill?.description ?? "");
   const [content, setContent] = useState(skill?.content ?? "");
+  // Attachments are applied on Save, after the text: a new skill has no id to attach to before.
+  const [savedId, setSavedId] = useState(skill?.id ?? null);
+  const [files, setFiles] = useState(skill?.files ?? []);
+  const [removed, setRemoved] = useState<string[]>([]);
+  const [pending, setPending] = useState<PendingSkillFile[]>([]);
+  const [progress, setProgress] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+
+  /** Removes and uploads what was picked. Whatever fails stays listed, so Save can be pressed again. */
+  async function applyFiles(id: string) {
+    let failed = false;
+    for (const fileId of removed) {
+      const r = await sendJson(`/api/skills/${id}/files/${fileId}`, "DELETE");
+      if (r.ok) setRemoved((prev) => prev.filter((x) => x !== fileId));
+      else {
+        failed = true;
+        toast.error(`Couldn't remove an attached file: ${String(r.data.error ?? "unknown error")}`);
+      }
+    }
+    for (const p of pending) {
+      try {
+        const upload = await uploadInChunks(p.file, p.file.name, (sent, total) =>
+          setProgress(`Uploading ${p.path} (${total ? Math.round((sent / total) * 100) : 100}%)`),
+        );
+        const r = await sendJson(`/api/skills/${id}/files`, "POST", { uploadId: upload.id, path: p.path });
+        if (!r.ok) throw new Error(String(r.data.error ?? "unknown error"));
+        const added = r.data as unknown as PublicSkill["files"][number];
+        setFiles((prev) => [...prev.filter((f) => f.id !== added.id), added]);
+        setPending((prev) => prev.filter((x) => x !== p));
+      } catch (err) {
+        failed = true;
+        toast.error(`Couldn't attach ${p.path}: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+    setProgress(null);
+    if (removed.length || pending.length) await onFilesChanged().catch(() => {});
+    return !failed;
+  }
 
   async function handleSubmit() {
     if (!name.trim()) {
@@ -97,7 +141,10 @@ function SkillDialog({
     }
     setSaving(true);
     try {
-      if (await onSubmit({ name: name.trim(), description: description.trim(), content })) onOpenChange(false);
+      const id = await onSubmit(savedId, { name: name.trim(), description: description.trim(), content });
+      if (!id) return;
+      setSavedId(id);
+      if (await applyFiles(id)) onOpenChange(false);
     } finally {
       setSaving(false);
     }
@@ -137,10 +184,22 @@ function SkillDialog({
               className="text-sm font-mono max-h-[50vh]"
             />
           </div>
+          <SkillAttachmentsField
+            skillId={savedId}
+            files={files}
+            pending={pending}
+            disabled={saving}
+            onAdd={(added) => setPending((prev) => [...prev.filter((p) => !added.some((a) => a.path === p.path)), ...added])}
+            onRemovePending={(p) => setPending((prev) => prev.filter((x) => x !== p))}
+            onRemoveFile={(f) => {
+              setFiles((prev) => prev.filter((x) => x.id !== f.id));
+              setRemoved((prev) => [...prev, f.id]);
+            }}
+          />
         </div>
         <DialogFooter className="mt-4">
           <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={saving}>Cancel</Button>
-          <Button onClick={handleSubmit} disabled={saving}>{saving ? "Saving..." : skill ? "Save" : "Create skill"}</Button>
+          <Button onClick={handleSubmit} disabled={saving}>{progress ?? (saving ? "Saving..." : savedId ? "Save" : "Create skill")}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -186,7 +245,8 @@ function RepoDialog({
           <DialogTitle>{repo ? "Edit repository" : "Watch a repository"}</DialogTitle>
           <DialogDescription>
             Every <code>SKILL.md</code> under the subdirectory becomes a read-only skill (YAML frontmatter
-            <code> name</code> and <code>description</code>, body as instructions). Sync only ever pulls; private
+            <code> name</code> and <code>description</code>, body as instructions), with the other files in its folder
+            attached. Sync only ever pulls; private
             repositories use the Git token or SSH key from Settings → Git.
           </DialogDescription>
         </DialogHeader>
@@ -330,6 +390,11 @@ function SkillCard({ skill, onEdit, onDelete }: { skill: PublicSkill; onEdit: ()
                   <Lock />Built-in
                 </Badge>
               )}
+              {skill.files.length > 0 && (
+                <Badge variant="ghost" className="text-muted-foreground" title="Attached files">
+                  <Paperclip />{skill.files.length} file{skill.files.length === 1 ? "" : "s"}
+                </Badge>
+              )}
             </div>
             {skill.description && <p className="text-sm text-muted-foreground mt-0.5 break-words">{skill.description}</p>}
           </div>
@@ -371,7 +436,12 @@ function SkillCard({ skill, onEdit, onDelete }: { skill: PublicSkill; onEdit: ()
       )}
       {expanded && (
         <div className="min-w-0 overflow-x-auto pl-6 border-t border-border pt-3 mt-1 text-sm">
-          {skill.content.trim() ? <MarkdownContent content={skill.content} /> : <p className="text-muted-foreground">No instructions yet.</p>}
+          {skill.content.trim() ? <MarkdownContent content={skill.content} resolveUrl={(url) => skillAttachmentUrl(skill, url)} /> : <p className="text-muted-foreground">No instructions yet.</p>}
+          {skill.files.length > 0 && (
+            <div className="mt-3">
+              <SkillFileList skillId={skill.id} files={skill.files} />
+            </div>
+          )}
           <p className="text-xs text-muted-foreground mt-3">Updated {formatWhen(skill.updatedAt)}</p>
         </div>
       )}
@@ -434,24 +504,23 @@ export default function SkillsPage() {
       .filter((s) => !q || [s.name, s.description, s.content].some((v) => v.toLowerCase().includes(q)));
   }, [skills, query, source]);
 
-  async function handleSaveSkill(data: { name: string; description: string; content: string }): Promise<boolean> {
-    const editing = skillDialog.skill;
-    const r = editing
-      ? await sendJson(`/api/skills/${editing.id}`, "PATCH", data)
+  async function handleSaveSkill(id: string | null, data: { name: string; description: string; content: string }): Promise<string | null> {
+    const r = id
+      ? await sendJson(`/api/skills/${id}`, "PATCH", data)
       : await sendJson("/api/skills", "POST", data);
     if (!r.ok) {
       toast.error(String(r.data.error ?? "Failed to save skill"));
-      return false;
+      return null;
     }
-    toast.success(editing ? "Skill saved" : "Skill created");
+    toast.success(id ? "Skill saved" : "Skill created");
     await loadSkills();
-    return true;
+    return String(r.data.id);
   }
 
   async function handleDeleteSkill(skill: PublicSkill) {
     const ok = await confirm({
       title: "Delete skill",
-      description: `Delete "${skill.name}"? This cannot be undone.`,
+      description: `Delete "${skill.name}"${skill.files.length ? " and its attached files" : ""}? This cannot be undone.`,
       confirmLabel: "Delete",
       variant: "destructive",
     });
@@ -632,6 +701,7 @@ export default function SkillsPage() {
         onOpenChange={(open) => setSkillDialog((d) => ({ ...d, open }))}
         skill={skillDialog.skill}
         onSubmit={handleSaveSkill}
+        onFilesChanged={loadSkills}
       />
       <RepoDialog
         key={`repo-${repoDialog.key}`}

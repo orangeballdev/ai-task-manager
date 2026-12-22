@@ -163,6 +163,8 @@ export const CHAT_CONFIRMATION: Readonly<Record<string, ConfirmationRule>> = {
   create_skill: true,
   update_skill: true,
   delete_skill: true,
+  add_skill_file: true,
+  remove_skill_file: true,
   // Voice: drafting without saving and proposing a learned rule (it waits in the Inbox) change
   // nothing the user hasn't approved; saving, editing or rolling back the skill asks.
   draft_voice_skill: (args) => args.save === true,
