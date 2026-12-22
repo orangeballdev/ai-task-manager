@@ -12,6 +12,7 @@ import {
 import { SortableContext, verticalListSortingStrategy, arrayMove, useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { Card } from "@/components/ui/card";
+import { CardGrid } from "@/components/ui/card-grid";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -820,7 +821,7 @@ export default function TeamsPage() {
           </div>
         </Card>
       ) : (
-        <div className="grid grid-cols-1 items-start gap-3 lg:grid-cols-2">
+        <CardGrid align="start">
           {visibleTeams.map((team) => (
             <TeamCard
               key={team.id}
@@ -834,7 +835,7 @@ export default function TeamsPage() {
               onWorkloadChange={handleWorkloadChange}
             />
           ))}
-        </div>
+        </CardGrid>
       )}
 
       <TeamNameDialog

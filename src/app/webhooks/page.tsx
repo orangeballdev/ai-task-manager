@@ -3,6 +3,7 @@ import { copyToClipboard } from "@/lib/clipboard";
 import { useState, useEffect, useCallback, useSyncExternalStore, type Dispatch, type SetStateAction } from "react";
 import { fetchJson } from "@/lib/fetch-json";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { CardGrid } from "@/components/ui/card-grid";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -325,8 +326,8 @@ function WebhookRow({
       <CardContent className="py-3 px-4">
         <div className="flex items-start justify-between gap-3">
           <div className="flex flex-col gap-1 min-w-0 flex-1">
-            <div className="flex items-center gap-2">
-              <span className="text-sm font-medium">{webhook.name}</span>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-sm font-medium break-words min-w-0">{webhook.name}</span>
               <Badge variant={webhook.isEnabled ? "default" : "secondary"} className="text-xs">
                 {webhook.isEnabled ? "enabled" : "disabled"}
               </Badge>
@@ -1010,7 +1011,7 @@ export default function WebhooksPage() {
             </CardContent>
           </Card>
         ) : (
-          <div className="flex flex-col gap-2">
+          <CardGrid align="start">
             {webhooks.map((webhook) => (
               <WebhookRow
                 key={webhook.id}
@@ -1022,7 +1023,7 @@ export default function WebhooksPage() {
                 deletingId={deletingId}
               />
             ))}
-          </div>
+          </CardGrid>
         )
       )}
     </div>

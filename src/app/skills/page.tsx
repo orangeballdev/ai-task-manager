@@ -20,6 +20,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { Card } from "@/components/ui/card";
+import { CardGrid } from "@/components/ui/card-grid";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -330,7 +331,7 @@ function SkillCard({ skill, onEdit, onDelete }: { skill: PublicSkill; onEdit: ()
                 </Badge>
               )}
             </div>
-            {skill.description && <p className="text-sm text-muted-foreground mt-0.5">{skill.description}</p>}
+            {skill.description && <p className="text-sm text-muted-foreground mt-0.5 break-words">{skill.description}</p>}
           </div>
         </button>
         {skill.builtIn ? (
@@ -369,7 +370,7 @@ function SkillCard({ skill, onEdit, onDelete }: { skill: PublicSkill; onEdit: ()
         </div>
       )}
       {expanded && (
-        <div className="pl-6 border-t border-border pt-3 mt-1 text-sm">
+        <div className="min-w-0 overflow-x-auto pl-6 border-t border-border pt-3 mt-1 text-sm">
           {skill.content.trim() ? <MarkdownContent content={skill.content} /> : <p className="text-muted-foreground">No instructions yet.</p>}
           <p className="text-xs text-muted-foreground mt-3">Updated {formatWhen(skill.updatedAt)}</p>
         </div>
@@ -611,14 +612,16 @@ export default function SkillsPage() {
         ) : (
           <div className="flex flex-col gap-2">
             <p className="text-xs text-muted-foreground">{visibleSkills.length} of {skills.length} skill{skills.length === 1 ? "" : "s"}</p>
-            {visibleSkills.map((skill) => (
-              <SkillCard
-                key={skill.id}
-                skill={skill}
-                onEdit={() => setSkillDialog((d) => ({ open: true, skill, key: d.key + 1 }))}
-                onDelete={() => void handleDeleteSkill(skill)}
-              />
-            ))}
+            <CardGrid align="start">
+              {visibleSkills.map((skill) => (
+                <SkillCard
+                  key={skill.id}
+                  skill={skill}
+                  onEdit={() => setSkillDialog((d) => ({ open: true, skill, key: d.key + 1 }))}
+                  onDelete={() => void handleDeleteSkill(skill)}
+                />
+              ))}
+            </CardGrid>
           </div>
         )}
       </div>

@@ -8,6 +8,7 @@
  */
 import { useCallback, useEffect, useState } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { CardGrid } from "@/components/ui/card-grid";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -254,7 +255,8 @@ export default function VaultPageContent() {
             <PlugZap className="size-4" /> Connected accounts
           </CardTitle>
         </CardHeader>
-        <CardContent className="flex flex-col gap-3">
+        <CardContent>
+          <CardGrid align="start">
           {data.types.map((type) => {
             const c = data.connectors.find((x) => x.type === type.id);
             const app = data.oauthApps.find((a) => a.id === type.oauthProvider);
@@ -335,6 +337,7 @@ export default function VaultPageContent() {
               </div>
             );
           })}
+          </CardGrid>
         </CardContent>
       </Card>
 

@@ -1,6 +1,7 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { CardGrid } from "@/components/ui/card-grid";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -644,13 +645,13 @@ export default function McpServersSettingsPage() {
           ) : servers.length === 0 ? (
             <p className="text-sm text-muted-foreground">No MCP servers yet. Add one to make its tools available to tasks.</p>
           ) : (
-            <div className="flex flex-col divide-y divide-border border border-border rounded-md">
+            <CardGrid align="start">
               {servers.map((s) => (
-                <div key={s.id} className="flex flex-col gap-2 px-4 py-3">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div key={s.id} className="@container flex flex-col gap-2 rounded-md border border-border px-4 py-3">
+                <div className="flex flex-col @lg:flex-row @lg:items-center justify-between gap-3">
                   <div className="flex flex-col gap-0.5 min-w-0">
-                    <span className="text-sm font-medium truncate flex items-center gap-2">
-                      {s.name}
+                    <span className="text-sm font-medium flex flex-wrap items-center gap-2">
+                      <span className="min-w-0 break-words">{s.name}</span>
                       <Badge variant="secondary">{s.transport === "stdio" ? "stdio" : s.transport.toUpperCase()}</Badge>
                       {!s.enabled && <Badge variant="outline">Disabled</Badge>}
                       {s.authType === "oauth" && (
@@ -722,7 +723,7 @@ export default function McpServersSettingsPage() {
                 {rowResults[s.id] && <TestResultPanel result={rowResults[s.id]} />}
                 </div>
               ))}
-            </div>
+            </CardGrid>
           )}
         </CardContent>
       </Card>

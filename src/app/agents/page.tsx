@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { Bot, Plus, Zap } from "lucide-react";
 import { fetchJson } from "@/lib/fetch-json";
 import { Card, CardContent } from "@/components/ui/card";
+import { CardGrid } from "@/components/ui/card-grid";
 import { Button, buttonVariants } from "@/components/ui/button";
 import type { AgentDetails } from "@/lib/agents-store";
 import { AgentLiveStatusWord, AgentStatusWord, CYCLE_EXPLAINER, InfoTip, formatUsd, formatWhen } from "./agent-ui";
@@ -71,7 +72,7 @@ export default function AgentsPage() {
       ) : agents.length === 0 ? (
         <Card><CardContent className="py-10 text-center text-sm text-muted-foreground"><Bot className="mx-auto mb-2 size-6" />No agents yet.</CardContent></Card>
       ) : (
-        <div className="grid gap-3 lg:grid-cols-2">
+        <CardGrid>
           {agents.map((a) => (
             // The name's link is stretched over the whole card; other controls sit above it (z-10).
             <Card key={a.id} className="relative transition-colors hover:bg-muted/50">
@@ -95,7 +96,7 @@ export default function AgentsPage() {
               </CardContent>
             </Card>
           ))}
-        </div>
+        </CardGrid>
       )}
     </div>
   );

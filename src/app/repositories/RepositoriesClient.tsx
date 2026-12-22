@@ -3,6 +3,7 @@ import { copyToClipboard } from "@/lib/clipboard";
 import { useState, useEffect, useCallback, useId, useMemo } from "react";
 import Link from "next/link";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { CardGrid } from "@/components/ui/card-grid";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -674,14 +675,14 @@ function SavedRepoRow({ repo, onSaved, defaultBaseBranch, teams, teamsLoaded }: 
           </span>
 
           {hasPriority && (
-            <Badge variant="secondary" className="hidden shrink-0 sm:inline-flex">
+            <Badge variant="secondary" className="hidden shrink-0 @lg:inline-flex">
               <ArrowUpDown />
               {PRIORITY_LABELS[normalizePriority(repo.defaultPriority)]}
             </Badge>
           )}
           {hasPriority && (
             <ArrowUpDown
-              className="size-3.5 shrink-0 text-muted-foreground sm:hidden"
+              className="size-3.5 shrink-0 text-muted-foreground @lg:hidden"
               aria-label={`Default priority: ${PRIORITY_LABELS[normalizePriority(repo.defaultPriority)]}`}
             />
           )}
@@ -689,7 +690,7 @@ function SavedRepoRow({ repo, onSaved, defaultBaseBranch, teams, teamsLoaded }: 
           {concurrencyLabel && (
             <Badge
               variant="secondary"
-              className="hidden shrink-0 sm:inline-flex"
+              className="hidden shrink-0 @lg:inline-flex"
               title={`At most ${repo.maxConcurrentTasks} task(s) run against this repo at a time`}
             >
               <Gauge />
@@ -698,7 +699,7 @@ function SavedRepoRow({ repo, onSaved, defaultBaseBranch, teams, teamsLoaded }: 
           )}
           {concurrencyLabel && (
             <Gauge
-              className="size-3.5 shrink-0 text-muted-foreground sm:hidden"
+              className="size-3.5 shrink-0 text-muted-foreground @lg:hidden"
               aria-label={`Max ${repo.maxConcurrentTasks} concurrent tasks`}
             />
           )}
@@ -706,7 +707,7 @@ function SavedRepoRow({ repo, onSaved, defaultBaseBranch, teams, teamsLoaded }: 
           {gitSummary && (
             <Badge
               variant="secondary"
-              className="hidden max-w-48 shrink-0 sm:inline-flex"
+              className="hidden max-w-48 shrink-0 @2xl:inline-flex"
               title={`Git defaults: ${gitSummary}`}
             >
               <GitBranch />
@@ -717,7 +718,7 @@ function SavedRepoRow({ repo, onSaved, defaultBaseBranch, teams, teamsLoaded }: 
           {teamLabel && (
             <Badge
               variant="secondary"
-              className="hidden max-w-40 shrink-0 sm:inline-flex"
+              className="hidden max-w-40 shrink-0 @2xl:inline-flex"
               title={`Tasks run with the ${teamLabel} team by default`}
             >
               <Users />
@@ -726,20 +727,20 @@ function SavedRepoRow({ repo, onSaved, defaultBaseBranch, teams, teamsLoaded }: 
           )}
           {teamLabel && (
             <Users
-              className="size-3.5 shrink-0 text-muted-foreground sm:hidden"
+              className="size-3.5 shrink-0 text-muted-foreground @2xl:hidden"
               aria-label={`Default team: ${teamLabel}`}
             />
           )}
 
           {hasContext && (
-            <Badge variant="secondary" className="hidden shrink-0 sm:inline-flex">
+            <Badge variant="secondary" className="hidden shrink-0 @lg:inline-flex">
               <FileText />
               Context
             </Badge>
           )}
           {hasContext && (
             <FileText
-              className="size-3.5 shrink-0 text-muted-foreground sm:hidden"
+              className="size-3.5 shrink-0 text-muted-foreground @lg:hidden"
               aria-label="Has default context"
             />
           )}
@@ -747,7 +748,7 @@ function SavedRepoRow({ repo, onSaved, defaultBaseBranch, teams, teamsLoaded }: 
           {advancedCount > 0 && (
             <Badge
               variant="secondary"
-              className="hidden shrink-0 sm:inline-flex"
+              className="hidden shrink-0 @lg:inline-flex"
               title={`${advancedCount} advanced option default${advancedCount === 1 ? "" : "s"} set`}
             >
               <SlidersHorizontal />
@@ -756,7 +757,7 @@ function SavedRepoRow({ repo, onSaved, defaultBaseBranch, teams, teamsLoaded }: 
           )}
           {advancedCount > 0 && (
             <SlidersHorizontal
-              className="size-3.5 shrink-0 text-muted-foreground sm:hidden"
+              className="size-3.5 shrink-0 text-muted-foreground @lg:hidden"
               aria-label={`${advancedCount} advanced option defaults set`}
             />
           )}
@@ -1325,18 +1326,19 @@ export default function RepositoriesClient() {
             </h2>
             <Badge variant="outline">{saved.length}</Badge>
           </div>
-          <Card className="gap-0 divide-y divide-border/60 py-0">
+          <CardGrid align="start">
             {saved.map((repo) => (
-              <SavedRepoRow
-                key={repo.url}
-                repo={repo}
-                onSaved={load}
-                defaultBaseBranch={defaultBaseBranch}
-                teams={teams}
-                teamsLoaded={teamsLoaded}
-              />
+              <Card key={repo.url} className="@container gap-0 py-0">
+                <SavedRepoRow
+                  repo={repo}
+                  onSaved={load}
+                  defaultBaseBranch={defaultBaseBranch}
+                  teams={teams}
+                  teamsLoaded={teamsLoaded}
+                />
+              </Card>
             ))}
-          </Card>
+          </CardGrid>
         </section>
       ) : null}
 
@@ -1351,11 +1353,11 @@ export default function RepositoriesClient() {
           <p className="px-1 text-xs text-muted-foreground">
             Repositories from your recent tasks. Save one to give it a default branch, &ldquo;After task completes&rdquo; choice or context.
           </p>
-          <Card className="gap-0 divide-y divide-border/60 py-0">
+          <CardGrid>
             {recent.map((repo) => (
-              <div
+              <Card
                 key={repo.url}
-                className="flex min-h-14 items-center gap-3 px-3 py-3 sm:px-4"
+                className="flex-row min-h-14 items-center gap-3 px-3 py-3 sm:px-4"
               >
                 <span
                   aria-hidden
@@ -1390,9 +1392,9 @@ export default function RepositoriesClient() {
                 >
                   <Trash2 className="size-3.5" />
                 </Button>
-              </div>
+              </Card>
             ))}
-          </Card>
+          </CardGrid>
         </section>
       )}
 

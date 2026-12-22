@@ -1,6 +1,7 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { CardGrid } from "@/components/ui/card-grid";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -443,12 +444,13 @@ export default function StorageSettingsPage() {
           ) : connections.length === 0 ? (
             <p className="text-sm text-muted-foreground">No storage connections yet. Add one to let tasks read inputs from, or write outputs to, a bucket.</p>
           ) : (
-            <div className="flex flex-col divide-y divide-border border border-border rounded-md">
+            <CardGrid>
               {connections.map((c) => (
-                <div key={c.id} className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-4 py-3">
+                <div key={c.id} className="@container rounded-md border border-border px-4 py-3">
+                <div className="flex flex-col @md:flex-row @md:items-center justify-between gap-3">
                   <div className="flex flex-col gap-0.5 min-w-0">
-                    <span className="text-sm font-medium truncate flex items-center gap-2">
-                      {c.name}
+                    <span className="text-sm font-medium flex flex-wrap items-center gap-2">
+                      <span className="min-w-0 break-words">{c.name}</span>
                       <Badge variant="secondary">{s3FlavorOf(c.endpoint) === "aws" ? "Amazon S3" : "S3-compatible"}</Badge>
                       {c.writable && <Badge variant="outline">Writable</Badge>}
                       {!c.isEnabled && <Badge variant="outline">Disabled</Badge>}
@@ -471,8 +473,9 @@ export default function StorageSettingsPage() {
                     </Button>
                   </div>
                 </div>
+                </div>
               ))}
-            </div>
+            </CardGrid>
           )}
         </CardContent>
       </Card>

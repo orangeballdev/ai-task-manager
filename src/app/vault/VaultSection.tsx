@@ -7,6 +7,7 @@
  */
 import { useCallback, useEffect, useState } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { CardGrid } from "@/components/ui/card-grid";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -151,14 +152,14 @@ export function VaultSection() {
       <CardContent className="flex flex-col gap-4">
         {data?.secrets.length === 0 && !adding && <p className="text-sm text-muted-foreground">No secrets stored yet.</p>}
 
-        {data?.secrets.map((s) => {
+        {data && data.secrets.length > 0 && <CardGrid align="start">{data.secrets.map((s) => {
           const g = grantForm[s.id] ?? { scope: "task" as const, target: "" };
           return (
             <div key={s.id} className="rounded-lg border border-border p-4 flex flex-col gap-3">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2 font-medium">
-                    <code>{s.name}</code>
+                    <code className="break-all">{s.name}</code>
                     <Badge variant="outline">{kinds?.[s.kind]?.label ?? s.kind}</Badge>
                     {s.envVar && <Badge variant="outline">${s.envVar}</Badge>}
                     {s.hint && <span className="text-xs text-muted-foreground">{s.hint}</span>}
@@ -215,7 +216,7 @@ export function VaultSection() {
                   </select>
                   {g.scope === "task" ? (
                     <Input
-                      className="h-9 w-64"
+                      className="h-9 w-64 max-w-full"
                       placeholder="Task id"
                       value={g.target}
                       onChange={(e) => setGrantForm((cur) => ({ ...cur, [s.id]: { scope: "task", target: e.target.value } }))}
@@ -246,7 +247,7 @@ export function VaultSection() {
                   <Input
                     type="password"
                     autoComplete="new-password"
-                    className="h-9 w-64"
+                    className="h-9 w-64 max-w-full"
                     placeholder="Replace the value"
                     value={replace[s.id] ?? ""}
                     onChange={(e) => setReplace((cur) => ({ ...cur, [s.id]: e.target.value }))}
@@ -266,7 +267,7 @@ export function VaultSection() {
               )}
             </div>
           );
-        })}
+        })}</CardGrid>}
 
         {adding ? (
           <div className="rounded-lg border border-border p-4 grid gap-3 sm:grid-cols-2">

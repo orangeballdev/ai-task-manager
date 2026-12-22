@@ -2,6 +2,8 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { CardGrid } from "@/components/ui/card-grid";
+import { cn } from "@/lib/utils";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -1904,8 +1906,15 @@ export default function AISettingsPage() {
             </div>
           )}
 
+          {providers.length > 0 && (
+          <CardGrid>
           {providers.map((p) => (
-            <div key={p.id} id={`provider-${p.id}`} className="scroll-mt-24">
+            // An open edit form or sign-in panel needs the full width, so that card spans both columns.
+            <div
+              key={p.id}
+              id={`provider-${p.id}`}
+              className={cn("scroll-mt-24", (editingId === p.id || signInFor === p.id) && "lg:col-span-2")}
+            >
               {editingId === p.id ? (
                 <div className="rounded-lg border border-border p-4">
                   <p className="text-sm font-medium mb-4">Edit {p.name}</p>
@@ -1920,8 +1929,8 @@ export default function AISettingsPage() {
                   />
                 </div>
               ) : (
-                <div className={`rounded-lg border px-3 py-2.5 ${p.isDefault ? "border-primary/50 bg-primary/5" : "border-border"}`}>
-                  <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+                <div className={`@container h-full rounded-lg border px-3 py-2.5 ${p.isDefault ? "border-primary/50 bg-primary/5" : "border-border"}`}>
+                  <div className="flex flex-col gap-2 @lg:flex-row @lg:items-start @lg:justify-between">
                     <div className="flex flex-col gap-1 min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-1.5">
                         <span className="text-sm font-medium break-all">{p.name}</span>
@@ -1954,8 +1963,8 @@ export default function AISettingsPage() {
                         <span className="text-xs text-muted-foreground font-mono break-all">{p.model}</span>
                       )}
                     </div>
-                    {/* Actions - own row below the details on small screens, right-aligned beside them from sm up */}
-                    <div className="flex flex-wrap items-center gap-1 -mx-2 sm:mx-0 sm:shrink-0 sm:justify-end sm:max-w-[50%]">
+                    {/* Actions - own row below the details on a narrow card, right-aligned beside them on a wide one */}
+                    <div className="flex flex-wrap items-center gap-1 -mx-2 @lg:mx-0 @lg:shrink-0 @lg:justify-end @lg:max-w-[50%]">
                       {p.type === "cli" && health.get(p.id) && health.get(p.id)!.authStatus !== "ok" && signInFor !== p.id && (
                         <Button variant="outline" size="sm" onClick={() => setSignInFor(p.id)} className="text-xs h-7 px-2">
                           Sign in
@@ -2016,6 +2025,8 @@ export default function AISettingsPage() {
               )}
             </div>
           ))}
+          </CardGrid>
+          )}
           </CardContent>
         </Card>
 

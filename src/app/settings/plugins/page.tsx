@@ -1,6 +1,7 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { CardGrid } from "@/components/ui/card-grid";
 import { Badge } from "@/components/ui/badge";
 import { Switch } from "@/components/ui/switch";
 import { toast } from "sonner";
@@ -451,7 +452,7 @@ export default function PluginsSettingsPage() {
             count={plugins.length}
             empty="No plugins are available."
           >
-            {sortedPlugins.map(card)}
+            <CardGrid align="start">{sortedPlugins.map(card)}</CardGrid>
           </PluginSection>
           <WorkersCard workers={data.workers} />
         </>
