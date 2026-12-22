@@ -11,6 +11,7 @@ import { prisma } from "./db";
 import { normalizeScope } from "./git-urls";
 import { agentSpend } from "./agents-store";
 import { budgetsOf, remainingBudget } from "./agents";
+import { requestProposalChanges } from "./proposal-revision-store";
 import { createTaskFromInput, type CreateTaskInput } from "./task-actions";
 import {
   PROPOSAL_VIEWS,
@@ -139,6 +140,7 @@ async function loadPending(id: unknown, db: Db) {
   if (typeof id !== "string" || !id.trim()) return fail(400, "invalid_request", "'id' is required.");
   const row = await db.taskProposal.findUnique({ where: { id: id.trim() } });
   if (!row) return fail(404, "not_found", `No suggested task with id '${id}'.`);
+  if (row.status === "revising") return fail(409, "conflict", "That suggestion is being rewritten with your changes — decide it when it's back in the Inbox.");
   if (row.status !== "pending") return fail(409, "conflict", `That suggestion was already ${row.status}.`);
   return { ok: true as const, value: row };
 }
@@ -152,7 +154,7 @@ async function plannedTaskFields(
   const fields: Partial<CreateTaskInput> = { allowSubtasks: false };
   if (plan.dependsOnProposalId) {
     const prev = await db.taskProposal.findUnique({ where: { id: plan.dependsOnProposalId } });
-    if (prev?.status === "pending") return fail(409, "conflict", `This task builds on "${prev.title}" — decide that one first.`);
+    if (prev?.status === "pending" || prev?.status === "revising") return fail(409, "conflict", `This task builds on "${prev.title}" — decide that one first.`);
     if (prev?.taskId && (await db.task.findUnique({ where: { id: prev.taskId }, select: { id: true } }))) fields.dependsOnTaskId = prev.taskId;
   }
   const agent = agentId ? await db.agent.findUnique({ where: { id: agentId } }) : null;
@@ -227,10 +229,13 @@ export async function dismissProposal(id: unknown, body: { reason?: unknown } = 
   const loaded = await loadPending(id, db);
   if (!loaded.ok) return loaded;
   if (body.reason !== undefined && body.reason !== null && typeof body.reason !== "string") return fail(400, "invalid_request", "'reason' must be a string.");
-  const updated = await db.taskProposal.update({
-    where: { id: loaded.value.id },
+  // Claimed on its status, so a rewrite requested meanwhile can't bring it back.
+  const claimed = await db.taskProposal.updateMany({
+    where: { id: loaded.value.id, status: "pending" },
     data: { status: "dismissed", decidedAt: new Date(), dismissReason: normalizeDismissReason(body.reason) },
   });
+  if (claimed.count !== 1) return fail(409, "conflict", "That suggestion was already decided or is being rewritten.");
+  const updated = await db.taskProposal.findUnique({ where: { id: loaded.value.id } });
   return { ok: true, value: serializeProposal(updated) };
 }
 
@@ -267,7 +272,7 @@ export async function bulkProposalAction(
   return { ok: true, value: { results } };
 }
 
-/** Route helper: POST …/{id}/accept | dismiss. */
+/** Route helper: POST …/{id}/accept | dismiss | request-changes. */
 export async function runProposalAction(
   id: string,
   action: string,
@@ -276,5 +281,6 @@ export async function runProposalAction(
 ): Promise<ProposalServiceResult<unknown>> {
   if (action === "accept") return acceptProposal(id, body, createdByUserId);
   if (action === "dismiss") return dismissProposal(id, body);
-  return fail(404, "not_found", `Unknown action '${action}' — use accept or dismiss.`);
+  if (action === "request-changes") return requestProposalChanges(id, body);
+  return fail(404, "not_found", `Unknown action '${action}' — use accept, dismiss or request-changes.`);
 }

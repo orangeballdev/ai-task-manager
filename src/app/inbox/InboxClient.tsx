@@ -405,7 +405,7 @@ export function InboxCard({ item, pending, onAct, onUndo, onToggleRead, selected
               {composer ? (
                 <>
                   <button type="button" className={`${btnPri} h-[30px] px-[11px] text-[13px]`} onClick={() => press(composer)}>
-                    {composer.decision === "reply" ? <><Send className="size-3.5" />Send</> : composer.label}
+                    {composer.decision === "reply" ? <><Send className="size-3.5" />{isProposal ? composer.label : "Send"}</> : composer.label}
                   </button>
                   <button type="button" className={`${btnGhost} h-[30px] px-[11px] text-[13px]`} onClick={() => { setComposer(null); setText(""); setQuick(null); }}>Cancel</button>
                 </>
@@ -414,14 +414,14 @@ export function InboxCard({ item, pending, onAct, onUndo, onToggleRead, selected
                   <button type="button" className={`${item.destructive ? btnDanger : btnPri} h-[30px] px-[11px] text-[13px]`} onClick={() => press(primary)}>{primary.label}</button>
                   <AlwaysAllowButton item={item} className={`${btnSec} h-[30px] px-[11px] text-[13px]`} onConfirmed={press} />
                   <button type="button" className={`${btnSec} h-[30px] px-[11px] text-[13px]`} onClick={() => press(secondary)}>{secondary.label}</button>
-                  {reply ? <button type="button" className={`${btnGhost} h-[30px] px-[11px] text-[13px]`} onClick={() => setComposer(reply)}>Reply</button> : null}
+                  {reply ? <button type="button" className={`${btnGhost} h-[30px] px-[11px] text-[13px]`} onClick={() => setComposer(reply)}>{isProposal ? `${reply.label}…` : "Reply"}</button> : null}
                   {item.kind === "voice_rule" && primary.feedback === "optional" ? (
                     <button type="button" className={`${btnGhost} h-[30px] px-[11px] text-[13px]`} onClick={() => setComposer(primary)}>Reword…</button>
                   ) : null}
                   {item.kind === "agent_suggestion" ? (
                     <Link href={item.href} onClick={(e) => e.stopPropagation()} className={`${btnGhost} h-[30px] px-[11px] text-[13px]`}>Edit &amp; approve…</Link>
                   ) : null}
-                  {secondary.feedback === "optional" && !reply ? (
+                  {secondary.feedback === "optional" && (!reply || isProposal) ? (
                     <button type="button" className={`${btnGhost} h-[30px] px-[11px] text-[13px]`} onClick={() => setComposer(secondary)}>{secondary.label} with a reason…</button>
                   ) : null}
                   <span className="ml-auto flex items-center gap-2">
@@ -474,6 +474,12 @@ function InboxDetail({ item, pending, onAct, onUndo, onToggleRead, now, replyRef
   const run = (spec: InboxActionSpec) => {
     if (spec.feedback === "required" && !text.trim()) {
       toast.error(feedbackProblem(spec, text) ?? "Write something first.");
+      replyRef.current?.focus();
+      return;
+    }
+    // Approving starts the task as written: don't silently drop changes typed in the box.
+    if (isProposal && spec.decision === "approve" && text.trim()) {
+      toast.error("Approving starts it as written. Use Request changes to send your text, or clear the box.");
       replyRef.current?.focus();
       return;
     }
@@ -533,17 +539,17 @@ function InboxDetail({ item, pending, onAct, onUndo, onToggleRead, now, replyRef
               }}
               rows={2}
               placeholder={item.replyPlaceholder}
-              aria-label={reply ? "Reply or feedback" : "Reason"}
+              aria-label={isProposal ? "Changes or reason" : reply ? "Reply or feedback" : "Reason"}
               className="min-h-[44px] flex-1 resize-y bg-transparent py-1 text-[14.5px] outline-none"
             />
             {reply ? (
               <button type="button" className={`${btnPri} h-9 px-3 text-[13.5px]`} onClick={() => run(reply)} title="Send (⌘/Ctrl + Enter)">
-                <Send className="size-4" />Send
+                <Send className="size-4" />{isProposal ? reply.label : "Send"}
               </button>
             ) : null}
           </div>
           <p className="mt-1.5 text-[12.5px] text-faint">
-            {reply ? `Text here goes with ${primary.label} as notes, is required for ${secondary.label}, or is sent on its own as a reply.` : `Text here is sent with ${secondary.label} as the reason.`}
+            {isProposal ? `${reply?.label} has the proposal rewritten and brings it back for you to check; nothing runs until you approve. With ${secondary.label}, text here is the reason.` : reply ? `Text here goes with ${primary.label} as notes, is required for ${secondary.label}, or is sent on its own as a reply.` : `Text here is sent with ${secondary.label} as the reason.`}
           </p>
           </>)}
         </>

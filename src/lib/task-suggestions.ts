@@ -31,7 +31,7 @@ export const PROPOSAL_CATEGORY_LABELS: Record<ProposalCategory, string> = {
   other: "Other",
 };
 
-export const PROPOSAL_STATUSES = ["pending", "accepted", "dismissed"] as const;
+export const PROPOSAL_STATUSES = ["pending", "revising", "accepted", "dismissed"] as const;
 export type ProposalStatus = (typeof PROPOSAL_STATUSES)[number];
 export const PROPOSAL_VIEWS = [...PROPOSAL_STATUSES, "all"] as const;
 export type ProposalView = (typeof PROPOSAL_VIEWS)[number];

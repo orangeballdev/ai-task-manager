@@ -3,7 +3,7 @@ import { authenticateApiRequest, apiError } from "@/lib/api-auth";
 import { runProposalAction } from "@/lib/task-suggestions-store";
 import { readJsonObject } from "../../_body";
 
-// POST /api/v1/task-proposals/{id}/accept | dismiss — see src/lib/api-endpoints.ts.
+// POST /api/v1/task-proposals/{id}/accept | dismiss | request-changes — see src/lib/api-endpoints.ts.
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string; action: string }> }) {
   const auth = await authenticateApiRequest(req);
   if (!auth.ok) return auth.response;

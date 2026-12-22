@@ -1200,7 +1200,7 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
       "scans that no longer exist (`scanId` set, `agentId` null); they can still be accepted or dismissed. Also returns " +
       "the pending count.",
     queryParams: [
-      { name: "status", type: "string", description: "pending (default), accepted, dismissed or all." },
+      { name: "status", type: "string", description: "pending (default), revising (being rewritten after a change request), accepted, dismissed or all." },
       { name: "repoUrl", type: "string", description: "Only this repository's proposals (any URL form)." },
       { name: "agentId", type: "string", description: "Only this agent's proposals." },
       { name: "limit", type: "number", description: "At most this many (1–200, default 50)." },
@@ -1239,6 +1239,22 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     bodyExample: JSON.stringify({ reason: "We pin this dependency on purpose." }, null, 2),
     successStatus: 200,
     responseExample: JSON.stringify({ data: { ...PROPOSAL_EXAMPLE, status: "dismissed", dismissReason: "We pin this dependency on purpose.", decidedAt: "2026-12-21T09:00:00.000Z" } }, null, 2),
+  },
+  {
+    id: "request-task-proposal-changes",
+    method: "POST",
+    path: "/api/v1/task-proposals/{id}/request-changes",
+    summary: "Request changes to a suggested task",
+    description:
+      "Has the proposal rewritten with your `feedback`. It becomes `revising` and leaves the Inbox; the worker rewrites its " +
+      "title, description, rationale and size with one model call (counted toward the agent's token budgets), then it's " +
+      "`pending` again for you to accept, dismiss or change once more. No task is created. If the rewrite fails, the proposal " +
+      "comes back unchanged and its Inbox item says why. 409 if it was already decided or is being rewritten.",
+    pathParams: [{ name: "id", type: "string", required: true, description: "Proposal id." }],
+    bodyParams: [{ name: "feedback", type: "string", required: true, description: "What to change (≤ 4,000 chars)." }],
+    bodyExample: JSON.stringify({ feedback: "Only do the HTTP client, and leave the retry logic for later." }, null, 2),
+    successStatus: 200,
+    responseExample: JSON.stringify({ data: { id: "cmprop0001", status: "revising", revisionId: "cmrev00001" } }, null, 2),
   },
   {
     id: "bulk-task-proposals",
@@ -1330,7 +1346,7 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
       "Carries out one decision on an item from `GET /api/v1/inbox`, exactly like its buttons in the app. `approve` is the " +
       "item's primary action (approve a team stage, approve or retry a tool request, mark a review done, accept a proposal, " +
       "mark a flagged run dealt with); `reject` the secondary one (dismiss a flagged run, ask for a stage revision, decline a tool request, request changes, dismiss a proposal); " +
-      "`reply` sends `feedback` to the task's agent as a message. `feedback` is notes / a reason / the reply text, and is " +
+      "`reply` sends `feedback` to the task's agent as a message, or asks for changes to a proposal (see `POST /api/v1/task-proposals/{id}/request-changes`). `feedback` is notes / a reason / the reply text, and is " +
       "required for revisions, change requests and replies. A `chat_action` is approved or rejected exactly like its card in " +
       "the chat: it runs, its result is posted back into the conversation (the assistant reports on it there) and the " +
       "response's `message` says what happened (\"Approved · 3 tasks created\"). Errors: 400 `invalid_request`, 404 " +

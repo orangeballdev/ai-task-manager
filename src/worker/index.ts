@@ -51,6 +51,7 @@ import { hasReachedRunLimit } from "../lib/max-runs";
 import { getSavedRepos } from "../lib/repos";
 import { ensureRepoSettingsRemoved } from "../lib/repo-settings-removal-runtime";
 import { runAgentCycleTick } from "../lib/agents-store";
+import { proposalRevisionTick } from "../lib/proposal-revision-store";
 import {
   availableTaskSlots,
   buildRepoConcurrencyLimits,
@@ -3487,6 +3488,7 @@ async function main() {
   // whose planning run ended, enforce budgets. One pass at a time (src/lib/agents-store.ts).
   let agentTickRunning = false;
   let lastAgentTickAt = 0;
+  let proposalRevisionRunning = false;
   const AGENT_TICK_INTERVAL_MS = 30 * 1000;
 
   while (true) {
@@ -3523,6 +3525,15 @@ async function main() {
     }
 
     await triggerRecurringTasks();
+
+    // Proposals the user asked to change: on every poll, so the rewrite is back in seconds.
+    if (!proposalRevisionRunning) {
+      proposalRevisionRunning = true;
+      proposalRevisionTick()
+        .then((n) => { if (n > 0) console.log(`Agents: rewrote ${n} proposal(s) on request.`); })
+        .catch((err) => console.error("Proposal revision tick failed:", err))
+        .finally(() => { proposalRevisionRunning = false; });
+    }
 
     if (!agentTickRunning && Date.now() - lastAgentTickAt >= AGENT_TICK_INTERVAL_MS) {
       lastAgentTickAt = Date.now();

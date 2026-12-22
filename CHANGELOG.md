@@ -9,6 +9,14 @@ user-noticeable fixes. Each entry is a `## YYYY-MM-DD · Title` heading, a one-p
 summary (shown on the homepage and in the feed), then optional detail. Link docs pages
 as root paths, e.g. `/docs/teams`.
 
+## 2026-12-22 · Ask for changes to a task an agent suggests
+
+You can now ask for changes to a task an agent suggests, instead of only approving or dismissing it. Say what you want different, and the rewritten version comes back to your Inbox for you to check before anything runs.
+
+- The revised suggestion shows what changed, and you can ask for changes as often as you like.
+- If it can't be rewritten, it comes back unchanged with the reason.
+- Rewrites count towards the agent's token limits.
+
 ## 2026-12-22 · Finished tasks no longer fill up your disk
 
 The repository copies that finished tasks leave behind are now removed automatically after a day, so you no longer have to delete tasks to get disk space back. The tasks, their logs and their files stay.

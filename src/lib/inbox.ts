@@ -217,6 +217,17 @@ export interface InboxProposalRow {
   createdAt: Date;
 }
 
+/** The latest rewrite the user asked for ("Request changes"), once it ended. */
+export interface InboxProposalRevision {
+  feedback: string;
+  note: string | null;
+  /** Why the rewrite failed (the proposal is unchanged), or null. */
+  error: string | null;
+  finishedAt: Date;
+  /** Before → after; empty when nothing changed. */
+  diff: { op: " " | "+" | "-"; text: string }[];
+}
+
 const BODY_LIMIT = 20_000;
 const SUMMARY_LIMIT = 280;
 
@@ -475,20 +486,24 @@ export function withTaskResults(items: InboxItem[], results: ReadonlyMap<string,
 }
 
 /** A pending proposal → one item. `agent` is null for ones left by the removed per-repo scans. */
-export function proposalItem(p: InboxProposalRow, agent: InboxAgentRef | null): InboxItem {
+export function proposalItem(p: InboxProposalRow, agent: InboxAgentRef | null, revision: InboxProposalRevision | null = null): InboxItem {
   const plan = parseTaskPlan(p.taskPlan);
+  const what = !revision ? (plan ? "New task" : "Proposal") : revision.error ? "Couldn't revise" : "Revised";
+  const asked = revision ? `You asked: “${clip(revision.feedback.replace(/\s+/g, " "), 120)}”. ` : "";
+  const outcome = !revision ? "" : revision.error ? `The proposal is unchanged: ${revision.error}` : revision.note ?? (revision.diff.length ? "Rewritten as shown." : "Nothing was changed.");
   const repos = plan ? plan.repos.map((r) => r.alias) : p.repoAlias ? [p.repoAlias] : [];
   return {
     id: `proposal:${p.id}`,
     kind: "proposal",
     type: "proposal",
-    tag: `${plan ? "New task" : "Proposal"} · ${repos.join(", ") || "no repo"}`,
+    tag: `${what} · ${repos.join(", ") || "no repo"}`,
     title: p.title,
-    summary: clip(p.rationale || firstParagraph(p.description), SUMMARY_LIMIT),
+    summary: revision ? clip(`${asked}${outcome}`, 800) : clip(p.rationale || firstParagraph(p.description), SUMMARY_LIMIT),
     body: clip(p.description, BODY_LIMIT) || null,
-    preview: null,
-    createdAt: p.createdAt.toISOString(),
-    tone: "review",
+    preview: revision?.diff.length ? { kind: "diff", label: "Proposal", lines: revision.diff } : null,
+    // Back from a rewrite it's a new version: at the top and unread again.
+    createdAt: (revision?.finishedAt ?? p.createdAt).toISOString(),
+    tone: revision?.error ? "bad" : "review",
     agent,
     task: null,
     workload: repos.length ? "coding" : null,
@@ -497,9 +512,9 @@ export function proposalItem(p: InboxProposalRow, agent: InboxAgentRef | null): 
     actions: {
       primary: { decision: "approve", label: "Approve & start", feedback: "none", done: "Approved" },
       secondary: { decision: "reject", label: "Dismiss", feedback: "optional", done: "Dismissed" },
-      reply: null,
+      reply: { decision: "reply", label: "Request changes", feedback: "required", done: "Changes requested" },
     },
-    replyPlaceholder: agent ? `Why not? ${agent.name} sees your reason next time…` : "Why not? (optional)",
+    replyPlaceholder: "What should change?",
   };
 }
 

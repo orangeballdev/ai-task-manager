@@ -270,11 +270,22 @@ describe("decide_inbox_item", () => {
     assert.deepEqual([task.isEnabled, task.status, task.agentId], [true, "pending", agent.id]);
   });
 
-  it("dismisses a proposal (no replies), saves a memory note and dismisses a voice rule", async () => {
+  it("a reply on a proposal asks for changes: it leaves the Inbox until it's rewritten, and an agent's run can't ask", async () => {
+    const agent = await prisma.agent.create({ data: { name: "Reviser", goal: "g" } });
+    const p = await newProposal(agent.id);
+    const id = `proposal:${p.id}`;
+    const run = await prisma.task.create({ data: { title: "cycle", description: "d", agentId: agent.id } });
+    assert.ok((await call("decide_inbox_item", { id, decision: "reply", feedback: "Smaller" }, { callerTaskId: run.id })).isError);
+    assert.ok((await call("decide_inbox_item", { id, decision: "reply" })).isError);
+    const r = await call("decide_inbox_item", { id, decision: "reply", feedback: "Smaller" });
+    assert.equal(r.isError, false, r.text);
+    assert.equal((await prisma.taskProposal.findUnique({ where: { id: p.id } })).status, "revising");
+    assert.ok((await call("get_inbox_item", { id })).isError);
+  });
+
+  it("dismisses a proposal, saves a memory note and dismisses a voice rule", async () => {
     const agent = await newAgent();
     const p = await newProposal(agent.id);
-    const reply = await call("decide_inbox_item", { id: `proposal:${p.id}`, decision: "reply", feedback: "Hm" });
-    assert.equal(reply.isError, true);
     const dismissed = await call("decide_inbox_item", { id: `proposal:${p.id}`, decision: "reject", feedback: "Not now." });
     assert.equal(dismissed.isError, false, dismissed.text);
     assert.equal((await prisma.taskProposal.findUnique({ where: { id: p.id } })).status, "dismissed");

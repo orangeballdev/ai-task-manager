@@ -178,7 +178,12 @@ export async function agentSpend(agentId: string, now: Date = new Date(), db: Db
     const a = await db.agentReview.aggregate({ where: { agentId, ...where }, _sum: { cost: true, inputTokens: true, outputTokens: true } });
     return { usd: a._sum.cost ?? 0, tokens: (a._sum.inputTokens ?? 0) + (a._sum.outputTokens ?? 0) };
   };
-  const [wt, wc, wr, gt, gc, gr, wd, gd, expired] = await Promise.all([
+  // Proposals rewritten on the user's request (src/lib/proposal-revision-store.ts).
+  const sumRevisions = async (where: Record<string, unknown>): Promise<Spend> => {
+    const a = await db.proposalRevision.aggregate({ where: { agentId, ...where }, _sum: { cost: true, inputTokens: true, outputTokens: true } });
+    return { usd: a._sum.cost ?? 0, tokens: (a._sum.inputTokens ?? 0) + (a._sum.outputTokens ?? 0) };
+  };
+  const [wt, wc, wr, gt, gc, gr, wd, gd, wp, gp, expired] = await Promise.all([
     sumTasks({ createdAt: { gte: since } }),
     sumTriage({ createdAt: { gte: since } }),
     sumReviews({ createdAt: { gte: since } }),
@@ -187,10 +192,12 @@ export async function agentSpend(agentId: string, now: Date = new Date(), db: Db
     sumReviews({}),
     sumDeleted({ taskCreatedAt: { gte: since } }),
     sumDeleted({}),
+    sumRevisions({ createdAt: { gte: since } }),
+    sumRevisions({}),
     db.agent.findUnique({ where: { id: agentId }, select: { expiredTaskTokens: true, expiredTaskCost: true } }),
   ]);
   const old: Spend = { usd: expired?.expiredTaskCost ?? 0, tokens: expired?.expiredTaskTokens ?? 0 };
-  return { week: [wt, wc, wr, wd].reduce(addSpend), goal: [gt, gc, gr, gd, old].reduce(addSpend) };
+  return { week: [wt, wc, wr, wd, wp].reduce(addSpend), goal: [gt, gc, gr, gd, gp, old].reduce(addSpend) };
 }
 
 /** Writes a cycle's final state and reports it to telemetry. Every path that ends a cycle goes through here. */
@@ -824,7 +831,7 @@ async function buildSummaryFor(a: any, cycle: any, spend: { week: Spend; goal: S
       where: { agentId: a.id, id: { notIn: exclude }, isRecurringTemplate: false, status: { in: [...FINISHED_TASK_STATUSES] }, updatedAt: { gte: new Date(now.getTime() - OUTCOME_LOOKBACK_MS) } },
       select: taskSelect, orderBy: { updatedAt: "desc" }, take: 30,
     }),
-    db.taskProposal.findMany({ where: { agentId: a.id, status: "pending" }, select: { id: true, title: true }, orderBy: { createdAt: "desc" }, take: 30 }),
+    db.taskProposal.findMany({ where: { agentId: a.id, status: { in: ["pending", "revising"] } }, select: { id: true, title: true }, orderBy: { createdAt: "desc" }, take: 30 }),
     db.taskProposal.findMany({
       where: { agentId: a.id, status: { in: ["accepted", "dismissed"] }, decidedAt: { gte: new Date(now.getTime() - OUTCOME_LOOKBACK_MS) } },
       select: { title: true, status: true, dismissReason: true }, orderBy: { decidedAt: "desc" }, take: 12,

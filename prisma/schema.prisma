@@ -1469,7 +1469,7 @@ model TaskProposal {
   size          String    @default("s")
   // todo | dependencies | tests | bug | security | dead_code | docs | ux | other
   category      String    @default("other")
-  // pending | accepted | dismissed
+  // pending | revising (the user asked for changes; see ProposalRevision) | accepted | dismissed
   status        String    @default("pending")
   dismissReason String?
   decidedAt     DateTime?
@@ -1480,12 +1480,44 @@ model TaskProposal {
   // Set when it is a task the agent planned but may not create itself (Agent.requireTaskApproval):
   // JSON { repos: [{ url, alias }], context, dependsOnProposalId } — the rest of the task to create.
   taskPlan      String?
+  revisions     ProposalRevision[]
   createdAt     DateTime  @default(now())
   updatedAt     DateTime  @updatedAt
 
   @@index([status, createdAt])
   @@index([repoKey, status])
   @@index([agentId, status])
+}
+
+// One "Request changes" on a proposal (src/lib/proposal-revision-store.ts): the worker rewrites the
+// proposal with one model call, then it waits in the Inbox again. Its tokens count toward the agent's budgets.
+model ProposalRevision {
+  id                String       @id @default(cuid())
+  proposalId        String
+  proposal          TaskProposal @relation(fields: [proposalId], references: [id], onDelete: Cascade)
+  // The proposal's agent. Plain id, no FK.
+  agentId           String?
+  // queued | running | completed | failed
+  status            String       @default("queued")
+  // What the user asked for
+  feedback          String
+  // The proposal before this rewrite, for the diff
+  beforeTitle       String
+  beforeDescription String
+  // The rewrite's message to the user: what changed, and what it couldn't do
+  note              String?
+  error             String?
+  model             String?
+  inputTokens       Int?
+  outputTokens      Int?
+  cost              Float?
+  createdAt         DateTime     @default(now())
+  startedAt         DateTime?
+  finishedAt        DateTime?
+
+  @@index([proposalId, createdAt])
+  @@index([status, createdAt])
+  @@index([agentId, createdAt])
 }
 
 // A long-lived, goal-driven team member that owns tasks (src/lib/agents.ts, store in

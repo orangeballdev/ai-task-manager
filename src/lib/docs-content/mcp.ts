@@ -215,7 +215,8 @@ export const MCP_USE_CASES: { id: string; title: string; intro: string; prompts:
       "have no scans of their own. Each proposal has a title, agent-ready instructions, why it's worth doing, a size " +
       "(XS–L), a category and the agent that proposed it. list_task_proposals reads them (filter by status, repoUrl or " +
       "agentId); accept_task_proposal turns one into a task for that agent and queues it at once (start: false leaves it in the backlog, " +
-      "title/description edit it first); dismiss_task_proposal declines it with an optional reason. Proposals left by " +
+      "title/description edit it first); dismiss_task_proposal declines it with an optional reason. To have one changed first, use Request changes in the Inbox " +
+      "(decide_inbox_item with reply): it's rewritten with your feedback and comes back for you to check before anything runs. Proposals left by " +
       "the old per-repository scans can still be accepted or dismissed.",
     prompts: [
       "Create an agent that keeps acme/api's dependencies up to date and proposes the upgrades weekly.",
@@ -287,7 +288,7 @@ export const MCP_USE_CASES: { id: string; title: string; intro: string; prompts:
       "marking it read. " +
       "list_agents and get_agent show each agent's live status (Working, Idle, Needs you, Blocked) and how many Inbox items it has. decide_inbox_item carries out one " +
       "decision exactly like the Inbox's buttons: approve (Approve, Retry, Mark done, Accept, Mark as dealt with), reject (Request changes, Decline, " +
-      "Dismiss) or reply (a message to the task's agent), with optional feedback — required for change requests and replies. A chat action " +
+      "Dismiss) or reply (a message to the task's agent, or changes you want to a proposal), with optional feedback — required for change requests and replies. A chat action " +
       "is approved or rejected exactly like its card in the chat (it runs and the result goes back into that conversation); the assistant can't " +
       "approve its own prepared actions, and neither can a task run. In the " +
       "assistant chat a decision asks you first. A task's own run can never decide its own items (or any item from its agent): " +

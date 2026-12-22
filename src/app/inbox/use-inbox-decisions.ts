@@ -69,11 +69,16 @@ export function useInboxDecisions({ refresh, onDecided }: { refresh: () => void 
     const problem = feedbackProblem(spec, feedback);
     if (problem) { toast.error(problem); return false; }
     const text = spec.feedback === "none" ? null : feedback.trim() || null;
-    if (spec.decision === "reply") return send(item, spec, text);
+    if (spec.decision === "reply") {
+      const ok = await send(item, spec, text);
+      // A proposal sent back for changes leaves the list until it's rewritten.
+      if (ok && item.kind === "proposal") { onDecided(item.id); void refresh(); }
+      return ok;
+    }
     const timer = setTimeout(() => void commit(item), UNDO_WINDOW_MS);
     setPending((cur) => ({ ...cur, [item.id]: { spec, feedback: text, timer, sending: false } }));
     return true;
-  }, [send, commit]);
+  }, [send, commit, onDecided, refresh]);
 
   const undo = useCallback((item: InboxItem) => {
     const p = pendingRef.current[item.id];

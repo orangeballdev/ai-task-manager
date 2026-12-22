@@ -96,7 +96,8 @@ const decideInboxItemTool: Tool = {
     "suggestion — feedback is the reason; to approve one with edited text use decide_agent_suggestion —, reject a chat action); a chat " +
     "action is approved or rejected exactly like its card in the chat — it runs and its result is posted back into that " +
     "conversation (you can't decide one from a task run or from inside the assistant chat itself); \"reply\" sends feedback " +
-    "to the task's agent as a message. feedback is notes, a reason or the reply text — required for revisions, change " +
+    "to the task's agent as a message — on a proposal it asks for changes: the proposal leaves the Inbox, is rewritten with your " +
+    "feedback within a minute or so and comes back to be decided (no task is created). feedback is notes, a reason or the reply text — required for revisions, change " +
     "requests and replies (get_inbox_item says which). Check the item with get_inbox_item first and confirm with the user " +
     "before deciding. Refused from a task run's own MCP session (per-run token) when that run is the task the item is about, " +
     "part of it, or owned by / a cycle of the agent that produced it — an agent never approves its own requests — and from " +

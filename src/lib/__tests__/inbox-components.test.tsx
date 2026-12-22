@@ -61,3 +61,13 @@ test("the Inbox shows both on list cards and in the detail pane", () => {
   assert.equal(src.split("<ViewTaskButton").length - 1, 2);
   assert.equal(src.split("<TaskResultPanel").length - 1, 2);
 });
+
+test("a proposal offers Request changes next to approving and dismissing, and a revised one shows its diff", async () => {
+  const { InboxCard } = await import("@/app/inbox/InboxClient");
+  const revised = proposalItem(
+    { id: "p2", title: "Docs", description: "Write short docs", rationale: "None yet", size: "s", category: "docs", repoAlias: "api", repoUrl: "", agentId: null, createdAt: new Date() }, null,
+    { feedback: "Shorter", note: "Made it shorter.", error: null, finishedAt: new Date(), diff: [{ op: "-", text: "Write docs" }, { op: "+", text: "Write short docs" }] },
+  );
+  const html = renderToStaticMarkup(<InboxCard item={revised} pending={undefined} onAct={() => true} onUndo={() => {}} onToggleRead={() => {}} selected={false} now={new Date()} cardRef={() => {}} onSelect={() => {}} />);
+  for (const s of ["Approve &amp; start", "Request changes…", "Dismiss with a reason…", "Revised · api", "Made it shorter.", "Write short docs"]) assert.ok(html.includes(s), s);
+});

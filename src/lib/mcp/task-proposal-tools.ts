@@ -66,7 +66,8 @@ const acceptTaskProposalTool: Tool = {
   description:
     "Turns a proposal into a real task on its repository, with the repo's saved defaults (an agent's proposal becomes " +
     "that agent's task, with its " + (CONNECTORS_ENABLED ? "connectors and " : "") + "budgets). The task is queued at once; " +
-    "start: false parks it in the backlog instead (To Do, not started). title/description edit it first. Pass ids " +
+    "start: false parks it in the backlog instead (To Do, not started). title/description edit it first; to have it rewritten " +
+    "and checked by the user before it's accepted, use decide_inbox_item with id \"proposal:<id>\" and decision \"reply\". Pass ids " +
     "(instead of id) to accept several at once. Refused from an agent's own run.",
   inputSchema: {
     type: "object",
