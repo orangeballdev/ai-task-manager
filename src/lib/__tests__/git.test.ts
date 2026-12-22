@@ -17,7 +17,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 
 import type { SimpleGit } from "simple-git";
-import { resolveRepoHadChanges, parseRemoteDefaultBranch, resolveBaseBranch, EMPTY_REPO_BASELINE } from "../git";
+import { resolveRepoHadChanges, parseRemoteDefaultBranch, resolveBaseBranch, remoteBranchExists, EMPTY_REPO_BASELINE } from "../git";
 
 describe("resolveRepoHadChanges", () => {
   it("is true when the working tree was dirty at the final commit step", () => {
@@ -105,6 +105,31 @@ describe("resolveBaseBranch", () => {
 
   it("returns the configured branch when origin reports no default", async () => {
     assert.equal(await resolveBaseBranch(fakeGit(["main"], null), "develop"), "develop");
+  });
+});
+
+describe("remoteBranchExists", () => {
+  const fakeGit = (branches: string[], fail = false) => ({
+    raw: async (args: string[]) => {
+      if (fail) throw new Error("could not read from remote repository");
+      const pattern = args[args.length - 1];
+      return branches
+        .filter((b) => b === pattern || b.endsWith(`/${pattern}`))
+        .map((b) => `abc\trefs/heads/${b}\n`).join("");
+    },
+  }) as unknown as SimpleGit;
+
+  it("is true when origin has the branch", async () => {
+    assert.equal(await remoteBranchExists(fakeGit(["main", "agent/abc-fix"]), "agent/abc-fix"), true);
+  });
+
+  it("is false when origin doesn't, including suffix-only matches", async () => {
+    assert.equal(await remoteBranchExists(fakeGit(["main"]), "agent/abc-fix"), false);
+    assert.equal(await remoteBranchExists(fakeGit(["x/agent/abc-fix"]), "agent/abc-fix"), false);
+  });
+
+  it("is null (unknown) when origin can't be asked", async () => {
+    assert.equal(await remoteBranchExists(fakeGit([], true), "agent/abc-fix"), null);
   });
 });
 

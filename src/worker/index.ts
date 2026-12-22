@@ -15,12 +15,12 @@ import { spawn } from "child_process";
 import { CronExpressionParser } from "cron-parser";
 import { createProvider } from "../lib/providers/index";
 import type { Provider, ExecutionResult, MessageFetcher, CancelChecker, TokenUpdateCallback } from "../lib/providers/index";
-import { cloneRepo, createAndCheckoutBranch, branchName, commitAll, pushBranch, generatePRSummary, safeEnv, gitOptions, openRepo, pullAndSyncWorkingRepo, rebaseOntoBase, syncWithBaseBranch, resolveRepoHadChanges, EMPTY_REPO_BASELINE, countCommitsAheadOfBase, resolveBaseBranch, verifyBranchPushed } from "../lib/git";
+import { cloneRepo, createAndCheckoutBranch, branchName, commitAll, pushBranch, generatePRSummary, safeEnv, gitOptions, openRepo, pullAndSyncWorkingRepo, rebaseOntoBase, syncWithBaseBranch, resolveRepoHadChanges, EMPTY_REPO_BASELINE, countCommitsAheadOfBase, resolveBaseBranch, verifyBranchPushed, remoteBranchExists } from "../lib/git";
 import { loadGitCredentials, loadGitProviderSettings } from "../lib/git-auth";
 import { resolvePrHost, createPullRequest, findOpenPullRequest, commentOnPullRequest } from "../lib/pr-creator";
 import { syncTaskPRStatuses } from "../lib/pr-sync";
 import { parsePRUrls } from "../lib/git-urls";
-import { decidePrAction } from "../lib/pr-decision";
+import { decidePrAction, decidePushAction } from "../lib/pr-decision";
 import { REVIEW_PR_MARKER } from "../lib/review-pr";
 import { pollPrReviewIntegrations, postPolledReview } from "../lib/pr-review-runtime";
 import { reportIssueTaskOutcomes } from "../lib/issue-tasks-runtime";
@@ -2242,6 +2242,8 @@ async function runTaskOnce(taskId: string) {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const prTestPlan = extractTestPlan(infoLogsForPR.map((l: any) => l.content).join("\n"));
       let pushApproved = false;
+      // Repos whose new agent branch had nothing on it and so was never pushed.
+      let pushSkippedCount = 0;
       for (const repo of task.repos) {
         try {
           const { simpleGit } = await import("simple-git");
@@ -2306,6 +2308,36 @@ async function runTaskOnce(taskId: string) {
             pushApproved = true;
           }
           const pushTarget = branch; // already resolved above (targetBranch / main / agent branch)
+          const providerSettings = await loadGitProviderSettings();
+          const configuredBase = repoBranch || providerSettings.defaultBaseBranch;
+          const prBaseBranch = await resolveBaseBranch(git, configuredBase);
+          if (prBaseBranch !== configuredBase) {
+            await log(taskId, `Base branch '${configuredBase}' doesn't exist on ${repo.alias}'s origin, using its default branch '${prBaseBranch}' instead.`, "system");
+          }
+          // Compare against the base too, not just this run's baseline: a retry of a task whose
+          // earlier run committed (and maybe pushed) but never opened its PR has no *new*
+          // commits, yet still needs pushing and its PR. Needed for the PR decision, and for
+          // the push decision whenever this run itself changed nothing.
+          const commitsAheadOfBase = !workOnExistingBranch && (task.createPR || !hadChanges)
+            ? await countCommitsAheadOfBase(git, prBaseBranch)
+            : null;
+          // A brand-new agent branch identical to its base is not pushed: it would only leave
+          // an empty branch on origin (daily health checks, untouched repos of a multi-repo
+          // task). Any doubt pushes — see decidePushAction().
+          const pushDecision = decidePushAction({
+            workOnExistingBranch: !!workOnExistingBranch,
+            hadChanges,
+            baselineCaptured: baseSha !== undefined,
+            commitsAheadOfBase,
+            branchOnRemote: !workOnExistingBranch && !hadChanges && commitsAheadOfBase === 0
+              ? await remoteBranchExists(git, branch)
+              : null,
+          });
+          if (pushDecision.action === "skip") {
+            pushSkippedCount++;
+            await log(taskId, `No changes in ${repo.alias}, nothing was pushed.`, "system");
+            continue;
+          }
           await pushBranch(repoDest, pushTarget, gitCreds, workOnExistingBranch);
           // Don't take the push's word for it — confirm origin actually has this HEAD.
           // Throws into the catch below (hasErrors) so a task whose work never reached
@@ -2315,18 +2347,6 @@ async function runTaskOnce(taskId: string) {
           const prSummary = await generatePRSummary(task.title, pushTarget, !!task.createPR && !workOnExistingBranch);
           await prisma.task.update({ where: { id: taskId }, data: { prSummary } });
 
-          const providerSettings = await loadGitProviderSettings();
-          const configuredBase = repoBranch || providerSettings.defaultBaseBranch;
-          const prBaseBranch = await resolveBaseBranch(git, configuredBase);
-          if (prBaseBranch !== configuredBase) {
-            await log(taskId, `Base branch '${configuredBase}' doesn't exist on ${repo.alias}'s origin, using its default branch '${prBaseBranch}' instead.`, "system");
-          }
-          // Compare against the PR base too, not just this run's baseline: a retry of a
-          // task whose earlier run pushed but never opened its PR has no *new* commits,
-          // yet still needs that PR.
-          const commitsAheadOfBase = task.createPR && !workOnExistingBranch
-            ? await countCommitsAheadOfBase(git, prBaseBranch)
-            : null;
           const prDecision = decidePrAction({
             createPR: !!task.createPR,
             workOnExistingBranch: !!workOnExistingBranch,
@@ -2412,6 +2432,11 @@ async function runTaskOnce(taskId: string) {
           where: { id: taskId },
           data: { commitSha: JSON.stringify(commitShaMap) },
         });
+      }
+      // No repo pushed the agent branch: it exists only in the workspace, so don't show its
+      // name (checkout/rebase actions, API) as if it were on origin.
+      if (!workOnExistingBranch && pushSkippedCount === task.repos.length) {
+        await prisma.task.update({ where: { id: taskId }, data: { branchName: null } });
       }
       noChangesOnly = !hasErrors && !anyRepoHadChanges;
     }

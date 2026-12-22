@@ -234,6 +234,20 @@ export async function countCommitsAheadOfBase(git: SimpleGit, baseBranch: string
 }
 
 /**
+ * Whether `branch` exists on origin, or null when origin couldn't be asked. Used to decide
+ * whether a run with no changes still needs to push (see decidePushAction()).
+ */
+export async function remoteBranchExists(git: SimpleGit, branch: string): Promise<boolean | null> {
+  try {
+    const heads = await git.raw(["ls-remote", "--heads", "origin", branch]);
+    // ls-remote patterns match on path suffix too, so check the exact ref.
+    return heads.split("\n").some((line) => line.trim().endsWith(`\trefs/heads/${branch}`));
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Confirm `branch` on origin now points at the local HEAD. A push that "succeeded"
  * without actually updating the remote (hooks, a rejected ref swallowed by a retry,
  * the agent switching remotes) would otherwise let the task complete with its work

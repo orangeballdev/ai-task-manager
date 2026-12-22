@@ -53,3 +53,50 @@ export function decidePrAction(input: PrDecisionInput): PrDecision {
   }
   return { action: "create" };
 }
+
+export interface PushDecisionInput {
+  /** The task pushes straight to an existing branch / main (`targetBranch` / `pushToMain`). */
+  workOnExistingBranch: boolean;
+  /**
+   * This run has something to deliver: the final commit step found uncommitted work, or HEAD
+   * moved since the pre-run baseline (the agent committed its own work).
+   */
+  hadChanges: boolean;
+  /** A pre-run baseline sha was captured for this repo. Without one, `hadChanges` can't be trusted. */
+  baselineCaptured: boolean;
+  /**
+   * Commits HEAD is ahead of the base branch on origin (`countCommitsAheadOfBase()`), or null
+   * when that couldn't be determined. Catches commits an earlier run or retry left behind.
+   */
+  commitsAheadOfBase: number | null;
+  /**
+   * The agent branch already exists on origin (an earlier run pushed it), or null when that
+   * couldn't be determined.
+   */
+  branchOnRemote: boolean | null;
+}
+
+export type PushDecision =
+  | { action: "push"; reason: string }
+  /** A brand-new agent branch identical to its base — pushing it would only leave an empty branch behind. */
+  | { action: "skip"; reason: string };
+
+/**
+ * Whether the worker pushes a repo's branch at the end of a run (see runTask() in
+ * src/worker/index.ts). Only one case skips: a new agent branch with nothing on it — no
+ * changes this run, zero commits beyond its base, and not on origin yet. Everything else,
+ * including any doubt (a failed base comparison, an unknown remote state, no baseline),
+ * pushes, so work is never left only on the worker's disk.
+ */
+export function decidePushAction(input: PushDecisionInput): PushDecision {
+  if (input.workOnExistingBranch) {
+    return { action: "push", reason: "task pushes to an existing branch" };
+  }
+  if (input.hadChanges) return { action: "push", reason: "this run made changes" };
+  if (!input.baselineCaptured) return { action: "push", reason: "no pre-run baseline to compare against" };
+  if (input.commitsAheadOfBase === null) return { action: "push", reason: "could not compare the branch with its base" };
+  if (input.commitsAheadOfBase > 0) return { action: "push", reason: "branch has commits beyond its base" };
+  if (input.branchOnRemote === null) return { action: "push", reason: "could not check whether the branch is already on origin" };
+  if (input.branchOnRemote) return { action: "push", reason: "branch is already on origin" };
+  return { action: "skip", reason: "no changes: the branch has no commits beyond its base" };
+}
