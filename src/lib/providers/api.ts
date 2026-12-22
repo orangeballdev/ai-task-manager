@@ -1,3 +1,4 @@
+import { budgetTokensOf } from "../token-budget";
 import { detectProviderAuthFailure } from "../auth-failure";
 import Anthropic from "@anthropic-ai/sdk";
 import fs from "fs";
@@ -299,7 +300,7 @@ export class ApiProvider implements Provider {
         }
 
         const spent = meter.usage;
-        if (this.maxTokens && (spent.inputTokens + spent.outputTokens) >= this.maxTokens) {
+        if (this.maxTokens && budgetTokensOf(spent) >= this.maxTokens) {
           onOutput(`Token budget of ${this.maxTokens.toLocaleString()} tokens reached. Stopping execution gracefully.`, "system");
           return { success: true, shouldRetry: false, budgetExceeded: true, ...usage() };
         }

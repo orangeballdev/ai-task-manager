@@ -23,6 +23,7 @@
  * the agent is set "blocked" and its queued, not-yet-started tasks are parked (isEnabled false).
  * Every run it starts is also capped (tokenBudget) by the remaining headroom. Cost is shown, never limited.
  */
+import { budgetTokensOf } from "./token-budget";
 import fs from "fs";
 import path from "path";
 import { prisma } from "./db";
@@ -120,8 +121,8 @@ async function defaultTriage(summary: string): ReturnType<TriageCall> {
   const { callFastModel } = await import("./repo-memory-runtime");
   const r = await callFastModel(summary, null, false, { system: TRIAGE_SYSTEM_PROMPT, feature: "agent_triage", maxOutputTokens: 300 });
   if (!r) return null;
-  const u = r.usage as { inputTokens?: number; outputTokens?: number; cacheReadTokens?: number; cacheCreationTokens?: number };
-  return { text: r.text, model: r.model, inputTokens: (u.inputTokens ?? 0) + (u.cacheReadTokens ?? 0) + (u.cacheCreationTokens ?? 0), outputTokens: u.outputTokens ?? 0, cost: r.cost };
+  const u = r.usage as { inputTokens?: number; outputTokens?: number; cacheCreationTokens?: number };
+  return { text: r.text, model: r.model, inputTokens: (u.inputTokens ?? 0) + (u.cacheCreationTokens ?? 0), outputTokens: u.outputTokens ?? 0, cost: r.cost };
 }
 
 /**
@@ -159,7 +160,7 @@ export async function agentSpend(agentId: string, now: Date = new Date(), db: Db
       where: { agentId, ...where },
       _sum: { estimatedCost: true, inputTokens: true, outputTokens: true, cacheReadTokens: true, cacheCreationTokens: true },
     });
-    return { usd: a._sum.estimatedCost ?? 0, tokens: tokensOf(a._sum) };
+    return { usd: a._sum.estimatedCost ?? 0, tokens: budgetTokensOf(a._sum) };
   };
   const sumTriage = async (where: Record<string, unknown>): Promise<Spend> => {
     const a = await db.agentCycle.aggregate({ where: { agentId, ...where }, _sum: { triageCost: true, triageInputTokens: true, triageOutputTokens: true } });
@@ -921,7 +922,7 @@ export async function finalizeCycle(cycleId: string, deps: CycleDeps = {}, now: 
   if (claim.count !== 1) return null;
 
   const triage: Spend = { usd: cycle.triageCost ?? 0, tokens: (cycle.triageInputTokens ?? 0) + (cycle.triageOutputTokens ?? 0) };
-  const run: Spend = task ? { usd: task.estimatedCost ?? 0, tokens: tokensOf(task) } : ZERO_SPEND;
+  const run: Spend = task ? { usd: task.estimatedCost ?? 0, tokens: budgetTokensOf(task) } : ZERO_SPEND;
   const totals = {
     inputTokens: (cycle.triageInputTokens ?? 0) + (task ? tokensOf(task) - (task.outputTokens ?? 0) : 0) || null,
     outputTokens: (cycle.triageOutputTokens ?? 0) + (task?.outputTokens ?? 0) || null,
@@ -1050,7 +1051,10 @@ export async function finalizeCycle(cycleId: string, deps: CycleDeps = {}, now: 
     }).catch(() => {});
     if (block) {
       await blockAgent(a.id, block, db);
-      return finish({ status: "blocked", error: block, summary: parsed.summary || null, actions: JSON.stringify(actions) });
+      // The agent wrote its summary before the budget check, as if its actions had been taken.
+      const lost = parsed.tasks.length + parsed.proposals.length;
+      const summary = [lost > 0 ? `Not carried out: the ${lost} planned task(s)/proposal(s) were not created because a budget was reached.` : "", parsed.summary].filter(Boolean).join(" ");
+      return finish({ status: "blocked", error: block, summary: summary || null, actions: JSON.stringify(actions) });
     }
     return finish({ status: "completed", summary: parsed.summary || null, actions: JSON.stringify(actions) });
   } catch (err) {

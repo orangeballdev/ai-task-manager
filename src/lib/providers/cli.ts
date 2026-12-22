@@ -1,3 +1,4 @@
+import { budgetTokensOf } from "../token-budget";
 import { detectProviderAuthFailure, tailLines } from "../auth-failure";
 import { spawn } from "child_process";
 import { parseOutput } from "../output-parser";
@@ -324,8 +325,8 @@ export class CliProvider implements Provider {
           if (!usageTracker.assistant(event.message?.id, event.message?.model, event.message?.usage)) return;
           if (onTokenUpdate) void onTokenUpdate(liveUsage());
           const { usage } = usageTracker.current();
-          // Check token budget (uncached input + output) after each new response
-          if (this.maxTokens && !budgetExceeded && (usage.inputTokens + usage.outputTokens) >= this.maxTokens) {
+          // Check token budget (cache reads excluded) after each new response
+          if (this.maxTokens && !budgetExceeded && budgetTokensOf(usage) >= this.maxTokens) {
             budgetExceeded = true;
             onOutput(`Token budget of ${this.maxTokens.toLocaleString()} tokens reached. Stopping execution gracefully.`, "system");
             if (killProcess) killProcess();

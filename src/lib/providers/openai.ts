@@ -1,3 +1,4 @@
+import { budgetTokensOf } from "../token-budget";
 import OpenAI from "openai";
 import fs from "fs";
 import type { CancelChecker, ExecutionResult, MessageFetcher, Provider } from "./index";
@@ -266,7 +267,7 @@ export class OpenAIProvider implements Provider {
         }
 
         const spent = meter.usage;
-        if (this.maxTokens && (spent.inputTokens + spent.outputTokens) >= this.maxTokens) {
+        if (this.maxTokens && budgetTokensOf(spent) >= this.maxTokens) {
           onOutput(`Token budget of ${this.maxTokens.toLocaleString()} tokens reached. Stopping execution gracefully.`, "system");
           return { success: true, shouldRetry: false, budgetExceeded: true, ...usage() };
         }

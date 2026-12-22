@@ -152,7 +152,7 @@ const AGENT_FIELDS = {
     additionalProperties: false,
     description:
       "Hard token limits (null = none; agents have no money limits): perCycleTokens caps one wake's triage + planning run; " +
-      "perWeekTokens a rolling 7 days; perGoalTokens all-time. Usage counts every task the agent owns. When one is reached the agent " +
+      "perWeekTokens a rolling 7 days; perGoalTokens all-time. Usage counts every task the agent owns (input, output and cache writes, not cache reads). When one is reached the agent " +
       "stops, its queued tasks are parked and its status becomes blocked. On update, only the keys given change; null clears all.",
   },
   maxNewTasksPerCycle: { type: "number", minimum: 1, maximum: MAX_NEW_TASKS_PER_CYCLE_LIMIT, description: "Tasks + proposals one cycle may create (default 3)." },

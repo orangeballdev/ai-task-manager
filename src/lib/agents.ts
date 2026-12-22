@@ -467,7 +467,7 @@ export function capBudget(own: number | null | undefined, headroom: number | nul
   return vals.length ? Math.min(...vals) : null;
 }
 
-/** Spent tokens as budgets count them: every input/output token, cache reads and writes included. */
+/** Every token of a run, cache reads and writes included. For display; budgets use budgetTokensOf(). */
 export function tokensOf(t: { inputTokens?: number | null; outputTokens?: number | null; cacheReadTokens?: number | null; cacheCreationTokens?: number | null }): number {
   return (t.inputTokens ?? 0) + (t.outputTokens ?? 0) + (t.cacheReadTokens ?? 0) + (t.cacheCreationTokens ?? 0);
 }

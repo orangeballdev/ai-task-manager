@@ -365,8 +365,22 @@ describe("hard budgets", () => {
     const done = await prisma.agentCycle.findUnique({ where: { id: cycle.id } });
     assert.equal(done.status, "blocked");
     assert.match(done.error, /Per-cycle budget reached/);
+    assert.match(done.summary, /^Not carried out: the 1 planned/);
     assert.equal(await prisma.task.count({ where: { agentId: a.id, id: { not: cycle.taskId } } }), 0);
     assert.equal((await prisma.agent.findUnique({ where: { id: a.id } })).status, "blocked");
+  });
+});
+
+describe("budgets and cache reads", () => {
+  it("a planning run whose cache reads exceed the cycle budget still gets its tasks created", async () => {
+    const a = await newAgent({ budgets: { perCycleTokens: 300000 } });
+    await store.wakeAgent(a.id);
+    await store.runAgentCycleTick(new Date(), deps());
+    const cycle = await prisma.agentCycle.findFirst({});
+    await prisma.task.update({ where: { id: cycle.taskId }, data: { status: "completed", inputTokens: 3184, outputTokens: 9457, cacheReadTokens: 391529, cacheCreationTokens: 98965 } });
+    await store.runAgentCycleTick(new Date(), deps({ readActions: () => JSON.stringify({ tasks: [{ title: "a", description: "do a" }] }) }));
+    assert.equal((await prisma.agentCycle.findUnique({ where: { id: cycle.id } })).status, "completed");
+    assert.equal(await prisma.task.count({ where: { agentId: a.id, id: { not: cycle.taskId } } }), 1);
   });
 });
 

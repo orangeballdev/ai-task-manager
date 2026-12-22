@@ -32,6 +32,7 @@ import {
   type AgentBudgets,
   type SummaryInput,
 } from "../agents";
+import { budgetTokensOf } from "../token-budget";
 
 const opts = { cronError: (e: string) => (e.split(/\s+/).length === 5 ? null : "needs 5 fields") };
 
@@ -129,6 +130,11 @@ describe("budgets", () => {
   it("counts every token, cache included", () => {
     assert.equal(tokensOf({ inputTokens: 1, outputTokens: 2, cacheReadTokens: 3, cacheCreationTokens: 4 }), 10);
     assert.equal(tokensOf({}), 0);
+  });
+
+  it("leaves cache reads out of what counts toward a budget", () => {
+    assert.equal(budgetTokensOf({ inputTokens: 1, outputTokens: 2, cacheReadTokens: 3, cacheCreationTokens: 4 }), 7);
+    assert.equal(budgetTokensOf({}), 0);
   });
 });
 

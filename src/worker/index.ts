@@ -1,4 +1,5 @@
 // Must stay first: patches `http` before any HTTP client loads (see the module).
+import { budgetTokensOf } from "../lib/token-budget";
 import "../lib/otel-preload";
 import { templateWorkloadFields } from "../lib/workloads";
 import "dotenv/config";
@@ -2157,7 +2158,7 @@ async function runTaskOnce(taskId: string) {
     } catch { /* best effort */ }
 
     if (result.budgetExceeded) {
-      const used = (result.inputTokens ?? 0) + (result.outputTokens ?? 0);
+      const used = budgetTokensOf(result);
       if (task.costBudget) {
         const actualCost = thisRunCost ?? 0;
         await log(taskId, `Cost budget reached ($${actualCost.toFixed(4)} spent / $${task.costBudget.toFixed(2)} budget). Committing work completed so far.`, "system");
