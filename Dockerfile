@@ -7,6 +7,17 @@
 # The image only carries the shared system libraries those downloads can't bring themselves
 # as a non-root user (Chromium's, plus xz to unpack FFmpeg), which is a few tens of MB.
 # (There used to be a separate `media` target; it's gone.)
+
+# package.json reduced to what `npm ci` reads. The real one also changes with every script
+# edit (the `test` script lists each test file), which used to reinstall every package.
+# Docker compares the copied file's content, so only a dependency change gets past this.
+FROM node:20-slim AS manifest
+WORKDIR /manifest
+COPY package.json package-lock.json ./
+RUN node -e 'const fs = require("fs"); const p = JSON.parse(fs.readFileSync("package.json", "utf8")); \
+    for (const k of ["scripts", "description", "keywords"]) delete p[k]; \
+    fs.writeFileSync("package.json", JSON.stringify(p, null, 2));'
+
 FROM node:20-slim AS base
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -69,8 +80,9 @@ RUN useradd -m -u 1001 -s /bin/bash appuser && \
 USER appuser
 WORKDIR /app
 
-COPY --chown=appuser:appuser package*.json ./
-COPY --chown=appuser:appuser prisma ./prisma
+# Without the scripts there's no postinstall (`prisma generate`) either, so the schema isn't
+# needed yet and a migration doesn't reinstall anything: the build step below generates the client.
+COPY --from=manifest --chown=appuser:appuser /manifest/ ./
 # npm's download cache survives between builds, so a dependency change only
 # fetches what's new instead of every package.
 RUN --mount=type=cache,target=/home/appuser/.npm,uid=1001,gid=1001 npm ci --include=dev
