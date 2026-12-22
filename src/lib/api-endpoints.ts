@@ -549,8 +549,12 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
       "Queues a task for the worker: sets it enabled, status 'pending', and clears any " +
       "retry/schedule delay so it's picked up on the very next poll. Mainly for tasks " +
       "created with `autoStart: false`, but works on any non-running task — including " +
-      "kicking a failed/paused one back into the queue. Returns 409 if the task is already running.",
-    pathParams: [{ name: "id", type: "string", required: true, description: "Task id, from the create-task response." }],
+      "kicking a failed/paused one back into the queue. Returns 409 if the task is already running. " +
+      "Given a recurring template's id, it works like the app's \"Run now\" button instead: it creates one new run " +
+      "of that schedule, queues it and answers 201 with the new run in `data` and `recurringRun: { templateId, templateTitle }` " +
+      "naming the schedule. The template itself isn't changed: a paused schedule stays paused, and its next scheduled run, " +
+      "run count and `maxRuns` budget are untouched. Every call on a template creates another run.",
+    pathParams: [{ name: "id", type: "string", required: true, description: "Task id, from the create-task response, or a recurring template's id to run it once now." }],
     successStatus: 200,
     responseExample: JSON.stringify(
       { data: { id: "clx1a2b3c0000", status: "pending", updatedAt: "2026-08-01T12:00:05.000Z" } },

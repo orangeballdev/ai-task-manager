@@ -1401,22 +1401,38 @@ const updateTask: Tool = {
 
 const startTaskTool: Tool = {
   name: "start_task",
-  title: "Start / re-run a task",
+  title: "Start / re-run a task, or run a recurring task now",
   access: "write",
-  annotations: { destructiveHint: false, idempotentHint: true },
+  // Not idempotent for a recurring template: every call creates another run.
+  annotations: { destructiveHint: false, idempotentHint: false },
   description:
     "Queue a task to run now: enables it (if it's in the backlog), clears any schedule or retry backoff and sets it " +
     "pending. Works for backlog tasks and for re-running failed/killed/finished ones. Fails if it's already running, " +
-    "and for review-only tasks, which never run.",
+    "and for review-only tasks, which never run. " +
+    "Given a recurring template, it works like the app's \"Run now\" button: it creates and queues one new run of that " +
+    "schedule and returns the run (task) with fromRecurringTemplate naming the schedule. The template itself is left " +
+    "alone — a paused schedule stays paused, and its next scheduled run, runCount and maxRuns don't change. Each call " +
+    "on a template creates another run, so calling it twice runs the job twice.",
   inputSchema: {
     type: "object",
-    properties: { id: { type: "string", description: "Task id." } },
+    properties: { id: { type: "string", description: "Task id, or a recurring template's id to run it once now." } },
     required: ["id"],
     additionalProperties: false,
   },
-  async handler(args) {
+  async handler(args, ctx) {
     const id = argString(args, "id", { required: true });
-    const task = unwrap(await startTask(id));
+    // Starting a template creates a task, so an agent that must ask before creating tasks
+    // can't use it to get round that (same check as create_task).
+    const { task, template } = unwrap(await startTask(id, { beforeCreatingRun: () => assertMayCreateTasks(ctx, "start_task", args) }));
+    if (template) {
+      return {
+        started: true,
+        createdRun: true,
+        message: `Created a new run of the recurring task "${template.title}" and queued it — the worker will pick it up shortly. The schedule itself is unchanged.`,
+        fromRecurringTemplate: template,
+        task: summarizeTask(task),
+      };
+    }
     return { started: true, message: "Task queued — the worker will pick it up shortly.", task: summarizeTask(task) };
   },
 };

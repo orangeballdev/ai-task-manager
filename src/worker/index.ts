@@ -1,7 +1,7 @@
 // Must stay first: patches `http` before any HTTP client loads (see the module).
 import { budgetTokensOf } from "../lib/token-budget";
 import "../lib/otel-preload";
-import { templateWorkloadFields } from "../lib/workloads";
+import { createRunsFromTemplate } from "../lib/task-actions";
 import { recordAgentFeedback } from "../lib/agent-self-review-store";
 import "dotenv/config";
 // After dotenv so proxy variables from .env count: routes every fetch through HTTP(S)_PROXY.
@@ -3138,35 +3138,9 @@ async function triggerRecurringTasks() {
       });
       const next = interval.next().toDate();
       if (next > now) continue;
-      const maxPos = await prisma.task.aggregate({ _max: { position: true } });
-      await prisma.task.create({
-        data: {
-          title: t.title,
-          description: t.description,
-          context: t.context,
-          provider: t.provider,
-          model: t.model,
-          pushToMain: t.pushToMain,
-          targetBranch: t.targetBranch,
-          createPR: t.createPR,
-          aiProviderId: t.aiProviderId || null,
-          useSmartProvider: Boolean(t.useSmartProvider),
-          // Carry the template's context-file selection, priority, and effort over to
-          // each spawned instance so recurring runs use the same reference files,
-          // compete for worker slots, and think at the same depth the template was
-          // configured with.
-          contextFiles: t.contextFiles,
-          priority: t.priority,
-          effort: t.effort,
-          toolAccess: t.toolAccess ?? null,
-          connectors: t.connectors ?? null,
-          allowSubtasks: Boolean(t.allowSubtasks),
-          position: (maxPos._max.position ?? -1) + 1,
-          recurringTemplateId: t.id,
-          ...templateWorkloadFields(t),
-          repos: { create: t.repos.map((r: { alias: string; url: string; branch?: string | null }) => ({ alias: r.alias, url: r.url, branch: r.branch || null })) },
-        },
-      });
+      // Same run fields as "Run now" and start_task (createRunsFromTemplate). Only the cron
+      // moves the schedule on and counts the run toward maxRuns, just below.
+      await createRunsFromTemplate(t, 1, prisma);
       const updated = await prisma.task.update({
         where: { id: t.id },
         data: { lastScheduledAt: now, runCount: { increment: 1 } },

@@ -35,7 +35,7 @@ import {
   planReviewOnlyCreate,
 } from "@/lib/review-only";
 import type { Task, TaskRepo } from "@/generated/prisma/client";
-import { validateWorkloadTask, type ValidatedWorkloadTask } from "@/lib/workloads";
+import { templateWorkloadFields, validateWorkloadTask, type ValidatedWorkloadTask } from "@/lib/workloads";
 import { loadWorkloadContext } from "@/lib/workload-settings";
 import { parseToolRequestState, type ToolRequestState } from "@/lib/agent-packages";
 import { approveToolRequest } from "@/lib/tool-request-approval";
@@ -358,15 +358,114 @@ export async function checkProviderUsable(id: string): Promise<{ ok: false; stat
   return null;
 }
 
+type TaskWithRepos = Task & { repos: TaskRepo[] };
+
+/** The most runs one "Run now" request may create (the UI's run-count box). */
+export const MAX_RUNS_PER_REQUEST = 50;
+
+/** What a run copies from its recurring template (a Task row with its repos). */
+export type RunTemplate = Pick<
+  Task,
+  | "id" | "title" | "description" | "context" | "provider" | "model" | "pushToMain" | "targetBranch" | "createPR"
+  | "aiProviderId" | "useSmartProvider" | "contextFiles" | "priority" | "effort" | "toolAccess" | "connectors"
+  | "allowSubtasks" | "workload" | "outputType" | "workloadOptions" | "storageInputs" | "storageOutput"
+> & { repos: Pick<TaskRepo, "alias" | "url" | "branch">[] };
+
 /**
- * Re-queues a non-running task as pending + enabled, clearing a schedule or retry
- * backoff so the worker picks it up on its next poll.
+ * The columns of one run of a recurring template. Every path that spawns a run — the
+ * worker's cron, "Run now", start_task / POST /api/v1/tasks/[id]/start — writes exactly
+ * these, so a manual run behaves like a scheduled one: same instructions, repos, provider,
+ * reference files, priority, effort, tools and workload. Pure (unit-tested).
  */
-export async function startTask(id: string): Promise<ActionResult<Task & { repos: TaskRepo[] }>> {
-  const task = await prisma.task.findUnique({ where: { id } });
+export function templateRunData(t: RunTemplate, position: number) {
+  return {
+    title: t.title,
+    description: t.description,
+    context: t.context,
+    provider: t.provider,
+    model: t.model,
+    pushToMain: t.pushToMain,
+    targetBranch: t.targetBranch,
+    createPR: t.createPR,
+    aiProviderId: t.aiProviderId || null,
+    useSmartProvider: Boolean(t.useSmartProvider),
+    contextFiles: t.contextFiles ?? null,
+    priority: t.priority,
+    effort: t.effort ?? null,
+    toolAccess: t.toolAccess ?? null,
+    connectors: t.connectors ?? null,
+    allowSubtasks: Boolean(t.allowSubtasks),
+    position,
+    recurringTemplateId: t.id,
+    ...templateWorkloadFields(t),
+    repos: { create: t.repos.map((r) => ({ alias: r.alias, url: r.url, branch: r.branch || null })) },
+  };
+}
+
+/**
+ * Creates `count` runs (1–50) of a recurring template, queued as pending at the end of the
+ * board. This only creates runs: it never touches the template, so a paused schedule stays
+ * paused and `lastScheduledAt`, the next scheduled time, `runCount` and `maxRuns` are left
+ * alone. The worker's cron updates those itself after calling this (a scheduled run counts;
+ * a manual one doesn't).
+ */
+export async function createRunsFromTemplate(
+  template: RunTemplate,
+  count = 1,
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  db: any = prisma,
+): Promise<TaskWithRepos[]> {
+  const n = Math.max(1, Math.min(Math.floor(Number.isFinite(count) ? count : 1), MAX_RUNS_PER_REQUEST));
+  const maxPos = await db.task.aggregate({ _max: { position: true } });
+  let pos = (maxPos._max.position ?? -1) + 1;
+  const runs: TaskWithRepos[] = [];
+  for (let i = 0; i < n; i++) {
+    runs.push(await db.task.create({ data: templateRunData(template, pos++), include: { repos: true } }));
+  }
+  return runs;
+}
+
+/** Same as the "Run now" button (POST /api/tasks/[id]/run-now): runs of the template with this id. */
+export async function runTemplateNow(id: string, count = 1): Promise<ActionResult<{ template: TaskWithRepos; runs: TaskWithRepos[] }>> {
+  const template = await prisma.task.findUnique({ where: { id }, include: { repos: true } });
+  if (!template || !template.isRecurringTemplate) return fail(404, "not_found", "Recurring template not found");
+  const runs = await createRunsFromTemplate(template, count);
+  return { ok: true, value: { template, runs } };
+}
+
+/** Whether startTask(id) would create a task: `id` is a recurring template (webhook guardrails count it). */
+export async function startCreatesRun(id: unknown): Promise<boolean> {
+  if (typeof id !== "string" || !id) return false;
+  const t = await prisma.task.findUnique({ where: { id }, select: { isRecurringTemplate: true } });
+  return Boolean(t?.isRecurringTemplate);
+}
+
+export interface StartedTask {
+  /** The task that was queued: the task itself, or the new run when `id` was a recurring template. */
+  task: TaskWithRepos;
+  /** Set when `id` was a recurring template: the schedule `task` is a new run of. */
+  template: { id: string; title: string } | null;
+}
+
+/**
+ * Start a task. A normal task is re-queued as pending + enabled, clearing a schedule or
+ * retry backoff so the worker picks it up on its next poll. A recurring template is never
+ * run itself: like "Run now", one new run of it is created and queued (each call creates
+ * another), and the template's schedule, enabled state and run count are left alone.
+ *
+ * `beforeCreatingRun` runs only for a template, before anything is written — MCP uses it
+ * for the agent-run restriction on creating tasks (assertMayCreateTasks).
+ */
+export async function startTask(
+  id: string,
+  options: { beforeCreatingRun?: (template: Task) => Promise<void> } = {},
+): Promise<ActionResult<StartedTask>> {
+  const task = await prisma.task.findUnique({ where: { id }, include: { repos: true } });
   if (!task) return fail(404, "not_found", `No task found with id '${id}'.`);
   if (task.isRecurringTemplate) {
-    return fail(400, "invalid_request", "This is a recurring template, not a runnable task. Use its instances instead.");
+    await options.beforeCreatingRun?.(task);
+    const [run] = await createRunsFromTemplate(task, 1);
+    return { ok: true, value: { task: run, template: { id: task.id, title: task.title } } };
   }
   if (task.status === "running") return fail(409, "already_running", "Task is already running.");
   if (task.reviewOnly) return fail(409, "review_only", REVIEW_ONLY_RUN_REFUSAL);
@@ -376,7 +475,7 @@ export async function startTask(id: string): Promise<ActionResult<Task & { repos
     data: { isEnabled: true, status: "pending", nextRetryAt: null, scheduledFor: null },
     include: { repos: true },
   });
-  return { ok: true, value: updated };
+  return { ok: true, value: { task: updated, template: null } };
 }
 
 /** Same as the "Kill Task" button: the worker stops the agent once it sees `killed`. */

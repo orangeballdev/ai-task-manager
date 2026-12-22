@@ -14,7 +14,7 @@ import { withEnabledWorkloads } from "./mcp/task-update";
 import { listRecentRepositories, listRepositories } from "./repo-service";
 import { resolveRepoDefaults } from "./repos";
 import { normalizeOutputType } from "./output-type";
-import { resolveTaskWorkload } from "./task-actions";
+import { resolveTaskWorkload, startCreatesRun } from "./task-actions";
 import {
   CREATE_TASKS_META,
   CREATE_TASKS_TOOL,
@@ -40,7 +40,7 @@ export interface AssistantToolContext {
    * Optional policy for write calls, asked before a write runs or is queued for
    * confirmation (read tools are never asked). A string denies the call: the model gets it
    * back as the tool's error and nothing is done. `taskCount` is create_tasks' expanded task
-   * count (0 for other tools). Unset in the Chat page and Slack; webhook runs pass their
+   * count, 1 for start_task on a recurring template (it creates a run), 0 otherwise. Unset in the Chat page and Slack; webhook runs pass their
    * guardrails (WebhookRunGuard in src/lib/webhook-assistant.ts).
    */
   reviewWrite?: (call: { toolName: string; input: Record<string, unknown>; taskCount: number }) => string | null | Promise<string | null>;
@@ -192,7 +192,9 @@ export async function prepareToolCall(name: string, rawInput: unknown, ctx: Assi
     const tool = chatTool(name);
     if (tool) {
       if (tool.access !== "read") {
-        const denied = await ctx.reviewWrite?.({ toolName: name, input, taskCount: 0 });
+        // start_task on a recurring template creates a run, so it counts as one new task.
+        const taskCount = name === "start_task" && (await startCreatesRun(input.id)) ? 1 : 0;
+        const denied = await ctx.reviewWrite?.({ toolName: name, input, taskCount });
         if (denied) return deniedResult(denied);
       }
       if (needsConfirmation(tool, input)) {

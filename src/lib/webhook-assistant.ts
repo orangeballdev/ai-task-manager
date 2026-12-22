@@ -368,7 +368,8 @@ export class WebhookRunGuard {
           "carry on with what you're allowed to do, or stop and say this needs a person.",
       );
     }
-    if (toolName === CREATE_TASKS_TOOL || toolName === "give_agent_task") {
+    // start_task counts only when it creates a run (a recurring template: taskCount 1).
+    if (toolName === CREATE_TASKS_TOOL || toolName === "give_agent_task" || (toolName === "start_task" && call.taskCount > 0)) {
       const n = Math.max(1, call.taskCount);
       const max = this.policy.maxTasksPerEvent;
       if (this.tasksReserved + n > max) {

@@ -1,55 +1,20 @@
 import { NextRequest, NextResponse } from "next/server";
-import { templateWorkloadFields } from "@/lib/workloads";
-import { prisma } from "@/lib/db";
+import { runTemplateNow } from "@/lib/task-actions";
 
+// "Run now" on a recurring template: creates runs of it straight away (body { count: N },
+// capped at 50). The schedule itself is left alone — a paused template stays paused, and
+// lastScheduledAt / runCount / maxRuns don't change. Shared with the worker's cron and
+// start_task via createRunsFromTemplate() in src/lib/task-actions.ts.
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
 
-  const template = await prisma.task.findUnique({
-    where: { id, isRecurringTemplate: true },
-    include: { repos: true },
-  });
-
-  if (!template) {
-    return NextResponse.json({ error: "Recurring template not found" }, { status: 404 });
-  }
-
-  // Support running multiple instances: ?count=N or body { count: N }
   let count = 1;
-  try {
-    const body = await req.json().catch(() => ({})) as { count?: number };
-    if (body.count && typeof body.count === "number" && body.count > 0) {
-      count = Math.min(Math.floor(body.count), 50); // cap at 50
-    }
-  } catch { /* no body is fine */ }
+  const body = (await req.json().catch(() => ({}))) as { count?: unknown };
+  if (typeof body?.count === "number" && body.count > 0) count = body.count;
 
-  const maxPos = await prisma.task.aggregate({ _max: { position: true } });
-  let pos = (maxPos._max.position ?? -1) + 1;
+  const result = await runTemplateNow(id, count);
+  if (!result.ok) return NextResponse.json({ error: result.message }, { status: result.status });
 
-  const instances: { id: string }[] = [];
-  for (let i = 0; i < count; i++) {
-    const instance = await prisma.task.create({
-      data: {
-        title: template.title,
-        description: template.description,
-        context: template.context,
-        provider: template.provider,
-        model: template.model,
-        pushToMain: template.pushToMain,
-        targetBranch: template.targetBranch,
-        createPR: template.createPR,
-        position: pos++,
-        toolAccess: template.toolAccess ?? null,
-        connectors: template.connectors ?? null,
-        allowSubtasks: Boolean(template.allowSubtasks),
-        recurringTemplateId: template.id,
-        ...templateWorkloadFields(template),
-        aiProviderId: template.aiProviderId,
-        repos: { create: template.repos.map((r: { alias: string; url: string; branch?: string | null }) => ({ alias: r.alias, url: r.url, branch: r.branch || null })) },
-      },
-    });
-    instances.push({ id: instance.id });
-  }
-
-  return NextResponse.json({ ok: true, count: instances.length, taskIds: instances.map((i) => i.id) });
+  const taskIds = result.value.runs.map((r) => r.id);
+  return NextResponse.json({ ok: true, count: taskIds.length, taskIds });
 }

@@ -63,12 +63,15 @@ export const MCP_USE_CASES: { id: string; title: string; intro: string; prompts:
     intro:
       "Needs a Read & write token. Repo defaults from the Repositories page (branch, what happens after the task completes, priority, effort, model, provider, labels, budgets, team…) apply to anything you don't specify; anything you do specify wins. " +
       "Tasks created over MCP start disabled in the backlog, so nothing runs until you start them (start_task, or enable them on the board); " +
-      "ask for them to start right away and the assistant passes autoStart: true.",
+      "ask for them to start right away and the assistant passes autoStart: true. " +
+      "start_task on a recurring task works like its Run now button: it creates and queues one new run of the schedule (the schedule itself, " +
+      "paused or not, and its run count stay as they are), so it's an easy way to try out a new recurring job.",
     prompts: [
       "Create a task on https://github.com/acme/web.git to add rate limiting to the /login endpoint, and open a PR when it's done.",
       "Create a high-priority task to upgrade Next.js in acme/web and start it right away.",
       "Break \"migrate the billing service from REST to gRPC\" into 4–5 tasks that run one after another, and show me the plan before creating them.",
       "Schedule a task for tomorrow 9am UTC to regenerate the API client in acme/sdk.",
+      "Run the weekly dependency-report recurring task once now so I can check its output.",
       "Look at the TODO comments in this file and create one task per TODO against our repo.",
     ],
   },

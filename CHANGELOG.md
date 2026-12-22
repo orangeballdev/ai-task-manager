@@ -9,6 +9,16 @@ user-noticeable fixes. Each entry is a `## YYYY-MM-DD · Title` heading, a one-p
 summary (shown on the homepage and in the feed), then optional detail. Link docs pages
 as root paths, e.g. `/docs/teams`.
 
+## 2026-12-22 · Run a recurring task now from MCP, the API and the chat
+
+You can now start a recurring task on demand from Claude Code or any other MCP client, the REST API or the assistant chat, just like the Run now button. It's the quickest way to try out a new scheduled job without making a one-off copy of it.
+
+- Each start creates one new run of the schedule and queues it. Paused schedules stay paused, and the next scheduled run and run count don't change.
+- Manual and scheduled runs now get exactly the same settings from the recurring task, including its reference files, priority, effort and smart provider choice.
+- An agent that needs your approval to create tasks can't use this to start a recurring task.
+
+See [MCP](/docs/mcp) and the [REST API](/docs/api).
+
 ## 2026-12-22 · Continue assistant chats from Claude Code and other MCP clients
 
 Give Claude Code, Cursor or any other MCP client the id of a chat from the Chat page and it can read the conversation, add a message and read the assistant's reply. The message and the reply also show up on the Chat page.
