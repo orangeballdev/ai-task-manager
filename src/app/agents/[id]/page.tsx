@@ -3,13 +3,14 @@ import { use, useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { Pause, Play, Trash2, Zap } from "lucide-react";
+import { Pause, Pencil, Play, Trash2, Zap } from "lucide-react";
 import { fetchJson } from "@/lib/fetch-json";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { AGENT_TRIGGER_LABELS, type PublicCycle } from "@/lib/agents";
 import type { AgentDetails } from "@/lib/agents-store";
 import { AgentLiveStatusWord, AgentStatusWord, CYCLE_EXPLAINER, CycleStatusWord, InfoTip, formatUsd, formatWhen } from "../agent-ui";
+import { EditAgentCard } from "./EditAgentCard";
 import { GiveTaskCard } from "./GiveTaskCard";
 import { MemoryTab } from "./MemoryTab";
 import { ApprovalRulesPanel } from "@/components/approvals/ApprovalRulesPanel";
@@ -37,6 +38,7 @@ export default function AgentPage({ params }: { params: Promise<{ id: string }> 
   const [cycles, setCycles] = useState<PublicCycle[]>([]);
   const [missing, setMissing] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [editing, setEditing] = useState(false);
   // The selected tab is mirrored in the URL hash (/agents/<id>#memory), like the task page.
   const [tab, setTab] = useState<TabId>("overview");
   useEffect(() => {
@@ -104,6 +106,7 @@ export default function AgentPage({ params }: { params: Promise<{ id: string }> 
           <Button onClick={() => act(() => fetch(`/api/agents/${id}/wake`, { method: "POST" }), "Cycle queued — it runs within about 30 seconds")} disabled={busy || agent.status === "completed"}>
             <Zap className="size-4" /> Wake now
           </Button>
+          <Button variant="outline" onClick={() => setEditing(true)} disabled={busy || editing}><Pencil className="size-4" /> Edit</Button>
           {agent.status === "active" ? (
             <Button variant="outline" onClick={() => act(() => patch({ status: "paused" }), "Paused")} disabled={busy}><Pause className="size-4" /> Pause</Button>
           ) : (
@@ -121,6 +124,8 @@ export default function AgentPage({ params }: { params: Promise<{ id: string }> 
           </Button>
         </div>
       </div>
+
+      {editing && <EditAgentCard agent={agent} onClose={() => setEditing(false)} onSaved={() => { void load(); router.refresh(); }} />}
 
       <div role="tablist" aria-label="Agent sections" className="flex items-center gap-1 border-b border-border">
         {TABS.map((t) => (
