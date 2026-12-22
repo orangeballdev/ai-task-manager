@@ -1,7 +1,7 @@
 "use client";
 // Deciding Inbox items from a page: Approve / Reject wait out the undo window before they're sent,
 // a reply goes at once, and leaving the page sends whatever is still waiting. Shared by the Inbox
-// (InboxClient) and the Approvals tabs on the Agents pages, so a decision works the same in both.
+// (InboxClient) and the Approvals tab on an agent's page, so a decision works the same in both.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";

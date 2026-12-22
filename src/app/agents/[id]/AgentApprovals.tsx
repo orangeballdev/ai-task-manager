@@ -1,19 +1,19 @@
 "use client";
-// The Approvals tab on the Agents page (every agent) and on an agent's page (just that one): the
-// Inbox's own items and cards, so deciding here or in the Inbox is the same thing.
+// The Approvals tab on an agent's page: the Inbox's own items and cards for that agent, so deciding
+// here or in the Inbox is the same thing.
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { CheckCircle2 } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { agentApprovals, type InboxItem } from "@/lib/inbox";
 import type { InboxListing } from "@/lib/inbox-store";
-import { InboxCard } from "../inbox/InboxClient";
-import { postRead, useInboxDecisions } from "../inbox/use-inbox-decisions";
+import { InboxCard } from "../../inbox/InboxClient";
+import { postRead, useInboxDecisions } from "../../inbox/use-inbox-decisions";
 
 const POLL_MS = 10_000;
 
 /** Loaded by the page, not the panel, so the tab's count shows and an Undo survives switching tabs. */
-export function useAgentApprovals(agentId?: string) {
+export function useAgentApprovals(agentId: string) {
   const [all, setAll] = useState<InboxItem[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [now, setNow] = useState(() => new Date());
@@ -47,7 +47,7 @@ export function useAgentApprovals(agentId?: string) {
   return { items, failed, now, setRead, ...decisions };
 }
 
-export function AgentApprovalsPanel({ approvals, agentName }: { approvals: ReturnType<typeof useAgentApprovals>; agentName?: string }) {
+export function AgentApprovalsPanel({ approvals, agentName }: { approvals: ReturnType<typeof useAgentApprovals>; agentName: string }) {
   const { items, failed, now, setRead, pending, act, undo } = approvals;
   if (items === null) {
     return <p className="text-sm text-muted-foreground">{failed ? "Couldn't load approvals. Trying again…" : "Loading…"}</p>;
@@ -55,7 +55,7 @@ export function AgentApprovalsPanel({ approvals, agentName }: { approvals: Retur
   return (
     <div className="flex flex-col gap-3">
       <p className="text-sm text-muted-foreground">
-        What {agentName ?? "your agents"} can&apos;t do until you say yes: actions, tasks and suggestions. The same items are in your{" "}
+        What {agentName} can&apos;t do until you say yes: actions, tasks and suggestions. The same items are in your{" "}
         <Link href="/inbox" className="underline">Inbox</Link>; deciding in one place clears both.
       </p>
       {items.length === 0 ? (

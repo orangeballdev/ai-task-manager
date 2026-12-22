@@ -121,7 +121,6 @@ describe("items from rows", () => {
     const mine = req("a", AGENT);
     const other = req("b", { ...AGENT, id: "other" });
     const items = [mine, other, req("c", null), ...itemsForTask(task(), AGENT), { ...mine, id: "proposal:p", type: "proposal" as const }];
-    assert.deepEqual(agentApprovals(items).map((i) => i.id), [mine.id, other.id, "proposal:p"]);
     assert.deepEqual(agentApprovals(items, AGENT.id).map((i) => i.id), [mine.id, "proposal:p"]);
   });
 

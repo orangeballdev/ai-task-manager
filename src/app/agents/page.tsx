@@ -8,31 +8,12 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Button, buttonVariants } from "@/components/ui/button";
 import type { AgentDetails } from "@/lib/agents-store";
 import { AgentLiveStatusWord, AgentStatusWord, CYCLE_EXPLAINER, InfoTip, formatUsd, formatWhen } from "./agent-ui";
-import { AgentApprovalsPanel, ApprovalsCount, useAgentApprovals } from "./AgentApprovals";
 
 // Agents: long-lived, goal-driven team members that own tasks (src/lib/agents.ts). Same service
 // layer (src/lib/agents-store.ts) as /api/v1/agents and the MCP agent tools. The create form is
 // its own page, /agents/new.
 
-const TABS = [{ id: "agents", label: "Agents" }, { id: "approvals", label: "Approvals" }] as const;
-type TabId = (typeof TABS)[number]["id"];
-
 export default function AgentsPage() {
-  const approvals = useAgentApprovals();
-  // The selected tab is mirrored in the URL hash (/agents#approvals), like an agent's page.
-  const [tab, setTab] = useState<TabId>("agents");
-  useEffect(() => {
-    const fromHash = () => setTab(window.location.hash === "#approvals" ? "approvals" : "agents");
-    fromHash();
-    window.addEventListener("hashchange", fromHash);
-    return () => window.removeEventListener("hashchange", fromHash);
-  }, []);
-  const selectTab = (id: TabId) => {
-    setTab(id);
-    const url = new URL(window.location.href);
-    url.hash = id === "agents" ? "" : id;
-    window.history.replaceState(window.history.state, "", url);
-  };
   const [agents, setAgents] = useState<AgentDetails[] | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
 
@@ -85,29 +66,6 @@ export default function AgentsPage() {
         </Link>
       </div>
 
-      <div role="tablist" aria-label="Agents sections" className="flex items-center gap-1 border-b border-border">
-        {TABS.map((t) => (
-          <button
-            key={t.id}
-            type="button"
-            role="tab"
-            id={`agents-tab-${t.id}`}
-            aria-selected={tab === t.id}
-            aria-controls={`agents-panel-${t.id}`}
-            onClick={() => selectTab(t.id)}
-            className={`-mb-px flex items-center gap-1.5 border-b-2 px-3 py-2.5 text-sm font-medium transition-colors ${tab === t.id ? "border-primary text-foreground" : "border-transparent text-muted-foreground hover:text-foreground"}`}
-          >
-            {t.label}
-            {t.id === "approvals" && <ApprovalsCount count={approvals.items?.length ?? 0} />}
-          </button>
-        ))}
-      </div>
-
-      <div role="tabpanel" id="agents-panel-approvals" aria-labelledby="agents-tab-approvals" hidden={tab !== "approvals"}>
-        <AgentApprovalsPanel approvals={approvals} />
-      </div>
-
-      <div role="tabpanel" id="agents-panel-agents" aria-labelledby="agents-tab-agents" hidden={tab !== "agents"}>
       {agents === null ? (
         <p className="text-sm text-muted-foreground">Loading…</p>
       ) : agents.length === 0 ? (
@@ -139,7 +97,6 @@ export default function AgentsPage() {
           ))}
         </div>
       )}
-      </div>
     </div>
   );
 }

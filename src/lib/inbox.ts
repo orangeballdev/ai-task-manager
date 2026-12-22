@@ -785,11 +785,11 @@ export function filterInbox(items: InboxItem[], f: InboxFilter): InboxItem[] {
 }
 
 /**
- * What agents are waiting for the user to approve (the Agents pages' Approvals tabs): approvals
+ * What an agent is waiting for the user to approve (the Approvals tab on its page): approvals
  * and proposals, which include the tasks a cycle planned — not finished work to review.
  */
-export function agentApprovals(items: InboxItem[], agentId?: string | null): InboxItem[] {
-  return items.filter((it) => !!it.agent && (it.type === "approval" || it.type === "proposal") && (!agentId || it.agent.id === agentId));
+export function agentApprovals(items: InboxItem[], agentId: string): InboxItem[] {
+  return items.filter((it) => it.agent?.id === agentId && (it.type === "approval" || it.type === "proposal"));
 }
 
 /** Whether any filter narrows the list (the header then says "3 of 12"). */
