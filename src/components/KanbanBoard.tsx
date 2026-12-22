@@ -48,7 +48,7 @@ import { useIsMobile } from "@/hooks/useIsMobile";
 import { toggleKanbanColumnCollapsed, useCollapsedKanbanColumns } from "@/lib/use-layout-preferences";
 import type { Task } from "@/lib/types";
 import { comparePriorityThenPosition } from "@/lib/priority";
-import { columnFor, hasNothingToReview, isAwaitingApproval, isHiddenOnBoard, visibleOnBoard, type ColumnKey } from "@/lib/kanban-column";
+import { columnFor, hasNothingToReview, isAgentCycleOnBoard, isAwaitingApproval, isHiddenOnBoard, visibleOnBoard, type ColumnKey } from "@/lib/kanban-column";
 import { githubCommitUrl, readReviewMetadata, shortSha } from "@/lib/review-only";
 import { beginDelete, endDelete } from "@/lib/delete-lock";
 import { getAnalytics } from "@/components/WebAnalytics";
@@ -167,6 +167,9 @@ interface KanbanSettings {
   // Whether To Do cards queued for a future time (Task.scheduledFor) are shown.
   // Off by default — they aren't actionable until their time comes.
   showScheduledTasks: boolean;
+  // Whether agents' planning cycles (label `agent-cycle`) are shown next to the tasks
+  // doing the work. On by default.
+  showAgentCycles: boolean;
 }
 
 const DEFAULT_SETTINGS: KanbanSettings = {
@@ -174,6 +177,7 @@ const DEFAULT_SETTINGS: KanbanSettings = {
   swimLaneField: "repo",
   showHiddenTasks: false,
   showScheduledTasks: false,
+  showAgentCycles: true,
 };
 
 const SETTINGS_KEY = "kanban-settings";
@@ -375,6 +379,28 @@ function KanbanSettingsModal({
           />
           <Label htmlFor="show-scheduled-toggle" className="cursor-pointer">
             {settings.showScheduledTasks ? "Show scheduled tasks" : "Hide scheduled tasks"}
+          </Label>
+        </div>
+      </div>
+
+      {/* Agents' planning cycles */}
+      <div className="flex flex-col gap-3">
+        <div>
+          <h3 className="text-sm font-semibold">Agent Cycles</h3>
+          <p className="text-xs text-muted-foreground mt-0.5">
+            The planning runs where an agent decides what to do next. Hide them to see only the tasks doing the work. They still run when hidden, stay listed on the agent&apos;s page, and appear here if one needs your approval.
+          </p>
+        </div>
+        <div className="flex items-center gap-3">
+          <Switch
+            id="show-agent-cycles-toggle"
+            checked={settings.showAgentCycles}
+            onCheckedChange={(checked) =>
+              onSettingsChange({ ...settings, showAgentCycles: checked })
+            }
+          />
+          <Label htmlFor="show-agent-cycles-toggle" className="cursor-pointer">
+            {settings.showAgentCycles ? "Show agent cycles" : "Hide agent cycles"}
           </Label>
         </div>
       </div>
@@ -2040,17 +2066,21 @@ export function KanbanBoard({ tasks: initialTasks, initialWorkload, workloads: e
     clearSelection();
   };
 
+  // Everything the board displays or counts comes from this list, so hidden agent cycles
+  // don't show up in the filters, lanes or counts either.
+  const boardTasks = settings.showAgentCycles ? tasks : tasks.filter((t) => !isAgentCycleOnBoard(t));
+
   // Collect unique repos across all tasks — only show filter when there are git/code tasks
   const allRepos = Array.from(
     new Map(
-      tasks.flatMap((t) => t.repos).map((r) => [r.alias, r])
+      boardTasks.flatMap((t) => t.repos).map((r) => [r.alias, r])
     ).values()
   ).sort((a, b) => a.alias.localeCompare(b.alias));
 
   // Workloads present on the board, in registry order (unknown ids last). The filter is
   // only offered once there's more than one, or while one is selected.
   const taskWorkload = (t: Task) => t.workload || DEFAULT_WORKLOAD;
-  const boardWorkloads = Array.from(new Set([...enabledWorkloadList.map((w) => w.id), ...tasks.map(taskWorkload)])).sort((a, b) => {
+  const boardWorkloads = Array.from(new Set([...enabledWorkloadList.map((w) => w.id), ...boardTasks.map(taskWorkload)])).sort((a, b) => {
     const ia = WORKLOAD_PLUGINS.findIndex((p) => p.id === a);
     const ib = WORKLOAD_PLUGINS.findIndex((p) => p.id === b);
     return (ia === -1 ? Infinity : ia) - (ib === -1 ? Infinity : ib) || a.localeCompare(b);
@@ -2059,7 +2089,7 @@ export function KanbanBoard({ tasks: initialTasks, initialWorkload, workloads: e
 
   // Apply repo/workload filters and search query before grouping into columns
   const searchLower = searchQuery.trim().toLowerCase();
-  const matchingTasks = tasks.filter((t) => {
+  const matchingTasks = boardTasks.filter((t) => {
     if (repoFilter && !t.repos.some((r) => r.alias === repoFilter)) return false;
     if (workloadFilter && taskWorkload(t) !== workloadFilter) return false;
     if (searchLower) {
@@ -2285,7 +2315,7 @@ export function KanbanBoard({ tasks: initialTasks, initialWorkload, workloads: e
         <div className="mb-3 flex flex-wrap items-center gap-1.5" role="group" aria-label="Filter by workload" data-testid="workload-chips">
           {[null, ...boardWorkloads].map((id) => {
             const on = workloadFilter === id;
-            const count = id ? tasks.filter((t) => taskWorkload(t) === id).length : tasks.length;
+            const count = id ? boardTasks.filter((t) => taskWorkload(t) === id).length : boardTasks.length;
             return (
               <button
                 key={id ?? "all"}
@@ -2490,7 +2520,7 @@ export function KanbanBoard({ tasks: initialTasks, initialWorkload, workloads: e
             // Swim lanes layout: one horizontal band per group value
             <div className="flex flex-col gap-6">
               {(() => {
-                const laneSource = tasks.filter((t) => columnFor(t) !== null);
+                const laneSource = boardTasks.filter((t) => columnFor(t) !== null);
                 const allVisibleTasks = visibleOnBoard(laneSource, boardVisibility);
                 const lanes = groupBySwimLane(allVisibleTasks, settings.swimLaneField);
                 if (lanes.length === 0) {

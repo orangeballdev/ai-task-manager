@@ -12,7 +12,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 
-import { columnFor, isAwaitingApproval, isHiddenOnBoard, isScheduledOnBoard, visibleOnBoard } from "../kanban-column";
+import { columnFor, isAgentCycleOnBoard, isAwaitingApproval, isHiddenOnBoard, isScheduledOnBoard, visibleOnBoard } from "../kanban-column";
 import type { Task } from "../types";
 
 function makeTask(overrides: Partial<Task> = {}): Task {
@@ -209,5 +209,20 @@ describe("scheduled tasks on the board", () => {
     assert.deepEqual(ids({ showHidden: false, showScheduled: true }), ["sc", "p"]);
     assert.deepEqual(ids({ showHidden: true, showScheduled: false }), ["h", "p"]);
     assert.deepEqual(ids({ showHidden: true, showScheduled: true }), ["sc", "h", "p"]);
+  });
+});
+
+describe("agent cycles on the board", () => {
+  const cycle = JSON.stringify(["agent-cycle"]);
+
+  it("recognises planning cycles by their label, not the tasks an agent creates", () => {
+    assert.equal(isAgentCycleOnBoard(makeTask({ status: "running", labels: cycle })), true);
+    assert.equal(isAgentCycleOnBoard(makeTask({ status: "completed", labels: cycle })), true);
+    assert.equal(isAgentCycleOnBoard(makeTask({ status: "running", labels: JSON.stringify(["agent"]) })), false);
+    assert.equal(isAgentCycleOnBoard(makeTask({ status: "running", labels: null })), false);
+  });
+
+  it("keeps a cycle waiting for approval on the board", () => {
+    assert.equal(isAgentCycleOnBoard(makeTask({ status: "awaiting_approval", labels: cycle })), false);
   });
 });

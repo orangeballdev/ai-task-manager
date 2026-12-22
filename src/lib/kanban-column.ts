@@ -1,3 +1,4 @@
+import { isInternalPlanningRun } from "./approval-rules";
 import { parsePRUrls } from "./git-urls";
 import type { Task } from "./types";
 
@@ -91,6 +92,15 @@ export function isScheduledOnBoard(task: Task, now: Date = new Date()): boolean 
   if (task.status !== "pending" || !task.scheduledFor) return false;
   const at = new Date(task.scheduledFor).getTime();
   return Number.isFinite(at) && at > now.getTime();
+}
+
+/**
+ * True when the card is an agent's planning cycle (label `agent-cycle`) rather than a task
+ * doing work, so the board can leave it out (Board Settings → "Agent Cycles"). A cycle
+ * waiting for the user's approval doesn't count — it needs their attention.
+ */
+export function isAgentCycleOnBoard(task: Pick<Task, "labels" | "status">): boolean {
+  return isInternalPlanningRun(task.labels) && !isAwaitingApproval(task);
 }
 
 export interface BoardVisibility {
