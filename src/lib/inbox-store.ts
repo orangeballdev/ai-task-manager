@@ -1,5 +1,5 @@
 // The Inbox's DB half: loads every item that needs the user and carries out a decision through
-// the same actions the task page, the Suggested page, /api/v1 and MCP use —
+// the same actions the task page, /api/v1 and MCP use —
 // decideTeamApproval (approve_team_stage), decideToolRequest (decide_tool_request), reviewTask /
 // requestTaskChanges (review_task), sendTaskMessage (send_task_message) and acceptProposal /
 // dismissProposal — and, for the caller's assistant-chat actions (chat_action), the chat card's
@@ -170,8 +170,8 @@ const taskProvider: InboxProvider = {
 const proposalProvider: InboxProvider = {
   kinds: ["proposal"],
   async load(agentRef, db) {
-    // Agent proposals only; proposals left by the removed per-repo scans stay on the Suggested page.
-    const rows = await db.taskProposal.findMany({ where: { status: "pending", agentId: { not: null } }, orderBy: { createdAt: "desc" }, take: 200 });
+    // Agents' proposals, plus any left by the removed per-repo scans (no agentId).
+    const rows = await db.taskProposal.findMany({ where: { status: "pending" }, orderBy: { createdAt: "desc" }, take: 200 });
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     return rows.map((p: any) => proposalItem(p, agentRef(p.agentId)));
   },

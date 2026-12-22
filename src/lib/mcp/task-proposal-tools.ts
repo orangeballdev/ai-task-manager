@@ -1,6 +1,6 @@
 // MCP tools for suggested tasks — to-do tasks proposed by agents' cycles
 // (src/lib/task-suggestions.ts). Same service layer
-// (src/lib/task-suggestions-store.ts) as the Suggested page and /api/v1/task-proposals.
+// (src/lib/task-suggestions-store.ts) as the Inbox and /api/v1/task-proposals.
 import { CONNECTORS_ENABLED } from "@/lib/connectors/registry";
 import { McpToolError, type McpToolDefinition } from "./protocol";
 import { agentRunRulesRefusal } from "@/lib/agents";

@@ -18,7 +18,6 @@ import { authRequired } from "@/lib/auth/http";
 import { PUBLIC_DOCS_URL } from "@/lib/public-site";
 import { USER_MONITORING_KEYS, resolveUserMonitoring } from "@/lib/user-monitoring";
 import { countPendingSuggestions } from "@/lib/rule-suggestions-store";
-import { countPendingProposals } from "@/lib/task-suggestions-store";
 import { loadShellData } from "@/lib/shell-store";
 
 // Calm Duet type: Inter for everything, JetBrains Mono for repos and paths.
@@ -93,8 +92,6 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   const taskBoardEnabled = taskBoardSetting?.value !== "false";
   // Rule suggestions waiting for a decision: one indexed count; the link only shows when > 0.
   const pendingSuggestions = await countPendingSuggestions();
-  // Suggested tasks (agent proposals) waiting for accept/dismiss: same pattern.
-  const pendingProposals = await countPendingProposals();
   const monitoringRows = await prisma.setting.findMany({ where: { key: { in: Object.values(USER_MONITORING_KEYS) } } });
   const userMonitoring = resolveUserMonitoring(Object.fromEntries(monitoringRows.map((r: { key: string; value: string }) => [r.key, r.value])));
   // The shell's first copy of the Inbox badge, agents and recent tasks (⌘K); the rail refreshes it from /api/shell.
@@ -114,7 +111,6 @@ export default async function RootLayout({ children }: { children: React.ReactNo
             authEnabled={authEnabled}
             buildInfo={buildInfo}
             taskBoardEnabled={taskBoardEnabled}
-            pendingProposals={pendingProposals}
             pendingSuggestions={pendingSuggestions}
             docsUrl={PUBLIC_DOCS_URL}
             banner={

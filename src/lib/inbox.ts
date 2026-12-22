@@ -169,7 +169,7 @@ export interface InboxItem {
    * the task has no result yet; absent = not loaded (no task, or the badge / agent status).
    */
   result?: InboxTaskResult | null;
-  /** Where "Open" goes: the task page, the agent page or the Suggested page. */
+  /** Where "Open" goes: the task page or the agent page (the Inbox itself for a proposal with no agent). */
   href: string;
   actions: { primary: InboxActionSpec; secondary: InboxActionSpec; reply: InboxActionSpec | null };
   /** Placeholder for the reply / feedback box ("Reply to Docs bot…"). */
@@ -416,7 +416,7 @@ export function withTaskResults(items: InboxItem[], results: ReadonlyMap<string,
   });
 }
 
-/** A pending proposal from an agent's cycle → one item. */
+/** A pending proposal → one item. `agent` is null for ones left by the removed per-repo scans. */
 export function proposalItem(p: InboxProposalRow, agent: InboxAgentRef | null): InboxItem {
   const plan = parseTaskPlan(p.taskPlan);
   const repos = plan ? plan.repos.map((r) => r.alias) : p.repoAlias ? [p.repoAlias] : [];
@@ -435,13 +435,13 @@ export function proposalItem(p: InboxProposalRow, agent: InboxAgentRef | null): 
     task: null,
     workload: repos.length ? "coding" : null,
     repos,
-    href: agent ? agent.href : "/suggested-tasks",
+    href: agent ? agent.href : "/inbox",
     actions: {
       primary: { decision: "approve", label: "Approve & start", feedback: "none", done: "Approved" },
       secondary: { decision: "reject", label: "Dismiss", feedback: "optional", done: "Dismissed" },
       reply: null,
     },
-    replyPlaceholder: `Why not? ${agent ? `${agent.name} sees` : "The scan sees"} your reason next time…`,
+    replyPlaceholder: agent ? `Why not? ${agent.name} sees your reason next time…` : "Why not? (optional)",
   };
 }
 
@@ -507,11 +507,11 @@ export interface InboxAgentSuggestionRow {
   createdAt: string;
 }
 
-/** Links for a suggestion's evidence: tasks to their page, proposals to the Suggested page, notes to Memory. */
+/** Links for a suggestion's evidence: tasks to their page, notes to Memory, proposals (no page of their own) to the agent's Self-review tab. */
 function evidenceLinks(r: InboxAgentSuggestionRow): { label: string; href: string }[] {
   return r.evidence.slice(0, 8).map((e) => ({
     label: `${e.type === "task" ? "Task" : e.type === "proposal" ? "Proposal" : "Note"}: ${clip(e.title, 60)}`,
-    href: e.type === "task" ? `/tasks/${e.id}` : e.type === "proposal" ? "/suggested-tasks?status=all" : `/agents/${r.agentId}#memory`,
+    href: e.type === "task" ? `/tasks/${e.id}` : e.type === "proposal" ? `/agents/${r.agentId}#self-review` : `/agents/${r.agentId}#memory`,
   }));
 }
 

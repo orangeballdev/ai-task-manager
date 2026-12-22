@@ -59,7 +59,7 @@ const reviewTask = (data: Record<string, unknown> = {}) =>
 const stageTask = (data: Record<string, unknown> = {}) => newTask({ title: "Ship the feature", status: "awaiting_approval", teamProgress: PROGRESS, ...data });
 const toolTask = (data: Record<string, unknown> = {}) => newTask({ title: "Transcribe", status: "awaiting_approval", toolRequest: TOOL_REQUEST, ...data });
 
-async function newProposal(agentId: string) {
+async function newProposal(agentId: string | null) {
   return prisma.taskProposal.create({
     data: { repoUrl: "https://github.com/acme/api.git", repoKey: "github.com/acme/api", repoAlias: "api", title: "Document /orders", description: "Write the docs for /orders in full.", rationale: "Undocumented.", agentId },
   });
@@ -248,6 +248,16 @@ describe("decide_inbox_item", () => {
     const r = await call("decide_inbox_item", { id: `rule_approval:${req.id}`, decision: "approve" });
     assert.equal(r.isError, false, r.text);
     assert.equal((await prisma.approvalRequest.findUnique({ where: { id: req.id } })).status, "approved");
+  });
+
+  it("lists and dismisses a proposal with no agent (left by the removed repo scans)", async () => {
+    const p = await newProposal(null);
+    const id = `proposal:${p.id}`;
+    const listed = await call("list_inbox", { type: "proposal" });
+    assert.deepEqual(listed.data.items.map((i: { id: string; agent: unknown }) => [i.id, i.agent]), [[id, null]]);
+    const r = await call("decide_inbox_item", { id, decision: "reject" });
+    assert.equal(r.isError, false, r.text);
+    assert.equal((await prisma.taskProposal.findUnique({ where: { id: p.id } })).status, "dismissed");
   });
 
   it("approving a proposal enables and queues its task straight away", async () => {

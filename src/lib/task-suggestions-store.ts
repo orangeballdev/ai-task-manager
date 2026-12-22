@@ -1,6 +1,5 @@
 /**
- * Suggested tasks — the DB side and the service layer shared by the Suggested page
- * (/api/task-proposals*), the public /api/v1/task-proposals*, the MCP proposal tools
+ * Suggested tasks — the DB side and the service layer shared by the public /api/v1/task-proposals*, the MCP proposal tools
  * (src/lib/mcp/task-proposal-tools.ts) and the Inbox. Pure rules live in task-suggestions.ts.
  *
  * Proposals are created by agents' cycles (src/lib/agents-store.ts, `agentId` set). Rows with a
@@ -84,7 +83,7 @@ function serializeProposal(p: any): PublicProposal {
   };
 }
 
-/** Pending proposals waiting for a decision — the nav badge. One indexed count. */
+/** Pending proposals waiting for a decision. One indexed count. */
 export async function countPendingProposals(db: Db = prisma): Promise<number> {
   try {
     return await db.taskProposal.count({ where: { status: "pending" } });

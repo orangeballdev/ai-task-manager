@@ -261,7 +261,7 @@ function Preview({ item, large = false }: { item: InboxItem; large?: boolean }) 
   return (
     <div className="mt-3 flex flex-wrap gap-2 text-[13.5px]">
       {p.items.map((l) => (
-        <a key={l.href} href={l.href} target="_blank" rel="noreferrer" className="rounded-md bg-tag px-2 py-0.5 font-[550] text-[var(--duet-text2)] hover:underline">{l.label} ↗</a>
+        <a key={`${l.href} ${l.label}`} href={l.href} target="_blank" rel="noreferrer" className="rounded-md bg-tag px-2 py-0.5 font-[550] text-[var(--duet-text2)] hover:underline">{l.label} ↗</a>
       ))}
     </div>
   );

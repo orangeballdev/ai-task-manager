@@ -293,7 +293,6 @@ const PAGE_META: { prefix: string; title: string; icon: ShellIcon; exact?: boole
   { prefix: "/analytics", title: "Analytics", icon: "analytics" },
   { prefix: "/teams", title: "Teams", icon: "teams" },
   { prefix: "/webhooks", title: "Webhooks", icon: "webhooks" },
-  { prefix: "/suggested-tasks", title: "Suggested tasks", icon: "suggestions" },
   { prefix: "/suggestions", title: "Suggested rules", icon: "suggestions" },
   { prefix: "/docs", title: "Docs", icon: "docs" },
   { prefix: "/agents/new", title: "New agent", icon: "agents" },
@@ -346,7 +345,6 @@ export function activeNavKey(pathname: string): string | null {
   if (path === "/tasks/kanban") return "tasks";
   if (path === "/tasks") return "task-list";
   if (path === "/chat") return "chat";
-  if (path.startsWith("/suggested-tasks")) return "suggested-tasks";
   if (path.startsWith("/suggestions")) return "suggestions";
   if (path === "/agents" || path.startsWith("/agents/")) return "agents";
   if (path.startsWith("/analytics")) return "analytics";
@@ -485,7 +483,6 @@ export function buildPaletteItems(opts: {
   recent: ShellTask[];
   workloads: ShellWorkload[];
   taskBoardEnabled: boolean;
-  pendingProposals?: number;
   pendingSuggestions?: number;
   docsUrl: string;
 }): PaletteItem[] {
@@ -509,7 +506,6 @@ export function buildPaletteItems(opts: {
     { id: "agents", group: "Jump to", label: "Agents", href: "/agents", icon: "agents", keywords: "goal" },
     { id: "teams", group: "Jump to", label: "Teams", href: "/teams", icon: "teams" },
     { id: "webhooks", group: "Jump to", label: "Webhooks", href: "/webhooks", icon: "webhooks" },
-    ...(opts.pendingProposals ? [{ id: "suggested-tasks", group: "Jump to" as const, label: "Suggested tasks", href: "/suggested-tasks", icon: "suggestions" as const, hint: String(opts.pendingProposals) }] : []),
     ...(opts.pendingSuggestions ? [{ id: "suggestions", group: "Jump to" as const, label: "Suggested rules", href: "/suggestions", icon: "suggestions" as const, hint: String(opts.pendingSuggestions) }] : []),
     { id: "docs", group: "Jump to", label: "Docs", href: opts.docsUrl, icon: "docs", keywords: "help guide" },
   ];

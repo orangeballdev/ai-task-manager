@@ -284,7 +284,7 @@ export default function AgentPage({ params }: { params: Promise<{ id: string }> 
                     {c.actions.map((x, i) => (
                       <li key={i}>
                         {x.type === "task" && x.id ? <>Task: <Link href={`/tasks/${x.id}`} className="underline">{x.title}</Link></> :
-                          x.type === "proposal" ? <>Proposal: <Link href="/suggested-tasks" className="underline">{x.title}</Link></> :
+                          x.type === "proposal" ? <>Proposal: {x.title}</> :
                             <span className={x.type === "warning" ? "text-muted-foreground" : ""}>{[x.title, x.detail].filter(Boolean).join(": ")}</span>}
                       </li>
                     ))}

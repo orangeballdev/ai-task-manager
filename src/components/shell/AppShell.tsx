@@ -41,7 +41,6 @@ export interface AppShellProps {
   /** For the Help dialog (version, build time). */
   buildInfo: BuildInfo;
   taskBoardEnabled: boolean;
-  pendingProposals: number;
   pendingSuggestions: number;
   docsUrl: string;
   /** Shown above the page (e.g. the "change your initial password" banner). */
@@ -51,7 +50,7 @@ export interface AppShellProps {
   children: React.ReactNode;
 }
 
-export function AppShell({ initialData, user, authEnabled, buildInfo, taskBoardEnabled, pendingProposals, pendingSuggestions, docsUrl, banner, footer, children }: AppShellProps) {
+export function AppShell({ initialData, user, authEnabled, buildInfo, taskBoardEnabled, pendingSuggestions, docsUrl, banner, footer, children }: AppShellProps) {
   const pathname = usePathname() ?? "/";
   const router = useRouter();
   const [state, dispatch] = useReducer(shellReducer, { drawerOpen: false });
@@ -158,8 +157,8 @@ export function AppShell({ initialData, user, authEnabled, buildInfo, taskBoardE
   const active = activeNavKey(pathname);
   const meta = pageMetaFor(pathname);
   const paletteItems = useMemo(
-    () => buildPaletteItems({ needsYouCount: data.needsYouCount, recent: data.recent, workloads: data.workloads, taskBoardEnabled, pendingProposals, pendingSuggestions, docsUrl }),
-    [data, taskBoardEnabled, pendingProposals, pendingSuggestions, docsUrl],
+    () => buildPaletteItems({ needsYouCount: data.needsYouCount, recent: data.recent, workloads: data.workloads, taskBoardEnabled, pendingSuggestions, docsUrl }),
+    [data, taskBoardEnabled, pendingSuggestions, docsUrl],
   );
   const closeDrawer = () => dispatch({ type: "close-drawer" });
   // Help opens a dialog over the page: close the drawer first so the page isn't inert behind it.
@@ -176,7 +175,6 @@ export function AppShell({ initialData, user, authEnabled, buildInfo, taskBoardE
           onSearch={() => { closeDrawer(); setPaletteOpen(true); }}
           onNavigate={closeDrawer}
           taskBoardEnabled={taskBoardEnabled}
-          pendingProposals={pendingProposals}
           pendingSuggestions={pendingSuggestions}
           you={you}
         />

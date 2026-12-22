@@ -9,6 +9,13 @@ user-noticeable fixes. Each entry is a `## YYYY-MM-DD · Title` heading, a one-p
 summary (shown on the homepage and in the feed), then optional detail. Link docs pages
 as root paths, e.g. `/docs/teams`.
 
+## 2026-12-22 · Suggested tasks now live in the Inbox
+
+The separate Suggested tasks page is gone. Everything your agents propose waits in your Inbox with your other approvals, so there is one place to decide.
+
+- Approve a proposal to start it, or dismiss it with an optional reason. Older proposals from the removed repository scans are in the Inbox too.
+- To edit a proposal first, add it to the backlog or look back at past decisions, ask the assistant or use the [API](/docs/api).
+
 ## 2026-12-22 · Agents learn from your feedback
 
 Agents now see how you reacted to their recent work, and once a week they can suggest improvements to their own instructions and notes. Nothing changes until you approve it in your Inbox.

@@ -1531,7 +1531,7 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
       "`POST …/wake` — is one short cycle, never a loop: a cheap triage call on the fast model reads a compact summary (goal, " +
       "memory, open to-dos, recent outcomes) and only when there's work does one read-only planning run on the strong tier " +
       "(a task labelled `agent-cycle`) decide the next actions — tasks the agent owns (`agentId`), or proposals in the " +
-      "suggested-tasks inbox. Each agent comes with its spend (this week and toward the goal), open task count, next scheduled " +
+      "Inbox. Each agent comes with its spend (this week and toward the goal), open task count, next scheduled " +
       "wake and last cycle.",
     queryParams: [{ name: "status", type: "string", description: "active, paused, blocked or completed." }],
     successStatus: 200,

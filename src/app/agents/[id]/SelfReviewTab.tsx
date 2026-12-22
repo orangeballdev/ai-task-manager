@@ -42,15 +42,17 @@ function Evidence({ s, agentId }: { s: PublicAgentSuggestion; agentId: string })
   return (
     <div className="flex flex-wrap items-center gap-1.5 text-xs">
       <span className="text-muted-foreground">Evidence:</span>
-      {s.evidence.map((e) => (
-        <Link
-          key={`${e.type}:${e.id}`}
-          href={e.type === "task" ? `/tasks/${e.id}` : e.type === "proposal" ? "/suggested-tasks" : `/agents/${agentId}#memory`}
-          className="rounded-md bg-tag px-2 py-0.5 hover:underline"
-        >
-          {e.type === "task" ? "Task" : e.type === "proposal" ? "Proposal" : "Note"}: {e.title.length > 60 ? `${e.title.slice(0, 59)}…` : e.title}
-        </Link>
-      ))}
+      {s.evidence.map((e) => {
+        const label = `${e.type === "task" ? "Task" : e.type === "proposal" ? "Proposal" : "Note"}: ${e.title.length > 60 ? `${e.title.slice(0, 59)}…` : e.title}`;
+        const key = `${e.type}:${e.id}`;
+        // A proposal has no page of its own to link to.
+        if (e.type === "proposal") return <span key={key} className="rounded-md bg-tag px-2 py-0.5">{label}</span>;
+        return (
+          <Link key={key} href={e.type === "task" ? `/tasks/${e.id}` : `/agents/${agentId}#memory`} className="rounded-md bg-tag px-2 py-0.5 hover:underline">
+            {label}
+          </Link>
+        );
+      })}
     </div>
   );
 }

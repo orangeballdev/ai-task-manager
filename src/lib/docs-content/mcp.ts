@@ -233,7 +233,7 @@ export const MCP_USE_CASES: { id: string; title: string; intro: string; prompts:
       "cycle, per week and per goal (agents have no money limits), and how many tasks one cycle may create (3 by default). It never runs " +
       "continuously: each wake is one short cycle. A cheap triage call on the fast model reads a compact summary — goal, memory, " +
       "open to-dos, recent outcomes — and only when there is work does a read-only planning run on the strong model decide the " +
-      "next actions: tasks it queues itself, or proposals for you in the Suggested inbox. With requireTaskApproval (\"Ask me before creating tasks\" on the agent's page) every task it plans waits in the Inbox and is only created, and started, once you approve it. Token limits are hard: once one is " +
+      "next actions: tasks it queues itself, or proposals for you in the Inbox. With requireTaskApproval (\"Ask me before creating tasks\" on the agent's page) every task it plans waits in the Inbox and is only created, and started, once you approve it. Token limits are hard: once one is " +
       "reached the agent stops, its queued tasks are parked and it shows as blocked until you raise the limit and set it active. " +
       "give_agent_task hands an agent one specific task that starts right away, without a cycle, using its instructions, memory, " +
       "repositories and team (also on the agent's page, under Give it a task); wake_agent runs a cycle now; pause_agent stops its wakes and resume_agent starts them again (a blocked agent only once its " +

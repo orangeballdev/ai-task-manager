@@ -71,12 +71,11 @@ export interface IconRailProps {
   onNavigate?: () => void;
   /** The Task board when it's on (default), else the task list. */
   taskBoardEnabled?: boolean;
-  pendingProposals?: number;
   pendingSuggestions?: number;
   you: YouMenuProps;
 }
 
-export function IconRail({ data, active, onSearch, onNavigate, taskBoardEnabled = true, pendingProposals = 0, pendingSuggestions = 0, you }: IconRailProps) {
+export function IconRail({ data, active, onSearch, onNavigate, taskBoardEnabled = true, pendingSuggestions = 0, you }: IconRailProps) {
   // One fixed-position tooltip for the whole rail: the item list scrolls on short screens, which
   // would clip a tooltip drawn inside it.
   const [tip, setTip] = useState<{ text: string; top: number; left: number } | null>(null);
@@ -147,9 +146,6 @@ export function IconRail({ data, active, onSearch, onNavigate, taskBoardEnabled 
           badge={agentsNeedYou ? { count: agentsNeedYou, label: agentsNeedYou === 1 ? "1 needs you" : `${agentsNeedYou} need you` } : null}
           onNavigate={onNavigate}
         />
-        {pendingProposals > 0 && (
-          <RailLink href="/suggested-tasks" label="Suggested tasks" icon={icon("suggestions")} on={active === "suggested-tasks"} badge={{ count: pendingProposals, label: `${pendingProposals} suggested` }} onNavigate={onNavigate} />
-        )}
         {pendingSuggestions > 0 && (
           <RailLink href="/suggestions" label="Suggested rules" icon={icon("suggestions")} on={active === "suggestions"} badge={{ count: pendingSuggestions, label: `${pendingSuggestions} suggested` }} onNavigate={onNavigate} />
         )}

@@ -128,11 +128,10 @@ test("every existing page gets a header title and icon", () => {
   assert.equal(pageMetaFor("/settings/general").title, "Settings");
   assert.equal(pageMetaFor("/skills").title, "Skills & Voice");
   // The nav's jump entry for the Skills page reads just "Skills".
-  assert.equal(buildPaletteItems({ needsYouCount: 0, recent: [], workloads: [], taskBoardEnabled: true, pendingProposals: 0, pendingSuggestions: 0, docsUrl: "d" }).find((i) => i.id === "skills")?.label, "Skills");
+  assert.equal(buildPaletteItems({ needsYouCount: 0, recent: [], workloads: [], taskBoardEnabled: true, pendingSuggestions: 0, docsUrl: "d" }).find((i) => i.id === "skills")?.label, "Skills");
   assert.equal(pageMetaFor("/files/xyz").title, "Files");
   assert.equal(pageMetaFor("/repositories/chat").title, "Repositories");
   assert.equal(pageMetaFor("/chat").title, "Assistant");
-  assert.equal(pageMetaFor("/suggested-tasks").title, "Suggested tasks");
   assert.equal(pageMetaFor("/suggestions").title, "Suggested rules");
   assert.equal(pageMetaFor("/somewhere-else").title, "Task Manager");
 });

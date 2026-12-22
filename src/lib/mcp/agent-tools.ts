@@ -196,7 +196,7 @@ const listAgentsTool: Tool = {
   description:
     "Agents are long-lived, goal-driven team members that own tasks. Each wake (cron schedule, an event trigger or wake_agent) is " +
     "ONE short cycle: a cheap triage call on the fast model, then — only if there's work — a read-only planning run on the strong " +
-    "tier that creates up to maxNewTasksPerCycle tasks (owned by the agent) or proposals (in the Suggested inbox). Returns every " +
+    "tier that creates up to maxNewTasksPerCycle tasks (owned by the agent) or proposals (in the Inbox). Returns every " +
     "agent with its status, budgets, spend this week and toward the goal, open task count, next scheduled wake and last cycle, plus " +
     "liveStatus (the derived live status — state working, idle, needs_you or blocked, its label and detail, e.g. \"Weekly budget " +
     "reached\" or \"next run in 3h\"), inboxCount (its open Inbox items — list_inbox with agent: <id> lists them; reviewCount: its finished tasks in In Review, which aren't in the Inbox), connectors " +
