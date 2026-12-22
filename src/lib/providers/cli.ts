@@ -4,6 +4,7 @@ import { spawn } from "child_process";
 import { parseOutput } from "../output-parser";
 import { recordCommandResult } from "../verification-state";
 import { agentTelemetryEnv, currentOtelConfig } from "../otel-config";
+import { ambientResourceAttributes } from "../otel-context";
 import type { CancelChecker, ExecutionResult, Provider, TokenUpdateCallback } from "./index";
 import { applyEnvOverlay, type AgentEnvOverlay } from "../agent-tools";
 import type { AgentMcpConfig } from "../mcp-servers";
@@ -387,7 +388,7 @@ export class CliProvider implements Provider {
           ...(this.configDir ? { CLAUDE_CONFIG_DIR: this.configDir } : {}),
           ...(this.maxOutputTokens ? { CLAUDE_CODE_MAX_OUTPUT_TOKENS: String(this.maxOutputTokens) } : {}),
           // Opt-in (Settings → Observability): Claude Code exports its own telemetry to our collector.
-          ...(() => { const otel = currentOtelConfig(); return otel ? agentTelemetryEnv(otel, { "ctm.task.id": taskId }) : {}; })(),
+          ...(() => { const otel = currentOtelConfig(); return otel ? agentTelemetryEnv(otel, { ...ambientResourceAttributes(), "ctm.task.id": taskId }) : {}; })(),
         }, this.agentEnv),
       });
 

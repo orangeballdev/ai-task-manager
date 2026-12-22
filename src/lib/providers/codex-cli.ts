@@ -8,6 +8,7 @@ import { DEFAULT_CODEX_MODEL } from "../models";
 import { codexCompactArgs } from "../context-compaction";
 import { DEFAULT_AUTOCOMPACT_WINDOW } from "../auto-compact";
 import { codexTelemetryOverrides, currentOtelConfig } from "../otel-config";
+import { ambientResourceAttributes } from "../otel-context";
 import {
   CODEX_MAX_ATTEMPTS,
   CODEX_NOT_FOUND_MESSAGE,
@@ -212,7 +213,7 @@ export class CodexCliProvider implements Provider {
       // (logs only) to our collector, tagged with the task id. Read per spawn.
       const otelConfig = currentOtelConfig();
       const telemetry = otelConfig
-        ? codexTelemetryOverrides(otelConfig, { "ctm.task.id": taskId })
+        ? codexTelemetryOverrides(otelConfig, { ...ambientResourceAttributes(), "ctm.task.id": taskId })
         : { args: [], env: {} };
 
       const args = [

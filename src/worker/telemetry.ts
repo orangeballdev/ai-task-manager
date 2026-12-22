@@ -8,15 +8,24 @@
  * metrics. Spans are kept in a map by task id so the worker's `log()` helper can
  * correlate each TaskLog line with its task's trace.
  */
-import { SpanKind, SpanStatusCode, context, trace, type Attributes, type Span } from "@opentelemetry/api";
+import { ROOT_CONTEXT, SpanKind, SpanStatusCode, TraceFlags, context, trace, type Attributes, type Context, type Span } from "@opentelemetry/api";
 import { emitLog, getMeter, getTracer, onMeterReady, type LogLevel } from "../lib/otel";
 import { recordEvaluation, recordGenAiOperation, recordPrompt } from "../lib/gen-ai-otel";
 import { textPrompt } from "../lib/prompt-telemetry";
 import { agentRunErrorType, agentRunUsage, agentSpanUsage, genAiProviderName, taskOutcomeEvaluation, usageAttributes, type AgentRunOutcome } from "../lib/gen-ai-telemetry";
+import { agentMetricAttributes, agentSpanAttributes, cycleSpanIds, runDelta } from "../lib/agent-telemetry";
+import { cycleContext, loadAgentRunRef } from "../lib/agent-telemetry-runtime";
+import { ambientSpanAttributes, withAmbientAttributes } from "../lib/otel-context";
 
 export { genAiProviderName };
 
-const taskSpans = new Map<string, Span>();
+/** Each running task's context: its `task.run` span plus the agent attributes its spans carry. */
+const taskContexts = new Map<string, Context>();
+
+function taskSpan(taskId: string): Span | undefined {
+  const ctx = taskContexts.get(taskId);
+  return ctx && trace.getSpan(ctx);
+}
 
 const TASK_LOG_LEVEL: Record<"info" | "error" | "system", LogLevel> = {
   info: "info",
@@ -43,7 +52,8 @@ export function emitTaskLog(taskId: string, content: string, level: "info" | "er
     "ctm.task.id": taskId,
     "ctm.task.log_level": level,
     ...(member ? { "ctm.team.member": member } : {}),
-  }, taskSpans.get(taskId));
+    ...ambientSpanAttributes(taskContexts.get(taskId) ?? ROOT_CONTEXT),
+  }, taskSpan(taskId));
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -66,21 +76,42 @@ interface FinishedTaskRow {
   _count: { repos: number };
 }
 
-/** Wraps one `runTask()` call in a `task.run` span and records its outcome. */
+type UsageRow = Pick<FinishedTaskRow, "inputTokens" | "outputTokens" | "estimatedCost">;
+
+/**
+ * Wraps one `runTask()` call in a `task.run` span and records its outcome. An agent's run is
+ * tagged with `ctm.agent.*` on every span: a cycle's planning run joins that cycle's trace, and a
+ * task the cycle created keeps its own trace, linked to the cycle's span.
+ */
 export async function traceTaskRun(prisma: PrismaLike, taskId: string, run: () => Promise<void>): Promise<void> {
   const startedAt = Date.now();
-  const span = getTracer().startSpan("task.run", { kind: SpanKind.INTERNAL, attributes: { "ctm.task.id": taskId } });
-  taskSpans.set(taskId, span);
+  const agentRun = await loadAgentRunRef(prisma, taskId);
+  const cycleId = agentRun?.cycleId ?? null;
+  const agentMetrics = agentRun ? agentMetricAttributes(agentRun) : {};
+  // The task's usage columns add up over its runs; the counters below need this run's share.
+  const usageBefore: UsageRow | null = await Promise.resolve(prisma.task.findUnique({
+    where: { id: taskId }, select: { inputTokens: true, outputTokens: true, estimatedCost: true },
+  })).catch(() => null);
+  const base = !agentRun ? context.active()
+    : agentRun.kind === "cycle" && cycleId ? cycleContext({ ...agentRun, cycleId })
+    : withAmbientAttributes(context.active(), agentSpanAttributes(agentRun), agentMetrics);
+  const span = getTracer().startSpan("task.run", {
+    kind: SpanKind.INTERNAL,
+    attributes: { "ctm.task.id": taskId },
+    ...(agentRun?.kind === "task" && cycleId ? { links: [{ context: { ...cycleSpanIds(cycleId), traceFlags: TraceFlags.SAMPLED, isRemote: true } }] } : {}),
+  }, base);
+  const taskContext = trace.setSpan(base, span);
+  taskContexts.set(taskId, taskContext);
   // Remember where this run lives, so a review that arrives hours later can join its trace.
   if (span.isRecording()) {
     const { traceId, spanId } = span.spanContext();
     prisma.task.update({ where: { id: taskId }, data: { telemetryTraceId: traceId, telemetrySpanId: spanId } }).catch(() => {});
   }
-  getMeter().createCounter("ctm.tasks.started", { description: "Task runs started by the worker" }).add(1);
+  getMeter().createCounter("ctm.tasks.started", { description: "Task runs started by the worker" }).add(1, agentMetrics);
 
   let thrown: unknown;
   try {
-    await context.with(trace.setSpan(context.active(), span), run);
+    await context.with(taskContext, run);
   } catch (err) {
     thrown = err;
   }
@@ -97,6 +128,7 @@ export async function traceTaskRun(prisma: PrismaLike, taskId: string, run: () =
     });
     const status = thrown ? "failed" : row?.status ?? "unknown";
     const common: Attributes = {
+      ...agentMetrics,
       "ctm.task.status": status,
       "gen_ai.provider.name": genAiProviderName(row?.aiProvider?.type ?? row?.provider),
       "ctm.provider.type": row?.aiProvider?.type ?? row?.provider ?? "unknown",
@@ -131,16 +163,19 @@ export async function traceTaskRun(prisma: PrismaLike, taskId: string, run: () =
     meter.createHistogram("ctm.task.duration", { description: "Wall-clock time of one task run", unit: "s" })
       .record((Date.now() - startedAt) / 1000, common);
     const tokens = meter.createCounter("ctm.ai.tokens", { description: "Tokens used by task runs", unit: "{token}" });
-    if (row?.inputTokens) tokens.add(row.inputTokens, { ...common, "gen_ai.token.type": "input" });
-    if (row?.outputTokens) tokens.add(row.outputTokens, { ...common, "gen_ai.token.type": "output" });
-    if (row?.estimatedCost) {
-      meter.createCounter("ctm.ai.cost", { description: "Estimated spend of task runs", unit: "USD" }).add(row.estimatedCost, common);
+    const inputTokens = runDelta(usageBefore?.inputTokens, row?.inputTokens);
+    const outputTokens = runDelta(usageBefore?.outputTokens, row?.outputTokens);
+    const cost = runDelta(usageBefore?.estimatedCost, row?.estimatedCost);
+    if (inputTokens) tokens.add(inputTokens, { ...common, "gen_ai.token.type": "input" });
+    if (outputTokens) tokens.add(outputTokens, { ...common, "gen_ai.token.type": "output" });
+    if (cost) {
+      meter.createCounter("ctm.ai.cost", { description: "Estimated spend of task runs", unit: "USD" }).add(cost, common);
     }
   } catch {
     /* telemetry must never affect the task */
   } finally {
     span.end();
-    taskSpans.delete(taskId);
+    taskContexts.delete(taskId);
   }
 
   if (thrown) throw thrown;
@@ -152,8 +187,7 @@ export async function traceTaskRun(prisma: PrismaLike, taskId: string, run: () =
  * span by id when async context was lost along the way.
  */
 export async function withTaskSpan<T>(taskId: string, name: string, attributes: Attributes, fn: () => Promise<T>): Promise<T> {
-  const fallback = taskSpans.get(taskId);
-  const parentContext = !trace.getActiveSpan() && fallback ? trace.setSpan(context.active(), fallback) : context.active();
+  const parentContext = trace.getActiveSpan() ? context.active() : taskContexts.get(taskId) ?? context.active();
   const span = getTracer().startSpan(name, { attributes: { "ctm.task.id": taskId, ...attributes } }, parentContext);
   try {
     return await context.with(trace.setSpan(parentContext, span), fn);
@@ -243,7 +277,7 @@ export async function withAgentSpan<T extends AgentRunOutcome>(taskId: string, i
  * holds the run's opening prompt.
  */
 export function recordTaskMessagePrompt(taskId: string, content: string): void {
-  recordPrompt(() => textPrompt(null, content), trace.getActiveSpan() ?? taskSpans.get(taskId), {
+  recordPrompt(() => textPrompt(null, content), trace.getActiveSpan() ?? taskSpan(taskId), {
     "gen_ai.operation.name": "invoke_agent",
     "gen_ai.conversation.id": taskId,
     "ctm.task.id": taskId,

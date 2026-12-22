@@ -24,6 +24,7 @@
  * Every run it starts is also capped (tokenBudget) by the remaining headroom. Cost is shown, never limited.
  */
 import { budgetTokensOf } from "./token-budget";
+import { context } from "@opentelemetry/api";
 import fs from "fs";
 import path from "path";
 import { prisma } from "./db";
@@ -39,6 +40,7 @@ import { MAX_CATALOG_REPOS, MAX_PLANNING_REPOS, buildRepoCatalog, matchRepos, me
 import { getSavedRepos } from "./repos";
 import { toMcpServerSummary, type McpServerRow, type McpServerSummary } from "./mcp-servers";
 import { listRecentRepositories } from "./repo-service";
+import { cycleContext, recordAgentCycle } from "./agent-telemetry-runtime";
 import { applyCycleMemory, loadMemoryBlock, memorySummaryFor } from "./agent-memory-store";
 import {
   ACTIONS_FILE,
@@ -175,6 +177,22 @@ export async function agentSpend(agentId: string, now: Date = new Date(), db: Db
   return { week: addSpend(wt, wc), goal: addSpend(gt, gc) };
 }
 
+/** Writes a cycle's final state and reports it to telemetry. Every path that ends a cycle goes through here. */
+async function endCycle(id: string, data: Record<string, unknown>, db: Db): Promise<PublicCycle> {
+  const row = await db.agentCycle.update({ where: { id }, data, include: { agent: { select: { name: true } } } });
+  recordAgentCycle(row, row.agent.name);
+  return serializeCycle(row);
+}
+
+/** Ends every cycle matching `where`, each claimed on its status so it's reported once. */
+async function endCyclesWhere(where: Record<string, unknown>, data: Record<string, unknown>, db: Db): Promise<void> {
+  const rows: { id: string; status: string }[] = await db.agentCycle.findMany({ where, select: { id: true, status: true } });
+  for (const { id, status } of rows) {
+    const claim = await db.agentCycle.updateMany({ where: { id, status }, data });
+    if (claim.count === 1) await endCycle(id, {}, db);
+  }
+}
+
 /**
  * Stop the agent: status blocked with the reason, and park its queued tasks that haven't started
  * (running ones are already capped by their own budget). Logged on each parked task.
@@ -186,7 +204,7 @@ export async function blockAgent(agentId: string, reason: string, db: Db = prism
   const ids = queued.map((t) => t.id);
   await db.task.updateMany({ where: { id: { in: ids }, status: "pending" }, data: { isEnabled: false } });
   // A planning run parked before it started ends its cycle (it would otherwise wait forever).
-  await db.agentCycle.updateMany({ where: { agentId, status: "planning", taskId: { in: ids } }, data: { status: "blocked", error: reason, finishedAt: new Date() } });
+  await endCyclesWhere({ agentId, status: "planning", taskId: { in: ids } }, { status: "blocked", error: reason, finishedAt: new Date() }, db);
   for (const t of queued) {
     await db.taskLog.create({ data: { taskId: t.id, level: "system", content: `Parked: the owning agent is blocked — ${reason} Raise the agent's budget and set it active, then start this task.` } }).catch(() => {});
   }
@@ -658,7 +676,8 @@ export async function wakeAgent(
   const reason = budgetBlockReason(budgetsOf(a), await agentSpend(a.id, now, db));
   if (reason) {
     if (a.status !== "blocked") await blockAgent(a.id, reason, db);
-    await db.agentCycle.create({ data: { agentId: a.id, trigger, triggerDetail: opts.detail ?? null, status: "blocked", error: reason, finishedAt: now, createdAt: now } });
+    const refused = await db.agentCycle.create({ data: { agentId: a.id, trigger, triggerDetail: opts.detail ?? null, status: "blocked", error: reason, finishedAt: now, createdAt: now } });
+    recordAgentCycle(refused, a.name);
     return fail(409, "budget_exceeded", `${a.name} is blocked: ${reason} Raise the budget to continue.`);
   }
 
@@ -812,7 +831,7 @@ export async function processQueuedCycle(cycleId: string, deps: CycleDeps = {}, 
   const claim = await db.agentCycle.updateMany({ where: { id: cycleId, status: "queued" }, data: { status: "triaging" } });
   if (claim.count !== 1) return null;
   const cycle = await db.agentCycle.findUnique({ where: { id: cycleId } });
-  const finish = async (data: Record<string, unknown>) => serializeCycle(await db.agentCycle.update({ where: { id: cycleId }, data: { finishedAt: now, ...data } }));
+  const finish = async (data: Record<string, unknown>) => endCycle(cycleId, { finishedAt: now, ...data }, db);
   try {
     const a = await db.agent.findUnique({ where: { id: cycle.agentId } });
     if (!a) return finish({ status: "failed", error: "The agent was deleted." });
@@ -839,7 +858,9 @@ export async function processQueuedCycle(cycleId: string, deps: CycleDeps = {}, 
     if (a.triageEnabled) {
       let verdict: ReturnType<typeof parseTriageReply> = { work: null, reason: "" };
       try {
-        const r = await (deps.triage ?? defaultTriage)(summary);
+        // In the cycle's trace, tagged with the agent.
+        const traced = cycleContext({ agentId: a.id, agentName: a.name, cycleId, kind: "cycle" });
+        const r = await context.with(traced, () => (deps.triage ?? defaultTriage)(summary));
         if (r) {
           verdict = parseTriageReply(r.text);
           pickedRepos = verdict.repos;
@@ -928,7 +949,7 @@ export async function finalizeCycle(cycleId: string, deps: CycleDeps = {}, now: 
     outputTokens: (cycle.triageOutputTokens ?? 0) + (task?.outputTokens ?? 0) || null,
     estimatedCost: triage.usd + run.usd || null,
   };
-  const finish = async (data: Record<string, unknown>) => serializeCycle(await db.agentCycle.update({ where: { id: cycleId }, data: { ...totals, finishedAt: now, ...data } }));
+  const finish = async (data: Record<string, unknown>) => endCycle(cycleId, { ...totals, finishedAt: now, ...data }, db);
 
   try {
     const a = await db.agent.findUnique({ where: { id: cycle.agentId } });
@@ -1113,10 +1134,11 @@ async function currentEventKeys(agentId: string, db: Db): Promise<string[]> {
  */
 export async function runAgentCycleTick(now: Date = new Date(), deps: CycleDeps = {}, db: Db = prisma): Promise<{ queued: string[]; processed: number; finalized: number; blocked: string[] }> {
   const result = { queued: [] as string[], processed: 0, finalized: 0, blocked: [] as string[] };
-  await db.agentCycle.updateMany({
-    where: { status: { in: ["triaging", "processing"] }, createdAt: { lt: new Date(now.getTime() - STALE_CYCLE_MS) } },
-    data: { status: "failed", error: "The cycle was interrupted (worker restart).", finishedAt: now },
-  });
+  await endCyclesWhere(
+    { status: { in: ["triaging", "processing"] }, createdAt: { lt: new Date(now.getTime() - STALE_CYCLE_MS) } },
+    { status: "failed", error: "The cycle was interrupted (worker restart).", finishedAt: now },
+    db,
+  );
 
   const agents = await db.agent.findMany({ where: { status: { in: ["active", "paused", "blocked"] } } });
   for (const a of agents) {

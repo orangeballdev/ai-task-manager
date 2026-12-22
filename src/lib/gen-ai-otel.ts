@@ -12,6 +12,7 @@ import {
 } from "./gen-ai-telemetry";
 import { llmCallStorage, type LlmCallUsage } from "./llm-usage-context";
 import { currentOtelConfig } from "./otel-config";
+import { ambientMetricAttributes } from "./otel-context";
 import { promptAttributes, promptLogBody, type PromptRecord } from "./prompt-telemetry";
 
 export interface GenAiOperation {
@@ -72,6 +73,7 @@ export function recordPrompt(
 export function recordGenAiOperation(op: GenAiOperation, meter: Meter = getMeter()): void {
   try {
     const attrs: Attributes = {
+      ...ambientMetricAttributes(),
       ...op.attributes,
       "gen_ai.operation.name": op.operation,
       "gen_ai.provider.name": op.providerName,

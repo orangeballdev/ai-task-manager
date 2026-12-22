@@ -99,6 +99,7 @@ import {
   type OtelRole,
   type OtelSignal,
 } from "./otel-config";
+import { ambientSpanProcessor, spanIdGenerator } from "./otel-context";
 
 const SCOPE = "claude-task-manager";
 const DEFAULT_POLL_MS = 30_000;
@@ -275,10 +276,10 @@ function syncPrismaInstrumentation(config: OtelConfig): void {
 function startProviders(config: OtelConfig, role: OtelRole, meterReady: ((meter: Meter) => void)[]): Providers {
   const resource = buildResource(config, role);
   const providers: Providers = {};
-  const spanProcessors: SpanProcessor[] = perDestination(config, "traces", (dest) =>
+  const exporters: SpanProcessor[] = perDestination(config, "traces", (dest) =>
     new BatchSpanProcessor(reportFailures(createSpanExporter(dest), dest, "traces")));
-  if (spanProcessors.length > 0) {
-    providers.tracer = new BasicTracerProvider({ resource, sampler, spanProcessors });
+  if (exporters.length > 0) {
+    providers.tracer = new BasicTracerProvider({ resource, sampler, idGenerator: spanIdGenerator, spanProcessors: [ambientSpanProcessor, ...exporters] });
   }
   const readers: MetricReader[] = perDestination(config, "metrics", (dest) =>
     new PeriodicExportingMetricReader({
