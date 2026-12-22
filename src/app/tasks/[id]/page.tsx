@@ -581,10 +581,10 @@ export default async function TaskDetailPage({ params, searchParams }: { params:
     icon: <FileText />,
     content: (
       <PanelStack>
-        <p className="text-card-foreground whitespace-pre-wrap break-words text-sm leading-relaxed">{task.description}</p>
+        <MarkdownContent content={task.description} />
         {task.context && (
           <PanelSection title="Context">
-            <p className="text-muted-foreground whitespace-pre-wrap break-words text-sm">{task.context}</p>
+            <MarkdownContent content={task.context} />
           </PanelSection>
         )}
         {reviewOnly && typedTask.notes && (

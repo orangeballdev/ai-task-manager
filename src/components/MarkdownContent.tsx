@@ -21,21 +21,13 @@ const components: Components = {
   li: ({ children }) => <li className="leading-relaxed">{children}</li>,
   strong: ({ children }) => <strong className="font-semibold text-foreground">{children}</strong>,
   em: ({ children }) => <em className="italic">{children}</em>,
-  code: ({ children, className, ...props }) => {
-    const isBlock = /language-/.test(className ?? "");
-    if (isBlock) {
-      return (
-        <code className="block bg-muted/60 text-sm font-mono px-3 py-2 rounded-md overflow-x-auto whitespace-pre" {...props}>
-          {children}
-        </code>
-      );
-    }
-    return (
-      <code className="bg-muted/60 text-sm font-mono px-1.5 py-0.5 rounded" {...props}>{children}</code>
-    );
-  },
+  // Inline code gets the pill styling; inside a fenced block (with or without a language
+  // tag) the <pre> resets it so the block reads as one monospaced, horizontally scrolling box.
+  code: ({ children, className }) => (
+    <code className={`bg-muted/60 text-sm font-mono px-1.5 py-0.5 rounded ${className ?? ""}`.trim()}>{children}</code>
+  ),
   pre: ({ children }) => (
-    <pre className="bg-muted/60 rounded-md px-3 py-2 mb-2 overflow-x-auto text-sm font-mono">
+    <pre className="bg-muted/60 rounded-md px-3 py-2 mb-2 overflow-x-auto whitespace-pre text-sm font-mono [&>code]:bg-transparent [&>code]:p-0 [&>code]:rounded-none">
       {children}
     </pre>
   ),
