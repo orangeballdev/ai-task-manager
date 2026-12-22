@@ -22,6 +22,7 @@
  * (tokens of its tasks — cycle runs included — plus triage calls) is checked; once a limit is reached
  * the agent is set "blocked" and its queued, not-yet-started tasks are parked (isEnabled false).
  * Every run it starts is also capped (tokenBudget) by the remaining headroom. Cost is shown, never limited.
+ * Self-reviews (agent-self-review-store.ts) count toward the same budgets.
  */
 import { budgetTokensOf } from "./token-budget";
 import { context } from "@opentelemetry/api";
@@ -42,6 +43,9 @@ import { toMcpServerSummary, type McpServerRow, type McpServerSummary } from "./
 import { listRecentRepositories } from "./repo-service";
 import { cycleContext, recordAgentCycle } from "./agent-telemetry-runtime";
 import { applyCycleMemory, loadMemoryBlock, memorySummaryFor } from "./agent-memory-store";
+import { feedbackByTask, recordInstructionVersion, refreshStaleSuggestions, selfReviewTick, type ReviewCall } from "./agent-self-review-store";
+import { daysPerCycleFor } from "./agent-memory-store";
+import { allPrsMerged } from "./agent-self-review";
 import {
   ACTIONS_FILE,
   AGENT_TASK_LABEL,
@@ -114,6 +118,8 @@ export type TierResolver = (tier: "fast" | "strong") => Promise<{ aiProviderId?:
 
 export interface CycleDeps {
   triage?: TriageCall;
+  /** The weekly self-review's model call (agent-self-review-store.ts); injectable for tests. */
+  review?: ReviewCall;
   resolveTier?: TierResolver;
   readActions?: (taskId: string) => string | null;
 }
@@ -168,13 +174,20 @@ export async function agentSpend(agentId: string, now: Date = new Date(), db: Db
     const a = await db.agentCycle.aggregate({ where: { agentId, ...where }, _sum: { triageCost: true, triageInputTokens: true, triageOutputTokens: true } });
     return { usd: a._sum.triageCost ?? 0, tokens: (a._sum.triageInputTokens ?? 0) + (a._sum.triageOutputTokens ?? 0) };
   };
-  const [wt, wc, gt, gc] = await Promise.all([
+  // Weekly self-reviews (src/lib/agent-self-review-store.ts) are agent work too.
+  const sumReviews = async (where: Record<string, unknown>): Promise<Spend> => {
+    const a = await db.agentReview.aggregate({ where: { agentId, ...where }, _sum: { cost: true, inputTokens: true, outputTokens: true } });
+    return { usd: a._sum.cost ?? 0, tokens: (a._sum.inputTokens ?? 0) + (a._sum.outputTokens ?? 0) };
+  };
+  const [wt, wc, wr, gt, gc, gr] = await Promise.all([
     sumTasks({ createdAt: { gte: since } }),
     sumTriage({ createdAt: { gte: since } }),
+    sumReviews({ createdAt: { gte: since } }),
     sumTasks({}),
     sumTriage({}),
+    sumReviews({}),
   ]);
-  return { week: addSpend(wt, wc), goal: addSpend(gt, gc) };
+  return { week: addSpend(addSpend(wt, wc), wr), goal: addSpend(addSpend(gt, gc), gr) };
 }
 
 /** Writes a cycle's final state and reports it to telemetry. Every path that ends a cycle goes through here. */
@@ -452,7 +465,7 @@ async function resolveMcpServerRefs(body: unknown, current: string[], db: Db): P
   return { ok: true, value: { ...b, mcpServers: ids.value } };
 }
 
-export async function createAgent(body: unknown, createdByUserId: string | null = null, db: Db = prisma): Promise<AgentServiceResult<AgentDetails>> {
+export async function createAgent(body: unknown, createdByUserId: string | null = null, db: Db = prisma, actor: string | null = createdByUserId): Promise<AgentServiceResult<AgentDetails>> {
   const servers = await resolveMcpServerRefs(body, [], db);
   if (!servers.ok) return servers;
   const named = await resolveRepoNames(servers.value);
@@ -462,17 +475,22 @@ export async function createAgent(body: unknown, createdByUserId: string | null 
   const teamErr = await checkTeam(parsed.value.teamId, db);
   if (teamErr) return teamErr as AgentServiceResult<never>;
   const row = await db.agent.create({ data: { ...parsed.value, createdByUserId } });
+  await recordInstructionVersion(row.id, row.instructions ?? "", "created", actor, {}, db);
   return { ok: true, value: await details(row, new Date(), db) };
 }
 
-export async function updateAgent(id: unknown, body: unknown, db: Db = prisma): Promise<AgentServiceResult<AgentDetails>> {
+/**
+ * Update an agent's settings. A changed `instructions` text is recorded as a new version
+ * (`actor` = who made it) and makes pending self-review suggestions made against the old text stale.
+ */
+export async function updateAgent(id: unknown, body: unknown, db: Db = prisma, actor: string | null = null): Promise<AgentServiceResult<AgentDetails>> {
   const loaded = await loadAgent(id, db);
   if (!loaded.ok) return loaded;
   const servers = await resolveMcpServerRefs(body, parseStoredStringList(loaded.value.mcpServers), db);
   if (!servers.ok) return servers;
   const named = await resolveRepoNames(servers.value);
   if (!named.ok) return named;
-  const parsed = parseAgentInput(named.value, "update", { cronError: cronExpressionError });
+  const parsed = parseAgentInput(named.value, "update", { cronError: cronExpressionError, daysPerCycle: daysPerCycleFor(loaded.value.schedule) });
   if (!parsed.ok) return fail(400, "invalid_request", parsed.message);
   if (Object.keys(parsed.value).length === 0) return fail(400, "invalid_request", "Nothing to update.");
   const teamErr = await checkTeam(parsed.value.teamId, db);
@@ -489,6 +507,10 @@ export async function updateAgent(id: unknown, body: unknown, db: Db = prisma): 
   // A changed schedule counts from now, so editing it never fires a burst of missed slots.
   if (data.schedule !== undefined && data.schedule !== loaded.value.schedule) data.lastWokeAt = loaded.value.lastWokeAt ?? new Date();
   const row = await db.agent.update({ where: { id: loaded.value.id }, data });
+  if (data.instructions !== undefined && (data.instructions ?? "") !== (loaded.value.instructions ?? "")) {
+    await recordInstructionVersion(row.id, row.instructions ?? "", "edit", actor, {}, db);
+    await refreshStaleSuggestions(row.id, db);
+  }
   return { ok: true, value: await details(row, new Date(), db) };
 }
 
@@ -792,7 +814,7 @@ async function lastResultLine(taskId: string, db: Db): Promise<string | null> {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 async function buildSummaryFor(a: any, cycle: any, spend: { week: Spend; goal: Spend }, availableRepos: CatalogRepo[], now: Date, db: Db): Promise<string> {
   const exclude = await cycleTaskIds(a.id, db);
-  const taskSelect = { id: true, title: true, status: true, reviewStatus: true, prUrl: true, updatedAt: true };
+  const taskSelect = { id: true, title: true, status: true, reviewStatus: true, prUrl: true, prUrls: true, changeRequestCount: true, updatedAt: true };
   const [open, ended, pending, decided, cycles, memoryBlock] = await Promise.all([
     db.task.findMany({ where: { agentId: a.id, id: { notIn: exclude }, isRecurringTemplate: false, status: { in: ACTIVE_TASK_STATUSES } }, select: taskSelect, orderBy: { createdAt: "asc" }, take: 30 }),
     db.task.findMany({
@@ -809,7 +831,20 @@ async function buildSummaryFor(a: any, cycle: any, spend: { week: Spend; goal: S
     loadMemoryBlock(a.id, db),
   ]);
   const outcomes: SummaryTask[] = [];
-  for (const t of ended.slice(0, 12)) outcomes.push({ ...t, result: await lastResultLine(t.id, db) });
+  // The user's decisions on these tasks: approvals (and by whom) and review comments.
+  const shown = ended.slice(0, 12);
+  const feedback = await feedbackByTask(shown.map((t: { id: string }) => t.id), db);
+  for (const t of shown) {
+    const f = feedback.get(t.id);
+    outcomes.push({
+      id: t.id, title: t.title, status: t.status, reviewStatus: t.reviewStatus, prUrl: t.prUrl, updatedAt: t.updatedAt,
+      result: await lastResultLine(t.id, db),
+      approval: f?.approval ?? null,
+      changeRequests: t.changeRequestCount ?? 0,
+      reviewComments: f?.comments ?? [],
+      prMerged: allPrsMerged(t.prUrls),
+    });
+  }
   return buildCycleSummary({
     agent: {
       name: a.name, goal: a.goal, successMetric: a.successMetric, metricTarget: a.metricTarget, metricCurrent: a.metricCurrent,
@@ -1175,6 +1210,8 @@ export async function runAgentCycleTick(now: Date = new Date(), deps: CycleDeps 
   for (const c of await db.agentCycle.findMany({ where: { status: "planning" }, select: { id: true } })) {
     if (await finalizeCycle(c.id, deps, now, db)) result.finalized++;
   }
+  // The weekly self-review of every active agent that has it on (skipped cheaply without feedback).
+  await selfReviewTick(now, { call: deps.review }, db).catch((err) => console.error("Agent self-review tick failed:", err));
   return result;
 }
 

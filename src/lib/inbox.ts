@@ -43,7 +43,7 @@ export const INBOX_TYPE_LABELS: Record<InboxType, string> = {
 };
 
 /** Where an item comes from. Each kind maps to one type and one way of deciding it. */
-export const INBOX_KINDS = ["team_stage", "tool_request", "rule_approval", "memory_note", "voice_rule", "chat_action", "review", "proposal", "question"] as const;
+export const INBOX_KINDS = ["team_stage", "tool_request", "rule_approval", "memory_note", "agent_suggestion", "voice_rule", "chat_action", "review", "proposal", "question"] as const;
 export type InboxKind = (typeof INBOX_KINDS)[number];
 
 export const KIND_TYPE: Record<InboxKind, InboxType> = {
@@ -51,6 +51,7 @@ export const KIND_TYPE: Record<InboxKind, InboxType> = {
   tool_request: "approval",
   rule_approval: "approval",
   memory_note: "approval",
+  agent_suggestion: "approval",
   voice_rule: "approval",
   chat_action: "approval",
   review: "review",
@@ -101,7 +102,9 @@ export type InboxPreview =
   | { kind: "packages"; items: { label: string; reason: string }[]; note?: string }
   | { kind: "text"; label: string; text: string }
   | { kind: "media"; items: { src: string; caption: string }[] }
-  | { kind: "links"; items: { label: string; href: string }[] };
+  | { kind: "links"; items: { label: string; href: string }[] }
+  /** A before/after line diff (an agent's proposed instructions edit); `+` added, `-` removed. */
+  | { kind: "diff"; label: string; lines: { op: " " | "+" | "-"; text: string }[] };
 
 /** What an item's task ended with — shown under the item, markdown. */
 export interface InboxTaskResult {
@@ -485,6 +488,72 @@ export function memoryNoteItem(n: InboxMemoryNoteRow, agent: InboxAgentRef | nul
       reply: null,
     },
     replyPlaceholder: "Edit the note on the agent's Memory tab…",
+  };
+}
+
+/** A change an agent's self-review proposes to its own instructions or learned notes (AgentSuggestion, pending). */
+export interface InboxAgentSuggestionRow {
+  id: string;
+  agentId: string;
+  kind: "instructions" | "notes";
+  title: string;
+  explanation: string;
+  evidence: { type: string; id: string; title: string }[];
+  /** instructions: the changed lines with context (lineDiff in agent-self-review.ts). */
+  diff: { op: " " | "+" | "-"; text: string }[] | null;
+  /** notes: what changes, one line each. */
+  noteChanges: string[];
+  weakensRestriction: boolean;
+  createdAt: string;
+}
+
+/** Links for a suggestion's evidence: tasks to their page, proposals to the Suggested page, notes to Memory. */
+function evidenceLinks(r: InboxAgentSuggestionRow): { label: string; href: string }[] {
+  return r.evidence.slice(0, 8).map((e) => ({
+    label: `${e.type === "task" ? "Task" : e.type === "proposal" ? "Proposal" : "Note"}: ${clip(e.title, 60)}`,
+    href: e.type === "task" ? `/tasks/${e.id}` : e.type === "proposal" ? "/suggested-tasks?status=all" : `/agents/${r.agentId}#memory`,
+  }));
+}
+
+/**
+ * A self-review suggestion → one item: Approve applies it as proposed (to edit it first, open the
+ * agent's Self-review tab), Reject takes an optional reason the next review sees. A suggestion that
+ * would remove or loosen a restriction in the instructions is flagged (tone `bad`).
+ */
+export function agentSuggestionItem(r: InboxAgentSuggestionRow, agent: InboxAgentRef | null): InboxItem {
+  const what = r.kind === "instructions" ? "Edit its instructions" : "Tidy its learned notes";
+  const warning = r.weakensRestriction ? "⚠ This removes or loosens a restriction in the instructions — check it carefully. " : "";
+  const evidence = r.evidence.length ? `Evidence: ${r.evidence.map((e) => `${e.type} “${clip(e.title, 60)}”`).join(", ")}.` : "";
+  const diffText = r.diff ? r.diff.map((l) => `${l.op} ${l.text}`).join("\n") : null;
+  return {
+    id: `agent_suggestion:${r.id}`,
+    kind: "agent_suggestion",
+    type: "approval",
+    tag: r.weakensRestriction ? "Self-review · loosens a rule" : "Self-review",
+    title: `${what}: ${clip(r.title, 110)}`,
+    summary: clip(`${warning}${r.explanation}`, SUMMARY_LIMIT),
+    body: [
+      warning ? warning.trim() : null,
+      r.explanation,
+      diffText ? `Proposed change to the instructions:\n\n\`\`\`diff\n${diffText}\n\`\`\`` : null,
+      r.noteChanges.length ? `Proposed change to the learned notes:\n${r.noteChanges.map((c) => `- ${c}`).join("\n")}` : null,
+      evidence || null,
+      "Approve applies it as shown. To edit it first, open the agent's Self-review tab. Rejecting (with an optional reason) stops the agent proposing it again without new evidence.",
+    ].filter(Boolean).join("\n\n"),
+    preview: r.diff ? { kind: "diff", label: "Instructions", lines: r.diff } : r.noteChanges.length ? { kind: "text", label: "Notes", text: r.noteChanges.join("\n") } : evidenceLinks(r).length ? { kind: "links", items: evidenceLinks(r) } : null,
+    createdAt: r.createdAt,
+    tone: r.weakensRestriction ? "bad" : "needs",
+    agent,
+    task: null,
+    workload: null,
+    repos: [],
+    href: `/agents/${r.agentId}#self-review`,
+    actions: {
+      primary: { decision: "approve", label: "Approve", feedback: "none", done: "Applied" },
+      secondary: { decision: "reject", label: "Reject", feedback: "optional", done: "Rejected" },
+      reply: null,
+    },
+    replyPlaceholder: "Why not? The agent's next review sees your reason…",
   };
 }
 

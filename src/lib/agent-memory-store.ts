@@ -5,9 +5,10 @@
  * (loadMemoryBlock at cycle start, applyCycleMemory at finalize).
  */
 import { prisma } from "./db";
+import { nextCronAfter } from "./cron-schedule";
 import {
   DEFAULT_MEMORY_CAP_TOKENS,
-  DEFAULT_MEMORY_EXPIRY_CYCLES,
+  DEFAULT_MEMORY_EXPIRY_DAYS,
   buildMemoryBlock,
   estimateTokens,
   expiredNotes,
@@ -38,9 +39,25 @@ function fail(status: number, code: string, message: string): MemoryServiceResul
 function settingsOf(a: any): MemorySettings {
   return {
     capTokens: a.memoryCapTokens ?? DEFAULT_MEMORY_CAP_TOKENS,
-    expiryCycles: a.memoryExpiryCycles ?? DEFAULT_MEMORY_EXPIRY_CYCLES,
+    expiryDays: a.memoryExpiryDays ?? DEFAULT_MEMORY_EXPIRY_DAYS,
     cycle: a.memoryCycle ?? 0,
   };
+}
+
+/**
+ * The agent's usual days between wakes, from its cron schedule (two consecutive slots); 1 when it
+ * has none. Converts the old cycle-based expiry setting to days.
+ */
+export function daysPerCycleFor(schedule: string | null | undefined, now: Date = new Date()): number {
+  if (!schedule) return 1;
+  try {
+    const first = nextCronAfter(schedule, now);
+    const second = first ? nextCronAfter(schedule, first) : null;
+    if (!first || !second) return 1;
+    return Math.max(1 / 24, (second.getTime() - first.getTime()) / 86_400_000);
+  } catch {
+    return 1;
+  }
 }
 
 async function loadAgentRow(id: unknown, db: Db) {
@@ -79,7 +96,7 @@ export async function memorySummaryFor(agent: { id: string; memoryCapTokens?: nu
 }
 
 /**
- * Edit the memory — settings (capTokens, expiryCycles), new pinned facts, edits, deletes and
+ * Edit the memory — settings (capTokens, expiryDays — or the old expiryCycles, converted), new pinned facts, edits, deletes and
  * approvals — all-or-nothing (planMemoryUpdate). 400 for a bad body, 404 for an unknown note,
  * 409 `memory_full` when approved learned notes would exceed the cap.
  */
@@ -87,7 +104,7 @@ export async function updateAgentMemory(agentId: unknown, body: unknown, now: Da
   const loaded = await loadAgentRow(agentId, db);
   if (!loaded.ok) return loaded;
   const a = loaded.value;
-  const input = parseMemoryUpdate(body);
+  const input = parseMemoryUpdate(body, { daysPerCycle: daysPerCycleFor(a.schedule, now) });
   if (!input.ok) return fail(400, "invalid_request", input.message);
   const rows = await noteRows(a.id, db);
   const plan = planMemoryUpdate(rows.map(toMemoryNote), settingsOf(a), input.value);
@@ -103,7 +120,7 @@ export async function updateAgentMemory(agentId: unknown, body: unknown, now: Da
       where: { id: a.id },
       data: {
         ...(p.settings.capTokens !== undefined ? { memoryCapTokens: p.settings.capTokens } : {}),
-        ...(p.settings.expiryCycles !== undefined ? { memoryExpiryCycles: p.settings.expiryCycles } : {}),
+        ...(p.settings.expiryDays !== undefined ? { memoryExpiryDays: p.settings.expiryDays } : {}),
       },
     }));
   }
@@ -189,7 +206,7 @@ export async function loadMemoryBlock(agentId: string, db: Db = prisma): Promise
 
 /**
  * At the end of a planning cycle: mark the notes it cited as used, advance the agent's memory
- * clock, forget learned notes unused for `expiryCycles` cycles, and queue the notes it proposed
+ * cycle count, forget learned notes unused for `expiryDays` days, and queue the notes it proposed
  * for approval. Returns lines for the cycle's actions.
  */
 export async function applyCycleMemory(
@@ -213,13 +230,13 @@ export async function applyCycleMemory(
   if (unknown > 0) out.push({ detail: `${unknown} cited note id(s) weren't approved notes of this agent — ignored.`, warning: true });
   await db.agent.update({ where: { id: agentId }, data: { memoryCycle: nextCycle } });
 
-  const notes: MemoryNote[] = rows.map(toMemoryNote).map((n: MemoryNote) => (used.includes(n.id) ? { ...n, lastUsedCycle: nextCycle } : n));
+  const notes: MemoryNote[] = rows.map(toMemoryNote).map((n: MemoryNote) => (used.includes(n.id) ? { ...n, lastUsedCycle: nextCycle, lastUsedAt: now } : n));
   const s = { ...settingsOf(a), cycle: nextCycle };
-  const expired = expiredNotes(notes, s);
+  const expired = expiredNotes(notes, s, now);
   if (expired.length) {
     await db.agentMemoryNote.deleteMany({ where: { agentId, id: { in: expired.map((n) => n.id) } } });
     const names = expired.map((n) => `“${n.text.length > 60 ? `${n.text.slice(0, 59)}…` : n.text}”`).join(", ");
-    out.push({ detail: `Forgot ${expired.length} note${expired.length === 1 ? "" : "s"} unused for ${s.expiryCycles} cycles: ${names}` });
+    out.push({ detail: `Forgot ${expired.length} note${expired.length === 1 ? "" : "s"} unused for ${s.expiryDays} days: ${names}` });
   }
 
   let remaining = notes.filter((n) => !expired.some((e) => e.id === n.id));

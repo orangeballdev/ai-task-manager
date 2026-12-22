@@ -175,13 +175,17 @@ export async function callFastModel(
   userMessage: string,
   aiProviderId: string | null,
   useSmartProvider: boolean,
-  opts: { system: string; feature: string; maxOutputTokens?: number },
+  opts: { system: string; feature: string; maxOutputTokens?: number; tier?: "light" | "strong" },
 ): Promise<ModelResult | null> {
   const system = opts.system;
   const maxTokens = opts.maxOutputTokens ?? DEFAULT_MAX_OUTPUT_TOKENS;
   const { provider } = await getProvider({ explicitProviderId: aiProviderId, useSmartProvider });
   if (!provider) return null;
-  const model = lightHelperModel(provider.type, provider.model);
+  // "strong": the connection's strong-tier model (its tier mapping, else its default model) — the
+  // agent self-review rewrites instructions, which the light model does poorly.
+  const model = opts.tier === "strong"
+    ? (await import("./model-tiers")).effectiveTierModels(provider).map.strong ?? provider.model ?? lightHelperModel(provider.type, provider.model)
+    : lightHelperModel(provider.type, provider.model);
   let usage: GenAiUsage = {};
   const text = await traceLlmCall({ feature: opts.feature, provider, model }, async () => {
     reportTextPrompt(system, userMessage);

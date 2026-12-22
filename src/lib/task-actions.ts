@@ -9,6 +9,7 @@
 import { resolveConnectorsForNewTask } from "@/lib/connectors/defaults-runtime";
 import { activeConnectors, parseConnectorsInput, serializeConnectors } from "@/lib/connectors/registry";
 import { recordTaskReview } from "./task-evaluation";
+import { recordAgentFeedback } from "./agent-self-review-store";
 import { triggerMemoryExtraction } from "./repo-memory-runtime";
 import { triggerPreferenceLearning } from "./user-preferences-runtime";
 import { triggerFeedbackSignal } from "./rule-suggestions-runtime";
@@ -681,6 +682,8 @@ export async function requestTaskChanges(id: string, description: string): Promi
     include: { repos: true },
   });
   recordTaskReview(id, "changes_requested");
+  // The owning agent sees the comment in its next cycle and its weekly self-review (never blocks).
+  void recordAgentFeedback(id, "changes_requested", "user", text);
   // Repo memory: review feedback is the strongest signal (background, never blocks).
   triggerMemoryExtraction(id, { kind: "changes_requested", feedback: text, previous: { title: task.title, prSummary: task.prSummary } });
   // User preferences: only the style part of the feedback (commit/PR/summary format, tone)
@@ -729,6 +732,7 @@ export async function reviewTask(
   });
   if (decision === "approve" && task.reviewStatus !== "done") {
     recordTaskReview(id, "approved");
+    void recordAgentFeedback(id, "approved", "user", text);
     triggerMemoryExtraction(id, { kind: "approved", feedback: text ?? undefined });
     if (text) triggerPreferenceLearning({ kind: "review_feedback", text }, { taskId: id });
   }
@@ -1045,12 +1049,14 @@ export async function reviewTaskFiles(
   const updated = await prisma.task.update({ where: { id }, data, include: { repos: true } });
   if (requeue) {
     recordTaskReview(id, "changes_requested");
+    void recordAgentFeedback(id, "changes_requested", "user", result.changes.map((c) => c.comment).join("\n"));
     triggerMemoryExtraction(id, { kind: "changes_requested", feedback: fileChangesContext(result.changes), previous: { title: task.title, prSummary: task.prSummary } });
     triggerPreferenceLearning({ kind: "review_feedback", text: result.changes.map((c) => c.comment).join("\n") }, { taskId: id });
     triggerFeedbackSignal(id, result.changes.map((c) => c.comment).join("\n"));
     triggerVoiceLearning(id, result.changes.map((c) => c.comment).join("\n"));
   } else if (result.allApproved && task.reviewStatus !== "done") {
     recordTaskReview(id, "approved");
+    void recordAgentFeedback(id, "approved", "user");
     triggerMemoryExtraction(id, { kind: "approved" });
   }
   return { ok: true, value: { task: updated, allApproved: result.allApproved, requeued: requeue, resumeStage } };

@@ -124,6 +124,12 @@ export const CHAT_CONFIRMATION: Readonly<Record<string, ConfirmationRule>> = {
   // queues an Inbox item the user approves anyway.
   update_agent_memory: true,
   propose_memory_note: false,
+  // Self-review: running one only spends a capped model call and proposes changes the user
+  // approves anyway; approving a suggestion or restoring instructions rewrites what every later
+  // cycle follows, so those ask.
+  review_agent_now: false,
+  decide_agent_suggestion: true,
+  restore_agent_instructions: true,
   // What an agent may reach: a Vault secret reaches every run it makes, so granting asks;
   // revoking can break its next runs, so it asks too. (Attaching MCP servers is update_agent.)
   grant_agent_secret: true,

@@ -1521,11 +1521,17 @@ model Agent {
   statusReason        String?
   // Memory (src/lib/agent-memory.ts): pinned facts + approved learned notes live in
   // AgentMemoryNote. Learned notes are capped at memoryCapTokens in total and forgotten after
-  // memoryExpiryCycles planning cycles without being used; memoryCycle counts finished planning
-  // cycles (the clock they expire by).
+  // memoryExpiryDays days without being used (AgentMemoryNote.lastUsedAt). memoryCycle counts
+  // finished planning cycles. memoryExpiryCycles is the old cycle-based setting: no longer used
+  // for expiry (kept so the migration could carry it over; the API converts it to days).
   memoryCapTokens     Int       @default(2000)
+  memoryExpiryDays    Int       @default(60)
   memoryExpiryCycles  Int       @default(10)
   memoryCycle         Int       @default(0)
+  // Weekly self-review (src/lib/agent-self-review.ts): proposes edits to its own instructions and
+  // learned notes from the user's feedback; nothing applies without the user's approval.
+  selfReviewEnabled   Boolean   @default(true)
+  lastSelfReviewAt    DateTime?
   // The account that created it — owner of the tasks its cycles create.
   createdByUserId     String?
   // When the agent last woke (any trigger); schedules and event triggers count from here.
@@ -1539,6 +1545,10 @@ model Agent {
   cycles              AgentCycle[]
   tasks               Task[]
   memoryNotes         AgentMemoryNote[]
+  feedback            AgentFeedback[]
+  reviews             AgentReview[]
+  suggestions         AgentSuggestion[]
+  instructionVersions AgentInstructionVersion[]
   approvalRules       ApprovalRule[]
   vaultGrants         VaultGrant[]
 
@@ -1567,6 +1577,101 @@ model AgentMemoryNote {
   updatedAt     DateTime  @updatedAt
 
   @@index([agentId, kind, status])
+}
+
+// The user's decisions on an agent's tasks (src/lib/agent-self-review-store.ts): change requests
+// with their comment, and approvals with who made them — the user, a merged PR, or automatically.
+// Read by the cycle summary and the weekly self-review.
+model AgentFeedback {
+  id        String   @id @default(cuid())
+  agentId   String
+  agent     Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  taskId    String
+  // changes_requested | approved
+  kind      String
+  // user | pr_merged | auto
+  source    String   @default("user")
+  // The review comment (change requests, approval notes), clipped.
+  text      String?
+  createdAt DateTime @default(now())
+
+  @@index([agentId, createdAt])
+  @@index([taskId])
+}
+
+// One self-review of an agent (about weekly, or "Review now"): what it read and what it cost.
+model AgentReview {
+  id              String    @id @default(cuid())
+  agentId         String
+  agent           Agent     @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  // schedule | manual
+  trigger         String
+  // running | completed | skipped | failed
+  status          String    @default("running")
+  summary         String?
+  // New feedback items since the previous review (what decides whether it runs).
+  feedbackCount   Int       @default(0)
+  suggestionCount Int       @default(0)
+  model           String?
+  inputTokens     Int?
+  outputTokens    Int?
+  cost            Float?
+  error           String?
+  createdAt       DateTime  @default(now())
+  finishedAt      DateTime?
+
+  @@index([agentId, createdAt])
+}
+
+// A change a self-review proposes to the agent's own instructions or learned notes. Waits in the
+// Inbox (agent_suggestion) until the user approves (optionally edited) or rejects it.
+model AgentSuggestion {
+  id            String    @id @default(cuid())
+  agentId       String
+  agent         Agent     @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  reviewId      String?
+  // instructions | notes
+  kind          String
+  // pending | approved | rejected | stale
+  status        String    @default("pending")
+  title         String
+  explanation   String
+  // JSON [{ type: task | proposal | note, id, title }]
+  evidence      String    @default("[]")
+  // instructions: the text when suggested and the proposed text.
+  beforeText    String?
+  afterText     String?
+  // notes: JSON { edit: [{ id, text }], remove: [id] } and the notes' text when suggested ({ id: text }).
+  noteOps       String?
+  noteSnapshot  String?
+  // It removes or loosens a restriction in the instructions (flagged in the Inbox).
+  weakens       Boolean   @default(false)
+  rejectReason  String?
+  // What was applied (an approval may edit the text first).
+  appliedText   String?
+  decidedBy     String?
+  decidedAt     DateTime?
+  createdAt     DateTime  @default(now())
+
+  @@index([agentId, status])
+  @@index([status, createdAt])
+}
+
+// Every version of an agent's instructions: manual edits, approved suggestions and restores.
+model AgentInstructionVersion {
+  id             String   @id @default(cuid())
+  agentId        String
+  agent          Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  text           String
+  // created | edit | suggestion | restore | upgrade
+  source         String
+  // Who made it: a user id, "api", "mcp", "assistant", "ui" — null when unknown.
+  actor          String?
+  suggestionId   String?
+  restoredFromId String?
+  createdAt      DateTime @default(now())
+
+  @@index([agentId, createdAt])
 }
 
 // One wake of an Agent: what it saw, what it decided, what it cost.

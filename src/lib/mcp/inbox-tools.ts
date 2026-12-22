@@ -28,7 +28,8 @@ const listInboxTool: Tool = {
   annotations: { readOnlyHint: true },
   description:
     "Everything waiting for a human, newest first: team stage approvals and tool requests (tasks awaiting_approval), " +
-    "pending proposals from agents, and your assistant-chat actions waiting " +
+    "pending proposals from agents, agents' learned notes and self-review suggestions (kind agent_suggestion: an edit to the " +
+    "agent's own instructions or learned notes, with the diff, the evidence and a warning when it loosens a restriction), and your assistant-chat actions waiting " +
     "for Approve / Reject (kind chat_action: summary title and lines, destructive, the conversation it came from). Each item " +
     "has an id (\"<kind>:<task, proposal or action id>\"), kind, type, the source agent and task, workload and repos, a " +
     "summary, the full body, createdAt, read (whether you've opened it since it last changed), result (for items about a task: " +
@@ -89,13 +90,15 @@ const decideInboxItemTool: Tool = {
   description:
     "Carries out one decision on an item from list_inbox, exactly like its buttons in the app. \"approve\" is its primary " +
     "action (approve a team stage, approve/retry a tool request, mark a review done, accept a proposal); \"reject\" the " +
-    "secondary one (revise a stage, decline a tool request, request changes, dismiss a proposal, reject a chat action); a chat " +
+    "secondary one (revise a stage, decline a tool request, request changes, dismiss a proposal, reject an agent's self-review " +
+    "suggestion — feedback is the reason; to approve one with edited text use decide_agent_suggestion —, reject a chat action); a chat " +
     "action is approved or rejected exactly like its card in the chat — it runs and its result is posted back into that " +
     "conversation (you can't decide one from a task run or from inside the assistant chat itself); \"reply\" sends feedback " +
     "to the task's agent as a message. feedback is notes, a reason or the reply text — required for revisions, change " +
     "requests and replies (get_inbox_item says which). Check the item with get_inbox_item first and confirm with the user " +
     "before deciding. Refused from a task run's own MCP session (per-run token) when that run is the task the item is about, " +
-    "part of it, or owned by / a cycle of the agent that produced it — an agent never approves its own requests.",
+    "part of it, or owned by / a cycle of the agent that produced it — an agent never approves its own requests — and from " +
+    "every agent run.",
   inputSchema: {
     type: "object",
     properties: {

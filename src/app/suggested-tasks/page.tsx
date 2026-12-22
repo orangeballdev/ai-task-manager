@@ -19,6 +19,7 @@ import {
   normalizeSize,
 } from "@/lib/task-suggestions";
 import type { PublicProposal } from "@/lib/task-suggestions-store";
+import { DISMISS_QUICK_REASONS, composeDismissReason } from "@/lib/task-suggestions";
 
 // Suggested tasks: to-dos proposed by agents (src/lib/task-suggestions.ts), plus any left by the
 // old per-repository scans. Same service layer as /api/v1/task-proposals and the MCP tools.
@@ -205,6 +206,8 @@ function ProposalCard({ p, selected, onSelect, onDone }: { p: PublicProposal; se
   const [description, setDescription] = useState(p.description);
   const [dismissing, setDismissing] = useState(false);
   const [reason, setReason] = useState("");
+  const [quick, setQuick] = useState<string | null>(null);
+  const dismissBody = () => ({ reason: composeDismissReason(quick, reason) ?? undefined });
   const [busy, setBusy] = useState(false);
   const size = normalizeSize(p.size);
   const category = normalizeCategory(p.category);
@@ -290,6 +293,15 @@ function ProposalCard({ p, selected, onSelect, onDone }: { p: PublicProposal; se
         )}
 
         {pending && dismissing && (
+          <div className="flex flex-col gap-2">
+          <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Quick reason (optional)">
+            <span className="text-xs text-muted-foreground">Quick reason:</span>
+            {DISMISS_QUICK_REASONS.map((r) => (
+              <Button key={r} type="button" size="sm" variant={quick === r ? "secondary" : "outline"} aria-pressed={quick === r} className="h-7 rounded-full px-2.5 text-xs" onClick={() => setQuick(quick === r ? null : r)}>
+                {r}
+              </Button>
+            ))}
+          </div>
           <div className="flex flex-wrap items-end gap-2">
             <div className="flex flex-col gap-1.5 grow min-w-60">
               <Label htmlFor={`reason-${p.id}`}>Why not? (optional)</Label>
@@ -299,12 +311,13 @@ function ProposalCard({ p, selected, onSelect, onDone }: { p: PublicProposal; se
                 onChange={(e) => setReason(e.target.value)}
                 maxLength={300}
                 placeholder="e.g. We pin this dependency on purpose"
-                onKeyDown={(e) => { if (e.key === "Enter") void act("dismiss", { reason }); }}
+                onKeyDown={(e) => { if (e.key === "Enter") void act("dismiss", dismissBody()); }}
                 autoFocus
               />
             </div>
-            <Button size="sm" variant="destructive" disabled={busy} onClick={() => void act("dismiss", { reason })}>Dismiss</Button>
-            <Button size="sm" variant="ghost" disabled={busy} onClick={() => setDismissing(false)}>Cancel</Button>
+            <Button size="sm" variant="destructive" disabled={busy} onClick={() => void act("dismiss", dismissBody())}>Dismiss</Button>
+            <Button size="sm" variant="ghost" disabled={busy} onClick={() => { setDismissing(false); setQuick(null); }}>Cancel</Button>
+          </div>
           </div>
         )}
 
@@ -325,8 +338,12 @@ function ProposalCard({ p, selected, onSelect, onDone }: { p: PublicProposal; se
                 <Pencil className="size-4 mr-1.5" />Edit
               </Button>
             )}
-            <Button size="sm" variant="ghost" disabled={busy} onClick={() => setDismissing(true)}>
+            {/* One click dismisses without a reason; a reason (quick or typed) is optional. */}
+            <Button size="sm" variant="ghost" disabled={busy} onClick={() => void act("dismiss", {})}>
               <X className="size-4 mr-1.5" />Dismiss
+            </Button>
+            <Button size="sm" variant="ghost" disabled={busy} onClick={() => setDismissing(true)}>
+              Dismiss with a reason…
             </Button>
           </div>
         )}

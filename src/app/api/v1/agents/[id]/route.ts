@@ -19,7 +19,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   if (!auth.ok) return auth.response;
   const body = await readJsonObject(req);
   if (!body) return apiError(400, "Request body must be a JSON object.", "invalid_request");
-  const result = await updateAgent((await params).id, body);
+  const result = await updateAgent((await params).id, body, undefined, auth.apiKey.createdByUserId ?? "api");
   if (!result.ok) return apiError(result.status, result.message, result.code);
   return NextResponse.json({ data: result.value });
 }

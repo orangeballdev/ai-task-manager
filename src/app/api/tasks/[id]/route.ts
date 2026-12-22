@@ -10,6 +10,7 @@ import { normalizeMaxRuns } from "@/lib/max-runs";
 import { revalidateThrottledProviders } from "@/lib/provider-throttle";
 import { deriveAlias } from "@/lib/repos";
 import { recordTaskReview } from "@/lib/task-evaluation";
+import { recordAgentFeedback } from "@/lib/agent-self-review-store";
 import { triggerMemoryExtraction } from "@/lib/repo-memory-runtime";
 import { REVIEW_ONLY_RUN_REFUSAL, parseReviewMetadata } from "@/lib/review-only";
 
@@ -212,6 +213,8 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       });
   if (approving) {
     recordTaskReview(id, "approved");
+    // The user approved it (Kanban "done" / Mark done): the owning agent sees that as an approval.
+    void recordAgentFeedback(id, "approved", "user");
     // Repo memory: only learns when changes had been requested before (planExtraction()).
     triggerMemoryExtraction(id, { kind: "approved" });
   }

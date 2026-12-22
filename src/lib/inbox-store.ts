@@ -32,6 +32,7 @@ import {
   itemsForTask,
   parseInboxId,
   memoryNoteItem,
+  agentSuggestionItem,
   proposalItem,
   ruleApprovalItem,
   type InboxTaskRow,
@@ -55,6 +56,8 @@ import { alwaysAllowTarget, APPROVAL_ACTION_META, isApprovalAction, parsePayload
 import { acceptProposal, dismissProposal } from "./task-suggestions-store";
 import { approveMemoryNote, discardMemoryNote, loadPendingMemoryNotes } from "./agent-memory-store";
 import { estimateTokens } from "./agent-memory";
+import { decideSuggestion, loadPendingSuggestions } from "./agent-self-review-store";
+import { formatLineDiff, lineDiff } from "./agent-self-review";
 import { approveVoiceSuggestion, dismissVoiceSuggestion, loadPendingVoiceSuggestions } from "./voice-store";
 import { VOICE_SOFT_LIMIT_CHARS, formatDiff, mergeVoiceRule, sentenceDiff } from "./voice";
 import { loadPendingChatActions } from "./assistant-store";
@@ -204,6 +207,35 @@ const memoryNoteProvider: InboxProvider = {
   },
 };
 
+// Changes an agent's weekly self-review proposes to its own instructions / learned notes.
+const agentSuggestionProvider: InboxProvider = {
+  kinds: ["agent_suggestion"],
+  async load(agentRef, db) {
+    const rows = await loadPendingSuggestions(db);
+    return rows.map((s) => {
+      const full = s.kind === "instructions" ? lineDiff(s.beforeText ?? "", s.afterText ?? "") : null;
+      // Only the changed lines with one line of context, so a long text stays readable.
+      const shown = full ? formatLineDiff(full, 1, 80).split("\n").map((l) => (l === "…" ? { op: " " as const, text: "…" } : { op: (l[0] === "+" || l[0] === "-" ? l[0] : " ") as " " | "+" | "-", text: l.slice(2) })) : null;
+      const noteChanges = s.noteOps
+        ? [
+          ...s.noteOps.edit.map((e) => `Reword “${(s.noteSnapshot?.[e.id] ?? e.id).slice(0, 80)}” → “${e.text}”`),
+          ...s.noteOps.remove.map((id) => `Remove “${(s.noteSnapshot?.[id] ?? id).slice(0, 120)}”`),
+        ]
+        : [];
+      return agentSuggestionItem({
+        id: s.id, agentId: s.agentId, kind: s.kind, title: s.title, explanation: s.explanation, evidence: s.evidence,
+        diff: shown, noteChanges, weakensRestriction: s.weakensRestriction, createdAt: s.createdAt,
+      }, agentRef(s.agentId));
+    });
+  },
+  async decide(_kind, ref, decision, feedback, ctx) {
+    if (decision === "reply") return fail(400, "invalid_request", "A suggestion can't be replied to — reject it with a reason, or edit it on the agent's Self-review tab.");
+    const r = await decideSuggestion(ref, decision === "approve" ? { decision: "approve" } : { decision: "reject", reason: feedback ?? undefined }, ctx.userId ?? `inbox${ctx.via ? ` (${ctx.via})` : ""}`);
+    if (!r.ok) return fail(r.status, r.code, r.message);
+    return { ok: true, value: decision === "approve" ? (r.value.kind === "instructions" ? "Applied — the agent's instructions are updated (a new version was saved)." : "Applied — the agent's learned notes are updated.") : "Rejected — the agent won't propose it again without new evidence." };
+  },
+};
+
 const voiceRuleProvider: InboxProvider = {
   kinds: ["voice_rule"],
   async load(_agentRef, db) {
@@ -303,7 +335,7 @@ const chatActionProvider: InboxProvider = {
 // Extension point with no producer yet: agent questions ("Refund outside the policy?"). The kind
 // exists in INBOX_KINDS so ids, filters and the UI already handle it; a provider added here
 // supplies the rows and the decision.
-const PROVIDERS: InboxProvider[] = [taskProvider, ruleApprovalProvider, proposalProvider, memoryNoteProvider, voiceRuleProvider, chatActionProvider];
+const PROVIDERS: InboxProvider[] = [taskProvider, ruleApprovalProvider, proposalProvider, memoryNoteProvider, agentSuggestionProvider, voiceRuleProvider, chatActionProvider];
 
 interface TaskFacet {
   workload: string;
@@ -595,6 +627,10 @@ export async function inboxItemSubject(id: unknown, db: Db = prisma): Promise<{ 
     const n = await db.agentMemoryNote.findUnique({ where: { id: ref }, select: { agentId: true, cycleId: true } });
     const cycle = n?.cycleId ? await db.agentCycle.findUnique({ where: { id: n.cycleId }, select: { taskId: true } }) : null;
     return { taskId: cycle?.taskId ?? null, agentId: n?.agentId ?? null };
+  }
+  if (kind === "agent_suggestion") {
+    const s = await db.agentSuggestion.findUnique({ where: { id: ref }, select: { agentId: true } });
+    return { taskId: null, agentId: s?.agentId ?? null };
   }
   if (kind === "voice_rule") {
     const v = await db.voiceSuggestion.findUnique({ where: { id: ref }, select: { taskId: true } });

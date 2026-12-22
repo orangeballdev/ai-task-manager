@@ -9,20 +9,32 @@ import {
   MAX_NEW_TASKS_PER_CYCLE_LIMIT,
   SETTABLE_AGENT_STATUSES,
   agentRunPermissionsRefusal,
+  agentRunRulesRefusal,
   parseStoredStringList,
   selfModificationRefusal,
 } from "@/lib/agents";
 import {
   DEFAULT_MEMORY_CAP_TOKENS,
-  DEFAULT_MEMORY_EXPIRY_CYCLES,
+  DEFAULT_MEMORY_EXPIRY_DAYS,
   MAX_MEMORY_CAP_TOKENS,
   MAX_MEMORY_EXPIRY_CYCLES,
+  MAX_MEMORY_EXPIRY_DAYS,
+  MIN_MEMORY_EXPIRY_DAYS,
   MAX_NOTE_CHARS,
   MAX_PINNED_CHARS,
   MIN_MEMORY_CAP_TOKENS,
   MIN_MEMORY_EXPIRY_CYCLES,
 } from "@/lib/agent-memory";
 import { getAgentMemory, proposeMemoryNote, updateAgentMemory, type MemoryServiceResult } from "@/lib/agent-memory-store";
+import {
+  decideSuggestion,
+  getSelfReview,
+  getSuggestion,
+  listInstructionVersions,
+  restoreInstructionVersion,
+  runSelfReview,
+  type ReviewServiceResult,
+} from "@/lib/agent-self-review-store";
 import { CONNECTORS_ENABLED, CONNECTOR_TYPE_IDS } from "@/lib/connectors/registry";
 import { prisma } from "@/lib/db";
 import { toMcpServerSummary, type McpServerRow } from "@/lib/mcp-servers";
@@ -50,7 +62,7 @@ import {
 type Ctx = { createdByUserId?: string | null; callerTaskId?: string | null; via?: string };
 type Tool = McpToolDefinition<unknown>;
 
-function unwrap<T>(result: AgentServiceResult<T> | MemoryServiceResult<T>): T {
+function unwrap<T>(result: AgentServiceResult<T> | MemoryServiceResult<T> | ReviewServiceResult<T>): T {
   if (!result.ok) throw new McpToolError(`${result.message}${result.code === "not_found" ? " Use list_agents to see the ids." : ""}`);
   return result.value;
 }
@@ -162,9 +174,17 @@ const AGENT_FIELDS = {
     type: "number", minimum: MIN_MEMORY_CAP_TOKENS, maximum: MAX_MEMORY_CAP_TOKENS,
     description: `Hard cap on the total size of its approved learned notes, in tokens (default ${DEFAULT_MEMORY_CAP_TOKENS}).`,
   },
+  memoryExpiryDays: {
+    type: "number", minimum: MIN_MEMORY_EXPIRY_DAYS, maximum: MAX_MEMORY_EXPIRY_DAYS,
+    description: `A learned note no planning cycle uses for this many days is forgotten (default ${DEFAULT_MEMORY_EXPIRY_DAYS} — long enough for monthly work).`,
+  },
   memoryExpiryCycles: {
     type: "number", minimum: MIN_MEMORY_EXPIRY_CYCLES, maximum: MAX_MEMORY_EXPIRY_CYCLES,
-    description: `A learned note no planning cycle uses for this many cycles is forgotten (default ${DEFAULT_MEMORY_EXPIRY_CYCLES}).`,
+    description: "Deprecated — use memoryExpiryDays. Still accepted: converted to days using the agent's usual time between scheduled wakes (1 day per cycle without a schedule).",
+  },
+  selfReviewEnabled: {
+    type: "boolean",
+    description: "Weekly self-review (default true): the agent looks at the feedback its work got and proposes edits to its own instructions and learned notes, which wait in the Inbox for the user's approval. Nothing applies by itself.",
   },
 } as const;
 
@@ -231,7 +251,7 @@ const createAgentTool: Tool = {
   inputSchema: { type: "object", properties: { ...AGENT_FIELDS }, required: ["name", "goal"], additionalProperties: false },
   async handler(args, ctx) {
     if (changesConnectors(args)) await assertNotAgentRunPermissions(ctx, "create_agent");
-    return { created: true, agent: forMcp(unwrapAgent(await createAgent(toAgentBody(args), userOf(ctx)))) };
+    return { created: true, agent: forMcp(unwrapAgent(await createAgent(toAgentBody(args), userOf(ctx), undefined, userOf(ctx) ?? "mcp"))) };
   },
 };
 
@@ -260,7 +280,7 @@ const updateAgentTool: Tool = {
     await assertNotSelfModifying(ctx, args.id, "update_agent");
     if (changesConnectors(args)) await assertNotAgentRunPermissions(ctx, "update_agent");
     const { id, ...body } = args;
-    return { updated: true, agent: forMcp(unwrapAgent(await updateAgent(id, toAgentBody(body)))) };
+    return { updated: true, agent: forMcp(unwrapAgent(await updateAgent(id, toAgentBody(body), undefined, userOf(ctx) ?? "mcp"))) };
   },
 };
 
@@ -432,7 +452,7 @@ const listAgentCyclesTool: Tool = {
 const MEMORY_INTRO =
   "An agent's memory is small on purpose: pinned facts (written by the user, permanent until edited) and learned notes " +
   "(proposed by the agent, kept only once the user approves them in the Inbox, capped in total size, and forgotten after " +
-  "a number of planning cycles in which no cycle used them). Both are injected into every cycle as one compact block. " +
+  "a number of days in which no cycle used them — 60 by default). Both are injected into every cycle as one compact block. " +
   "Task history and logs are NOT memory — they stay searchable with list_tasks / get_task.";
 
 const getAgentMemoryTool: Tool = {
@@ -441,8 +461,8 @@ const getAgentMemoryTool: Tool = {
   access: "read",
   annotations: { readOnlyHint: true },
   description:
-    `${MEMORY_INTRO} Returns the pinned facts, the approved learned notes (each with its size and how many more unused ` +
-    "cycles it survives), the notes waiting for approval, usage against the cap, and the exact block the next cycle starts with.",
+    `${MEMORY_INTRO} Returns the pinned facts, the approved learned notes (each with its size, when it was last used and how ` +
+    "many more unused days it survives — expiresInDays), the notes waiting for approval, usage against the cap, and the exact block the next cycle starts with.",
   inputSchema: { type: "object", properties: { id: { type: "string", description: "Agent id (list_agents)." } }, required: ["id"], additionalProperties: false },
   async handler(args) {
     return unwrap(await getAgentMemory(args.id));
@@ -455,7 +475,7 @@ const updateAgentMemoryTool: Tool = {
   access: "write",
   annotations: { destructiveHint: true, idempotentHint: false },
   description:
-    `${MEMORY_INTRO} Applies any of these at once, all-or-nothing: settings (capTokens, expiryCycles), new pinned facts ` +
+    `${MEMORY_INTRO} Applies any of these at once, all-or-nothing: settings (capTokens, expiryDays), new pinned facts ` +
     "(addPinned), edits to any note (edit), deletes (delete — also discards a pending note) and approvals of pending notes " +
     "(approve, optionally with edited text). Refused when the approved learned notes would exceed the cap — delete or " +
     "shorten notes first. Note ids come from get_agent_memory.",
@@ -464,7 +484,8 @@ const updateAgentMemoryTool: Tool = {
     properties: {
       id: { type: "string", description: "Agent id." },
       capTokens: { type: "number", minimum: MIN_MEMORY_CAP_TOKENS, maximum: MAX_MEMORY_CAP_TOKENS, description: "Hard cap on the approved learned notes, in tokens." },
-      expiryCycles: { type: "number", minimum: MIN_MEMORY_EXPIRY_CYCLES, maximum: MAX_MEMORY_EXPIRY_CYCLES, description: "Unused planning cycles before a learned note is forgotten." },
+      expiryDays: { type: "number", minimum: MIN_MEMORY_EXPIRY_DAYS, maximum: MAX_MEMORY_EXPIRY_DAYS, description: "Days without being used before a learned note is forgotten." },
+      expiryCycles: { type: "number", minimum: MIN_MEMORY_EXPIRY_CYCLES, maximum: MAX_MEMORY_EXPIRY_CYCLES, description: "Deprecated — use expiryDays. Converted to days using the agent's usual time between scheduled wakes." },
       addPinned: { type: "array", items: { type: "string", maxLength: MAX_PINNED_CHARS }, description: "New pinned facts, e.g. \"Use the Stripe connector for billing questions\"." },
       edit: {
         type: "array",
@@ -509,6 +530,131 @@ const proposeMemoryNoteTool: Tool = {
   },
   async handler(args) {
     return { proposed: true, note: unwrap(await proposeMemoryNote(args.id, { text: args.text, reason: args.reason })) };
+  },
+};
+
+// ---------------------------------------------------------------------------------------
+// Learning from feedback: the weekly self-review, its suggestions and instruction versions
+// ---------------------------------------------------------------------------------------
+
+const SELF_REVIEW_INTRO =
+  "About once a week (when selfReviewEnabled) an agent reviews the feedback its work got from the user — proposals accepted " +
+  "or dismissed and why, review comments, approvals with and without changes, failed tasks — and proposes edits to its own " +
+  "instructions or learned notes. Nothing it proposes applies until the user approves it (Inbox items of kind agent_suggestion).";
+
+/** Deciding suggestions and restoring versions is the user's call: refused for every agent run. */
+async function assertNotAgentRunDecision(ctx: unknown, tool: string): Promise<void> {
+  const taskId = ((ctx ?? {}) as Ctx).callerTaskId;
+  if (!taskId) return;
+  const refusal = agentRunRulesRefusal(await agentRunCaller(taskId), tool, "approve or reject an agent's self-review suggestions or restore its instructions");
+  if (refusal) throw new McpToolError(refusal);
+}
+
+const listAgentReviewsTool: Tool = {
+  name: "list_agent_reviews",
+  title: "List an agent's self-reviews and suggestions",
+  access: "read",
+  annotations: { readOnlyHint: true },
+  description:
+    `${SELF_REVIEW_INTRO} Returns whether it's on, the last and next review, recent reviews (status, summary, feedback ` +
+    "count, tokens and cost), pending suggestions (with explanation, evidence, before/after text or note changes, and " +
+    "weakensRestriction when it would loosen a rule), decided ones (approved / rejected with reason / stale) and the " +
+    "instruction versions.",
+  inputSchema: {
+    type: "object",
+    properties: { id: { type: "string", description: "Agent id (list_agents)." }, limit: { type: "number", minimum: 1, maximum: 50, description: "Reviews to return (default 10)." } },
+    required: ["id"],
+    additionalProperties: false,
+  },
+  async handler(args) {
+    return unwrap(await getSelfReview(args.id, { limit: args.limit }));
+  },
+};
+
+const reviewAgentNowTool: Tool = {
+  name: "review_agent_now",
+  title: "Run an agent's self-review now",
+  access: "write",
+  annotations: { destructiveHint: false, idempotentHint: false },
+  description:
+    `${SELF_REVIEW_INTRO} Runs one now (it waits for the model, usually under a minute). Skipped without a model call when ` +
+    "there's no new feedback since the last review, too many suggestions still wait, or the token budget can't cover it. " +
+    "Its tokens count toward the agent's budgets. Refused when called from a run of this agent.",
+  inputSchema: { type: "object", properties: { id: { type: "string", description: "Agent id." } }, required: ["id"], additionalProperties: false },
+  async handler(args, ctx) {
+    await assertNotSelfModifying(ctx, args.id, "review_agent_now");
+    return { review: unwrap(await runSelfReview(args.id, { trigger: "manual" })) };
+  },
+};
+
+const decideAgentSuggestionTool: Tool = {
+  name: "decide_agent_suggestion",
+  title: "Approve or reject an agent's self-review suggestion",
+  access: "write",
+  annotations: { destructiveHint: true, idempotentHint: false },
+  description:
+    `${SELF_REVIEW_INTRO} Approve applies it (optionally with edited text: for an instructions edit the complete new text, ` +
+    "for a notes change the new wording of the note it edits) and saves a new instructions version; reject takes an optional " +
+    "reason the next review sees, and the agent won't propose the same change again without new evidence. A suggestion whose " +
+    "instructions or notes changed since it was made is out of date (stale) and is never applied over the newer text. Ask the " +
+    "user before approving, and point out weakensRestriction. Refused for every agent run.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      id: { type: "string", description: "Suggestion id (list_agent_reviews or list_inbox — the part after agent_suggestion:)." },
+      decision: { type: "string", enum: ["approve", "reject"] },
+      text: { type: "string", description: "approve: the edited text to apply instead of the proposal." },
+      reason: { type: "string", description: "reject: why (optional)." },
+    },
+    required: ["id", "decision"],
+    additionalProperties: false,
+  },
+  async handler(args, ctx) {
+    await assertNotAgentRunDecision(ctx, "decide_agent_suggestion");
+    const id = typeof args.id === "string" ? args.id.replace(/^agent_suggestion:/, "") : args.id;
+    const found = unwrap(await getSuggestion(id));
+    // The agent that produced it can't decide it from its own runs either (covered above, kept explicit).
+    await assertNotSelfModifying(ctx, found.agentId, "decide_agent_suggestion");
+    return { decided: true, suggestion: unwrap(await decideSuggestion(id, { decision: args.decision, text: args.text, reason: args.reason }, userOf(ctx) ?? "mcp")) };
+  },
+};
+
+const listInstructionVersionsTool: Tool = {
+  name: "list_agent_instruction_versions",
+  title: "List an agent's instruction versions",
+  access: "read",
+  annotations: { readOnlyHint: true },
+  description:
+    "Every version of an agent's instructions, newest first: manual edits, approved self-review suggestions and restores, " +
+    "each with who made it (source, actor) and whether it is the current text. Restore one with restore_agent_instructions.",
+  inputSchema: {
+    type: "object",
+    properties: { id: { type: "string", description: "Agent id." }, limit: { type: "number", minimum: 1, maximum: 100, description: "At most this many (default 30)." } },
+    required: ["id"],
+    additionalProperties: false,
+  },
+  async handler(args) {
+    return unwrap(await listInstructionVersions(args.id, { limit: args.limit }));
+  },
+};
+
+const restoreInstructionsTool: Tool = {
+  name: "restore_agent_instructions",
+  title: "Restore an earlier version of an agent's instructions",
+  access: "write",
+  annotations: { destructiveHint: true, idempotentHint: false },
+  description:
+    "Makes an earlier version (list_agent_instruction_versions) the agent's instructions again, saved as a new version so it " +
+    "can be undone. Pending self-review suggestions made against the replaced text become out of date. Refused for every agent run.",
+  inputSchema: {
+    type: "object",
+    properties: { id: { type: "string", description: "Agent id." }, versionId: { type: "string", description: "The version to restore." } },
+    required: ["id", "versionId"],
+    additionalProperties: false,
+  },
+  async handler(args, ctx) {
+    await assertNotAgentRunDecision(ctx, "restore_agent_instructions");
+    return { restored: true, ...unwrap(await restoreInstructionVersion(args.id, args.versionId, userOf(ctx) ?? "mcp")) };
   },
 };
 
@@ -679,6 +825,11 @@ export const AGENT_TOOLS: Tool[] = [
   getAgentMemoryTool,
   updateAgentMemoryTool,
   proposeMemoryNoteTool,
+  listAgentReviewsTool,
+  reviewAgentNowTool,
+  decideAgentSuggestionTool,
+  listInstructionVersionsTool,
+  restoreInstructionsTool,
   listMcpServersTool,
   listSecretsTool,
   grantAgentSecretTool,

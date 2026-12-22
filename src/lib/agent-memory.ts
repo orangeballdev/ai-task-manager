@@ -9,8 +9,10 @@
  *   `.agent-actions.json`, or the `propose_memory_note` MCP tool). They wait as an Inbox item
  *   (`memory_note`) until the user approves them; only then are they loaded into cycles. Their
  *   total size has a hard cap (`Agent.memoryCapTokens`, default 2,000 tokens), and each one tracks
- *   the cycle it was last used in: a note no cycle cites (`usedNotes`) for
- *   `Agent.memoryExpiryCycles` planning cycles (default 10) is forgotten.
+ *   when it was last used: a note no cycle cites (`usedNotes`) for `Agent.memoryExpiryDays` days
+ *   (default 60 — long enough for monthly work) is forgotten. (Expiry used to count planning
+ *   cycles, which made a daily agent forget a monthly job's lesson in ten days; the old
+ *   `expiryCycles` input is still accepted and converted to days — expiryDaysFromCycles().)
  *
  * Nothing else is memory: task history and logs stay searchable through the existing tools and
  * are never copied in. At cycle start the pinned facts + approved learned notes are injected as one
@@ -28,9 +30,13 @@ export type MemoryNoteStatus = "pending" | "active";
 export const DEFAULT_MEMORY_CAP_TOKENS = 2000;
 export const MIN_MEMORY_CAP_TOKENS = 100;
 export const MAX_MEMORY_CAP_TOKENS = 20_000;
-export const DEFAULT_MEMORY_EXPIRY_CYCLES = 10;
+export const DEFAULT_MEMORY_EXPIRY_DAYS = 60;
+export const MIN_MEMORY_EXPIRY_DAYS = 1;
+export const MAX_MEMORY_EXPIRY_DAYS = 365;
+/** The old cycle-based setting, still accepted as input (converted to days). */
 export const MIN_MEMORY_EXPIRY_CYCLES = 1;
 export const MAX_MEMORY_EXPIRY_CYCLES = 200;
+const DAY_MS = 86_400_000;
 
 /** One learned note: a short, durable lesson — not a log. */
 export const MAX_NOTE_CHARS = 500;
@@ -82,11 +88,14 @@ export interface MemoryNote {
   reason?: string | null;
   /** Agent.memoryCycle when the note was last cited (or approved / edited). */
   lastUsedCycle: number;
+  /** When it was last cited, approved or edited (else when it was created) — the expiry clock. */
+  lastUsedAt?: Date | null;
 }
 
 export interface MemorySettings {
   capTokens: number;
-  expiryCycles: number;
+  /** Days an unused learned note survives. */
+  expiryDays: number;
   /** Planning cycles the agent has finished (Agent.memoryCycle). */
   cycle: number;
 }
@@ -116,14 +125,29 @@ export function memoryUsage(notes: MemoryNote[], capTokens: number): MemoryUsage
   };
 }
 
-/** Planning cycles left before an unused learned note is forgotten (0 = goes at the next one). */
-export function cyclesUntilExpiry(note: Pick<MemoryNote, "lastUsedCycle">, s: Pick<MemorySettings, "cycle" | "expiryCycles">): number {
-  return Math.max(0, s.expiryCycles - (s.cycle - note.lastUsedCycle) - 1);
+/** Whole days since the note was last used (0 = today). A note with no date counts as used now. */
+export function daysSinceUse(note: Pick<MemoryNote, "lastUsedAt">, now: Date): number {
+  if (!note.lastUsedAt) return 0;
+  return Math.max(0, Math.floor((now.getTime() - new Date(note.lastUsedAt).getTime()) / DAY_MS));
 }
 
-/** Active learned notes nobody cited for `expiryCycles` planning cycles, as of cycle `cycle`. */
-export function expiredNotes(notes: MemoryNote[], s: Pick<MemorySettings, "cycle" | "expiryCycles">): MemoryNote[] {
-  return learnedActive(notes).filter((n) => s.cycle - n.lastUsedCycle >= s.expiryCycles);
+/** Days left before an unused learned note is forgotten (0 = it goes at the next planning cycle). */
+export function daysUntilExpiry(note: Pick<MemoryNote, "lastUsedAt">, s: Pick<MemorySettings, "expiryDays">, now: Date): number {
+  return Math.max(0, s.expiryDays - daysSinceUse(note, now));
+}
+
+/** Active learned notes nobody used for `expiryDays` days, as of `now`. Pinned and pending notes never expire. */
+export function expiredNotes(notes: MemoryNote[], s: Pick<MemorySettings, "expiryDays">, now: Date): MemoryNote[] {
+  return learnedActive(notes).filter((n) => daysSinceUse(n, now) >= s.expiryDays);
+}
+
+/**
+ * Converts the old cycle-based setting to days: `cycles` × the agent's usual time between wakes
+ * (`daysPerCycle`, from its schedule; 1 when it has none), within the day limits.
+ */
+export function expiryDaysFromCycles(cycles: number, daysPerCycle = 1): number {
+  const per = Number.isFinite(daysPerCycle) && daysPerCycle > 0 ? daysPerCycle : 1;
+  return Math.min(MAX_MEMORY_EXPIRY_DAYS, Math.max(MIN_MEMORY_EXPIRY_DAYS, Math.ceil(cycles * per)));
 }
 
 // ---------------------------------------------------------------------------------------
@@ -222,7 +246,7 @@ export function parseCycleMemory(d: Record<string, unknown>): { notes: NotePropo
 
 export interface MemoryUpdateInput {
   capTokens?: number;
-  expiryCycles?: number;
+  expiryDays?: number;
   /** New pinned facts. */
   addPinned?: string[];
   /** Change a note's text (pinned or learned, active or pending). */
@@ -234,7 +258,7 @@ export interface MemoryUpdateInput {
 }
 
 export interface MemoryPlan {
-  settings: { capTokens?: number; expiryCycles?: number };
+  settings: { capTokens?: number; expiryDays?: number };
   creates: { kind: MemoryKind; status: MemoryNoteStatus; text: string; lastUsedCycle: number }[];
   updates: { id: string; text?: string; status?: MemoryNoteStatus; lastUsedCycle?: number }[];
   deletes: string[];
@@ -254,11 +278,15 @@ function idList(v: unknown, key: string): MemoryResult<string[]> {
   return { ok: true, value: v.map((x: string) => x.trim()) };
 }
 
-/** Validate the body of a memory update. */
-export function parseMemoryUpdate(body: unknown): MemoryResult<MemoryUpdateInput> {
+/**
+ * Validate the body of a memory update. `expiryCycles` (the old setting) is still accepted and
+ * converted to days at `daysPerCycle` (the agent's usual time between wakes); `expiryDays` wins
+ * when both are given.
+ */
+export function parseMemoryUpdate(body: unknown, opts: { daysPerCycle?: number } = {}): MemoryResult<MemoryUpdateInput> {
   if (!body || typeof body !== "object" || Array.isArray(body)) return { ok: false, message: "The body must be a JSON object." };
   const b = body as Record<string, unknown>;
-  const known = ["capTokens", "expiryCycles", "addPinned", "edit", "delete", "approve"];
+  const known = ["capTokens", "expiryDays", "expiryCycles", "addPinned", "edit", "delete", "approve"];
   const unknown = Object.keys(b).filter((k) => !known.includes(k) && b[k] !== undefined);
   if (unknown.length) return { ok: false, message: `Unknown field ${unknown.map((u) => `'${u}'`).join(", ")}. Known: ${known.join(", ")}.` };
   const out: MemoryUpdateInput = {};
@@ -267,10 +295,14 @@ export function parseMemoryUpdate(body: unknown): MemoryResult<MemoryUpdateInput
     if (!n.ok) return n;
     out.capTokens = n.value;
   }
-  if (b.expiryCycles !== undefined) {
+  if (b.expiryDays !== undefined) {
+    const n = intIn(b.expiryDays, "expiryDays", MIN_MEMORY_EXPIRY_DAYS, MAX_MEMORY_EXPIRY_DAYS);
+    if (!n.ok) return n;
+    out.expiryDays = n.value;
+  } else if (b.expiryCycles !== undefined) {
     const n = intIn(b.expiryCycles, "expiryCycles", MIN_MEMORY_EXPIRY_CYCLES, MAX_MEMORY_EXPIRY_CYCLES);
     if (!n.ok) return n;
-    out.expiryCycles = n.value;
+    out.expiryDays = expiryDaysFromCycles(n.value, opts.daysPerCycle);
   }
   if (b.addPinned !== undefined && b.addPinned !== null) {
     const list = typeof b.addPinned === "string" ? [b.addPinned] : b.addPinned;
@@ -318,7 +350,7 @@ export function planMemoryUpdate(current: MemoryNote[], s: MemorySettings, input
   const plan: MemoryPlan = { settings: {}, creates: [], updates: [], deletes: [], notes: current.map((n) => ({ ...n })) };
   const capTokens = input.capTokens ?? s.capTokens;
   if (input.capTokens !== undefined && input.capTokens !== s.capTokens) plan.settings.capTokens = input.capTokens;
-  if (input.expiryCycles !== undefined && input.expiryCycles !== s.expiryCycles) plan.settings.expiryCycles = input.expiryCycles;
+  if (input.expiryDays !== undefined && input.expiryDays !== s.expiryDays) plan.settings.expiryDays = input.expiryDays;
   const find = (id: string) => plan.notes.find((n) => n.id === id && id !== "");
   const update = (id: string, patch: Omit<MemoryPlan["updates"][number], "id">) => {
     const existing = plan.updates.find((u) => u.id === id);
@@ -389,9 +421,11 @@ export interface PublicMemoryNote {
   text: string;
   reason: string | null;
   tokens: number;
-  /** Learned notes: planning cycles since it was last used, and how many more it survives unused. */
+  /** Learned notes: planning cycles since it was last used (for information). */
   lastUsedCyclesAgo: number | null;
-  expiresInCycles: number | null;
+  /** Learned notes: days since it was last used, and how many more days it survives unused. */
+  lastUsedDaysAgo: number | null;
+  expiresInDays: number | null;
   lastUsedAt: string | null;
   cycleId: string | null;
   createdAt: string;
@@ -401,8 +435,9 @@ export interface PublicMemoryNote {
 export interface PublicAgentMemory {
   agentId: string;
   capTokens: number;
-  expiryCycles: number;
-  /** Planning cycles finished so far — the clock notes expire by. */
+  /** Days an unused learned note is kept. */
+  expiryDays: number;
+  /** Planning cycles finished so far. */
   cycle: number;
   usage: MemoryUsage;
   pinned: PublicMemoryNote[];
@@ -414,14 +449,18 @@ export interface PublicAgentMemory {
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function toMemoryNote(row: any): MemoryNote {
-  return { id: row.id, kind: row.kind === "pinned" ? "pinned" : "learned", status: row.status === "pending" ? "pending" : "active", text: row.text ?? "", reason: row.reason ?? null, lastUsedCycle: row.lastUsedCycle ?? 0 };
+  const used = row.lastUsedAt ?? row.createdAt ?? null;
+  return {
+    id: row.id, kind: row.kind === "pinned" ? "pinned" : "learned", status: row.status === "pending" ? "pending" : "active",
+    text: row.text ?? "", reason: row.reason ?? null, lastUsedCycle: row.lastUsedCycle ?? 0, lastUsedAt: used ? new Date(used) : null,
+  };
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export function serializeMemory(agent: { id: string; memoryCapTokens?: number | null; memoryExpiryCycles?: number | null; memoryCycle?: number | null }, rows: any[]): PublicAgentMemory {
+export function serializeMemory(agent: { id: string; memoryCapTokens?: number | null; memoryExpiryDays?: number | null; memoryCycle?: number | null }, rows: any[], now: Date = new Date()): PublicAgentMemory {
   const s: MemorySettings = {
     capTokens: agent.memoryCapTokens ?? DEFAULT_MEMORY_CAP_TOKENS,
-    expiryCycles: agent.memoryExpiryCycles ?? DEFAULT_MEMORY_EXPIRY_CYCLES,
+    expiryDays: agent.memoryExpiryDays ?? DEFAULT_MEMORY_EXPIRY_DAYS,
     cycle: agent.memoryCycle ?? 0,
   };
   const iso = (d: Date | string | null | undefined) => (d ? new Date(d).toISOString() : null);
@@ -436,7 +475,8 @@ export function serializeMemory(agent: { id: string; memoryCapTokens?: number | 
       reason: n.reason ?? null,
       tokens: estimateTokens(n.text),
       lastUsedCyclesAgo: learnedActiveNote ? Math.max(0, s.cycle - n.lastUsedCycle) : null,
-      expiresInCycles: learnedActiveNote ? cyclesUntilExpiry(n, s) : null,
+      lastUsedDaysAgo: learnedActiveNote ? daysSinceUse(n, now) : null,
+      expiresInDays: learnedActiveNote ? daysUntilExpiry(n, s, now) : null,
       lastUsedAt: iso(row.lastUsedAt),
       cycleId: row.cycleId ?? null,
       createdAt: iso(row.createdAt) ?? new Date(0).toISOString(),
@@ -447,7 +487,7 @@ export function serializeMemory(agent: { id: string; memoryCapTokens?: number | 
   return {
     agentId: agent.id,
     capTokens: s.capTokens,
-    expiryCycles: s.expiryCycles,
+    expiryDays: s.expiryDays,
     cycle: s.cycle,
     usage: memoryUsage(notes, s.capTokens),
     pinned: all.filter((n) => n.kind === "pinned"),

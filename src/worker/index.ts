@@ -2,6 +2,7 @@
 import { budgetTokensOf } from "../lib/token-budget";
 import "../lib/otel-preload";
 import { templateWorkloadFields } from "../lib/workloads";
+import { recordAgentFeedback } from "../lib/agent-self-review-store";
 import "dotenv/config";
 // After dotenv so proxy variables from .env count: routes every fetch through HTTP(S)_PROXY.
 import "../lib/proxy-preload";
@@ -2562,6 +2563,8 @@ async function runTaskOnce(taskId: string) {
       } else if (isReviewPr && isReadOnly) {
         if (reviewPostedReadOnly) {
           await prisma.task.update({ where: { id: taskId }, data: { reviewStatus: "done" } });
+          // Done without the user looking at it: an agent sees it as "marked done automatically".
+          void recordAgentFeedback(taskId, "approved", "auto");
           await log(taskId, "Pull request review finished and posted, moved to Done.", "system");
         } else {
           await log(taskId, "Pull request review finished, but it couldn't be posted on the pull request. The review is in this task's result.", "system");

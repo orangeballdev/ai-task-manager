@@ -9,6 +9,7 @@ import {
 } from "./pr-creator";
 import { parsePRUrls, type TaskPRInfo } from "./git-urls";
 import { recordTaskReview } from "./task-evaluation";
+import { recordAgentFeedback } from "./agent-self-review-store";
 import { triggerMemoryExtraction } from "./repo-memory-runtime";
 import { triggerPreferenceLearning } from "./user-preferences-runtime";
 import { detectPrEdit, parsePrSnapshot } from "./user-preferences";
@@ -171,6 +172,7 @@ export async function syncTaskPRStatuses(
           },
         });
         recordTaskReview(task.id, "merged");
+        void recordAgentFeedback(task.id, "approved", "pr_merged");
         triggerMemoryExtraction(task.id, { kind: "approved" });
         synced++;
         continue;

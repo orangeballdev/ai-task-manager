@@ -18,7 +18,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { AlertTriangle, Brain, CheckCircle2, Columns2, Hand, HelpCircle, Inbox as InboxIcon, Lightbulb, List, ListFilter, Mail, MailOpen, MessageSquare, PenLine, Send, Wrench, X } from "lucide-react";
+import { AlertTriangle, Brain, CheckCircle2, Columns2, Hand, HelpCircle, Inbox as InboxIcon, Lightbulb, List, ListFilter, Mail, MailOpen, MessageSquare, PenLine, Send, Sparkles, Wrench, X } from "lucide-react";
 import {
   ALWAYS_ALLOW_ACTION,
   NO_INBOX_FILTERS,
@@ -62,6 +62,7 @@ import { MarkdownContent } from "@/components/MarkdownContent";
 import { confirmAlwaysAllow } from "@/components/approvals/confirm-always-allow";
 import { TaskResultPanel, ViewTaskButton } from "./InboxTaskResult";
 import { postRead, useInboxDecisions, type Pending } from "./use-inbox-decisions";
+import { DISMISS_QUICK_REASONS, composeDismissReason } from "@/lib/task-suggestions";
 
 const POLL_MS = 10_000;
 
@@ -75,6 +76,7 @@ function KindIcon({ item, className }: { item: InboxItem; className?: string }) 
   if (item.kind === "chat_action") return <MessageSquare className={className} />;
   if (item.kind === "tool_request") return <Wrench className={className} />;
   if (item.kind === "memory_note") return <Brain className={className} />;
+  if (item.kind === "agent_suggestion") return <Sparkles className={className} />;
   if (item.kind === "voice_rule") return <PenLine className={className} />;
   if (item.type === "review") return <CheckCircle2 className={className} />;
   if (item.type === "proposal") return <Lightbulb className={className} />;
@@ -225,6 +227,24 @@ function Preview({ item, large = false }: { item: InboxItem; large?: boolean }) 
       </div>
     );
   }
+  if (p.kind === "diff") {
+    const lines = large ? p.lines : p.lines.slice(0, 12);
+    return (
+      <div className="mt-3 overflow-x-auto rounded-[10px] border border-line bg-soft py-2 font-mono text-[12.5px]" aria-label={`${p.label}: proposed change`}>
+        {lines.map((l, i) => (
+          <div
+            key={i}
+            className={`whitespace-pre-wrap px-3 ${l.op === "+" ? "bg-status-ok-bg text-status-ok" : l.op === "-" ? "bg-status-bad-bg text-status-bad line-through decoration-1" : "text-muted-foreground"}`}
+          >
+            <span aria-hidden="true">{l.op === " " ? "  " : `${l.op} `}</span>
+            <span className="sr-only">{l.op === "+" ? "Added: " : l.op === "-" ? "Removed: " : ""}</span>
+            {l.text}
+          </div>
+        ))}
+        {lines.length < p.lines.length ? <div className="px-3 text-muted-foreground">… {p.lines.length - lines.length} more lines</div> : null}
+      </div>
+    );
+  }
   if (p.kind === "media") {
     return (
       <div className="mt-3 flex flex-wrap gap-2.5">
@@ -287,15 +307,39 @@ function AlwaysAllowButton({ item, className, onConfirmed }: { item: InboxItem; 
   );
 }
 
+/** Optional quick reasons when dismissing an agent's proposal; one click selects or clears one. */
+function QuickReasons({ value, onChange, large }: { value: string | null; onChange: (v: string | null) => void; large?: boolean }) {
+  return (
+    <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Quick reason (optional)">
+      <span className={`text-muted-foreground ${large ? "text-[13.5px]" : "text-[12.5px]"}`}>Reason:</span>
+      {DISMISS_QUICK_REASONS.map((r) => (
+        <button
+          key={r}
+          type="button"
+          aria-pressed={value === r}
+          onClick={(e) => { e.stopPropagation(); onChange(value === r ? null : r); }}
+          className={`rounded-full border px-2.5 py-0.5 text-[12.5px] outline-none focus-visible:ring-2 focus-visible:ring-ring ${value === r ? "border-status-needs bg-status-needs-bg font-semibold text-status-needs" : "border-line2 text-[var(--duet-text2)] hover:bg-hover"}`}
+        >
+          {r}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 /** List mode: every item expanded, actions inline; Reply / a change request opens a box under it. */
 export function InboxCard({ item, pending, onAct, onUndo, onToggleRead, selected, now, cardRef, onSelect }: ActProps & { selected: boolean; now: Date; cardRef: (el: HTMLElement | null) => void; onSelect: () => void }) {
   const [composer, setComposer] = useState<InboxActionSpec | null>(null);
   const [text, setText] = useState("");
+  const [quick, setQuick] = useState<string | null>(null);
   const { primary, secondary, reply } = item.actions;
+  const isProposal = item.kind === "proposal";
 
   function press(spec: InboxActionSpec) {
     if (composer?.decision === spec.decision || (spec.feedback !== "required" && !composer)) {
-      void Promise.resolve(onAct(item, spec, text)).then((ok) => { if (ok) { setComposer(null); setText(""); } });
+      // A proposal's quick reason goes in front of the free text ("Wrong topic — …").
+      const feedback = isProposal && spec.decision === "reject" ? composeDismissReason(quick, text) ?? "" : text;
+      void Promise.resolve(onAct(item, spec, feedback)).then((ok) => { if (ok) { setComposer(null); setText(""); setQuick(null); } });
       return;
     }
     setComposer(spec);
@@ -344,6 +388,7 @@ export function InboxCard({ item, pending, onAct, onUndo, onToggleRead, selected
           <>
             {composer && (
               <div className="mt-3.5 flex flex-col gap-2">
+                {isProposal && composer.decision === "reject" ? <QuickReasons value={quick} onChange={setQuick} /> : null}
                 <textarea
                   autoFocus
                   value={text}
@@ -361,7 +406,7 @@ export function InboxCard({ item, pending, onAct, onUndo, onToggleRead, selected
                   <button type="button" className={`${btnPri} h-[30px] px-[11px] text-[13px]`} onClick={() => press(composer)}>
                     {composer.decision === "reply" ? <><Send className="size-3.5" />Send</> : composer.label}
                   </button>
-                  <button type="button" className={`${btnGhost} h-[30px] px-[11px] text-[13px]`} onClick={() => { setComposer(null); setText(""); }}>Cancel</button>
+                  <button type="button" className={`${btnGhost} h-[30px] px-[11px] text-[13px]`} onClick={() => { setComposer(null); setText(""); setQuick(null); }}>Cancel</button>
                 </>
               ) : (
                 <>
@@ -371,6 +416,9 @@ export function InboxCard({ item, pending, onAct, onUndo, onToggleRead, selected
                   {reply ? <button type="button" className={`${btnGhost} h-[30px] px-[11px] text-[13px]`} onClick={() => setComposer(reply)}>Reply</button> : null}
                   {item.kind === "voice_rule" && primary.feedback === "optional" ? (
                     <button type="button" className={`${btnGhost} h-[30px] px-[11px] text-[13px]`} onClick={() => setComposer(primary)}>Reword…</button>
+                  ) : null}
+                  {item.kind === "agent_suggestion" ? (
+                    <Link href={item.href} onClick={(e) => e.stopPropagation()} className={`${btnGhost} h-[30px] px-[11px] text-[13px]`}>Edit &amp; approve…</Link>
                   ) : null}
                   {secondary.feedback === "optional" && !reply ? (
                     <button type="button" className={`${btnGhost} h-[30px] px-[11px] text-[13px]`} onClick={() => setComposer(secondary)}>{secondary.label} with a reason…</button>
@@ -419,14 +467,17 @@ function InboxRow({ item, pending, selected, now, rowRef, onSelect }: { item: In
 /** Split mode, right column: the item in full, its context, a reply / feedback box and its actions. */
 function InboxDetail({ item, pending, onAct, onUndo, onToggleRead, now, replyRef }: ActProps & { now: Date; replyRef: React.RefObject<HTMLTextAreaElement | null> }) {
   const [text, setText] = useState("");
+  const [quick, setQuick] = useState<string | null>(null);
   const { primary, secondary, reply } = item.actions;
+  const isProposal = item.kind === "proposal";
   const run = (spec: InboxActionSpec) => {
     if (spec.feedback === "required" && !text.trim()) {
       toast.error(feedbackProblem(spec, text) ?? "Write something first.");
       replyRef.current?.focus();
       return;
     }
-    void Promise.resolve(onAct(item, spec, text)).then((ok) => { if (ok) setText(""); });
+    const feedback = isProposal && spec.decision === "reject" ? composeDismissReason(quick, text) ?? "" : text;
+    void Promise.resolve(onAct(item, spec, feedback)).then((ok) => { if (ok) { setText(""); setQuick(null); } });
   };
   return (
     <section aria-labelledby="inbox-detail-title" data-testid="inbox-detail">
@@ -457,8 +508,12 @@ function InboxDetail({ item, pending, onAct, onUndo, onToggleRead, now, replyRef
             <button type="button" className={`${item.destructive ? btnDanger : btnPri} h-10 px-[18px] text-[14.5px]`} onClick={() => run(primary)}>{primary.label}</button>
             <AlwaysAllowButton item={item} className={`${btnSec} h-10 px-[18px] text-[14.5px]`} onConfirmed={run} />
             <button type="button" className={`${btnSec} h-10 px-[18px] text-[14.5px]`} onClick={() => run(secondary)}>{secondary.label}</button>
+            {item.kind === "agent_suggestion" ? (
+              <Link href={item.href} className={`${btnGhost} h-10 px-[18px] text-[14.5px]`}>Edit &amp; approve…</Link>
+            ) : null}
             <span className="ml-auto"><ViewTaskButton item={item} large /></span>
           </div>
+          {isProposal ? <div className="mt-3.5"><QuickReasons value={quick} onChange={setQuick} large /></div> : null}
           {item.kind === "chat_action" ? (
             <p className="mt-3.5 text-[13px] text-muted-foreground">
               Same as the card in the chat: approving runs it and the assistant reports the result in{" "}

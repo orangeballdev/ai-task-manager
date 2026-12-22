@@ -90,6 +90,29 @@ export function normalizeDismissReason(v: unknown): string | null {
   return t ? clip(t, MAX_DISMISS_REASON_CHARS) : null;
 }
 
+/**
+ * Quick reasons offered when dismissing a proposal (Inbox and Suggested tasks). Stored as plain
+ * text in `dismissReason` — "Wrong topic", or "Wrong topic — <free text>" — so the REST API and
+ * MCP (which take a free-text `reason`) keep working, and the agent reads them like any reason.
+ */
+export const DISMISS_QUICK_REASONS = ["Wrong topic", "Not worth it", "Already done", "Wrong timing"] as const;
+export type DismissQuickReason = (typeof DISMISS_QUICK_REASONS)[number];
+
+/** The reason to send for a quick reason and/or free text (null = no reason; dismissing stays one click). */
+export function composeDismissReason(quick: string | null | undefined, text: string | null | undefined): string | null {
+  const q = quick && (DISMISS_QUICK_REASONS as readonly string[]).includes(quick) ? quick : null;
+  const t = (text ?? "").replace(/\s+/g, " ").trim();
+  if (q && t) return normalizeDismissReason(t.toLowerCase().startsWith(q.toLowerCase()) ? t : `${q} — ${t}`);
+  return normalizeDismissReason(q ?? t);
+}
+
+/** Splits a stored reason back into its quick reason (if it starts with one) and the rest. */
+export function splitDismissReason(reason: string | null | undefined): { quick: DismissQuickReason | null; text: string } {
+  const r = (reason ?? "").trim();
+  const quick = DISMISS_QUICK_REASONS.find((q) => r === q || r.startsWith(`${q} — `)) ?? null;
+  return { quick, text: quick ? r.slice(quick.length).replace(/^ — /, "").trim() : r };
+}
+
 /** The title + description an accepted proposal becomes, after the user's optional edits. */
 export function acceptedTaskText(
   proposal: { title: string; description: string },
