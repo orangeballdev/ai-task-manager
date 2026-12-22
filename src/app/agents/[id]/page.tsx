@@ -13,12 +13,14 @@ import type { AgentDetails } from "@/lib/agents-store";
 import { AgentLiveStatusWord, AgentStatusWord, CYCLE_EXPLAINER, CycleStatusWord, InfoTip, formatUsd, formatWhen } from "../agent-ui";
 import { EditAgentCard } from "./EditAgentCard";
 import { GiveTaskCard } from "./GiveTaskCard";
+import { AgentBoardTab } from "./AgentBoardTab";
 import { MemoryTab } from "./MemoryTab";
 import { ApprovalRulesPanel } from "@/components/approvals/ApprovalRulesPanel";
 import { ApprovalDecisionsLog } from "@/components/approvals/ApprovalDecisionsLog";
 
 const TABS = [
   { id: "overview", label: "Overview" },
+  { id: "board", label: "Board" },
   { id: "approvals", label: "Approvals" },
   { id: "memory", label: "Memory" },
   { id: "rules", label: "Rules & Permissions" },
@@ -45,7 +47,7 @@ export default function AgentPage({ params }: { params: Promise<{ id: string }> 
   // The selected tab is mirrored in the URL hash (/agents/<id>#memory), like the task page.
   const [tab, setTab] = useState<TabId>("overview");
   useEffect(() => {
-    const fromHash = () => setTab(window.location.hash === "#memory" ? "memory" : window.location.hash === "#rules" ? "rules" : window.location.hash === "#approvals" ? "approvals" : "overview");
+    const fromHash = () => setTab(TABS.find((t) => `#${t.id}` === window.location.hash)?.id ?? "overview");
     fromHash();
     window.addEventListener("hashchange", fromHash);
     return () => window.removeEventListener("hashchange", fromHash);
@@ -149,6 +151,10 @@ export default function AgentPage({ params }: { params: Promise<{ id: string }> 
             )}
           </button>
         ))}
+      </div>
+
+      <div role="tabpanel" id="agent-panel-board" aria-labelledby="agent-tab-board" hidden={tab !== "board"}>
+        {tab === "board" && <AgentBoardTab agentId={agent.id} />}
       </div>
 
       <div role="tabpanel" id="agent-panel-approvals" aria-labelledby="agent-tab-approvals" hidden={tab !== "approvals"}>

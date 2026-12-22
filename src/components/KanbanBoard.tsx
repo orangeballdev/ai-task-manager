@@ -1533,8 +1533,14 @@ function KanbanColumn({ col, tasks, collapsed, onToggleCollapsed, ...cardProps }
   );
 }
 
-export function KanbanBoard({ tasks: initialTasks, initialWorkload, workloads: enabledWorkloadList = [] }: {
+export function KanbanBoard({ tasks: initialTasks, initialWorkload, workloads: enabledWorkloadList = [], agentId }: {
+  /** Every task, also with `agentId`: queue positions are computed against the whole queue. */
   tasks: Task[];
+  /**
+   * Show only this agent's tasks (the Board tab on /agents/[id]). Its filters start empty and
+   * aren't saved or put in the URL, so they never mix with the main board's.
+   */
+  agentId?: string;
   /** `?workload=` from the URL (a link such as the ⌘K palette's): overrides the saved filter. */
   initialWorkload?: string | null;
   /** Enabled workload plugins, offered as filter chips even before the board holds one. */
@@ -1655,6 +1661,7 @@ export function KanbanBoard({ tasks: initialTasks, initialWorkload, workloads: e
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setSettings(loadSettings());
+    if (agentId) return;
     const savedFilters = loadKanbanFilters();
     setRepoFilter(savedFilters.repoFilter);
     // A workload in the URL wins over the remembered one; "All" drops it.
@@ -1674,16 +1681,18 @@ export function KanbanBoard({ tasks: initialTasks, initialWorkload, workloads: e
   /** A chip click: filter, and mirror it in the URL. */
   const chooseWorkload = useCallback((id: string | null) => {
     setWorkloadFilter(id);
+    if (agentId) return;
     const url = new URL(window.location.href);
     if (id) url.searchParams.set("workload", id);
     else url.searchParams.delete("workload");
     window.history.replaceState(window.history.state, "", url.pathname + url.search + url.hash);
-  }, []);
+  }, [agentId]);
 
   // Persist filters to localStorage whenever they change
   useEffect(() => {
+    if (agentId) return;
     saveKanbanFilters({ repoFilter, workloadFilter, searchQuery });
-  }, [repoFilter, workloadFilter, searchQuery]);
+  }, [agentId, repoFilter, workloadFilter, searchQuery]);
 
   const handleSettingsChange = (next: KanbanSettings) => {
     setSettings(next);
@@ -1733,12 +1742,12 @@ export function KanbanBoard({ tasks: initialTasks, initialWorkload, workloads: e
 
   const [retryingFailed, setRetryingFailed] = useState(false);
   const failedStatuses = ["failed", "killed", "timedout"] as const;
-  const failedTaskCount = tasks.filter((t) => !t.isRecurringTemplate && failedStatuses.includes(t.status as (typeof failedStatuses)[number])).length;
+  const failedTaskCount = tasks.filter((t) => (!agentId || t.agentId === agentId) && !t.isRecurringTemplate && failedStatuses.includes(t.status as (typeof failedStatuses)[number])).length;
 
   const handleBulkRetry = async () => {
     const ok = await confirm({
       title: "Retry tasks",
-      description: "Retry all failed, killed, and timed-out tasks? They will be re-queued as pending.",
+      description: `Retry all${agentId ? " of this agent's" : ""} failed, killed, and timed-out tasks? They will be re-queued as pending.`,
       confirmLabel: "Retry",
     });
     if (!ok) return;
@@ -1747,7 +1756,7 @@ export function KanbanBoard({ tasks: initialTasks, initialWorkload, workloads: e
       const res = await fetch("/api/tasks/bulk-retry", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ statuses: failedStatuses }),
+        body: JSON.stringify({ statuses: failedStatuses, agentId }),
       });
       const data = await res.json() as { ok: boolean; count?: number; error?: string };
       if (!res.ok || !data.ok) {
@@ -1756,7 +1765,7 @@ export function KanbanBoard({ tasks: initialTasks, initialWorkload, workloads: e
       }
       setTasks((prev) =>
         prev.map((t) =>
-          (failedStatuses as readonly string[]).includes(t.status)
+          (!agentId || t.agentId === agentId) && (failedStatuses as readonly string[]).includes(t.status)
             ? { ...t, status: "pending" as typeof t.status, retryCount: 0, nextRetryAt: null }
             : t
         )
@@ -1773,10 +1782,11 @@ export function KanbanBoard({ tasks: initialTasks, initialWorkload, workloads: e
 
   useEffect(() => {
     const hasActive = tasks.some((t) => ACTIVE_STATUSES.has(t.status));
-    if (!hasActive) return;
+    // An agent's board always polls: the agent adds tasks by itself.
+    if (!hasActive && !agentId) return;
     const interval = setInterval(refreshTasks, 5000);
     return () => clearInterval(interval);
-  }, [tasks, refreshTasks]);
+  }, [tasks, refreshTasks, agentId]);
 
   // Close the repo filter menu when clicking outside of it
   useEffect(() => {
@@ -2072,7 +2082,9 @@ export function KanbanBoard({ tasks: initialTasks, initialWorkload, workloads: e
 
   // Everything the board displays or counts comes from this list, so hidden agent cycles
   // don't show up in the filters, lanes or counts either.
-  const boardTasks = settings.showAgentCycles ? tasks : tasks.filter((t) => !isAgentCycleOnBoard(t));
+  const boardTasks = tasks.filter(
+    (t) => (!agentId || t.agentId === agentId) && (settings.showAgentCycles || !isAgentCycleOnBoard(t)),
+  );
 
   // Collect unique repos across all tasks — only show filter when there are git/code tasks
   const allRepos = Array.from(
@@ -2477,7 +2489,7 @@ export function KanbanBoard({ tasks: initialTasks, initialWorkload, workloads: e
               onClick={handleBulkRetry}
               disabled={retryingFailed}
               className="gap-1 shrink-0"
-              title="Re-queue all failed, killed, and timed-out tasks as pending"
+              title={`Re-queue all${agentId ? " of this agent's" : ""} failed, killed, and timed-out tasks as pending`}
             >
               <RotateCcw className="size-3.5" />
               {retryingFailed ? "Retrying…" : "Retry failed"}

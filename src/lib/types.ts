@@ -158,6 +158,8 @@ export interface Task {
   createValidationTask: boolean;
   allowSubtasks?: boolean;
   parentTaskId?: string | null;
+  /** The agent that owns the task (docs/architecture/agents.md). */
+  agentId?: string | null;
   lastScheduledAt: string | null;
   recurringTemplateId: string | null;
   hailMaryEligible: boolean;
