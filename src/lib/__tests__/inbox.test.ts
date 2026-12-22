@@ -211,7 +211,7 @@ describe("ids, filters and counts", () => {
   });
 
   it("counts by type and by source, agents first, and per agent", () => {
-    assert.deepEqual(inboxCounts(items), { all: 2, approval: 1, proposal: 0, review: 1, question: 0 });
+    assert.deepEqual(inboxCounts(items), { all: 2, approval: 1, flagged: 0, proposal: 0, review: 1, question: 0 });
     assert.deepEqual(inboxSources(items).map((s) => [s.key, s.count]), [["ag1", 1], ["tasks", 1]]);
     assert.equal((openItemsByAgent(items, "waiting").get("ag1") ?? 0) + (openItemsByAgent(items, "review").get("ag1") ?? 0), 1);
     const review = itemsForTask(task(), AGENT);

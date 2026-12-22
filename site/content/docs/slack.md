@@ -12,7 +12,7 @@ The Slack bot is the app's Chat assistant, in Slack. Mention it in a channel or 
 - **A thread is a conversation.** The bot always replies in a thread. Reply in that thread to follow up, and it remembers everything said there. A new @mention or a new DM starts a new conversation.
 - **It shows in the app.** Every Slack conversation is saved on the Chat page of the account it runs as, marked **Slack**. You can read it there, carry on from there, or approve its pending actions there.
 - **Links open the app.** Task links and download links in replies point at your app, using the address set in **Settings → Admin → App Host**. Set it to the address your team opens the app at, for example `https://tasks.example.com`.
-- **Finished tasks are reported.** When a task the bot created or started finishes, it posts the result in the thread.
+- **Finished tasks are reported.** When a task the bot created or started finishes, it posts the result in the thread. If the run [flagged its result for your attention](/docs/approvals#flagged), the message leads with that and the reason.
 - While it works, the bot adds a ⏳ reaction to your message and shows a *Thinking…* reply, which the answer replaces.
 
 ## Approvals

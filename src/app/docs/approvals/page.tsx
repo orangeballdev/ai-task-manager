@@ -45,6 +45,13 @@ export default function ApprovalsDocsPage() {
         <Prose text={d.agentNote} />
       </section>
 
+      <section id="flagged" className="scroll-mt-6 flex flex-col gap-3">
+        <h2 className="text-2xl font-semibold border-b border-border pb-3">Flagged runs</h2>
+        <Prose text={d.flaggedIntro} />
+        <ProseList items={d.flagged} />
+        <Prose text={d.flaggedAfter} />
+      </section>
+
       <section id="audit" className="scroll-mt-6 flex flex-col gap-3">
         <h2 className="text-2xl font-semibold border-b border-border pb-3">Audit log</h2>
         <Prose text={d.auditIntro} />

@@ -325,7 +325,12 @@ model Task {
   // The Agent that owns this task (src/lib/agents.ts): its cycle runs (label agent-cycle) and the
   // tasks those cycles created. Their cost counts toward the agent's budgets.
   agentId               String?
+  // "attention" | "urgent" while this task holds an open RunFlag (the run flagged its result for
+  // the user — src/lib/run-flags.ts). Keeps a finished task in In Review, even a no_changes one,
+  // until the flag is dealt with; null otherwise. Kept in step with RunFlag by run-flags-store.ts.
+  flagLevel             String?
   agent                 Agent?      @relation(fields: [agentId], references: [id], onDelete: SetNull)
+  runFlags              RunFlag[]
   parentTask            Task?       @relation("Subtasks", fields: [parentTaskId], references: [id], onDelete: SetNull)
   subtasks              Task[]      @relation("Subtasks")
   recurringTemplate     Task?       @relation("RecurringInstances", fields: [recurringTemplateId], references: [id], onDelete: SetNull)
@@ -1811,6 +1816,39 @@ model RecentPin {
 
   @@unique([userKey, taskId])
   @@index([userKey, createdAt])
+  @@index([taskId])
+}
+
+// A run flagged its result for the user (docs/architecture/inbox.md "Flagged runs"): the agent
+// wrote .needs-attention.json ({ level, reason, key? }). Shown in the Inbox as run_flag:<id> until
+// the user marks it dealt with or dismisses it. One row per problem: a later run of the same
+// schedule (scheduleId = the recurring template) raising the same `key` while it's open updates
+// this row (taskId moves to that run, count + 1) instead of adding another. Pure rules in
+// src/lib/run-flags.ts, DB in src/lib/run-flags-store.ts.
+model RunFlag {
+  id            String    @id @default(cuid())
+  // The run currently holding the flag (the latest one that raised it).
+  taskId        String
+  task          Task      @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  // The recurring template the run came from; null for a one-off task.
+  scheduleId    String?
+  // What problem it is: the agent's key, else the normalised reason.
+  key           String
+  // "attention" | "urgent"
+  level         String
+  reason        String
+  // How many runs raised it while it was open.
+  count         Int       @default(1)
+  // "open" | "dealt_with" | "dismissed"
+  status        String    @default("open")
+  firstRaisedAt DateTime  @default(now())
+  lastRaisedAt  DateTime  @default(now())
+  resolvedAt    DateTime?
+  // Who / where it was resolved ("Inbox", "MCP · laptop", "Marked done").
+  resolvedVia   String?
+  resolvedNote  String?
+
+  @@index([status, scheduleId, key])
   @@index([taskId])
 }
 

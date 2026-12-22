@@ -110,7 +110,7 @@ describe("list_inbox and get_inbox_item", () => {
       `team_stage:${stage.id}`, `tool_request:${tool.id}`, `voice_rule:${voice.id}`,
     ].sort());
     assert.equal(r.data.needsYou, 6);
-    assert.deepEqual(r.data.counts, { all: 6, approval: 5, proposal: 1, review: 0, question: 0 });
+    assert.deepEqual(r.data.counts, { all: 6, approval: 5, flagged: 0, proposal: 1, review: 0, question: 0 });
     // Finished work waits in In Review, not in the Inbox; it is only listed when asked for.
     const reviews = await call("list_inbox", { type: "review" });
     assert.deepEqual(reviews.data.items.map((i: { id: string }) => i.id), [`review:${review.id}`]);

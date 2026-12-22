@@ -11,6 +11,8 @@ import type { App } from "@slack/bolt";
 import type { WebClient } from "@slack/web-api";
 import { prisma } from "../lib/db";
 import { DEFAULT_APP_HOST } from "../lib/app-host";
+import { hasOpenFlag, runFlagNotice } from "../lib/run-flags";
+import { openRunFlagForTask } from "../lib/run-flags-store";
 import { AUTH_REQUIRED_SETTING_KEY, normalizeEmail, parseAuthRequired } from "../lib/auth/policy";
 import { getEnabledPlugins } from "../lib/workload-settings";
 import { resolveAssistantModel, traceAssistant } from "../lib/assistant-http";
@@ -282,9 +284,14 @@ export function startNotificationPoller(client: WebClient): () => void {
         const label = task.status === "no_changes" ? "finished with no code changes" : isDone ? "completed" : task.status === "killed" ? "was cancelled" : task.status === "timedout" ? "timed out" : "failed";
         const outputText = (task.logs as { content: string }[]).map((l) => l.content.trim()).filter(Boolean).join("\n\n");
         const appUrl = await getAppUrl();
+        // The run flagged its result for the user (src/lib/run-flags.ts): say so first.
+        const flag = hasOpenFlag(task) ? await openRunFlagForTask(prisma, task.id) : null;
+        const flagEmoji = flag ? (flag.level === "urgent" ? ":rotating_light:" : ":warning:") : "";
 
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const blocks: any[] = [{ type: "section", text: { type: "mrkdwn", text: `${emoji} *${escapeMrkdwn(task.title)}* ${label}.` } }];
+        const blocks: any[] = [];
+        if (flag) blocks.push({ type: "section", text: { type: "mrkdwn", text: `${flagEmoji} *${escapeMrkdwn(runFlagNotice(flag))}*\n_It's in your Inbox until you mark it as dealt with._` } });
+        blocks.push({ type: "section", text: { type: "mrkdwn", text: `${emoji} *${escapeMrkdwn(task.title)}* ${label}.` } });
         if (outputText) blocks.push({ type: "section", text: { type: "mrkdwn", text: escapeMrkdwn(truncateForSlack(outputText)) } });
         blocks.push({ type: "divider" });
         blocks.push({ type: "context", elements: [{ type: "mrkdwn", text: `<${appUrl}/tasks/${task.id}|View full task →>` }] });
@@ -293,7 +300,7 @@ export function startNotificationPoller(client: WebClient): () => void {
           channel: watch.channelId,
           // Rows carried over from the old bot's DMs have the channel id as their "thread".
           ...(watch.threadTs !== watch.channelId ? { thread_ts: watch.threadTs } : {}),
-          text: `${emoji} Task ${task.title} ${label}.`,
+          text: flag ? `${flagEmoji} ${runFlagNotice(flag)} (task ${task.title} ${label})` : `${emoji} Task ${task.title} ${label}.`,
           blocks,
         });
         await prisma.slackTaskWatch.update({ where: { id: watch.id }, data: { notified: true } });

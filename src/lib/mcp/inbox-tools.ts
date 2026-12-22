@@ -27,7 +27,9 @@ const listInboxTool: Tool = {
   access: "read",
   annotations: { readOnlyHint: true },
   description:
-    "Everything waiting for a human, newest first: team stage approvals and tool requests (tasks awaiting_approval), " +
+    "Everything waiting for a human, urgent items first, then newest first: team stage approvals and tool requests (tasks awaiting_approval), " +
+    "runs that flagged their result for you (kind run_flag, type flagged: the reason as the title, level \"attention\" or \"urgent\", " +
+    "the run's result and its task — open until you mark it dealt with, even when the run changed no code), " +
     "pending proposals from agents, agents' learned notes and self-review suggestions (kind agent_suggestion: an edit to the " +
     "agent's own instructions or learned notes, with the diff, the evidence and a warning when it loosens a restriction), and your assistant-chat actions waiting " +
     "for Approve / Reject (kind chat_action: summary title and lines, destructive, the conversation it came from). Each item " +
@@ -89,8 +91,8 @@ const decideInboxItemTool: Tool = {
   annotations: { destructiveHint: false, idempotentHint: false },
   description:
     "Carries out one decision on an item from list_inbox, exactly like its buttons in the app. \"approve\" is its primary " +
-    "action (approve a team stage, approve/retry a tool request, mark a review done, accept a proposal); \"reject\" the " +
-    "secondary one (revise a stage, decline a tool request, request changes, dismiss a proposal, reject an agent's self-review " +
+    "action (approve a team stage, approve/retry a tool request, mark a review done, accept a proposal, mark a flagged run dealt " +
+    "with); \"reject\" the secondary one (dismiss a flagged run, revise a stage, decline a tool request, request changes, dismiss a proposal, reject an agent's self-review " +
     "suggestion — feedback is the reason; to approve one with edited text use decide_agent_suggestion —, reject a chat action); a chat " +
     "action is approved or rejected exactly like its card in the chat — it runs and its result is posted back into that " +
     "conversation (you can't decide one from a task run or from inside the assistant chat itself); \"reply\" sends feedback " +
@@ -98,7 +100,7 @@ const decideInboxItemTool: Tool = {
     "requests and replies (get_inbox_item says which). Check the item with get_inbox_item first and confirm with the user " +
     "before deciding. Refused from a task run's own MCP session (per-run token) when that run is the task the item is about, " +
     "part of it, or owned by / a cycle of the agent that produced it — an agent never approves its own requests — and from " +
-    "every agent run. Self-review suggestions (agent_suggestion) and chat actions are refused from every task run.",
+    "every agent run. Self-review suggestions (agent_suggestion), flagged runs (run_flag) and chat actions are refused from every task run.",
   inputSchema: {
     type: "object",
     properties: {
@@ -122,6 +124,10 @@ const decideInboxItemTool: Tool = {
     if (parseInboxId((args as { id?: unknown }).id)?.kind === "chat_action") {
       if (callerTaskId) throw new McpToolError("Chat actions are approved by the user only — a task run can't approve or reject one.");
       if (c.via === "the assistant") throw new McpToolError("The assistant can't approve its own prepared actions — the user approves or rejects them on the card in the chat (or in the Inbox).");
+    }
+    // A flagged run is there for the user to see: no run may close one for them.
+    if (parseInboxId((args as { id?: unknown }).id)?.kind === "run_flag" && callerTaskId) {
+      throw new McpToolError("decide_inbox_item refused: a flagged run is dealt with by the user only — a task run can't close one.");
     }
     // An agent's self-review suggestion changes how an agent behaves: the user's call only.
     if (parseInboxId((args as { id?: unknown }).id)?.kind === "agent_suggestion" && callerTaskId) {

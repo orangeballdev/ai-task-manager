@@ -18,7 +18,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { AlertTriangle, Brain, CheckCircle2, Columns2, Hand, HelpCircle, Inbox as InboxIcon, Lightbulb, List, ListFilter, Mail, MailOpen, MessageSquare, PenLine, Send, Sparkles, Wrench, X } from "lucide-react";
+import { AlertTriangle, Brain, CheckCircle2, Columns2, Flag, Hand, HelpCircle, Inbox as InboxIcon, Lightbulb, List, ListFilter, Mail, MailOpen, MessageSquare, PenLine, Send, Sparkles, Wrench, X } from "lucide-react";
 import {
   ALWAYS_ALLOW_ACTION,
   NO_INBOX_FILTERS,
@@ -73,6 +73,7 @@ const TONE_CLASS: Record<InboxItem["tone"], string> = {
 };
 
 function KindIcon({ item, className }: { item: InboxItem; className?: string }) {
+  if (item.kind === "run_flag") return <Flag className={className} />;
   if (item.kind === "chat_action") return <MessageSquare className={className} />;
   if (item.kind === "tool_request") return <Wrench className={className} />;
   if (item.kind === "memory_note") return <Brain className={className} />;

@@ -8,8 +8,9 @@ import {
   AlertTriangle, Bot, CalendarClock, CheckCircle2, ClipboardList, Clock, ExternalLink, FileText, FolderOpen,
   GitBranch, GitCommitHorizontal, GitPullRequest, Info, MinusCircle, Pencil, PlayCircle, Repeat, ScrollText,
   ListTree, SquareTerminal, Tag, Users, Eye, StickyNote, Clapperboard, Database,
-  Package, Settings2, Brain, SlidersHorizontal, ShieldCheck,
+  Package, Settings2, Brain, SlidersHorizontal, ShieldCheck, Flag,
 } from "lucide-react";
+import { openRunFlagForTask } from "@/lib/run-flags-store";
 import { taskMemoryStats } from "@/lib/repo-memory";
 import { taskPreferenceStats } from "@/lib/user-preferences";
 import { formatCost, formatTokens } from "@/lib/token-cost";
@@ -218,6 +219,9 @@ export default async function TaskDetailPage({ params, searchParams }: { params:
     isSmartPick = source === "smart";
     displayProvider = isSmartPick ? null : resolved;
   }
+
+  // The run flagged its result for the user (src/lib/run-flags.ts): its reason, as a banner.
+  const openFlag = task.flagLevel ? await openRunFlagForTask(prisma, task.id).catch(() => null) : null;
 
   const TERMINAL_STATUSES_FOR_DURATION = ["completed", "no_changes", "failed", "killed", "timedout"] as const;
   // In Review <-> Done is the one board move a user makes by hand (same rule as the
@@ -846,6 +850,14 @@ export default async function TaskDetailPage({ params, searchParams }: { params:
           {!task.prUrl && task.prError && (
             <Banner tone="warning" icon={<AlertTriangle className="size-4" />}>
               PR creation failed: {task.prError}
+            </Banner>
+          )}
+          {openFlag && (
+            <Banner tone={openFlag.level === "urgent" ? "danger" : "warning"} icon={<Flag className="size-4" />}>
+              <strong>{openFlag.level === "urgent" ? "Urgent: " : "Flagged for your attention: "}</strong>
+              {openFlag.reason}
+              {openFlag.count > 1 ? ` (raised by ${openFlag.count} runs)` : ""}
+              {" "}<Link href="/inbox" className="underline">Deal with it in the Inbox</Link>
             </Banner>
           )}
           {task.status === "no_changes" && (

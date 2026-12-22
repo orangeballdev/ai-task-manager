@@ -16,7 +16,7 @@ const EMPTY: InboxListing = {
   items: [],
   needsYou: 0,
   unread: 0,
-  counts: { all: 0, approval: 0, proposal: 0, review: 0, question: 0 },
+  counts: { all: 0, approval: 0, flagged: 0, proposal: 0, review: 0, question: 0 },
   sources: [],
   workloads: [],
   repos: [],

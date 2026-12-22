@@ -66,6 +66,26 @@ export const APPROVALS_DOC = {
     "aren't covered: a repository's `.mcp.json` and the Claude account's own connectors are ignored, but servers in " +
     "Codex's own configuration are not.",
 
+  flaggedIntro:
+    "Not everything that needs you is a request. A run can **flag its result** for your attention: a daily health check that " +
+    "finds a serious problem it can't fix in code, or can't read the monitoring data at all. Without a flag, a run that " +
+    "changed no code goes straight to Done, where nobody looks. With one:",
+  flagged: [
+    "an item lands in your [Inbox](/inbox) (type **Flagged**) with the run's reason, its result and a link to the task. **Urgent** flags come first;",
+    "the task stays in **In Review** on the board, even when it made no changes, with a *Needs attention* or *Urgent* badge;",
+    "email and Slack notifications say the run was flagged. A flagged run is emailed even when emails for completed tasks are off (email notifications themselves must be on);",
+    "if the same scheduled task raises the same problem again while its flag is still open, that item is updated (and shows how many runs raised it) instead of a new one being added every day.",
+  ],
+  flaggedAfter:
+    "**Mark as dealt with** (or **Dismiss**) closes the item, and a run that made no changes then moves on to Done. Marking " +
+    "the task done on the board does the same. Closing it does nothing else, and flagging can't approve anything, change a " +
+    "task's permissions or start other work. **Reply** sends the task a follow-up, which runs it again and leaves the flag " +
+    "open. Agents are told to flag only what you need to know or do, never a routine \"all is well\": they write a small " +
+    "`.needs-attention.json` file with the level (`attention` or `urgent`) and a reason of at most 300 characters, and the " +
+    "app ignores a file that isn't exactly that. Only you can close a flag: a task run can't, through MCP or otherwise. Over " +
+    "the API it's `GET /api/v1/inbox?type=flagged` and `POST /api/v1/inbox/decide` with id `run_flag:<id>`; over MCP, " +
+    "`list_inbox` and `decide_inbox_item`.",
+
   auditIntro:
     "Every request is recorded with what would happen, the rules behind it, the decision, the note, who decided and " +
     "where (Inbox, task page, API key, MCP token) and when an approval was used. See it on Settings → Rules & " +
@@ -105,6 +125,10 @@ export function approvalsDocsMarkdown(origin: string): string {
       "## What the agent sees",
       d.agentIntro,
       d.agentNote,
+      "## Flagged runs",
+      d.flaggedIntro,
+      mdList(d.flagged),
+      d.flaggedAfter,
       "## Audit log",
       d.auditIntro,
       "## API and MCP",

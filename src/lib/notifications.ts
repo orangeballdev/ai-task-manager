@@ -2,6 +2,14 @@ import { SESClient, SendEmailCommand } from "@aws-sdk/client-ses";
 import nodemailer from "nodemailer";
 import { DEFAULT_APP_HOST } from "./app-host";
 import { resolveEmailTransport, type EmailTransportConfig } from "./email-transport";
+import { runFlagLevelLabel, runFlagNotice, runFlagSubjectPrefix } from "./run-flags";
+
+/** A run's flag for the user (src/lib/run-flags.ts), shown at the top of its notification. */
+export interface NotificationFlag {
+  level: string;
+  reason: string;
+  count?: number | null;
+}
 
 function buildHtmlEmail(params: {
   event: "completed" | "failed";
@@ -13,12 +21,23 @@ function buildHtmlEmail(params: {
   estimatedCost?: number;
   provider?: string;
   model?: string;
+  flag?: NotificationFlag | null;
 }): string {
-  const { event, taskTitle, taskUrl, lastMessage, inputTokens, outputTokens, estimatedCost, provider, model } = params;
+  const { event, taskTitle, taskUrl, lastMessage, inputTokens, outputTokens, estimatedCost, provider, model, flag } = params;
   const isCompleted = event === "completed";
-  const statusColor = isCompleted ? "#22c55e" : "#ef4444";
-  const statusText = isCompleted ? "Completed" : "Failed";
-  const statusBg = isCompleted ? "#052e16" : "#2d0a0a";
+  const urgent = flag?.level === "urgent";
+  const statusColor = flag ? (urgent ? "#ef4444" : "#f59e0b") : isCompleted ? "#22c55e" : "#ef4444";
+  const statusText = flag ? runFlagLevelLabel(flag.level) : isCompleted ? "Completed" : "Failed";
+  const statusBg = flag ? (urgent ? "#2d0a0a" : "#2d1f05") : isCompleted ? "#052e16" : "#2d0a0a";
+
+  const flagHtml = flag
+    ? `
+      <div style="margin:0 0 20px;padding:16px;background:${statusBg};border-left:3px solid ${statusColor};border-radius:4px;">
+        <p style="margin:0 0 8px;font-size:11px;font-weight:600;letter-spacing:0.08em;text-transform:uppercase;color:${statusColor};">Flagged for your attention${flag.count && flag.count > 1 ? ` · raised by ${flag.count} runs` : ""}</p>
+        <p style="margin:0;font-size:15px;line-height:1.6;color:#f8fafc;white-space:pre-wrap;">${escapeHtml(flag.reason)}</p>
+        <p style="margin:8px 0 0;font-size:12px;color:#94a3b8;">It's in your Inbox until you mark it as dealt with.</p>
+      </div>`
+    : "";
 
   const lastMessageHtml = lastMessage
     ? `
@@ -93,11 +112,12 @@ function buildHtmlEmail(params: {
             <td style="background:#1e293b;border-radius:12px;border:1px solid #334155;overflow:hidden;">
               <div style="padding:28px 32px;">
                 <p style="margin:0 0 6px;font-size:12px;font-weight:600;letter-spacing:0.08em;text-transform:uppercase;color:#64748b;">
-                  Task ${statusText}
+                  ${flag ? `Task ${isCompleted ? "completed" : "failed"} · flagged` : `Task ${statusText}`}
                 </p>
                 <h1 style="margin:0 0 20px;font-size:22px;font-weight:700;color:#f8fafc;line-height:1.3;">
                   ${escapeHtml(taskTitle)}
                 </h1>
+                ${flagHtml}
                 <p style="margin:0;font-size:15px;color:#94a3b8;line-height:1.6;">
                   ${isCompleted
                     ? "Your task has been completed successfully by the AI agent."
@@ -127,6 +147,12 @@ function buildHtmlEmail(params: {
   </table>
 </body>
 </html>`;
+}
+
+/** The task email's subject: a flagged run says so first ("[Urgent] Task completed: …"). */
+export function taskNotificationSubject(event: "completed" | "failed", title: string, flag?: Pick<NotificationFlag, "level"> | null): string {
+  const base = event === "completed" ? `Task completed: ${title}` : `Task failed: ${title}`;
+  return flag ? `${runFlagSubjectPrefix(flag.level)}${base}` : base;
 }
 
 function escapeHtml(str: string): string {
@@ -246,26 +272,27 @@ export async function sendTaskNotification(
     model?: string | null;
   },
   lastAIMessage?: string,
-  appHost?: string
+  appHost?: string,
+  /** The run flagged its result for the user: said first in the subject and body, and sent even
+   * when completed-task emails are off (the run itself asked for the user's attention). */
+  flag?: NotificationFlag | null,
 ): Promise<NotificationResult> {
   if (!notif.emailEnabled) return { sent: false, reason: "Email notifications are disabled in settings" };
   if (!notif.emailAddress) return { sent: false, reason: "No notification email address configured in settings" };
   if (notif.transport.kind === "none") return { sent: false, reason: notif.transport.reason };
-  if (event === "completed" && !notif.onCompleted) return { sent: false, reason: "Notifications for completed tasks are disabled in settings" };
+  if (event === "completed" && !notif.onCompleted && !flag) return { sent: false, reason: "Notifications for completed tasks are disabled in settings" };
   if (event === "failed" && !notif.onFailed) return { sent: false, reason: "Notifications for failed tasks are disabled in settings" };
 
-  const subject =
-    event === "completed"
-      ? `Task completed: ${task.title}`
-      : `Task failed: ${task.title}`;
+  const subject = taskNotificationSubject(event, task.title, flag);
 
   const baseUrl = `http://${appHost || DEFAULT_APP_HOST}`.replace(/\/$/, "");
   const taskUrl = `${baseUrl}/tasks/${task.id}`;
 
-  const plainText =
+  const flagText = flag ? `${runFlagNotice(flag)}\nIt's in your Inbox until you mark it as dealt with.\n\n` : "";
+  const plainText = flagText + (
     event === "completed"
       ? `Your task "${task.title}" has completed successfully.\n${lastAIMessage ? `\nAI summary:\n${lastAIMessage}\n` : ""}\nView task: ${taskUrl}`
-      : `Your task "${task.title}" has failed.\n${lastAIMessage ? `\nLast message:\n${lastAIMessage}\n` : ""}\nView task: ${taskUrl}`;
+      : `Your task "${task.title}" has failed.\n${lastAIMessage ? `\nLast message:\n${lastAIMessage}\n` : ""}\nView task: ${taskUrl}`);
 
   const htmlBody = buildHtmlEmail({
     event,
@@ -277,6 +304,7 @@ export async function sendTaskNotification(
     estimatedCost: task.estimatedCost ?? undefined,
     provider: task.provider,
     model: task.model ?? undefined,
+    flag,
   });
 
   await sendEmail(notif.emailAddress, subject, plainText, htmlBody, notif.transport);

@@ -12,6 +12,7 @@ import { deriveAlias } from "@/lib/repos";
 import { recordTaskReview } from "@/lib/task-evaluation";
 import { recordAgentFeedback } from "@/lib/agent-self-review-store";
 import { triggerMemoryExtraction } from "@/lib/repo-memory-runtime";
+import { resolveTaskRunFlags } from "@/lib/run-flags-store";
 import { REVIEW_ONLY_RUN_REFUSAL, parseReviewMetadata } from "@/lib/review-only";
 
 export async function GET(_: NextRequest, { params }: { params: Promise<{ id: string }> }) {
@@ -194,6 +195,9 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     ...(nextRepos && { repos: { deleteMany: {}, create: nextRepos } }),
     ...reviewMeta.columns,
   };
+
+  // Marking a flagged run done (dragging it to Done) deals with its flag, so the Inbox item goes too.
+  if (approving) await resolveTaskRunFlags(prisma, id, "Marked done");
 
   const task = shouldKillRunning
     ? (await prisma.$transaction([

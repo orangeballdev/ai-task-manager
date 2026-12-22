@@ -145,6 +145,8 @@ export interface Task {
   reviewOnly?: boolean;
   /** Hidden from the board's To Do column (display only; see Board Settings → "Show hidden tasks"). */
   hiddenOnBoard?: boolean;
+  /** "attention" | "urgent" while the task holds an open run flag (src/lib/run-flags.ts); keeps it out of Done. */
+  flagLevel?: string | null;
   /** Review metadata for review-only tickets — repo URL, branch, commit SHAs (JSON array) and PR link. */
   reviewRepo?: string | null;
   reviewBranch?: string | null;

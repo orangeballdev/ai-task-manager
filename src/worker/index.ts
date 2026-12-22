@@ -113,6 +113,8 @@ import {
 } from "../lib/approval-gates-runtime";
 import { latestRunStart } from "../lib/run-history-runtime";
 import { isInternalPlanningRun } from "../lib/approval-rules";
+import { buildRunFlagPromptSection } from "../lib/run-flags";
+import { collectRunFlag, type CollectedRunFlag } from "../lib/run-flags-store";
 import { buildLibraryPrompt, buildLibrarySaveSection, libraryFilesForWorkload, LIBRARY_SAVE_FILE, LIBRARY_SAVE_PROCESSED_FILE, parseLibrarySaveRequests } from "../lib/library";
 import { getLibraryDir, libraryFilePath, listLibraryFiles, presentOnDisk, saveLibraryFileFromPath } from "../lib/library-store";
 import { HEARTBEAT_INTERVAL_MS, HEARTBEAT_PING_MS, HEARTBEAT_STALE_MS, runnableWorkloads } from "../lib/capabilities";
@@ -1662,6 +1664,10 @@ async function runTaskOnce(taskId: string) {
   // Where output/ ends up, and how to keep something for later tasks (.library-save.json,
   // saved after the run by saveRequestedLibraryFiles()).
   const librarySavePrompt = isRebaseOnly || isReviewPr ? "" : buildLibrarySaveSection();
+  // How to flag the result for the user (.needs-attention.json, read after a successful run by
+  // collectRunFlag()), so a finding from a run that changed nothing doesn't sit unseen in Done.
+  // Not for maintenance passes or an agent's planning cycles. See src/lib/run-flags.ts.
+  const runFlagPrompt = isRebaseOnly || isReviewPr || isInternalPlanningRun(task.labels) ? "" : buildRunFlagPromptSection(getWorkspacePath(taskId));
   // Approval rules: which actions this task must ask the user for (and how), and — once — what
   // the user decided about what it asked. See src/lib/approval-gates-runtime.ts.
   let approvalSections: string[] = [];
@@ -1673,7 +1679,7 @@ async function runTaskOnce(taskId: string) {
   } catch (err) {
     await log(taskId, `Couldn't prepare the approval-rule instructions, continuing without them: ${err instanceof Error ? err.message : String(err)}`, "error");
   }
-  for (const section of [toolsPrompt, libraryPrompt, skillsPrompt, voicePrompt, fileRequestsPrompt, librarySavePrompt, ...toolRequestSections, ...approvalSections, LONG_RUNNING_COMMANDS_GUIDANCE]) {
+  for (const section of [toolsPrompt, libraryPrompt, skillsPrompt, voicePrompt, fileRequestsPrompt, librarySavePrompt, runFlagPrompt, ...toolRequestSections, ...approvalSections, LONG_RUNNING_COMMANDS_GUIDANCE]) {
     if (section) prompt.system = `${prompt.system}\n\n${section}`;
   }
 
@@ -2547,6 +2553,17 @@ async function runTaskOnce(taskId: string) {
       }
     } else {
       const finalStatus = noChangesOnly ? "no_changes" : "completed";
+      // The run flagged its result for the user (.needs-attention.json): recorded before the
+      // status flips, so the board, the Inbox and the Slack poller see it together. A flagged run
+      // stays in In Review until the flag is dealt with. Never fails the run.
+      let runFlag: CollectedRunFlag | null = null;
+      if (!isRebaseOnly && !isReviewPr && !isInternalPlanningRun(task.labels)) {
+        try {
+          runFlag = await collectRunFlag(prisma, task, getWorkspacePath(taskId), (m, level) => log(taskId, m, level ?? "system"));
+        } catch (err) {
+          await log(taskId, `Couldn't record the run's flag: ${err instanceof Error ? err.message : String(err)}`, "error");
+        }
+      }
       await prisma.task.update({ where: { id: taskId }, data: { status: finalStatus, failedAttempts: 0 } });
       // Repo memory: a run that succeeded after failing is a learning moment (background).
       if (!noChangesOnly && task.failedAttempts > 0) {
@@ -2644,7 +2661,7 @@ async function runTaskOnce(taskId: string) {
         const notif = await getNotificationSettings(prisma);
         const appHost = await getAppHost(prisma);
         const freshTask = await prisma.task.findUnique({ where: { id: taskId } });
-        const notifResult = await sendTaskNotification(notif, "completed", { ...(freshTask ?? task), provider: providerName }, lastAIMessage, appHost);
+        const notifResult = await sendTaskNotification(notif, "completed", { ...(freshTask ?? task), provider: providerName }, lastAIMessage, appHost, runFlag);
         if (notifResult.sent) {
           await log(taskId, `Notification sent to ${notif.emailAddress}`, "system");
         } else {

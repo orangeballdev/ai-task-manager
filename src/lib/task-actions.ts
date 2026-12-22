@@ -28,6 +28,7 @@ import { AWAITING_APPROVAL_STATUS, addressFollowUpToMember, approveStage, liveMe
 import { applyFileReviews, fileChangesContext, parseFileReviews, resumeStageForChanges, type FileReviewInput } from "@/lib/file-review";
 import { readStoredManifest } from "@/lib/output-manifest";
 import { planReviewDecision } from "@/lib/review-only";
+import { resolveRunFlagById, resolveTaskRunFlags, type RunFlagResolution } from "@/lib/run-flags-store";
 import {
   REVIEW_ONLY_CHANGES_REFUSAL,
   REVIEW_ONLY_RUN_REFUSAL,
@@ -821,6 +822,8 @@ export async function reviewTask(
     return requestTaskChanges(id, text);
   }
   const note = text ? `[${decision === "approve" ? "Approved" : "Reopened"} via ${via}] ${text}` : null;
+  // Marking a flagged run done deals with its flag (src/lib/run-flags.ts).
+  if (plan.reviewStatus === "done") await resolveTaskRunFlags(prisma, id, `Marked done via ${via}`);
   const updated = await prisma.task.update({
     where: { id },
     data: {
@@ -836,6 +839,27 @@ export async function reviewTask(
     if (text) triggerPreferenceLearning({ kind: "review_feedback", text }, { taskId: id });
   }
   return { ok: true, value: updated };
+}
+
+/**
+ * Close a flagged run's Inbox item (run_flag): `dealt_with` ("Mark as dealt with") or `dismissed`.
+ * Clears the task's flagLevel, so a no_changes run moves on to Done; a run with changes stays in
+ * In Review for its own review. Nothing else happens — it doesn't approve, re-run or start anything.
+ */
+export async function resolveRunFlag(
+  id: string,
+  resolution: RunFlagResolution,
+  opts: { via?: string | null; note?: string | null } = {},
+): Promise<ActionResult<{ id: string; taskId: string; status: string }>> {
+  const r = await resolveRunFlagById(prisma, id, resolution, opts);
+  if (!r) return fail(404, "not_found", `No flagged run found with id '${id}'.`);
+  if (r.alreadyClosed) return fail(409, "already_decided", `This flag was already ${r.flag.status === "dismissed" ? "dismissed" : "dealt with"}.`);
+  if (opts.note?.trim()) {
+    const task = await prisma.task.findUnique({ where: { id: r.flag.taskId }, select: { notes: true } });
+    const line = `[Flag ${resolution === "dismissed" ? "dismissed" : "dealt with"} via ${opts.via ?? "Inbox"}] ${opts.note.trim()}`;
+    await prisma.task.update({ where: { id: r.flag.taskId }, data: { notes: [task?.notes, line].filter(Boolean).join("\n\n") } }).catch(() => {});
+  }
+  return { ok: true, value: { id: r.flag.id, taskId: r.flag.taskId, status: r.flag.status } };
 }
 
 export type TeamApprovalDecision = "approve" | "revise";

@@ -278,15 +278,15 @@ export const MCP_USE_CASES: { id: string; title: string; intro: string; prompts:
     id: "inbox",
     title: "Work through your Inbox",
     intro:
-      "list_inbox returns everything waiting for you, newest first — team stages to approve, tool requests, actions approval rules stopped, " +
+      "list_inbox returns everything waiting for you, urgent items first, then newest first — runs that flagged their result for you, team stages to approve, tool requests, actions approval rules stopped, " +
       "proposals from agents, notes agents want to remember and your assistant-chat actions waiting for Approve / Reject — each with the agent, task " +
       "or conversation it comes from, its workload and repos, a summary, the full content, whether you've read it and the actions it offers, plus needsYou " +
-      "(the total waiting), unread and counts by type. Filter by type (approval, proposal, review, question), agent, task, workload, repo or unread. " +
+      "(the total waiting), unread and counts by type. Filter by type (approval, flagged, proposal, review, question), agent, task, workload, repo or unread. " +
       "Finished tasks stay in the In Review column rather than the Inbox; type review lists them. " +
       "get_inbox_item reads one item in full — the complete draft or stage output, its agent and task, and which decisions need feedback — without " +
       "marking it read. " +
       "list_agents and get_agent show each agent's live status (Working, Idle, Needs you, Blocked) and how many Inbox items it has. decide_inbox_item carries out one " +
-      "decision exactly like the Inbox's buttons: approve (Approve, Retry, Mark done, Accept), reject (Request changes, Decline, " +
+      "decision exactly like the Inbox's buttons: approve (Approve, Retry, Mark done, Accept, Mark as dealt with), reject (Request changes, Decline, " +
       "Dismiss) or reply (a message to the task's agent), with optional feedback — required for change requests and replies. A chat action " +
       "is approved or rejected exactly like its card in the chat (it runs and the result goes back into that conversation); the assistant can't " +
       "approve its own prepared actions, and neither can a task run. In the " +

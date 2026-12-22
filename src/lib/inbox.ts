@@ -2,8 +2,9 @@
 // requests (tasks awaiting_approval), approval requests raised by approval rules ("push to
 // main", "post publicly", "send a customer reply" — src/lib/approval-rules.ts), finished tasks
 // In Review, agent proposals, memory notes agents want to keep (src/lib/agent-memory.ts), the
-// caller's assistant-chat actions waiting for Approve / Reject (chat_action), and (an extension
-// point, no producer yet) agent questions.
+// caller's assistant-chat actions waiting for Approve / Reject (chat_action), runs that flagged
+// their result for the user (run_flag — src/lib/run-flags.ts), and (an extension point, no
+// producer yet) agent questions.
 //
 // Every item carries its workload and repo aliases (the Workload / Repository filters), and a
 // read flag per user (like email: opening marks it read, deciding removes it).
@@ -32,18 +33,19 @@ import { deriveAlias, type ActionSummary } from "./assistant";
 // ---------------------------------------------------------------------------------------
 
 /** The filter chips: what kind of attention an item needs. */
-export const INBOX_TYPES = ["approval", "proposal", "review", "question"] as const;
+export const INBOX_TYPES = ["approval", "flagged", "proposal", "review", "question"] as const;
 export type InboxType = (typeof INBOX_TYPES)[number];
 
 export const INBOX_TYPE_LABELS: Record<InboxType, string> = {
   approval: "Approvals",
+  flagged: "Flagged",
   proposal: "Proposals",
   review: "To review",
   question: "Questions",
 };
 
 /** Where an item comes from. Each kind maps to one type and one way of deciding it. */
-export const INBOX_KINDS = ["team_stage", "tool_request", "rule_approval", "memory_note", "agent_suggestion", "voice_rule", "chat_action", "review", "proposal", "question"] as const;
+export const INBOX_KINDS = ["team_stage", "tool_request", "rule_approval", "memory_note", "agent_suggestion", "voice_rule", "chat_action", "run_flag", "review", "proposal", "question"] as const;
 export type InboxKind = (typeof INBOX_KINDS)[number];
 
 export const KIND_TYPE: Record<InboxKind, InboxType> = {
@@ -54,6 +56,7 @@ export const KIND_TYPE: Record<InboxKind, InboxType> = {
   agent_suggestion: "approval",
   voice_rule: "approval",
   chat_action: "approval",
+  run_flag: "flagged",
   review: "review",
   proposal: "proposal",
   question: "question",
@@ -159,6 +162,8 @@ export interface InboxItem {
   alwaysAllow?: AlwaysAllowTarget | null;
   /** rule_approval on an external tool: the exact call, laid out, and what each decision does. */
   call?: (ExternalCallView & { approve: string; reject: string; why: string }) | null;
+  /** run_flag: how pressing it is. Urgent items sort to the top of the Inbox. */
+  level?: "attention" | "urgent" | null;
   /** It deletes / cancels something that can't be undone (shown with a warning). */
   destructive?: boolean;
   /** Whether the caller has opened it since it last changed (set by the store per user; absent = unread). */
@@ -344,6 +349,59 @@ export function reviewItem(row: InboxTaskRow, agent: InboxAgentRef | null): Inbo
       reply: { decision: "reply", label: "Reply", feedback: "required", done: "Follow-up sent" },
     },
     replyPlaceholder: agent ? replyTo(agent, "") : "Ask for a follow-up…",
+  };
+}
+
+/** An open RunFlag (src/lib/run-flags.ts): a run flagged its result for the user. */
+export interface InboxRunFlagRow {
+  id: string;
+  taskId: string;
+  scheduleId: string | null;
+  level: string;
+  reason: string;
+  count: number;
+  firstRaisedAt: Date | string;
+  lastRaisedAt: Date | string;
+}
+
+const iso = (d: Date | string) => new Date(d).toISOString();
+
+/**
+ * A flagged run → one item: the run's reason as the title, its result under it (withTaskResults),
+ * and a link to the task. "Mark as dealt with" / "Dismiss" close it (nothing else happens); Reply
+ * sends the task a follow-up. Its version is when it was last raised, so a repeat from the same
+ * schedule makes it unread again.
+ */
+export function runFlagItem(f: InboxRunFlagRow, task: InboxTaskRow | null, agent: InboxAgentRef | null): InboxItem {
+  const urgent = f.level === "urgent";
+  const repeat = f.count > 1 ? ` Raised by ${f.count} runs since ${iso(f.firstRaisedAt).slice(0, 10)}.` : "";
+  const from = task ? `“${clip(task.title, 120)}”${f.scheduleId ? " (scheduled)" : ""}` : "A run";
+  return {
+    id: `run_flag:${f.id}`,
+    kind: "run_flag",
+    type: "flagged",
+    tag: `${urgent ? "Urgent" : "Needs attention"}${f.count > 1 ? ` · ${f.count}×` : ""}`,
+    title: clip(f.reason, 300),
+    summary: clip(`${from} flagged this for you.${repeat}`, SUMMARY_LIMIT),
+    body: [
+      f.reason,
+      `${from} flagged its result as ${urgent ? "urgent" : "needing your attention"}.${repeat}`,
+      "Mark it as dealt with once you've handled it. That only closes this item: it doesn't approve, re-run or start anything.",
+    ].join("\n\n"),
+    preview: null,
+    createdAt: iso(f.lastRaisedAt),
+    tone: urgent ? "bad" : "needs",
+    level: urgent ? "urgent" : "attention",
+    agent,
+    task: task ? taskRef(task) : null,
+    ...taskFacets(task),
+    href: task ? `/tasks/${task.id}` : "/inbox",
+    actions: {
+      primary: { decision: "approve", label: "Mark as dealt with", feedback: "optional", done: "Dealt with" },
+      secondary: { decision: "reject", label: "Dismiss", feedback: "optional", done: "Dismissed" },
+      reply: task ? { decision: "reply", label: "Reply", feedback: "required", done: "Follow-up sent" } : null,
+    },
+    replyPlaceholder: task ? "A note, or a follow-up for the task (Reply runs it again)…" : "A note (optional)…",
   };
 }
 
@@ -820,9 +878,16 @@ export function isInboxDecision(v: unknown): v is InboxDecision {
   return typeof v === "string" && (INBOX_DECISIONS as readonly string[]).includes(v);
 }
 
-/** Newest first; ties by id so the order is stable between polls. */
+/** Whether an item is urgent (a run flagged as urgent) — those come first. */
+export const isUrgentItem = (item: Pick<InboxItem, "level">): boolean => item.level === "urgent";
+
+/** Urgent items first, then newest first; ties by id so the order is stable between polls. */
 export function sortInbox(items: InboxItem[]): InboxItem[] {
-  return [...items].sort((a, b) => (b.createdAt < a.createdAt ? -1 : b.createdAt > a.createdAt ? 1 : a.id < b.id ? -1 : 1));
+  return [...items].sort((a, b) => {
+    const u = Number(isUrgentItem(b)) - Number(isUrgentItem(a));
+    if (u !== 0) return u;
+    return b.createdAt < a.createdAt ? -1 : b.createdAt > a.createdAt ? 1 : a.id < b.id ? -1 : 1;
+  });
 }
 
 /** The "From" chip key: an agent id, or "tasks" for items no agent owns. */
@@ -985,7 +1050,7 @@ export function activeFilterChips(
 export type InboxCounts = Record<InboxType | "all", number>;
 
 export function inboxCounts(items: InboxItem[]): InboxCounts {
-  const c: InboxCounts = { all: items.length, approval: 0, proposal: 0, review: 0, question: 0 };
+  const c: InboxCounts = { all: items.length, approval: 0, flagged: 0, proposal: 0, review: 0, question: 0 };
   for (const it of items) c[it.type]++;
   return c;
 }
@@ -1028,10 +1093,11 @@ export function dayGroup(iso: string, now: Date = new Date()): "Today" | "Yester
   return "Earlier";
 }
 
+/** Day groups in list order; urgent items (sorted first by sortInbox) get their own "Urgent" group. */
 export function groupByDay(items: InboxItem[], now: Date = new Date()): { label: string; items: InboxItem[] }[] {
   const out: { label: string; items: InboxItem[] }[] = [];
   for (const it of items) {
-    const label = dayGroup(it.createdAt, now);
+    const label = isUrgentItem(it) ? "Urgent" : dayGroup(it.createdAt, now);
     const last = out[out.length - 1];
     if (last && last.label === label) last.items.push(it);
     else out.push({ label, items: [it] });
@@ -1049,6 +1115,7 @@ export function inboxSummary(c: InboxCounts, opts: { unread?: number; shown?: nu
   const parts: string[] = [];
   if (opts.unread !== undefined) parts.push(`${opts.unread} unread`);
   parts.push(opts.filtered && opts.shown !== undefined ? `${opts.shown} of ${c.all} need you` : `${c.all} need${c.all === 1 ? "s" : ""} you`);
+  if (c.flagged) parts.push(`${c.flagged} flagged`);
   if (c.approval) parts.push(`${c.approval} to approve`);
   if (c.review) parts.push(`${c.review} to review`);
   if (c.proposal) parts.push(`${c.proposal} proposal${c.proposal === 1 ? "" : "s"}`);

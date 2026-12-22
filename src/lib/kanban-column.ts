@@ -1,5 +1,6 @@
 import { isInternalPlanningRun } from "./approval-rules";
 import { parsePRUrls } from "./git-urls";
+import { hasOpenFlag } from "./run-flags";
 import type { Task } from "./types";
 
 export type ColumnKey = "todo" | "in_progress" | "in_review" | "done";
@@ -20,8 +21,9 @@ function hasOpenPR(task: Pick<Task, "prUrl" | "prUrls">): boolean {
  * not even when a stale `reviewStatus: "in_review"` survives from an earlier run that
  * did make changes (retries keep reviewStatus), or when someone tries to reopen it.
  */
-export function hasNothingToReview(task: Pick<Task, "status" | "prUrl" | "prUrls">): boolean {
-  return task.status === "no_changes" && !hasOpenPR(task);
+export function hasNothingToReview(task: Pick<Task, "status" | "prUrl" | "prUrls"> & { flagLevel?: string | null }): boolean {
+  // A run that flagged its result for the user (src/lib/run-flags.ts) has something to look at.
+  return task.status === "no_changes" && !hasOpenPR(task) && !hasOpenFlag(task);
 }
 
 /**
@@ -39,6 +41,10 @@ export function columnFor(task: Task): ColumnKey | null {
     return task.status === "running" || task.status === "paused" ? "in_progress" : "todo";
   }
   if (task.reviewStatus === "done") return "done";
+  // A finished run that flagged its result for the user stays In Review until the flag is dealt
+  // with — even a no_changes run, which would otherwise go straight to Done below. Marking it
+  // done (reviewStatus "done", above) resolves the flag too (resolveTaskRunFlags()).
+  if (hasOpenFlag(task) && (task.status === "completed" || task.status === "no_changes")) return "in_review";
   // No-change runs with no open PR go straight to Done and stay there — this has to be
   // checked before the manual reviewStatus override below, otherwise a retried task
   // whose earlier run was put In Review keeps showing up there with nothing to review.

@@ -29,12 +29,14 @@ import {
   inboxSources,
   isInboxDecision,
   isInboxType,
+  INBOX_TYPES,
   itemsForTask,
   parseInboxId,
   memoryNoteItem,
   agentSuggestionItem,
   proposalItem,
   ruleApprovalItem,
+  runFlagItem,
   type InboxTaskRow,
   voiceRuleItem,
   sortInbox,
@@ -50,7 +52,8 @@ import {
   type InboxKind,
   type InboxSource,
 } from "./inbox";
-import { decideApprovalRequest, decideTeamApproval, decideToolRequest, reviewTask, sendTaskMessage } from "./task-actions";
+import { decideApprovalRequest, decideTeamApproval, decideToolRequest, resolveRunFlag, reviewTask, sendTaskMessage } from "./task-actions";
+import { loadOpenRunFlags } from "./run-flags-store";
 import { loadPendingApprovalRequests } from "./approval-rules-store";
 import { alwaysAllowTarget, APPROVAL_ACTION_META, isApprovalAction, parsePayload } from "./approval-rules";
 import { acceptProposal, dismissProposal } from "./task-suggestions-store";
@@ -332,10 +335,36 @@ const chatActionProvider: InboxProvider = {
   },
 };
 
+// Runs that flagged their result for the user (.needs-attention.json — src/lib/run-flags.ts).
+// Open until marked dealt with or dismissed; neither does anything else. Reply sends the task a
+// follow-up (it runs again) and leaves the flag open.
+const runFlagProvider: InboxProvider = {
+  kinds: ["run_flag"],
+  async load(agentRef, db) {
+    const flags = await loadOpenRunFlags(db);
+    if (!flags.length) return [];
+    const tasks: InboxTaskRow[] = await db.task.findMany({ where: { id: { in: [...new Set(flags.map((f) => f.taskId))] } }, select: TASK_SELECT });
+    const byId = new Map(tasks.map((t) => [t.id, t]));
+    return flags.map((f) => {
+      const task = byId.get(f.taskId) ?? null;
+      return runFlagItem(f, task, agentRef(task?.agentId ?? null));
+    });
+  },
+  async decide(_kind, ref, decision, feedback, ctx) {
+    if (decision === "reply") {
+      const flag = await prisma.runFlag.findUnique({ where: { id: ref }, select: { taskId: true, status: true } });
+      if (!flag) return fail(404, "not_found", `No flagged run found with id '${ref}'.`);
+      return reply(flag.taskId, feedback);
+    }
+    return done(await resolveRunFlag(ref, decision === "approve" ? "dealt_with" : "dismissed", { via: ctx.via ?? "Inbox", note: feedback }), () =>
+      decision === "approve" ? "Marked as dealt with." : "Dismissed.");
+  },
+};
+
 // Extension point with no producer yet: agent questions ("Refund outside the policy?"). The kind
 // exists in INBOX_KINDS so ids, filters and the UI already handle it; a provider added here
 // supplies the rows and the decision.
-const PROVIDERS: InboxProvider[] = [taskProvider, ruleApprovalProvider, proposalProvider, memoryNoteProvider, agentSuggestionProvider, voiceRuleProvider, chatActionProvider];
+const PROVIDERS: InboxProvider[] = [taskProvider, runFlagProvider, ruleApprovalProvider, proposalProvider, memoryNoteProvider, agentSuggestionProvider, voiceRuleProvider, chatActionProvider];
 
 interface TaskFacet {
   workload: string;
@@ -515,7 +544,7 @@ export async function listInbox(
   }
   const task = typeof input.task === "string" && input.task.trim() ? input.task.trim() : null;
   const type = input.type === undefined || input.type === null || input.type === "" || input.type === "all" ? null : input.type;
-  if (type !== null && !isInboxType(type)) return fail(400, "invalid_request", "'type' must be one of: approval, proposal, review, question.");
+  if (type !== null && !isInboxType(type)) return fail(400, "invalid_request", `'type' must be one of: ${INBOX_TYPES.join(", ")}.`);
   const agent = typeof input.agent === "string" && input.agent.trim() ? input.agent.trim() : null;
   let limit = 200;
   if (input.limit !== undefined && input.limit !== null && input.limit !== "") {
@@ -614,6 +643,11 @@ export async function inboxItemSubject(id: unknown, db: Db = prisma): Promise<{ 
   if (kind === "team_stage" || kind === "tool_request" || kind === "review") {
     const t = await db.task.findUnique({ where: { id: ref }, select: { agentId: true } });
     return { taskId: ref, agentId: t?.agentId ?? null };
+  }
+  if (kind === "run_flag") {
+    const f = await db.runFlag.findUnique({ where: { id: ref }, select: { taskId: true } });
+    const t = f ? await db.task.findUnique({ where: { id: f.taskId }, select: { agentId: true } }) : null;
+    return { taskId: f?.taskId ?? null, agentId: t?.agentId ?? null };
   }
   if (kind === "rule_approval") {
     const r = await db.approvalRequest.findUnique({ where: { id: ref }, select: { taskId: true, agentId: true } });

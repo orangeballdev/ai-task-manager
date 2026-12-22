@@ -1262,8 +1262,10 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     path: "/api/v1/inbox",
     summary: "List the Inbox",
     description:
-      "Everything waiting for a human, newest first: team stage approvals and tool requests (tasks `awaiting_approval`), " +
-      "pending proposals from agents, and the key owner's assistant-chat " +
+      "Everything waiting for a human, urgent items first, then newest first: runs that flagged their result for you " +
+      "(`kind: \"run_flag\"`, `type: \"flagged\"`, `level` `attention` or `urgent`, the reason as the `title`, the run's " +
+      "`result` and `task`; open until marked dealt with, even when the run changed no code), team stage approvals and tool " +
+      "requests (tasks `awaiting_approval`), pending proposals from agents, and the key owner's assistant-chat " +
       "actions waiting for Approve / Reject (`kind: \"chat_action\"`, with the `conversation` it came from and `destructive`). " +
       "Each item has an `id` (`<kind>:<task, proposal or action id>`), its `kind` and filter `type`, the source `agent` and " +
       "`task`, its `workload` and `repos` (aliases), a `summary`, the full `body`, `createdAt`, `read` (whether the key owner " +
@@ -1274,7 +1276,7 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
       "`GET /api/v1/inbox/{id}`; decide it with `POST /api/v1/inbox/decide`; mark items read with `POST /api/v1/inbox/read`. " +
       "Finished tasks waiting in In Review aren't part of the Inbox: `type=review` lists them.",
     queryParams: [
-      { name: "type", type: "string", description: "approval, proposal, review or question." },
+      { name: "type", type: "string", description: "approval, flagged, proposal, review or question." },
       { name: "agent", type: "string", description: "Only this agent's items (an agent id), or `tasks` for items no agent owns." },
       { name: "task", type: "string", description: "Only items about this task (a task id)." },
       { name: "workload", type: "string", description: "Only items of this workload (`coding`, `general`, `design`, `video`)." },
@@ -1288,7 +1290,7 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
       data: [INBOX_ITEM_EXAMPLE],
       needsYou: 1,
       unread: 1,
-      counts: { all: 1, approval: 0, proposal: 0, review: 1, question: 0 },
+      counts: { all: 1, approval: 0, flagged: 0, proposal: 0, review: 1, question: 0 },
       sources: [{ key: "cmagent0001", name: "Docs keeper", count: 1, agent: INBOX_ITEM_EXAMPLE.agent }],
       workloads: [{ id: "coding", label: "Coding", count: 1 }],
       repos: [{ alias: "api", count: 1 }],
@@ -1326,8 +1328,8 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     summary: "Decide an Inbox item",
     description:
       "Carries out one decision on an item from `GET /api/v1/inbox`, exactly like its buttons in the app. `approve` is the " +
-      "item's primary action (approve a team stage, approve or retry a tool request, mark a review done, accept a proposal); " +
-      "`reject` the secondary one (ask for a stage revision, decline a tool request, request changes, dismiss a proposal); " +
+      "item's primary action (approve a team stage, approve or retry a tool request, mark a review done, accept a proposal, " +
+      "mark a flagged run dealt with); `reject` the secondary one (dismiss a flagged run, ask for a stage revision, decline a tool request, request changes, dismiss a proposal); " +
       "`reply` sends `feedback` to the task's agent as a message. `feedback` is notes / a reason / the reply text, and is " +
       "required for revisions, change requests and replies. A `chat_action` is approved or rejected exactly like its card in " +
       "the chat: it runs, its result is posted back into the conversation (the assistant reports on it there) and the " +
@@ -1335,8 +1337,8 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
       "`not_found` (for a chat action: its conversation was deleted or cleared), 409 `invalid_state` / `already_decided` when " +
       "the item was already decided (in the chat, another tab or here), `expired` or `busy` (a reply is running in that chat), " +
       "422 `action_failed` when an approved chat action failed (its target no longer exists, say). (The MCP `decide_inbox_item` " +
-      "tool additionally refuses a task run's own session for its own items — an agent never approves its own requests — and " +
-      "never lets a task run or the assistant itself decide a chat action.)",
+      "tool additionally refuses a task run's own session for its own items — an agent never approves its own requests — " +
+      "never lets a task run close a flagged run, and never lets a task run or the assistant itself decide a chat action.)",
     bodyParams: [
       { name: "id", type: "string", required: true, description: "Inbox item id, e.g. `review:clt9task0001`." },
       { name: "decision", type: "string", required: true, description: "approve, reject or reply." },

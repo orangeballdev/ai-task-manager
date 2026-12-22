@@ -9,6 +9,18 @@ user-noticeable fixes. Each entry is a `## YYYY-MM-DD · Title` heading, a one-p
 summary (shown on the homepage and in the feed), then optional detail. Link docs pages
 as root paths, e.g. `/docs/teams`.
 
+## 2026-12-22 · Runs can flag a result that needs you
+
+A task can now flag its result for your attention, so an important finding reaches you even when the run changed no code. A daily health check that spots a serious problem, or can't read its monitoring data, lands in your Inbox instead of sitting unseen in Done.
+
+- Flagged runs show in the Inbox with the reason, the run's result and a link to the task, urgent ones first, until you mark them as dealt with.
+- The task stays in In Review on the board until then, with a "Needs attention" or "Urgent" badge.
+- If the same scheduled task raises the same problem again while it's still open, the existing item is updated instead of a new one appearing every day.
+- Email and Slack notifications say when a run was flagged.
+- Agents are told to flag only what you need to know or do. Flagging can't approve anything or start other work.
+
+See [Flagged runs](/docs/approvals#flagged).
+
 ## 2026-12-22 · A scheduled tasks page that scales to dozens of jobs
 
 The Scheduled tab now groups your recurring tasks by project in a compact table, so you can see at a glance what runs next, what runs today and whether the last run of each job worked, even with 50 or more schedules.
