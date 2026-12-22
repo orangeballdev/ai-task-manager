@@ -9,6 +9,18 @@ user-noticeable fixes. Each entry is a `## YYYY-MM-DD · Title` heading, a one-p
 summary (shown on the homepage and in the feed), then optional detail. Link docs pages
 as root paths, e.g. `/docs/teams`.
 
+## 2026-12-22 · Agents learn from your feedback
+
+Agents now see how you reacted to their recent work, and once a week they can suggest improvements to their own instructions and notes. Nothing changes until you approve it in your Inbox.
+
+- Each cycle sees whether you approved a task yourself or it was only marked done automatically, how often you asked for changes, your latest review comments and merged pull requests.
+- When you dismiss a proposal you can pick a quick reason (Wrong topic, Not worth it, Already done, Wrong timing) or write your own. Dismissing without a reason is still one click.
+- The weekly self-review shows each suggestion as a before/after diff with the evidence behind it. You can approve it, edit and approve, or reject it with a reason. A suggestion that would loosen one of your rules is clearly flagged. You can turn the review off or run one now from the agent's Self-review tab.
+- Every change to an agent's instructions is kept as a version you can restore.
+- Learned notes are now forgotten after a number of days unused (60 by default) instead of a number of cycles. Upgrading doesn't remove any notes.
+
+See [MCP](/docs/mcp) for the matching tools.
+
 ## 2026-12-22 · An Inbox for decisions only
 
 Your Inbox now holds only what is waiting for your decision. Finished tasks no longer appear there: they stay in the In Review column until you have time to look at them.

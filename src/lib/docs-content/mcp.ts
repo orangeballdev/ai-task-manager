@@ -248,8 +248,18 @@ export const MCP_USE_CASES: { id: string; title: string; intro: string; prompts:
       "or decide approvals, and no agent run can attach MCP servers or grant or revoke secrets for any agent — those calls are " +
       "refused. Memory is kept small: " +
       "pinned facts you write (update_agent_memory) and learned notes the agent proposes (propose_memory_note) that only count " +
-      "once you approve them in the Inbox, capped in total size and forgotten after a number of cycles unused. get_agent_memory " +
-      "shows both, the size against the cap and the exact block each cycle starts with.",
+      "once you approve them in the Inbox, capped in total size and forgotten after a number of days unused (60 by default). get_agent_memory " +
+      "shows both, the size against the cap and the exact block each cycle starts with. " +
+      "Each cycle also sees your feedback on its recent work: whether you approved a task yourself (or it was only marked done " +
+      "automatically), how many times you asked for changes, your latest review comments, merged PRs and why you dismissed its " +
+      "proposals (quick reasons such as \"Wrong topic\" or \"Already done\", or your own words). About once a week " +
+      "(selfReviewEnabled, on by default) the agent reviews that feedback and may suggest edits to its own instructions or " +
+      "learned notes, each with an explanation and links to the evidence; review_agent_now runs one right away. Suggestions wait " +
+      "in the Inbox with a before/after diff and nothing changes until you approve one (decide_agent_suggestion, optionally with " +
+      "edited text) — they never touch the goal, budgets, permissions, approval rules, connectors, secrets, repositories, " +
+      "schedule or pinned facts, and one that would loosen a rule is flagged. list_agent_reviews shows the reviews and " +
+      "suggestions; list_agent_instruction_versions and restore_agent_instructions show and bring back earlier versions of the " +
+      "instructions. Task runs can't approve suggestions or restore versions.",
     prompts: [
       "Create an agent that keeps acme/api's docs complete: wake weekdays at 9, at most 2 million tokens a week, and wake it when one of its tasks fails.",
       "Wake the docs agent now and tell me what it decided.",
@@ -258,6 +268,7 @@ export const MCP_USE_CASES: { id: string; title: string; intro: string; prompts:
       "The docs agent's metric is now 33 — record it with a note that I counted it by hand.",
       "Pin a fact on the billing agent: use the Stripe connector for anything about payments.",
       "Attach the social-media-manager MCP server to the growth agent and give it the stripe-api-key secret.",
+      "What has the docs agent's self-review suggested this week? Show me the diff before I approve anything.",
     ],
   },
   {

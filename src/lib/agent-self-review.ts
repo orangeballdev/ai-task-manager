@@ -249,6 +249,10 @@ export interface ParseContext {
 }
 
 /** The "type:id" keys the input shows, for the parser. */
+function toRef(e: EvidenceRef & { explicit: boolean }): EvidenceRef {
+  return { type: e.type, id: e.id, title: e.title };
+}
+
 export function evidenceIndex(input: Pick<ReviewInput, "proposals" | "reviews" | "failures" | "notes">): Map<string, EvidenceRef & { explicit: boolean }> {
   const m = new Map<string, EvidenceRef & { explicit: boolean }>();
   for (const p of input.proposals) m.set(`proposal:${p.id}`, { type: "proposal", id: p.id, title: p.title, explicit: !!p.reason?.trim() });
@@ -373,7 +377,7 @@ export function parseReviewReply(raw: string, ctx: ParseContext): { summary: str
       if (after.length > INSTRUCTIONS_MAX) { warnings.push(`“${title}” dropped: too long.`); continue; }
       if (after.length - before.length > MAX_INSTRUCTIONS_GROWTH_CHARS) { warnings.push(`“${title}” dropped: it adds ${after.length - before.length} characters (at most ${MAX_INSTRUCTIONS_GROWTH_CHARS}) — edit or remove text instead.`); continue; }
       if (out.some((x) => x.kind === "instructions")) { warnings.push(`“${title}” dropped: one instructions edit per review.`); continue; }
-      s = { kind, title, explanation, evidence: evidence.map(({ explicit: _x, ...e }) => e), beforeText: ctx.instructions, afterText: after, noteOps: null, noteSnapshot: null, weakens: weakensRestriction(before, after) };
+      s = { kind, title, explanation, evidence: evidence.map(toRef), beforeText: ctx.instructions, afterText: after, noteOps: null, noteSnapshot: null, weakens: weakensRestriction(before, after) };
     } else {
       const edit: { id: string; text: string }[] = [];
       const remove: string[] = [];
@@ -398,7 +402,7 @@ export function parseReviewReply(raw: string, ctx: ParseContext): { summary: str
         if (e && !evidence.some((x) => x.type === "note" && x.id === id)) evidence.push(e);
       }
       s = {
-        kind, title, explanation, evidence: evidence.map(({ explicit: _x, ...e }) => e), beforeText: null, afterText: null,
+        kind, title, explanation, evidence: evidence.map(toRef), beforeText: null, afterText: null,
         noteOps: { edit, remove }, noteSnapshot: Object.fromEntries(ids.map((id) => [id, noteText.get(id)!])), weakens: false,
       };
     }
