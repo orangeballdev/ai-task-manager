@@ -43,6 +43,7 @@ export default function ApprovalsDocsPage() {
         <h2 className="text-2xl font-semibold border-b border-border pb-3">What the agent sees</h2>
         <Prose text={d.agentIntro} />
         <Prose text={d.agentNote} />
+        <Prose text={d.chatNote} />
       </section>
 
       <section id="flagged" className="scroll-mt-6 flex flex-col gap-3">

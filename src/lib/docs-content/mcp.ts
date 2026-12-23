@@ -521,6 +521,25 @@ export const MCP_DOC = {
     `${reads} read tools available to every token, plus ${writes} write tools for Read & write tokens. Read-only ` +
     "tokens don't see write tools at all. Changing settings is deliberately not exposed.",
 
+  connectedTitle: "Servers you connect",
+  connectedIntro:
+    "It also works the other way round. MCP servers you add in [Settings → MCP Servers](/settings/mcp-servers) (analytics, " +
+    "monitoring, your website's admin tools) can be used by agent runs and by the assistant on the [Chat page](/chat). Ask " +
+    "\"is my website getting visitors?\" and it finds the right server, queries it and answers in the chat. For longer " +
+    "work it still creates a task.",
+  connected: [
+    "Every server that is switched on is available, with the sign-in or credentials saved for it. Changes in Settings apply to the next question.",
+    "Tools the server marks as read-only run straight away. Any other tool waits on an **Approve / Reject** card that shows the " +
+      "server, the tool and everything that will be sent. [Rules](/docs/approvals) can make the chat ask more often, never less.",
+    "The assistant never sees the credentials, and they are hidden if a server repeats them in an answer. Credentials shorter than " +
+      "8 characters can't be recognised, so avoid those.",
+    "If a server is offline, slow or needs signing in again, the assistant tells you which one and where to fix it.",
+    "Each call opens a new connection, so a choice made in one call (such as switching workspace) isn't kept for the next. Very long " +
+      "answers are cut, and pictures aren't shown.",
+    "Local (stdio) servers are started where the app itself runs, so their command must be installed there as well as on the worker.",
+    "Only chats you start on the Chat page can do this. Slack threads, assistant webhooks and messages sent by another MCP client can't.",
+  ],
+
   security: [
     "Only a SHA-256 hash of each token is stored; the token itself is shown once, at creation.",
     "Use one token per client/device so you can revoke one without disconnecting the rest.",
@@ -629,6 +648,9 @@ export function mcpDocsMarkdown(origin: string, defs: McpDocsDefinitions): strin
       ...reads.map(toolBlock),
       "### Write tools",
       ...writes.map(toolBlock),
+      `## ${d.connectedTitle}`,
+      d.connectedIntro,
+      mdList(d.connected),
       "## Security",
       mdList(d.security),
       "## Troubleshooting",

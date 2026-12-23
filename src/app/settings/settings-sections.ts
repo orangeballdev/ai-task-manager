@@ -75,7 +75,7 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
       {
         href: "/settings/mcp-servers",
         label: "MCP Servers",
-        description: "MCP servers attached to every agent run.",
+        description: "MCP servers for agent runs and the assistant chat.",
       },
       {
         href: "/settings/approvals",

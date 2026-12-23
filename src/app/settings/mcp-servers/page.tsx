@@ -428,6 +428,11 @@ export default function McpServersSettingsPage() {
             command must be installed there.
           </p>
           <p className="text-sm text-muted-foreground">
+            The assistant on the Chat page can use every server that is switched on, with any provider. Tools a server
+            marks as read-only run straight away; anything else asks you first. Local (stdio) servers must also be
+            installed where the app itself runs.
+          </p>
+          <p className="text-sm text-muted-foreground">
             Use <strong>Test</strong> to check a server is reachable and accepts its credentials, and
             <strong> Guardrails</strong> to give agents rules for a server, e.g. &ldquo;never publish a piece of
             content&rdquo; for a social media server.
@@ -511,7 +516,7 @@ export default function McpServersSettingsPage() {
                       <p className="text-xs text-muted-foreground">
                         For servers you sign in to in a browser, such as Notion (https://mcp.notion.com/mcp). After saving
                         you&apos;re sent to the provider to sign in. The token is stored here, renewed automatically and given
-                        to every task run. Agents act as the account you sign in with.
+                        to every task run and used by the assistant chat. They act as the account you sign in with.
                       </p>
                     )}
                   </div>
@@ -643,7 +648,7 @@ export default function McpServersSettingsPage() {
           {loading ? (
             <div className="h-16 bg-muted rounded animate-pulse" />
           ) : servers.length === 0 ? (
-            <p className="text-sm text-muted-foreground">No MCP servers yet. Add one to make its tools available to tasks.</p>
+            <p className="text-sm text-muted-foreground">No MCP servers yet. Add one to make its tools available to tasks and the assistant chat.</p>
           ) : (
             <CardGrid align="start">
               {servers.map((s) => (

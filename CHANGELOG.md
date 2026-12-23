@@ -9,6 +9,15 @@ user-noticeable fixes. Each entry is a `## YYYY-MM-DD · Title` heading, a one-p
 summary (shown on the homepage and in the feed), then optional detail. Link docs pages
 as root paths, e.g. `/docs/teams`.
 
+## 2026-12-23 · The assistant can use your connected servers
+
+Ask the assistant a question like "is my website getting visitors?" and it now looks up the answer itself in the servers you've connected, such as your analytics, monitoring or website admin tools. Before, it had to create a task for that.
+
+- Looking things up happens straight away. Anything that could change something waits for you to approve or reject it, showing the server, the tool and what will be sent.
+- Every MCP server switched on in Settings is available, using the sign-in you already set up. Your credentials are never shown in the chat.
+- If a server is offline or needs signing in again, the assistant tells you which one and what to do.
+- It works in chats you start on the Chat page, not in Slack or webhook chats. See [Servers you connect](/docs/mcp#connected-servers).
+
 ## 2026-12-23 · Short updates from your agents in the Inbox
 
 Your agents now tell you what they found or did in one or two sentences, right in your Inbox. You only hear from them when there is something worth knowing, and each update links to the full details.

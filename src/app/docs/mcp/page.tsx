@@ -162,6 +162,13 @@ export default function McpDocsPage() {
         ))}
       </section>
 
+      {/* ---------------------------------------------------------------- The other direction */}
+      <section id="connected-servers" className="scroll-mt-6 flex flex-col gap-3">
+        <h2 className="text-2xl font-semibold border-b border-border pb-3">{d.connectedTitle}</h2>
+        <Prose text={d.connectedIntro} />
+        <ProseList items={d.connected} />
+      </section>
+
       {/* ---------------------------------------------------------------- Security & troubleshooting */}
       <section id="security" className="scroll-mt-6 flex flex-col gap-3">
         <h2 className="text-2xl font-semibold border-b border-border pb-3">Security</h2>

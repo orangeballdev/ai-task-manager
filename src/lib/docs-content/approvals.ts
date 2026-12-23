@@ -65,6 +65,11 @@ export const APPROVALS_DOC = {
     "sandbox: don't rely on it against an agent that sets out to get around it. MCP servers set up outside the app " +
     "aren't covered: a repository's `.mcp.json` and the Claude account's own connectors are ignored, but servers in " +
     "Codex's own configuration are not.",
+  chatNote:
+    "The [assistant chat](/chat) can use your connected MCP servers too. Tools a server marks as read-only run straight " +
+    "away; anything else waits on an **Approve / Reject** card in the chat, even when a rule allows the tool for tasks. " +
+    "A rule that names a read-only tool makes the chat ask as well, and a **Use a stored secret** rule for a server " +
+    "(`mcp:<name>`) makes it ask before it connects at all.",
 
   flaggedIntro:
     "Not everything that needs you is a request. A run can **flag its result** for your attention: a daily health check that " +
@@ -125,6 +130,7 @@ export function approvalsDocsMarkdown(origin: string): string {
       "## What the agent sees",
       d.agentIntro,
       d.agentNote,
+      d.chatNote,
       "## Flagged runs",
       d.flaggedIntro,
       mdList(d.flagged),

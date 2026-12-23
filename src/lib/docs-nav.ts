@@ -46,6 +46,7 @@ export const DOCS_NAV: DocsNavSection[] = [
       { title: "Examples", href: "/docs/mcp", anchor: "examples" },
       { title: "Built-in prompts", href: "/docs/mcp", anchor: "prompts" },
       { title: "Tools reference", href: "/docs/mcp", anchor: "tools" },
+      { title: "Servers you connect", href: "/docs/mcp", anchor: "connected-servers" },
       { title: "Security", href: "/docs/mcp", anchor: "security" },
       { title: "Troubleshooting", href: "/docs/mcp", anchor: "troubleshooting" },
     ],

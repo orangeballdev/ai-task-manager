@@ -84,7 +84,7 @@ export const DOCS_TOPICS: DocsTopic[] = [
     id: "mcp",
     title: "MCP server",
     path: "/docs/mcp",
-    summary: "This MCP server: token setup, client configuration (Claude Code, Claude Desktop, Cursor, VS Code), example requests, the full tools and prompts reference, security and troubleshooting.",
+    summary: "This MCP server: token setup, client configuration (Claude Code, Claude Desktop, Cursor, VS Code), example requests, the full tools and prompts reference, using the servers you connect in the assistant chat, security and troubleshooting.",
     render: (origin, mcp) => mcpDocsMarkdown(origin, mcp),
     subAnchors: mcpSubAnchors,
     anchors: {
@@ -93,6 +93,7 @@ export const DOCS_TOPICS: DocsTopic[] = [
       Examples: "examples",
       "Built-in prompts": "prompts",
       "Tools reference": "tools",
+      "Servers you connect": "connected-servers",
       Security: "security",
       Troubleshooting: "troubleshooting",
     },

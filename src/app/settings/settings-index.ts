@@ -492,7 +492,7 @@ export const SETTINGS_INDEX: SettingsIndexEntry[] = [
     href: "/settings/mcp-servers",
     section: "MCP Servers",
     anchor: "mcp-servers",
-    description: "Connect external MCP servers (stdio commands or remote HTTP/SSE) whose tools agents can use while running tasks.",
+    description: "Connect external MCP servers (stdio commands or remote HTTP/SSE) whose tools agents can use while running tasks, and the assistant can use in chat.",
     keywords: ["mcp", "model context protocol", "server", "connection", "connector", "agent", "tools", "stdio", "http", "sse", "integration"],
   },
   // ---- MCP ----
