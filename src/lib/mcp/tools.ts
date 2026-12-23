@@ -11,6 +11,16 @@
 import { parseToolRequestState } from "@/lib/agent-packages";
 import { buildTeamProgressView, parseTeamProgress } from "@/lib/team-progress";
 import { prisma } from "@/lib/db";
+import {
+  offeredModels,
+  PUBLIC_PROVIDER_SELECT,
+  publicProvider,
+  updateProviderSettings,
+  type ProviderUpdateInput,
+  type PublicProviderSource,
+} from "@/lib/provider-service";
+import { agentRunRulesRefusal } from "@/lib/agents";
+import { agentRunCaller } from "@/lib/agents-store";
 import { CONNECTORS_ENABLED, CONNECTOR_TYPES, CONNECTOR_TYPE_IDS, activeConnectors } from "@/lib/connectors/registry";
 import { WORKLOAD_PLUGINS } from "@/plugins/registry";
 import { publicStorageConnection } from "@/lib/storage";
@@ -22,7 +32,6 @@ import type { Prisma, Task, TaskLog, TaskRepo } from "@/generated/prisma/client"
 type TaskWithRepos = Task & { repos: TaskRepo[] };
 import { PRIORITY_LEVELS } from "@/lib/priority";
 import { EFFORT_LEVELS, SMART_CHOICE } from "@/lib/effort";
-import { effectiveTierModels } from "@/lib/model-tiers";
 import type { FollowUpSettings } from "@/lib/follow-up-settings";
 import { REPO_GIT_MODES, gitFieldsForMode, resolveRepoBranches, type RepoGitMode } from "@/lib/repos";
 import { AGENT_TOOLS } from "@/lib/agent-tools";
@@ -38,7 +47,6 @@ import {
   workloadArgSchema,
   type TaskEditPlan,
 } from "./task-update";
-import { getModelsForProviderType } from "@/lib/models";
 import { modelFitsProvider } from "@/lib/slack-provider";
 import { columnFor } from "@/lib/kanban-column";
 import type { Task as AppTask } from "@/lib/types";
@@ -888,20 +896,6 @@ const getDownloadUrl: Tool = {
   },
 };
 
-interface ProviderRow {
-  id: string;
-  name: string;
-  type: string;
-  isDefault: boolean;
-  isEnabled: boolean;
-  excludeFromSmartPicker: boolean;
-  maxUsagePercent: number;
-  model: string | null;
-  throttledUntil: Date | null;
-  tierModels: string | null;
-  baseUrl: string | null;
-}
-
 const listProviders: Tool = {
   name: "list_providers",
   title: "List AI providers",
@@ -910,35 +904,110 @@ const listProviders: Tool = {
     "The AI provider connections tasks can run on (Claude subscriptions, API keys, Codex, …), for the 'provider' " +
     "argument of create_task / update_task. Shows which are enabled, the default, whether one is rate-limited right " +
     "now, the models each offers, and tierModels — the model a team stage's modelTier (fast / balanced / strong) runs " +
-    "on with that connection. Disabled connections are listed but can't be chosen.",
+    "on with that connection. Disabled connections are listed but can't be chosen. Change a connection's settings " +
+    "(e.g. its defaultModel) with update_provider.",
   inputSchema: { type: "object", properties: {}, additionalProperties: false },
   async handler() {
     // Select explicitly: the table also holds API keys, OAuth credentials and certificates.
     const providers = await prisma.aIProvider.findMany({
-      select: {
-        id: true, name: true, type: true, isDefault: true, isEnabled: true, excludeFromSmartPicker: true,
-        maxUsagePercent: true, model: true, throttledUntil: true, tierModels: true, baseUrl: true,
-      },
+      select: PUBLIC_PROVIDER_SELECT,
       orderBy: [{ isDefault: "desc" }, { name: "asc" }],
     });
     const now = new Date();
     return {
-      providers: providers.map((p: ProviderRow) => ({
-        id: p.id,
-        name: p.name,
-        type: p.type,
-        enabled: p.isEnabled,
-        isDefault: p.isDefault,
-        inSmartPicker: p.isEnabled && !p.excludeFromSmartPicker,
-        usageCapPercent: p.maxUsagePercent < 100 ? p.maxUsagePercent : null,
-        rateLimitedUntil: p.throttledUntil && p.throttledUntil > now ? p.throttledUntil.toISOString() : null,
-        defaultModel: p.model,
-        models: getModelsForProviderType(p.type).map((m) => m.id),
-        // Which model each team-stage tier (fast / balanced / strong) runs on this connection.
-        tierModels: effectiveTierModels(p).map,
-      })),
+      providers: providers.map((p: PublicProviderSource) => publicProvider(p, now)),
       note: `Pass a provider's id as 'provider' to pin it, or "${SMART_PROVIDER}" to let the Smart Provider Picker choose per run.`,
     };
+  },
+};
+
+/** update_provider's arguments → the Settings page's PATCH body (provider-service). Credentials are not in the schema. */
+const UPDATE_PROVIDER_FIELDS = ["name", "defaultModel", "enabled", "isDefault", "inSmartPicker", "usageCapPercent"] as const;
+
+const updateProviderTool: Tool = {
+  name: "update_provider",
+  title: "Update an AI provider connection",
+  access: "write",
+  annotations: { destructiveHint: false, idempotentHint: true },
+  description:
+    "Changes an AI provider connection's settings (Settings → AI) — e.g. its defaultModel, the model its tasks run " +
+    "on when they don't pick one. Only the fields you pass change. defaultModel must be one of the connection's " +
+    "models (see list_providers); null or \"\" goes back to the provider's own default. isDefault: true makes it the " +
+    "default connection and unsets the previous one; the only default can't be unset (make another the default " +
+    "instead). enabled: false means nothing uses the connection. Credentials (API keys, sign-ins, certificates) " +
+    "can't be read or changed here. Returns the connection as list_providers shows it.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      id: { type: "string", description: "The provider connection id (see list_providers)." },
+      name: { type: "string", description: "New display name." },
+      defaultModel: {
+        type: ["string", "null"],
+        description: "Model id from the connection's models (list_providers). null or \"\" = the provider's own default.",
+      },
+      enabled: { type: "boolean", description: "false disables the connection: no task, helper or health check uses it." },
+      isDefault: { type: "boolean", description: "true makes it the default connection (the previous default is unset)." },
+      inSmartPicker: { type: "boolean", description: "false keeps it out of the Smart Provider Picker's auto-selection." },
+      usageCapPercent: {
+        type: ["number", "null"],
+        description: "Highest share (1-100) of a subscription's plan window tasks may use; null = no cap. Only subscription CLIs report usage.",
+      },
+    },
+    required: ["id"],
+    additionalProperties: false,
+  },
+  async handler(args, ctx) {
+    if (ctx?.callerTaskId) {
+      const refusal = agentRunRulesRefusal(await agentRunCaller(ctx.callerTaskId), "update_provider", "change AI provider settings");
+      if (refusal) throw new McpToolError(refusal);
+    }
+    const id = typeof args.id === "string" ? args.id.trim() : "";
+    if (!id) throw new McpToolError("'id' is required: a provider connection id from list_providers.");
+    if (!UPDATE_PROVIDER_FIELDS.some((k) => args[k] !== undefined)) {
+      throw new McpToolError(`Nothing to change: pass at least one of ${UPDATE_PROVIDER_FIELDS.join(", ")}.`);
+    }
+    const existing = await prisma.aIProvider.findUnique({ where: { id }, select: { type: true } });
+    if (!existing) throw new McpToolError(`No AI provider connection with id '${id}'. Use list_providers to see them.`);
+
+    const body: ProviderUpdateInput = {};
+    if (args.name !== undefined) {
+      if (typeof args.name !== "string" || !args.name.trim()) throw new McpToolError("'name' must be a non-empty string.");
+      body.name = args.name;
+    }
+    if (args.defaultModel !== undefined) {
+      const raw: unknown = args.defaultModel;
+      if (raw !== null && typeof raw !== "string") {
+        throw new McpToolError("'defaultModel' must be a model id, or null / \"\" for the provider's default.");
+      }
+      const model = typeof raw === "string" ? raw.trim() : "";
+      const models = offeredModels(existing.type);
+      if (model && !models.includes(model)) {
+        throw new McpToolError(`'${model}' isn't a model this connection offers. Choose one of: ${models.join(", ")} (or null for the provider's default).`);
+      }
+      body.model = model || null;
+    }
+    for (const [arg, key] of [["enabled", "isEnabled"], ["isDefault", "isDefault"]] as const) {
+      if (args[arg] === undefined) continue;
+      if (typeof args[arg] !== "boolean") throw new McpToolError(`'${arg}' must be true or false.`);
+      body[key] = args[arg] as boolean;
+    }
+    if (args.inSmartPicker !== undefined) {
+      if (typeof args.inSmartPicker !== "boolean") throw new McpToolError("'inSmartPicker' must be true or false.");
+      body.excludeFromSmartPicker = !args.inSmartPicker;
+    }
+    if (args.usageCapPercent !== undefined) body.maxUsagePercent = args.usageCapPercent === null ? 100 : args.usageCapPercent;
+
+    const result = await updateProviderSettings(id, body);
+    if (!result.ok) {
+      throw new McpToolError(
+        result.code === "invalid_input" && result.message.startsWith("maxUsagePercent")
+          ? "'usageCapPercent' must be a whole number from 1 to 100, or null for no cap."
+          : result.code === "default_required"
+            ? "This is the only default connection, so it can't be unset: make another connection the default (isDefault: true on it) instead."
+            : result.message,
+      );
+    }
+    return { updated: true, provider: publicProvider(result.value) };
   },
 };
 
@@ -1760,6 +1829,7 @@ export const MCP_TOOLS: Tool[] = [
   ...TEAM_TOOLS,
   listStorageConnections,
   listProviders,
+  updateProviderTool,
   getDocs,
   createTask,
   updateTask,
@@ -1893,6 +1963,9 @@ export const MCP_INSTRUCTIONS = [
     "or captions as the user. If it isn't set up, offer start_voice_onboarding (ask its questions, collect 3–5 samples, then " +
     "draft_voice_skill). When the user edits text you wrote for them, call learn_voice_from_edit with before/after — the " +
     "proposed rule waits in the Inbox for their approval. rollback_voice restores an earlier version.",
+  "AI provider connections (Settings → AI): list_providers reads them (never credentials), and update_provider changes " +
+    "one's name, defaultModel (one of its models; null = the provider's default), enabled, isDefault, inSmartPicker or " +
+    "usageCapPercent. API keys and sign-ins are only changed in Settings → AI.",
   "To change things: create_task, update_task, start_task, cancel_task, delete_task, approve_team_stage, send_task_message, review_task, decide_inbox_item. " +
     "Confirm with the user before cancelling or deleting tasks or teams, or creating more than a couple of tasks at once.",
 ].join("\n\n");

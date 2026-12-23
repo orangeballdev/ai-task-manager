@@ -177,6 +177,33 @@ describe("platform assistant", () => {
     }
   });
 
+  it("changes an AI provider's default model only after the user approves", async () => {
+    const p = await prisma.aIProvider.create({ data: { name: "Chat test sub", type: "cli", model: "claude-opus-5-5" } });
+    try {
+      const conv = await newConversation();
+      const model = scriptedModel([
+        [toolUse("tu1", "update_provider", { id: p.id, defaultModel: "claude-opus-5-6" })],
+        (messages) => {
+          assert.match(lastToolResult(messages).content, /awaiting_confirmation/);
+          return [text("Approve to switch it to Opus 5.6.")];
+        },
+      ]);
+      const events: AssistantEvent[] = [];
+      await runtime.runAssistantTurn({ conversation: conv, text: "use opus 5.6 on my sub", model, ctx: ctx(), emit: (e) => events.push(e) });
+      const confirm = events.find((e) => e.type === "confirmation_required");
+      assert.ok(confirm && confirm.type === "confirmation_required");
+      assert.equal(confirm.action.toolName, "update_provider");
+      assert.ok(confirm.action.summary?.lines.includes("defaultModel → claude-opus-5-6"));
+      assert.equal((await prisma.aIProvider.findUnique({ where: { id: p.id } })).model, "claude-opus-5-5");
+
+      await runtime.decideAssistantAction({ conversation: await fresh(conv.id), actionId: confirm.action.id, decision: "approve", model: null, ctx: ctx(), emit: () => {} });
+      assert.equal((await prisma.aIProvider.findUnique({ where: { id: p.id } })).model, "claude-opus-5-6");
+      assert.equal((await prisma.assistantAction.findUnique({ where: { id: confirm.action.id } })).status, "executed");
+    } finally {
+      await prisma.aIProvider.delete({ where: { id: p.id } });
+    }
+  });
+
   it("asks before deleting a task", async () => {
     const task = await prisma.task.create({ data: { title: "Old", description: "d", status: "failed" } });
     const model = scriptedModel([[toolUse("tu1", "delete_task", { id: task.id })], [text("Approve to delete it.")]]);

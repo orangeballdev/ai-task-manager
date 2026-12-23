@@ -139,6 +139,22 @@ export const MCP_USE_CASES: { id: string; title: string; intro: string; prompts:
     ],
   },
   {
+    id: "providers",
+    title: "Change AI provider settings",
+    intro:
+      "list_providers shows every AI provider connection with the models it offers, and update_provider changes one: " +
+      "its default model (defaultModel — one of the connection's models, or null for the provider's own default), " +
+      "name, enabled, isDefault (making one the default unsets the previous default; the only default can't be unset), " +
+      "inSmartPicker and usageCapPercent. Only the fields you pass change, with the same rules as Settings → AI. " +
+      "Credentials (API keys, sign-ins, certificates) are never returned and can't be changed through MCP.",
+    prompts: [
+      "Switch my Claude subscription connection's default model to claude-opus-5-6.",
+      "Make the API key connection the default provider.",
+      "Keep the Codex connection out of the Smart Provider Picker.",
+      "Cap my Claude subscription at 80% of each usage window.",
+    ],
+  },
+  {
     id: "repo-memory",
     title: "Repo memory",
     intro:

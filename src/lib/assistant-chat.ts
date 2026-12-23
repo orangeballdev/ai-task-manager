@@ -416,6 +416,7 @@ const TOOL_LABELS: Record<string, [string, string]> = {
   get_task_stats: ["Counting tasks", "Counted tasks"],
   list_teams: ["Looking up teams", "Looked up teams"],
   list_providers: ["Looking up AI providers", "Looked up AI providers"],
+  update_provider: ["Changing AI provider settings", "Prepared AI provider settings"],
   update_task: ["Editing a task", "Edited a task"],
   start_task: ["Starting a task", "Started a task"],
   cancel_task: ["Cancelling a task", "Prepared a cancellation"],

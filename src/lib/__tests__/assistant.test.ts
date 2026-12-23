@@ -160,6 +160,8 @@ test("confirmation: bulk, destructive and shared-settings writes only", () => {
   assert.equal(needsConfirmation(write("update_repository"), { url: "x", defaultGitMode: "target" }), true);
   assert.equal(needsConfirmation(write("add_repository"), { url: "x" }), true);
   assert.equal(needsConfirmation(write("remove_repository", true), { url: "x" }), true);
+  // Provider connection settings apply to every later task on it: always asked.
+  assert.equal(needsConfirmation(write("update_provider"), { id: "p1", defaultModel: "claude-opus-5-6" }), true);
   // Reads never wait, even ones not named anywhere.
   for (const name of ["list_files", "search_files", "get_task_logs", "some_future_read"]) {
     assert.equal(needsConfirmation(read(name), {}), false, name);
@@ -204,6 +206,16 @@ test("summaries list every affected item", () => {
     "Applies to every future task for this repository.",
   ]);
   assert.equal(r.destructive, false);
+
+  const p = summarizeAction("update_provider", { id: "prov1", defaultModel: "claude-opus-5-6", usageCapPercent: null });
+  assert.equal(p.title, "Change AI provider settings: prov1");
+  assert.deepEqual(p.lines, [
+    "defaultModel → claude-opus-5-6",
+    "usageCapPercent → no cap",
+    "Applies to every later task that runs on this connection.",
+  ]);
+  assert.equal(p.destructive, false);
+  assert.equal(summarizeAction("update_provider", { id: "prov1", defaultModel: null }).lines[0], "defaultModel → the provider's default");
 
   // Any other tool: its MCP title, what it acts on, and its arguments.
   const d = summarizeAction("delete_file", { path: "Task outputs/old", recursive: true }, undefined, {
