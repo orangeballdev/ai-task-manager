@@ -495,7 +495,7 @@ function CronNaturalLanguageHelper({
     return (
       <button
         type="button"
-        className="text-xs text-primary hover:text-primary/80 transition-colors font-medium"
+        className="touch:min-h-10 text-xs text-primary hover:text-primary/80 transition-colors font-medium"
         onClick={() => setExpanded(true)}
       >
         ✦ Use plain English instead
@@ -530,7 +530,7 @@ function CronNaturalLanguageHelper({
       </Button>
       <button
         type="button"
-        className="text-xs text-muted-foreground hover:text-foreground shrink-0"
+        className="touch:min-h-11 touch:px-2 text-xs text-muted-foreground hover:text-foreground shrink-0"
         onClick={() => { setExpanded(false); setText(""); }}
       >
         Cancel

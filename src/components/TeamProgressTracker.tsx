@@ -199,7 +199,7 @@ export function TeamProgressTracker({
                 type="button"
                 onClick={() => selectMember(stage.name)}
                 title={isSelected ? "Show all activity" : `Show only ${stage.name}'s activity`}
-                className={`flex-1 min-w-0 text-left rounded-md px-2 py-1 mb-1 transition-colors ${
+                className={`flex-1 min-w-0 touch:min-h-11 text-left rounded-md px-2 py-1 mb-1 transition-colors ${
                   isSelected ? "bg-muted ring-1 ring-border" : "hover:bg-muted/60"
                 } ${stage.status === "running" ? "bg-blue-500/5" : ""}`}
               >

@@ -237,7 +237,7 @@ function AssistantEventDetails({ event }: { event: WebhookEvent }) {
           <Link key={id} href={`/tasks/${id}`} className="text-blue-400 hover:underline shrink-0">task/{id.slice(0, 8)}</Link>
         ))}
         {log.length > 0 && (
-          <button type="button" onClick={() => setOpen((o) => !o)} className="text-muted-foreground hover:text-foreground shrink-0">
+          <button type="button" onClick={() => setOpen((o) => !o)} className="touch:min-h-10 touch:px-1 text-muted-foreground hover:text-foreground shrink-0">
             {open ? "hide log" : `log (${log.length})`}
           </button>
         )}

@@ -58,9 +58,9 @@ export function AgentLiveStatusWord({ live, agentId, waiting = NOTHING_WAITING, 
         <span key={p.text} className="text-muted-foreground">
           ·{" "}
           {p.tab && onOpenTab ? (
-            <button type="button" onClick={() => onOpenTab(p.tab!)} className="text-status-needs hover:underline">{p.text}</button>
+            <button type="button" onClick={() => onOpenTab(p.tab!)} className="touch:py-2 text-status-needs hover:underline">{p.text}</button>
           ) : (
-            <Link href={p.tab ? `/agents/${encodeURIComponent(agentId)}#${p.tab}` : `/inbox?agent=${encodeURIComponent(agentId)}&unread=0`} className="text-status-needs hover:underline">{p.text}</Link>
+            <Link href={p.tab ? `/agents/${encodeURIComponent(agentId)}#${p.tab}` : `/inbox?agent=${encodeURIComponent(agentId)}&unread=0`} className="touch:py-2 text-status-needs hover:underline">{p.text}</Link>
           )}
         </span>
       ))}

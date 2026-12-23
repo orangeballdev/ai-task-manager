@@ -251,7 +251,7 @@ function ContextFileBrowserDialog({
             <Home size={13} />
           </button>
 
-          <div className="flex-1 flex items-center gap-1 px-2 py-1 touch:py-2.5 rounded-md bg-muted/60 text-xs min-w-0 overflow-x-auto">
+          <div className="flex-1 flex items-center gap-1 px-2 py-1 touch:py-0 touch:[&_button]:min-h-11 rounded-md bg-muted/60 text-xs min-w-0 overflow-x-auto">
             <button
               type="button"
               onClick={() => navigateTo(-1)}

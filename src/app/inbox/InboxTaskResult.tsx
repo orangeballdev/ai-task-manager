@@ -91,7 +91,7 @@ export function TaskResultPanel({ item, large = false, placeholder = false }: { 
             onClick={toggle}
             aria-expanded={open}
             data-testid="inbox-result-toggle"
-            className="inline-flex items-center gap-1 rounded text-[13px] font-[550] text-[var(--duet-text2)] outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+            className="inline-flex touch:min-h-11 items-center gap-1 rounded text-[13px] font-[550] text-[var(--duet-text2)] outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
           >
             {open ? <ChevronUp className="size-3.5" aria-hidden="true" /> : <ChevronDown className="size-3.5" aria-hidden="true" />}
             {open ? "Show less" : preview.truncated ? "Show full result" : "Show more"}

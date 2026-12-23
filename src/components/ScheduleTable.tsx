@@ -260,7 +260,7 @@ export function ScheduleTable(props: TableProps) {
                     <button
                       type="button"
                       onClick={() => onSort(c.key)}
-                      className={`inline-flex items-center gap-1 rounded transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${dir ? "text-foreground" : ""}`}
+                      className={`inline-flex touch:min-h-10 items-center gap-1 rounded transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${dir ? "text-foreground" : ""}`}
                       title={`Sort by ${c.label.toLowerCase()}`}
                     >
                       {c.label}

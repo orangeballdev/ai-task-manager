@@ -40,7 +40,7 @@ function CopyIconButton({ text }: { text: string }) {
     <button
       type="button"
       onClick={copy}
-      className="p-1.5 rounded text-muted-foreground hover:text-foreground transition-colors"
+      className="p-1.5 touch:p-3.5 rounded text-muted-foreground hover:text-foreground transition-colors"
       title="Copy to clipboard"
     >
       {copied ? <Check size={14} className="text-green-400" /> : <Copy size={14} />}

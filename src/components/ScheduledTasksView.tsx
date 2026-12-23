@@ -683,7 +683,7 @@ export function ScheduledTasksView({ initial, renderedAt }: { initial: Recurring
       {filtered.length === 0 ? (
         <div className="rounded-lg border border-dashed border-border py-10 text-center text-sm text-muted-foreground">
           No schedules match these filters.{" "}
-          <button type="button" onClick={clearFilters} className="text-primary underline underline-offset-4">
+          <button type="button" onClick={clearFilters} className="touch:min-h-11 text-primary underline underline-offset-4">
             Clear filters
           </button>
         </div>

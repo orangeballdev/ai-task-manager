@@ -233,6 +233,13 @@
 }
 
 @layer base {
+  /* Fold-out toggles are a line of text: tall enough to tap on touch screens (same condition as
+     the `touch:` variant). In the base layer, so one with its own padding keeps it. */
+  @media (max-width: 767.98px), (pointer: coarse) {
+    summary {
+      padding-block: 0.625rem;
+    }
+  }
   * {
     @apply border-border outline-ring/50;
   }
