@@ -2,7 +2,7 @@
 // read_file, list_agent_tools): path parsing, paging, and shaping File rows and Agent tools
 // entries into the entries the tools return. The DB/disk half is files-browse-store.ts.
 //
-// Paths are the ones the Files browser shows: "Task outputs/<run>/…", "Agent tools/<name>",
+// Paths are the ones the Files browser shows: "Task outputs/<task>/v1/…", "Agent tools/<name>",
 // "Agent tools/Library/<name>" and the user's own "<folder>/…". Task output folders are root
 // rows in the DB, shown inside the virtual "Task outputs" folder. Never exposes a File row's
 // diskPath or blob; the only absolute paths are the ones agents are given (Library and

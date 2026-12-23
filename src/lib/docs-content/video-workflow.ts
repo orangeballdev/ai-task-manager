@@ -35,7 +35,7 @@ export const VIDEO_WORKFLOW_DOC = {
     "blocking) coding tasks. Workers sharing the data volume share one copy of the downloaded tools.",
 
   manifestIntro:
-    "Deliverables get descriptive names taken from the task (e.g. `podcast-intro-teaser.mp4`, not `final.mp4`). A follow-up or re-run never overwrites an earlier file: a revised render is saved alongside it as `podcast-intro-teaser_v2.mp4`, `_v3`, and so on. " +
+    "Deliverables get descriptive names taken from the task (e.g. `podcast-intro-teaser.mp4`, not `final.mp4`). A revised render keeps the same name: each run's files are saved as a new version folder (`v1`, `v2`, …) under the task in [Files](/docs/files), so nothing earlier is lost. " +
     "The agent finishes by writing `output/manifest.json`, listing every deliverable it produced:",
   manifestExample:
     `{ "deliverables": [\n  { "file": "podcast-intro-teaser.mp4", "type": "edit", "title": "Podcast intro teaser", "sources": ["input/a.mp4"], "durationSeconds": 312.4 },\n  { "file": "podcast-intro-teaser-timeline.xml", "type": "timeline" },\n  { "file": "podcast-intro-teaser.srt", "type": "subtitles" }\n] }`,
@@ -56,7 +56,7 @@ export const VIDEO_WORKFLOW_DOC = {
   reviewChanges:
     "Requesting changes on a file re-queues the task with your comment folded into a new run's context. For a team " +
     "task, it resumes at the earliest stage (in roster order) that produced one of the files you asked to change, " +
-    "using the manifest's `producedBy` — not necessarily the whole pipeline from scratch.",
+    "using the manifest's `producedBy` — not necessarily the whole pipeline from scratch. The new version holds every deliverable, including the ones that didn't change.",
 
   teamIntro:
     "Turning the plugin on seeds a **Video editing** starter team (created once, on first enable): Transcriber → " +

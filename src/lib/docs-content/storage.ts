@@ -58,10 +58,13 @@ export const STORAGE_DOC = {
     ["`{taskId}`", "The task's id."],
     ["`{date}`", "The date the output was uploaded, `YYYY-MM-DD`."],
     ["`{slug}`", "The task's title, lowercased and turned into a URL-safe slug."],
+    ["`{version}`", "The version of the output: `v1`, `v2`, …"],
   ],
   prefixesDefault:
     "An empty prefix becomes `{date}/{slug}-{taskId}/` under the connection's default prefix, so uploads from " +
-    "different tasks never collide and sort naturally by date in the bucket.",
+    "different tasks never collide and sort naturally by date in the bucket. Each version of a task's output is " +
+    "uploaded as a complete set into its own folder (`v1/`, `v2/`, …) at the end of the prefix, unless the prefix " +
+    "places `{version}` itself. The numbers match the version folders in [Files](/docs/files).",
 
   securityIntro:
     "Credentials are stored in the app's own database, like any other connection secret: the API never returns the " +

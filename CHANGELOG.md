@@ -9,6 +9,15 @@ user-noticeable fixes. Each entry is a `## YYYY-MM-DD · Title` heading, a one-p
 summary (shown on the homepage and in the feed), then optional detail. Link docs pages
 as root paths, e.g. `/docs/teams`.
 
+## 2026-12-23 · One tidy folder per task, one subfolder per version
+
+When you ask for changes to a task's files, each round is now saved in its own version folder inside the task's folder. Every version is complete and file names stay the same, so the newest folder always has everything you need and nothing earlier is lost.
+
+- Files that didn't change are carried over into the new version, and large ones don't take up extra space.
+- Outputs sent to a storage bucket are split into the same version folders.
+- Outputs you already have stay where they are.
+- See [Files](/docs/files) for how versions work.
+
 ## 2026-12-23 · Agent requests show up in one place
 
 Tasks an agent suggests and notes it wants to remember no longer fill up your Inbox. Each request now waits in one place, on the agent's own page, and is counted once.

@@ -184,7 +184,7 @@ const STORAGE_INPUTS_SCHEMA = {
 };
 const STORAGE_OUTPUT_SCHEMA = {
   type: "object",
-  description: "Where output/ is delivered: { mode: \"local\" } (the Files section, default), or { mode: \"remote\" | \"both\", connectionId, prefix? } — prefix supports {taskId}, {date} and {slug}.",
+  description: "Where output/ is delivered: { mode: \"local\" } (the Files section, default), or { mode: \"remote\" | \"both\", connectionId, prefix? } — prefix supports {taskId}, {date}, {slug} and {version}; without {version}, each version's files go in a v1/, v2/ folder under it.",
   properties: {
     mode: { type: "string", enum: ["local", "remote", "both"] },
     connectionId: { type: "string" },
@@ -789,7 +789,9 @@ const readTaskFile: Tool = {
   name: "read_task_file",
   title: "Read a task's output file",
   access: "read",
-  description: "Read a text file from a task's workspace (path relative to the workspace root, as returned by list_task_files).",
+  description:
+    "Read a text file from a task's workspace (path relative to the workspace root, as returned by list_task_files). " +
+    "Once the workspace is gone, it reads the newest saved version of the output in Files; 'v1/report.md' reads an earlier one.",
   inputSchema: {
     type: "object",
     properties: {
@@ -836,7 +838,8 @@ const getDownloadUrl: Tool = {
   description:
     "A short-lived (1 hour) URL to download one file — any size or type, including video and images — plus a " +
     "ready-to-run curl command. Give a task id and a path: an output path from get_task's outputFiles (relative to " +
-    "output/), or a workspace path from list_task_files. It looks in the Files section (the newest saved run), then " +
+    "output/), or a workspace path from list_task_files. A path means the newest version of the output; start it with " +
+    "v1/, v2/ … ('v1/report.md') for an earlier one saved in Files. It looks in the Files section, then " +
     "remote storage (a presigned S3 URL), then the task's workspace; 'source' picks one. Or give fileId for any " +
     "file in the Files section — an id from list_files, search_files or get_file_info, including Library files and " +
     "downloaded files in Agent tools. MCP can't carry file bytes, so run the curl command in a shell on the user's " +

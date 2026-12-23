@@ -1,6 +1,6 @@
 // Content of the /docs/files page, shared with the MCP get_docs tool.
 // Keep it in step with src/components/FolderBrowser.tsx, src/lib/file-tree.ts (the virtual
-// folders), src/lib/output-type.ts (output versions), src/lib/task-cleanup.ts (deleting a
+// folders), src/lib/output-versions.ts (output versions), src/lib/task-cleanup.ts (deleting a
 // task's outputs) and src/lib/cleanup.ts (file retention).
 import { absoluteLinks, mdDoc, mdList, mdTable } from "./markdown";
 
@@ -13,7 +13,7 @@ export const FILES_DOC = {
   layoutIntro: "The top level of Files always shows two folders, followed by your own files and folders:",
   layoutHead: ["Folder", "What's in it"],
   layout: [
-    ["**Task outputs**", "One folder per task run that saved files: design mockups, video deliverables, reports, anything an agent wrote to `output/`. Coding tasks deliver to Git instead, so they only appear here if they also produce files."],
+    ["**Task outputs**", "One folder per task that saved files, with a subfolder for each version (`v1`, `v2`, …): design mockups, video deliverables, reports, anything an agent wrote to `output/`. Coding tasks deliver to Git instead, so they only appear here if they also produce files."],
     ["**Agent tools**", "Everything downloaded for agents: plugin tools such as FFmpeg, speech-to-text or voiceover models, and the Python/npm packages and files you approved when an agent asked for them. Each shows its size and what it's for; **Remove** deletes it from the workers."],
     ["Your own files", "Folders you create and files you upload. Drop files on the page or use **Upload**."],
   ],
@@ -23,14 +23,19 @@ export const FILES_DOC = {
     "(see [Workload plugins](/docs/workloads)).",
 
   outputsIntro:
-    "Each run of a task that saves files gets its own folder in Task outputs, named after the task. Running the " +
-    "task again doesn't overwrite it: the next run is saved as **Title (v2)**, then **(v3)** and so on, so you can " +
-    "compare runs or go back to an earlier one.",
+    "Each task that saves files gets one folder in Task outputs, named after the task, with a subfolder per version. " +
+    "The first run is saved in `v1`. Requesting changes or running the task again doesn't overwrite it: the next run " +
+    "is saved in `v2`, then `v3` and so on, so you can compare versions or go back to an earlier one.",
   outputsPoints: [
-    "**View files** on the task page and on board cards opens the **latest** version.",
+    "**View files** on the task page and on board cards opens the **latest** version's folder.",
+    "Every version is a **complete set**: files a revision changed are new, and files it didn't touch are carried over. The newest folder is always all you need. Large files that didn't change are stored once, however many versions list them.",
+    "File names stay the same from version to version (`teaser.mp4` in `v1`, `v2` and `v3`), so you can swap one version for the next without renaming anything.",
+    "Each version folder has its own `manifest.json`: the version number and the list of files in it.",
+    "Looking a file up by its path (the MCP `get_download_url` and `read_task_file` tools) gives the latest version. Put the version first, e.g. `v1/report.md`, for an earlier one.",
+    "Outputs saved before versions had their own folders stay where they are, as separate **Title (v2)** folders. If that task runs again, its older folders are moved in beside the new version; a folder you renamed is left alone.",
     "The task page also shows the latest version's files in an **Output files** panel under Details: click a file to preview it there (text, Markdown, JSON, CSV, images, video, audio, PDFs and HTML pages), expand the preview for a bigger view, or download it. While the task is still running, the panel lists what the agent has written to `output/` so far and refreshes as it goes.",
     "**Implement this design** (on a design task) hands the latest version to the coding task.",
-    "A run that stops early (cancelled, failed, timed out, or paused to resume later) still saves the files it had written so far. When the task runs again, that run's folder is replaced by the new output instead of adding another version.",
+    "A run that stops early (cancelled, failed, timed out, or paused to resume later) still saves the files it had written so far. When the task runs again, that unfinished version is replaced by the new output instead of adding another one.",
     "A task whose output went to a storage bucket keeps only small sidecar files here (transcripts, subtitles, thumbnails, notes); the large media stays in the bucket. See [Storage connections](/docs/storage).",
     "An output folder stays in Task outputs after its task is deleted, marked **Task deleted**, until you clean it up (below).",
   ],
@@ -70,7 +75,7 @@ export const FILES_DOC = {
   cleanup: [
     ["Deleting a task", "Nothing in Files, unless you tick **Also delete its output files** in the delete dialog, which shows how many files and how much space that is. The same checkbox is on the board's **Clear all** for Done and on the task list's bulk delete. Images pasted or attached to the task are always deleted with it, unless another task still uses them."],
     ["**Clean up deleted tasks' outputs**", "A button in Task outputs that deletes every output folder whose task no longer exists."],
-    ["**Settings → Data → File Retention**", "The daily cleanup deletes files and folders older than the chosen period (30 days by default; **Disabled** turns it off). This covers everything in Files, including your own uploads. You get an email listing what will go first, if file-deletion notifications are on."],
+    ["**Settings → Data → File Retention**", "The daily cleanup deletes files and folders older than the chosen period (30 days by default; **Disabled** turns it off). This covers everything in Files, including your own uploads. A folder stays while anything inside it is newer or protected, so a task's older versions go before the task's folder does. You get an email listing what will go first, if file-deletion notifications are on."],
     ["**Settings → Data → Disk Space**", "Nothing in Files. It removes the copies of your repositories that finished tasks worked in, one day after the task's last activity by default. The task, its logs and its files stay, and a follow-up clones the repository again. A copy holding work that was never pushed is kept until you delete the task. **Free Space Now** shows how much you'd get back before removing anything."],
     ["Deleting by hand", "Select and delete. Deleting a folder deletes everything inside it, and frees the disk space straight away."],
   ],

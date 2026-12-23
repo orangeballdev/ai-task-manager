@@ -170,7 +170,7 @@ export const DOCS_TOPICS: DocsTopic[] = [
     id: "files",
     title: "Files",
     path: "/docs/files",
-    summary: "The Files section: the Task outputs and Agent tools folders, versioned output folders for re-runs, selecting/moving/searching, in-browser viewing (video, audio, HTML, CSV, markdown), and cleaning up — deleting a task's outputs, file retention and protecting files.",
+    summary: "The Files section: the Task outputs and Agent tools folders, one folder per task with a v1, v2, … subfolder per version, selecting/moving/searching, in-browser viewing (video, audio, HTML, CSV, markdown), and cleaning up — deleting a task's outputs, file retention and protecting files.",
     render: (origin) => filesDocsMarkdown(origin),
     anchors: {
       "": "overview",

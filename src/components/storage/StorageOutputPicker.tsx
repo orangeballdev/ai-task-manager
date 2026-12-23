@@ -91,8 +91,10 @@ export function StorageOutputPicker({ connections, value, onChange }: StorageOut
               className="font-mono text-xs"
             />
             <p className="text-xs text-muted-foreground">
-              Supports <code>{"{taskId}"}</code>, <code>{"{date}"}</code> and <code>{"{slug}"}</code>. Leave blank to use the
-              connection&apos;s default prefix plus <code>{"{date}/{slug}-{taskId}"}</code>.
+              Supports <code>{"{taskId}"}</code>, <code>{"{date}"}</code>, <code>{"{slug}"}</code> and <code>{"{version}"}</code>.
+              Leave blank to use the connection&apos;s default prefix plus <code>{"{date}/{slug}-{taskId}"}</code>. Each version
+              of the output goes in its own <code>v1/</code>, <code>v2/</code> folder under it, unless the prefix places{" "}
+              <code>{"{version}"}</code> itself.
             </p>
           </div>
         </div>

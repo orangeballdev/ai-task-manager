@@ -22,7 +22,8 @@ export const DESIGN_WORKFLOW_DOC = {
 
   reviewIntro:
     "Review it like any other task: approve it, or request changes with feedback and the agent revises the same " +
-    "files rather than starting over.",
+    "files rather than starting over. Each round is saved as its own version (`v1`, `v2`, …) under the task in " +
+    "[Files](/docs/files), with the same file names, so you can go back and compare.",
   reviewTeam:
     "Run through the starter team (below) and a Researcher stage pauses for your approval of the plan *before* " +
     "anything is designed, so you can redirect it early rather than after a full mockup is already built.",

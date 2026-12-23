@@ -35,7 +35,7 @@ const ID_ARG = {
 const PATH_ARG = {
   type: "string",
   description:
-    "A path as Files shows it, e.g. 'Task outputs/My run/report.md', 'Agent tools/Library/brand.pdf' or 'Clients/Acme'. " +
+    "A path as Files shows it, e.g. 'Task outputs/My task/v1/report.md', 'Agent tools/Library/brand.pdf' or 'Clients/Acme'. " +
     "A 'files/…' path from \"Copy relative path\" works too.",
 };
 
@@ -62,7 +62,8 @@ const listFilesTool: Tool = {
   annotations: { readOnlyHint: true },
   description:
     "Lists a folder in the Files section (default: the top level, which holds 'Agent tools', 'Task outputs' and the " +
-    "user's own folders). 'Task outputs' has one folder per saved task run; 'Agent tools' has plugin downloads, " +
+    "user's own folders). 'Task outputs' has one folder per task with a subfolder per version of its output (v1, v2, …, each " +
+    "complete; the highest is the latest); 'Agent tools' has plugin downloads, " +
     "approved packages/files and a 'Library' folder (files offered to agents on every task — get_file_info shows each " +
     "one's description). Each entry has id, name, path, type (file/folder), size, modifiedAt, protected, and the " +
     "taskId it came from where there is one. Paged: pass offset = nextOffset for more. Pass an entry's id as " +
