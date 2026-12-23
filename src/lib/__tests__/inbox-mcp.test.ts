@@ -136,7 +136,7 @@ describe("list_inbox and get_inbox_item", () => {
     const agent = await newAgent();
     const proposal = await newProposal(agent.id);
     const planned = await prisma.taskProposal.create({
-      data: { repoUrl: "", repoKey: "", title: "Planned", description: "Do it.", rationale: "Next step.", agentId: agent.id, taskPlan: "{}" },
+      data: { repoUrl: "", repoKey: "", repoAlias: "", title: "Planned", description: "Do it.", rationale: "Next step.", agentId: agent.id, taskPlan: "{}" },
     });
     const note = await prisma.agentMemoryNote.create({ data: { agentId: agent.id, kind: "learned", status: "pending", text: "The API lives in api/." } });
     const proposalIds = [`proposal:${proposal.id}`, `proposal:${planned.id}`].sort();
