@@ -1,5 +1,5 @@
 "use client";
-import { useState, useCallback, useEffect, useRef, type ReactNode, type SyntheticEvent } from "react";
+import { useState, useCallback, useEffect, useRef } from "react";
 import {
   DndContext,
   closestCenter,
@@ -11,8 +11,9 @@ import {
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { SortableContext, verticalListSortingStrategy, arrayMove } from "@dnd-kit/sortable";
-import { ArrowDownUp, ChevronDown, Filter, RotateCcw, Star, Tag, Trash2, X } from "lucide-react";
+import { ArrowDownUp, ChevronDown, Filter, RotateCcw, Star, Tag, Trash2 } from "lucide-react";
 import { useCompactView, type ViewMode } from "@/lib/use-layout-preferences";
+import { FilterMenu } from "./FilterMenu";
 import { TaskCard } from "./TaskCard";
 import { TaskTable } from "./TaskTable";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -97,53 +98,6 @@ function savePinnedIds(ids: Set<string>): void {
   try {
     localStorage.setItem(PINNED_STORAGE_KEY, JSON.stringify(Array.from(ids)));
   } catch { /* ignore */ }
-}
-
-/** One "filter by" menu (repository, label). `null` means no filter. */
-function FilterMenu({ icon, name, title, allLabel, value, onChange, options }: {
-  icon: ReactNode;
-  name: string;
-  title: string;
-  allLabel: string;
-  value: string | null;
-  onChange: (value: string | null) => void;
-  options: { value: string; content: ReactNode }[];
-}) {
-  // The clear button sits inside the menu's trigger, which opens on press as well as on click.
-  const stop = (e: SyntheticEvent) => e.stopPropagation();
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger
-        className={`${buttonVariants({ variant: value !== null ? "secondary" : "ghost", size: "sm" })} max-w-full`}
-        title={title}
-      >
-        {icon}
-        <span className="min-w-0 truncate">{value ?? name}</span>
-        {value !== null ? (
-          <span
-            className="ml-0.5 text-muted-foreground hover:text-foreground touch:-my-3 touch:-mr-2.5 touch:ml-0 touch:p-3.5"
-            onPointerDown={stop}
-            onMouseDown={stop}
-            onClick={(e) => { stop(e); onChange(null); }}
-            aria-label={`Clear ${name.toLowerCase()} filter`}
-          >
-            <X className="size-3" />
-          </span>
-        ) : (
-          <ChevronDown className="size-3" />
-        )}
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="w-auto min-w-[180px] sm:max-w-80">
-        <DropdownMenuRadioGroup value={value ?? ""} onValueChange={(v) => onChange((v as string) || null)}>
-          <DropdownMenuRadioItem value="" closeOnClick>{allLabel}</DropdownMenuRadioItem>
-          <DropdownMenuSeparator />
-          {options.map((o) => (
-            <DropdownMenuRadioItem key={o.value} value={o.value} closeOnClick>{o.content}</DropdownMenuRadioItem>
-          ))}
-        </DropdownMenuRadioGroup>
-      </DropdownMenuContent>
-    </DropdownMenu>
-  );
 }
 
 export function TaskList({ initialTasks, viewMode = "list" }: { initialTasks: Task[]; viewMode?: ViewMode }) {

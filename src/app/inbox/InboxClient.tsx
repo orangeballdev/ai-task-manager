@@ -149,7 +149,7 @@ function ReadToggle({ item, onToggle, compact = false }: { item: InboxItem; onTo
       title={`${label} (u)`}
       aria-label={`${label}: ${item.title}`}
       data-testid="inbox-read-toggle"
-      className={`inline-flex items-center gap-1.5 rounded-[10px] text-[13px] text-muted-foreground outline-none hover:bg-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring ${compact ? "h-7 px-2" : "h-[30px] px-[11px]"}`}
+      className={`inline-flex touch:min-h-11 touch:min-w-11 items-center justify-center gap-1.5 rounded-[10px] text-[13px] text-muted-foreground outline-none hover:bg-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring ${compact ? "h-7 px-2" : "h-[30px] px-[11px]"}`}
     >
       {item.read ? <Mail className="size-3.5" aria-hidden="true" /> : <MailOpen className="size-3.5" aria-hidden="true" />}
       {compact ? null : label}
@@ -268,7 +268,7 @@ function Preview({ item, large = false }: { item: InboxItem; large?: boolean }) 
   );
 }
 
-const btn = "inline-flex items-center gap-1.5 rounded-[10px] font-[550] outline-none transition focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:opacity-50";
+const btn = "inline-flex touch:min-h-11 items-center gap-1.5 rounded-[10px] font-[550] outline-none transition focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:opacity-50";
 const btnPri = `${btn} bg-primary text-primary-foreground hover:brightness-125`;
 const btnSec = `${btn} border border-line2 bg-background hover:bg-hover`;
 const btnGhost = `${btn} text-[var(--duet-text2)] hover:bg-hover`;
@@ -283,7 +283,7 @@ function Resolved({ pending, onUndo, large }: { pending: Pending; onUndo: () => 
       {pending.sending ? (
         <span className="ml-1.5 font-normal text-muted-foreground">Sending…</span>
       ) : (
-        <button type="button" onClick={onUndo} className="ml-1.5 font-normal text-muted-foreground underline outline-none focus-visible:ring-2 focus-visible:ring-ring">Undo</button>
+        <button type="button" onClick={onUndo} className="ml-1.5 touch:ml-0 touch:min-h-11 touch:px-2 font-normal text-muted-foreground underline outline-none focus-visible:ring-2 focus-visible:ring-ring">Undo</button>
       )}
     </div>
   );
@@ -319,7 +319,7 @@ function QuickReasons({ value, onChange, large }: { value: string | null; onChan
           type="button"
           aria-pressed={value === r}
           onClick={(e) => { e.stopPropagation(); onChange(value === r ? null : r); }}
-          className={`rounded-full border px-2.5 py-0.5 text-[12.5px] outline-none focus-visible:ring-2 focus-visible:ring-ring ${value === r ? "border-status-needs bg-status-needs-bg font-semibold text-status-needs" : "border-line2 text-[var(--duet-text2)] hover:bg-hover"}`}
+          className={`touch:min-h-10 touch:px-3 rounded-full border px-2.5 py-0.5 text-[12.5px] outline-none focus-visible:ring-2 focus-visible:ring-ring ${value === r ? "border-status-needs bg-status-needs-bg font-semibold text-status-needs" : "border-line2 text-[var(--duet-text2)] hover:bg-hover"}`}
         >
           {r}
         </button>
@@ -378,7 +378,7 @@ export function InboxCard({ item, pending, onAct, onUndo, onToggleRead, selected
         {item.call ? <CallDetails call={item.call} /> : <Preview item={item} />}
         {item.type === "proposal" && item.body && item.body.trim() !== item.summary.trim() ? (
           <details className="mt-3 text-[14px]" onClick={(e) => e.stopPropagation()}>
-            <summary className="w-fit cursor-pointer rounded font-[550] text-[var(--duet-text2)] outline-none focus-visible:ring-2 focus-visible:ring-ring">Show full details</summary>
+            <summary className="w-fit touch:py-2.5 cursor-pointer rounded font-[550] text-[var(--duet-text2)] outline-none focus-visible:ring-2 focus-visible:ring-ring">Show full details</summary>
             <div className="mt-2 rounded-[12px] border border-line px-3.5 py-3"><MarkdownContent content={item.body} /></div>
           </details>
         ) : null}
@@ -569,9 +569,9 @@ function InboxDetail({ item, pending, onAct, onUndo, onToggleRead, now, replyRef
           <div className="flex justify-between gap-4 border-b border-line py-1.5 last:border-0"><dt className="text-muted-foreground">Conversation</dt><dd className="min-w-0 truncate text-right"><Link href={item.conversation.href} className="hover:underline">{item.conversation.title}</Link></dd></div>
         ) : null}
         {!item.task && item.repos.length ? (
-          <div className="flex justify-between gap-4 border-b border-line py-1.5 last:border-0"><dt className="text-muted-foreground">Repository</dt><dd className="font-mono text-[13px]">{item.repos.join(", ")}</dd></div>
+          <div className="flex justify-between gap-4 border-b border-line py-1.5 last:border-0"><dt className="text-muted-foreground">Repository</dt><dd className="min-w-0 font-mono text-[13px] [overflow-wrap:anywhere]">{item.repos.join(", ")}</dd></div>
         ) : null}
-        <div className="flex justify-between gap-4 py-1.5"><dt className="text-muted-foreground">Open in full</dt><dd><Link href={item.href} className="hover:underline">{item.href}</Link></dd></div>
+        <div className="flex justify-between gap-4 py-1.5"><dt className="shrink-0 text-muted-foreground">Open in full</dt><dd className="min-w-0 [overflow-wrap:anywhere]"><Link href={item.href} className="hover:underline">{item.href}</Link></dd></div>
       </dl>
     </section>
   );
@@ -759,7 +759,7 @@ export function InboxClient({ initial, initialFilters = NO_INBOX_FILTERS }: { in
               type="button"
               aria-pressed={t.on}
               onClick={() => setFilter("unread", t.unread)}
-              className={`inline-flex h-7 items-center gap-1.5 rounded-[8px] px-3 text-[13px] outline-none focus-visible:ring-2 focus-visible:ring-ring ${t.on ? "bg-background font-[550] shadow-sm" : "text-muted-foreground hover:text-foreground"}`}
+              className={`inline-flex h-7 touch:h-10 items-center gap-1.5 rounded-[8px] px-3 text-[13px] outline-none focus-visible:ring-2 focus-visible:ring-ring ${t.on ? "bg-background font-[550] shadow-sm" : "text-muted-foreground hover:text-foreground"}`}
             >
               {t.label} <span className="font-normal text-faint">{t.count}</span>
             </button>
@@ -799,20 +799,20 @@ export function InboxClient({ initial, initialFilters = NO_INBOX_FILTERS }: { in
       {chips.length ? (
         <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Active filters" data-testid="inbox-active-filters">
           {chips.map((c) => (
-            <span key={c.key} className="inline-flex h-7 max-w-full items-center gap-1 rounded-full bg-pill pl-2.5 pr-1 text-[12.5px] font-[550] text-[var(--duet-text2)]">
+            <span key={c.key} className="inline-flex h-7 touch:h-10 max-w-full items-center gap-1 rounded-full bg-pill pl-2.5 pr-1 text-[12.5px] font-[550] text-[var(--duet-text2)]">
               <span className="truncate">{c.label}</span>
               <button
                 type="button"
                 onClick={() => setFilter(c.key, null as never)}
                 aria-label={`Remove filter ${c.label}`}
-                className="grid size-5 shrink-0 place-items-center rounded-full outline-none hover:bg-hover focus-visible:ring-2 focus-visible:ring-ring"
+                className="grid size-5 touch:size-9 shrink-0 place-items-center rounded-full outline-none hover:bg-hover focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <X className="size-3" aria-hidden="true" />
               </button>
             </span>
           ))}
           {chips.length > 1 && (
-            <button type="button" onClick={clearFilters} className="ml-1 rounded px-1 text-[12.5px] text-muted-foreground underline-offset-2 outline-none hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring">
+            <button type="button" onClick={clearFilters} className="ml-1 touch:min-h-10 touch:px-2 rounded px-1 text-[12.5px] text-muted-foreground underline-offset-2 outline-none hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring">
               Clear
             </button>
           )}
@@ -847,7 +847,7 @@ export function InboxClient({ initial, initialFilters = NO_INBOX_FILTERS }: { in
           aria-pressed={view === v}
           onClick={() => chooseView(v)}
           title={v === "list" ? "List: every item expanded" : "Split: list and the selected item side by side"}
-          className={`inline-flex h-7 items-center gap-1.5 rounded-[8px] px-2.5 text-[13px] outline-none focus-visible:ring-2 focus-visible:ring-ring ${view === v ? "bg-pill font-[550]" : "text-muted-foreground hover:text-foreground"}`}
+          className={`inline-flex h-7 touch:h-10 items-center gap-1.5 rounded-[8px] px-2.5 text-[13px] outline-none focus-visible:ring-2 focus-visible:ring-ring ${view === v ? "bg-pill font-[550]" : "text-muted-foreground hover:text-foreground"}`}
         >
           {v === "list" ? <List className="size-3.5" aria-hidden="true" /> : <Columns2 className="size-3.5" aria-hidden="true" />}
           {v === "list" ? "List" : "Split"}
@@ -884,8 +884,8 @@ export function InboxClient({ initial, initialFilters = NO_INBOX_FILTERS }: { in
     return (
       <div className="w-full flex flex-col gap-3" data-view="split">
         {header}
-        <div className="grid min-h-[calc(100vh-160px)] grid-cols-[420px_1fr] overflow-hidden rounded-card border border-line bg-background">
-          <div className="max-h-[calc(100vh-160px)] overflow-auto border-r border-line px-3 pb-10 pt-4">
+        <div className="grid min-h-[calc(100dvh-160px)] grid-cols-[420px_1fr] overflow-hidden rounded-card border border-line bg-background">
+          <div className="max-h-[calc(100dvh-160px)] overflow-auto border-r border-line px-3 pb-10 pt-4">
             <div className="mb-3 px-1.5">{filtersUi}</div>
             {shown.length === 0 ? <div className="px-1.5">{empty}</div> : groupByDay(shown, now).map((g) => (
               <div key={g.label}>
@@ -896,7 +896,7 @@ export function InboxClient({ initial, initialFilters = NO_INBOX_FILTERS }: { in
               </div>
             ))}
           </div>
-          <div className="max-h-[calc(100vh-160px)] overflow-auto px-12 pb-16 pt-9">
+          <div className="max-h-[calc(100dvh-160px)] overflow-auto px-12 pb-16 pt-9">
             {selectedItem ? (
               <InboxDetail key={selectedItem.id} item={selectedItem} pending={pending[selectedItem.id]} onAct={act} onUndo={undo} onToggleRead={toggleRead} now={now} replyRef={replyRef} />
             ) : (

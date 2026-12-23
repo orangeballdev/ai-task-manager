@@ -32,6 +32,7 @@ import { Drawer, DrawerContent, DrawerHeader, DrawerTitle } from "@/components/u
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
+import { FilterMenu } from "@/components/FilterMenu";
 import { StatusBadge } from "@/components/StatusBadge";
 import { PriorityBadge } from "@/components/PriorityBadge";
 import { CopyButton } from "@/components/CopyButton";
@@ -939,7 +940,7 @@ function KanbanCard({ task, column: col, onRequestChange, onUpdateStatus, onReba
           </span>
         ))}
         {labels.map((l) => (
-          <span key={l} className="inline-flex items-center gap-1 bg-primary/10 text-primary/80 px-1.5 py-0.5 rounded-full border border-primary/20">
+          <span key={l} className="inline-flex max-w-full items-center gap-1 [overflow-wrap:anywhere] bg-primary/10 text-primary/80 px-1.5 py-0.5 rounded-full border border-primary/20">
             <Tag className="size-2.5 shrink-0" />
             {l}
           </span>
@@ -970,7 +971,7 @@ function KanbanCard({ task, column: col, onRequestChange, onUpdateStatus, onReba
         <div>
           <p className="text-xs text-muted-foreground/70 uppercase tracking-wide mb-1.5">Branch</p>
           <div className="flex items-center gap-1 flex-wrap">
-            <code className="text-xs bg-muted text-muted-foreground px-2 py-1 rounded font-mono">{task.branchName}</code>
+            <code className="text-xs bg-muted text-muted-foreground px-2 py-1 rounded font-mono min-w-0 break-all">{task.branchName}</code>
             <span onClick={(e) => e.stopPropagation()}>
               <CopyButton text={getCheckoutCommand(task.branchName)} label="Copy checkout command" />
             </span>
@@ -1048,10 +1049,11 @@ function KanbanCard({ task, column: col, onRequestChange, onUpdateStatus, onReba
         </div>
       )}
       <CardContent className="p-3">
-        <div className="flex items-start justify-between gap-2">
-          <p className="text-sm font-medium text-card-foreground line-clamp-2">{task.title}</p>
-          <div className="flex flex-col items-end gap-1 shrink-0">
-            <div className="flex items-center gap-1">
+        {/* On a phone the badges go under the title: beside it, two or three of them leave no room for it. */}
+        <div className="flex items-start justify-between gap-2 max-sm:flex-col max-sm:gap-1.5">
+          <p className="min-w-0 text-sm font-medium text-card-foreground line-clamp-2 [overflow-wrap:anywhere]">{task.title}</p>
+          <div className="flex flex-col items-end gap-1 shrink-0 max-sm:max-w-full max-sm:items-start">
+            <div className="flex items-center gap-1 max-sm:flex-wrap">
               {hidden && (
                 <span
                   title="Hidden from the board. Shown because Board Settings → Show hidden tasks is on."
@@ -1102,7 +1104,7 @@ function KanbanCard({ task, column: col, onRequestChange, onUpdateStatus, onReba
                     onClick={(e) => { e.stopPropagation(); setConfirmRebaseOpen(true); }}
                     disabled={rebasing}
                     title="This PR can't be merged yet: click to have the agent rebase, resolve conflicts, and fix CI"
-                    className="inline-flex items-center gap-1 text-xs bg-red-500/10 text-red-500 px-1.5 py-0.5 rounded-full border border-red-500/20 hover:bg-red-500/20 disabled:opacity-60"
+                    className="relative touch:min-h-8 touch:px-2.5 touch:before:absolute touch:before:-inset-1.5 touch:before:content-[''] inline-flex items-center gap-1 text-xs bg-red-500/10 text-red-500 px-1.5 py-0.5 rounded-full border border-red-500/20 hover:bg-red-500/20 disabled:opacity-60"
                   >
                     <AlertTriangle className="size-3 shrink-0" />
                     {rebasing ? "Queuing…" : reason}
@@ -1153,7 +1155,7 @@ function KanbanCard({ task, column: col, onRequestChange, onUpdateStatus, onReba
               const sha = commitShaMap[r.alias];
               const commitHref = sha ? getCommitUrl(r.url, sha) : null;
               return (
-                <span key={r.id} className="inline-flex items-center gap-1 text-xs bg-muted text-muted-foreground px-2 py-0.5 rounded">
+                <span key={r.id} className="inline-flex max-w-full items-center gap-1 text-xs bg-muted text-muted-foreground px-2 py-0.5 rounded [overflow-wrap:anywhere]">
                   <GitFork className="size-3 shrink-0" />
                   {r.alias}
                   {commitHref && (
@@ -1182,7 +1184,7 @@ function KanbanCard({ task, column: col, onRequestChange, onUpdateStatus, onReba
           </div>
         )}
         {(task.prUrl || task.branchName || hasAnyCommit || (isFileBasedOutput(task.outputType) && task.status === "completed")) && (
-          <div className="flex flex-wrap gap-2 mt-1.5">
+          <div className="flex flex-wrap gap-2 mt-1.5 touch:gap-x-4 touch:gap-y-0 [&>a]:touch:py-2">
             {prUrlEntries.length > 1 ? (
               // Multi-repo task: one PR per repo — link each individually rather than
               // showing a single "View PR" that only points at the first one.
@@ -1242,7 +1244,7 @@ function KanbanCard({ task, column: col, onRequestChange, onUpdateStatus, onReba
         {labels.length > 0 && (
           <div className="flex flex-wrap gap-1 mt-1.5">
             {labels.map((l) => (
-              <span key={l} className="inline-flex items-center gap-1 text-xs bg-primary/10 text-primary/80 px-1.5 py-0.5 rounded-full border border-primary/20">
+              <span key={l} className="inline-flex max-w-full items-center gap-1 text-xs bg-primary/10 [overflow-wrap:anywhere] text-primary/80 px-1.5 py-0.5 rounded-full border border-primary/20">
                 <Tag className="size-2.5 shrink-0" />
                 {l}
               </span>
@@ -1255,7 +1257,7 @@ function KanbanCard({ task, column: col, onRequestChange, onUpdateStatus, onReba
           <Drawer open={detailsOpen} onOpenChange={setDetailsOpen}>
             <DrawerContent>
               <DrawerHeader>
-                <div className="flex items-center gap-1.5 mb-0.5">
+                <div className="flex flex-wrap items-center gap-1.5 mb-0.5">
                   {!task.isEnabled && (
                     <span className="text-xs bg-soft text-faint border border-line px-1.5 py-0.5 rounded-full">
                       Disabled
@@ -1281,7 +1283,7 @@ function KanbanCard({ task, column: col, onRequestChange, onUpdateStatus, onReba
           </Drawer>
         ) : (
           <Dialog open={detailsOpen} onOpenChange={setDetailsOpen}>
-            <DialogContent className="sm:max-w-2xl max-h-[85vh] p-0 flex flex-col overflow-hidden">
+            <DialogContent className="sm:max-w-2xl max-h-[85dvh] p-0 flex flex-col overflow-hidden">
               <DialogHeader className="mb-0 gap-2 px-6 pt-5 pb-4 pr-12 border-b border-border/60">
                 <div className="flex flex-wrap items-center gap-1.5">
                   {!task.isEnabled && (
@@ -1370,7 +1372,7 @@ function KanbanCardPreview({ task, extraCount = 0 }: { task: Task; extraCount?: 
         {(task.repos.length > 0 || providerLabel) && (
           <div className="flex flex-wrap items-center gap-1 mt-2">
             {task.repos.map((r) => (
-              <span key={r.id} className="inline-flex items-center gap-1 text-xs bg-muted text-muted-foreground px-2 py-0.5 rounded">
+              <span key={r.id} className="inline-flex max-w-full items-center gap-1 text-xs bg-muted text-muted-foreground px-2 py-0.5 rounded [overflow-wrap:anywhere]">
                 <GitFork className="size-3 shrink-0" />
                 {r.alias}
               </span>
@@ -1397,7 +1399,7 @@ function KanbanCardPreview({ task, extraCount = 0 }: { task: Task; extraCount?: 
         {labels.length > 0 && (
           <div className="flex flex-wrap gap-1 mt-1.5">
             {labels.map((l) => (
-              <span key={l} className="inline-flex items-center gap-1 text-xs bg-primary/10 text-primary/80 px-1.5 py-0.5 rounded-full border border-primary/20">
+              <span key={l} className="inline-flex max-w-full items-center gap-1 text-xs bg-primary/10 [overflow-wrap:anywhere] text-primary/80 px-1.5 py-0.5 rounded-full border border-primary/20">
                 <Tag className="size-2.5 shrink-0" />
                 {l}
               </span>
@@ -1473,11 +1475,11 @@ function KanbanColumn({ col, tasks, collapsed, onToggleCollapsed, ...cardProps }
 
   return (
     <div className={`rounded-2xl bg-side p-2.5 ${isCollapsed ? "md:min-w-[40px]" : "md:flex-1 md:basis-0 md:min-w-[260px] flex flex-col"}`}>
-      <div className="flex items-center justify-between mb-2 px-2 pt-1.5">
+      <div className="flex flex-wrap items-center justify-between mb-2 px-2 pt-1.5">
         <button
           type="button"
           onClick={isMobile ? onToggleCollapsed : undefined}
-          className={`flex items-center gap-1.5 ${isMobile ? "cursor-pointer hover:opacity-80" : "cursor-default"}`}
+          className={`flex min-w-0 items-center gap-1.5 touch:min-h-11 ${isMobile ? "cursor-pointer hover:opacity-80" : "cursor-default"}`}
           aria-expanded={isMobile ? !isCollapsed : undefined}
           aria-label={isMobile ? `${isCollapsed ? "Expand" : "Collapse"} ${col.title} column` : undefined}
         >
@@ -1602,10 +1604,8 @@ export function KanbanBoard({ tasks: initialTasks, initialWorkload, workloads: e
   const [refreshing, setRefreshing] = useState(false);
   const [repoFilter, setRepoFilter] = useState<string | null>(null);
   const [workloadFilter, setWorkloadFilter] = useState<string | null>(null);
-  const [repoMenuOpen, setRepoMenuOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
-  const repoMenuRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -1838,18 +1838,6 @@ export function KanbanBoard({ tasks: initialTasks, initialWorkload, workloads: e
     return () => clearInterval(interval);
   }, [tasks, refreshTasks, agentId]);
 
-  // Close the repo filter menu when clicking outside of it
-  useEffect(() => {
-    if (!repoMenuOpen) return;
-    const handler = (e: MouseEvent) => {
-      if (repoMenuRef.current && !repoMenuRef.current.contains(e.target as Node)) {
-        setRepoMenuOpen(false);
-      }
-    };
-    document.addEventListener("mousedown", handler);
-    return () => document.removeEventListener("mousedown", handler);
-  }, [repoMenuOpen]);
-
   // Focus the search box as soon as it expands
   useEffect(() => {
     if (searchOpen) searchInputRef.current?.focus();
@@ -1875,18 +1863,6 @@ export function KanbanBoard({ tasks: initialTasks, initialWorkload, workloads: e
     const interval = setInterval(refreshTasks, 5000);
     return () => clearInterval(interval);
   }, [tasks, refreshTasks]);
-
-  // Close the repo filter menu when clicking outside of it
-  useEffect(() => {
-    if (!repoMenuOpen) return;
-    const handler = (e: MouseEvent) => {
-      if (repoMenuRef.current && !repoMenuRef.current.contains(e.target as Node)) {
-        setRepoMenuOpen(false);
-      }
-    };
-    document.addEventListener("mousedown", handler);
-    return () => document.removeEventListener("mousedown", handler);
-  }, [repoMenuOpen]);
 
   // Focus the search box as soon as it expands
   useEffect(() => {
@@ -2403,7 +2379,7 @@ export function KanbanBoard({ tasks: initialTasks, initialWorkload, workloads: e
                 type="button"
                 onClick={() => chooseWorkload(id)}
                 aria-pressed={on}
-                className={`inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-full border px-[13px] text-[13.5px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring ${on ? "border-primary bg-primary text-primary-foreground" : "border-line2 bg-background text-[var(--duet-text2)] hover:bg-hover"}`}
+                className={`inline-flex h-8 touch:h-10 items-center gap-1.5 whitespace-nowrap rounded-full border px-[13px] text-[13.5px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring ${on ? "border-primary bg-primary text-primary-foreground" : "border-line2 bg-background text-[var(--duet-text2)] hover:bg-hover"}`}
               >
                 {id && <WorkloadIcon workload={id} className="size-3.5" />}
                 {id ? workloadLabel(id) : "All"}
@@ -2414,7 +2390,7 @@ export function KanbanBoard({ tasks: initialTasks, initialWorkload, workloads: e
         </div>
       )}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between mb-4">
-        <div className="flex items-center gap-2 min-w-0">
+        <div className="flex flex-wrap items-center gap-2 min-w-0">
           <h1 className="sr-only">Task board</h1>
           {selectedIds.size > 0 && (
             <span className="inline-flex items-center gap-1.5 text-xs bg-primary/10 text-primary px-2 py-1 rounded-full border border-primary/20">
@@ -2422,7 +2398,7 @@ export function KanbanBoard({ tasks: initialTasks, initialWorkload, workloads: e
               <button
                 type="button"
                 onClick={clearSelection}
-                className="hover:text-foreground"
+                className="relative hover:text-foreground touch:before:absolute touch:before:-inset-4 touch:before:content-['']"
                 aria-label="Clear selection"
                 title="Clear selection (Esc)"
               >
@@ -2455,7 +2431,7 @@ export function KanbanBoard({ tasks: initialTasks, initialWorkload, workloads: e
             </Button>
           )}
         </div>
-        <div className="flex items-center gap-2 sm:justify-end">
+        <div className="flex flex-wrap items-center gap-2 sm:justify-end">
           {/* Search — collapsed to an icon button matching the other controls; expands
               into a text box on click. Stays expanded while a query is active. */}
           <div className={`relative ${searchOpen ? "flex-1 sm:flex-none" : ""}`} ref={searchRef}>
@@ -2478,7 +2454,7 @@ export function KanbanBoard({ tasks: initialTasks, initialWorkload, workloads: e
                 />
                 <button
                   onClick={() => { setSearchQuery(""); setSearchOpen(false); }}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground touch:right-0 touch:p-4"
                   aria-label="Close search"
                 >
                   <X className="size-3" />
@@ -2499,53 +2475,25 @@ export function KanbanBoard({ tasks: initialTasks, initialWorkload, workloads: e
           </div>
           {/* Repo filter dropdown — only shown when tasks have repos attached (git/code tasks) */}
           {allRepos.length > 0 && (
-            <div className="relative" ref={repoMenuRef}>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setRepoMenuOpen((o) => !o)}
-                className="gap-1 shrink-0 max-w-[45vw] sm:max-w-none"
-                title="Filter by repository"
-              >
-                <Filter className="size-3.5 shrink-0" />
-                <span className="truncate">{repoFilter ?? "Repo"}</span>
-                {repoFilter && (
-                  <span
-                    className="ml-0.5 shrink-0 hover:text-foreground text-muted-foreground"
-                    onClick={(e) => { e.stopPropagation(); setRepoFilter(null); setRepoMenuOpen(false); }}
-                    aria-label="Clear repo filter"
-                  >
-                    <X className="size-3" />
+            <FilterMenu
+              icon={<Filter className="size-3.5 shrink-0" />}
+              name="Repo"
+              title="Filter by repository"
+              allLabel="All repositories"
+              variant="outline"
+              className="max-w-[45vw] sm:max-w-none"
+              value={repoFilter}
+              onChange={setRepoFilter}
+              options={allRepos.map((repo) => ({
+                value: repo.alias,
+                content: (
+                  <span className="flex min-w-0 flex-col">
+                    <span className="break-words font-mono">{repo.alias}</span>
+                    <span className="truncate text-xs opacity-60">{repo.url}</span>
                   </span>
-                )}
-                {!repoFilter && <ChevronDown className="size-3 shrink-0" />}
-              </Button>
-              {repoMenuOpen && (
-                <div className="absolute left-0 sm:left-auto sm:right-0 top-full mt-1 z-50 bg-popover border border-border rounded-lg shadow-md py-1 min-w-[180px] max-w-[calc(100vw-2rem)] overflow-x-hidden">
-                  <button
-                    className={`w-full text-left px-3 py-2 text-sm hover:bg-accent transition-colors flex items-center justify-between gap-2 ${repoFilter === null ? "text-foreground font-medium" : "text-muted-foreground"}`}
-                    onMouseDown={(e) => { e.preventDefault(); setRepoFilter(null); setRepoMenuOpen(false); }}
-                  >
-                    All repositories
-                    {repoFilter === null && <span className="text-primary text-xs">✓</span>}
-                  </button>
-                  <div className="border-t border-border my-1" />
-                  {allRepos.map((repo) => (
-                    <button
-                      key={repo.alias}
-                      className={`w-full text-left px-3 py-2 text-sm hover:bg-accent transition-colors flex items-start justify-between gap-2 ${repoFilter === repo.alias ? "text-foreground font-medium" : "text-muted-foreground"}`}
-                      onMouseDown={(e) => { e.preventDefault(); setRepoFilter(repo.alias); setRepoMenuOpen(false); }}
-                    >
-                      <span className="flex flex-col gap-0 min-w-0">
-                        <span className="font-mono">{repo.alias}</span>
-                        <span className="text-xs opacity-60 truncate max-w-[140px]">{repo.url}</span>
-                      </span>
-                      {repoFilter === repo.alias && <span className="text-primary text-xs shrink-0 mt-0.5">✓</span>}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
+                ),
+              }))}
+            />
           )}
           {failedTaskCount > 0 && (
             <Button
@@ -2612,11 +2560,11 @@ export function KanbanBoard({ tasks: initialTasks, initialWorkload, workloads: e
                 return lanes.map(([laneKey, laneTasks]) => (
                   <div key={laneKey} className="flex flex-col gap-2">
                     {/* Lane header */}
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 max-sm:flex-wrap">
                       <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">
                         {SWIM_LANE_FIELD_LABELS[settings.swimLaneField]}
                       </span>
-                      <span className="text-sm font-medium text-foreground">{laneKey}</span>
+                      <span className="min-w-0 text-sm font-medium text-foreground [overflow-wrap:anywhere]">{laneKey}</span>
                       <span className="text-xs text-muted-foreground bg-muted px-1.5 py-0.5 rounded-full tabular-nums">
                         {laneTasks.length}
                       </span>
