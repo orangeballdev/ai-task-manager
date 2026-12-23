@@ -9,7 +9,7 @@ import { loadShellAgents } from "./agents-store";
 import { loadInboxItems } from "./inbox-store";
 import { loadChatApprovals, loadRunningChats } from "./assistant-store";
 import { NO_CHAT_APPROVALS } from "./assistant-approvals";
-import { isInInbox, unreadCount } from "./inbox";
+import { isInInbox, needsDecision, unreadCount } from "./inbox";
 import { recentRowContext, recentRowStatus, type ShellData, type ShellTask } from "./shell";
 
 export type { ShellAgent, ShellData, ShellTask, ShellWorkload } from "./shell";
@@ -88,7 +88,7 @@ export async function loadShellData(userId: string | null = null): Promise<Shell
   const now = new Date();
   return {
     recent: recentRows.map((r) => toShellTask(r, now)),
-    needsYouCount: inbox.length,
+    needsYouCount: inbox.filter(needsDecision).length,
     inboxUnread: unreadCount(inbox),
     chatApprovals,
     chatRunning,

@@ -10,6 +10,10 @@
 // (src/lib/agent-memory.ts). placeOf() is the one rule for that. They share the item shape, the
 // decisions and the ids with everything else, but no Inbox list, count or badge includes them.
 //
+// One kind is in the Inbox without waiting for anything: agent_update, the one or two sentences an
+// agent's latest cycle had to report (src/lib/agent-updates.ts). It can be read and dismissed, it
+// counts as unread, and it's left out of everything that says "needs you" (needsDecision()).
+//
 // Every item carries its workload and repo aliases (the Workload / Repository filters), and a
 // read flag per user (like email: opening marks it read, deciding removes it).
 //
@@ -38,7 +42,7 @@ import { deriveAlias, type ActionSummary } from "./assistant";
 // ---------------------------------------------------------------------------------------
 
 /** The filter chips: what kind of attention an item needs. */
-export const INBOX_TYPES = ["approval", "flagged", "proposal", "review", "question"] as const;
+export const INBOX_TYPES = ["approval", "flagged", "proposal", "review", "question", "update"] as const;
 export type InboxType = (typeof INBOX_TYPES)[number];
 
 export const INBOX_TYPE_LABELS: Record<InboxType, string> = {
@@ -47,10 +51,11 @@ export const INBOX_TYPE_LABELS: Record<InboxType, string> = {
   proposal: "Proposals",
   review: "To review",
   question: "Questions",
+  update: "Updates",
 };
 
 /** Where an item comes from. Each kind maps to one type and one way of deciding it. */
-export const INBOX_KINDS = ["team_stage", "tool_request", "rule_approval", "memory_note", "agent_suggestion", "voice_rule", "chat_action", "run_flag", "review", "proposal", "question"] as const;
+export const INBOX_KINDS = ["team_stage", "tool_request", "rule_approval", "memory_note", "agent_suggestion", "voice_rule", "chat_action", "run_flag", "review", "proposal", "question", "agent_update"] as const;
 export type InboxKind = (typeof INBOX_KINDS)[number];
 
 export const KIND_TYPE: Record<InboxKind, InboxType> = {
@@ -65,13 +70,15 @@ export const KIND_TYPE: Record<InboxKind, InboxType> = {
   review: "review",
   proposal: "proposal",
   question: "question",
+  agent_update: "update",
 };
 
 /** What a button does: the primary action, the secondary (negative) one, or a free reply. */
 export const INBOX_DECISIONS = ["approve", "reject", "reply"] as const;
 export type InboxDecision = (typeof INBOX_DECISIONS)[number];
 
-export type InboxTone = "needs" | "review" | "bad";
+/** "info" = nothing to decide (an agent's update). */
+export type InboxTone = "needs" | "review" | "bad" | "info";
 
 export interface InboxAgentRef {
   id: string;
@@ -181,7 +188,8 @@ export interface InboxItem {
   result?: InboxTaskResult | null;
   /** Where "Open" goes: the task page or the agent page (the Inbox itself for a proposal with no agent). */
   href: string;
-  actions: { primary: InboxActionSpec; secondary: InboxActionSpec; reply: InboxActionSpec | null };
+  /** `primary` is null when there's nothing to approve (agent_update, which is only dismissed). */
+  actions: { primary: InboxActionSpec | null; secondary: InboxActionSpec; reply: InboxActionSpec | null };
   /** Placeholder for the reply / feedback box ("Reply to Docs bot…"). */
   replyPlaceholder: string;
 }
@@ -418,6 +426,56 @@ export function runFlagItem(f: InboxRunFlagRow, task: InboxTaskRow | null, agent
       reply: task ? { decision: "reply", label: "Reply", feedback: "required", done: "Follow-up sent" } : null,
     },
     replyPlaceholder: task ? "A note, or a follow-up for the task (Reply runs it again)…" : "A note (optional)…",
+  };
+}
+
+/** An agent's latest cycle with an update (AgentCycle.update — src/lib/agent-updates.ts). */
+export interface InboxAgentUpdateRow {
+  /** The cycle's id. */
+  id: string;
+  update: string;
+  updateKind: string | null;
+  finishedAt: Date | string;
+  /** Whether the cycle proposed tasks / memory notes: they wait on the agent's page, so link there. */
+  hasProposals: boolean;
+  hasNotes: boolean;
+}
+
+/** Where a cycle is shown: its entry in the history on the agent's page. */
+export const cycleHref = (agentId: string, cycleId: string): string => `/agents/${agentId}#cycle-${cycleId}`;
+
+/**
+ * What an agent's cycle had to report → one item to read. Nothing to approve: Dismiss is the only
+ * action, and the link goes to the full cycle. A failed cycle or a blocked agent reads the same way.
+ */
+export function agentUpdateItem(u: InboxAgentUpdateRow, agent: InboxAgentRef): InboxItem {
+  const links = [
+    ...(u.hasProposals ? [{ label: "Its approvals", href: `${agent.href}#approvals` }] : []),
+    ...(u.hasNotes ? [{ label: "Its memory notes", href: `${agent.href}#memory` }] : []),
+  ];
+  const problem = u.updateKind === "failed" || u.updateKind === "blocked";
+  return {
+    id: `agent_update:${u.id}`,
+    kind: "agent_update",
+    type: "update",
+    tag: u.updateKind === "blocked" ? "Blocked" : u.updateKind === "failed" ? "Problem" : "Update",
+    title: u.updateKind === "blocked" ? `${agent.name} is blocked` : u.updateKind === "failed" ? `${agent.name} ran into a problem` : `Update from ${agent.name}`,
+    summary: clip(u.update, SUMMARY_LIMIT),
+    body: null,
+    preview: links.length ? { kind: "links", items: links } : null,
+    createdAt: iso(u.finishedAt),
+    tone: problem ? "bad" : "info",
+    agent,
+    task: null,
+    workload: null,
+    repos: [],
+    href: cycleHref(agent.id, u.id),
+    actions: {
+      primary: null,
+      secondary: { decision: "reject", label: "Dismiss", feedback: "none", done: "Dismissed" },
+      reply: null,
+    },
+    replyPlaceholder: "",
   };
 }
 
@@ -901,9 +959,14 @@ export function isInboxDecision(v: unknown): v is InboxDecision {
 /** Whether an item is urgent (a run flagged as urgent) — those come first. */
 export const isUrgentItem = (item: Pick<InboxItem, "level">): boolean => item.level === "urgent";
 
-/** Urgent items first, then newest first; ties by id so the order is stable between polls. */
+/** Whether an item waits on the user. False for an update, which is only there to be read. */
+export const needsDecision = (item: Pick<InboxItem, "type">): boolean => item.type !== "update";
+
+/** Urgent items first, then newest first, and updates after everything that needs a decision; ties by id so the order is stable between polls. */
 export function sortInbox(items: InboxItem[]): InboxItem[] {
   return [...items].sort((a, b) => {
+    const d = Number(needsDecision(b)) - Number(needsDecision(a));
+    if (d !== 0) return d;
     const u = Number(isUrgentItem(b)) - Number(isUrgentItem(a));
     if (u !== 0) return u;
     return b.createdAt < a.createdAt ? -1 : b.createdAt > a.createdAt ? 1 : a.id < b.id ? -1 : 1;
@@ -1095,10 +1158,13 @@ export function activeFilterChips(
 export type InboxCounts = Record<InboxType | "all", number>;
 
 export function inboxCounts(items: InboxItem[]): InboxCounts {
-  const c: InboxCounts = { all: items.length, approval: 0, flagged: 0, proposal: 0, review: 0, question: 0 };
+  const c: InboxCounts = { all: items.length, approval: 0, flagged: 0, proposal: 0, review: 0, question: 0, update: 0 };
   for (const it of items) c[it.type]++;
   return c;
 }
+
+/** How many of the counted items need the user: everything but updates. */
+export const needsYouTotal = (c: InboxCounts): number => c.all - c.update;
 
 export interface InboxSource {
   key: string;
@@ -1125,7 +1191,7 @@ export function inboxSources(items: InboxItem[]): InboxSource[] {
  */
 export function openItemsByAgent(items: InboxItem[], which: "waiting" | "review"): Map<string, number> {
   const m = new Map<string, number>();
-  for (const it of items) if (it.agent && (it.type === "review") === (which === "review")) m.set(it.agent.id, (m.get(it.agent.id) ?? 0) + 1);
+  for (const it of items) if (it.agent && needsDecision(it) && (it.type === "review") === (which === "review")) m.set(it.agent.id, (m.get(it.agent.id) ?? 0) + 1);
   return m;
 }
 
@@ -1146,7 +1212,7 @@ export const NOTHING_WAITING: AgentWaiting = { total: 0, approvals: 0, memoryNot
 export function waitingByAgent(items: InboxItem[]): Map<string, AgentWaiting> {
   const m = new Map<string, AgentWaiting>();
   for (const it of items) {
-    if (!it.agent || it.type === "review") continue;
+    if (!it.agent || it.type === "review" || !needsDecision(it)) continue;
     const cur = m.get(it.agent.id) ?? { ...NOTHING_WAITING };
     cur.total++;
     cur[placeOf(it) === "memory" ? "memoryNotes" : isOnApprovalsTab(it) ? "approvals" : "other"]++;
@@ -1164,11 +1230,11 @@ export function dayGroup(iso: string, now: Date = new Date()): "Today" | "Yester
   return "Earlier";
 }
 
-/** Day groups in list order; urgent items (sorted first by sortInbox) get their own "Urgent" group. */
+/** Day groups in list order; urgent items (sorted first by sortInbox) get their own "Urgent" group, updates (sorted last) an "Updates" one. */
 export function groupByDay(items: InboxItem[], now: Date = new Date()): { label: string; items: InboxItem[] }[] {
   const out: { label: string; items: InboxItem[] }[] = [];
   for (const it of items) {
-    const label = isUrgentItem(it) ? "Urgent" : dayGroup(it.createdAt, now);
+    const label = isUrgentItem(it) ? "Urgent" : !needsDecision(it) ? INBOX_TYPE_LABELS.update : dayGroup(it.createdAt, now);
     const last = out[out.length - 1];
     if (last && last.label === label) last.items.push(it);
     else out.push({ label, items: [it] });
@@ -1178,19 +1244,22 @@ export function groupByDay(items: InboxItem[], now: Date = new Date()): { label:
 
 /**
  * The page header's summary: "4 unread · 7 need you · 3 to review". With filters on, the
- * first part says how many of them are shown: "3 of 7 need you". Counts by type stay
- * over everything (they label the Type chips).
+ * first part says how many of them are shown: "3 of 7 need you" ("3 of 8 shown" when updates are among them). Counts by type stay
+ * over everything (they label the Type chips). Updates never count as needing the user.
  */
 export function inboxSummary(c: InboxCounts, opts: { unread?: number; shown?: number; filtered?: boolean } = {}): string {
   if (c.all === 0) return "Nothing needs you right now.";
+  const need = needsYouTotal(c);
   const parts: string[] = [];
   if (opts.unread !== undefined) parts.push(`${opts.unread} unread`);
-  parts.push(opts.filtered && opts.shown !== undefined ? `${opts.shown} of ${c.all} need you` : `${c.all} need${c.all === 1 ? "s" : ""} you`);
+  if (opts.filtered && opts.shown !== undefined) parts.push(c.update ? `${opts.shown} of ${c.all} shown` : `${opts.shown} of ${c.all} need you`);
+  else parts.push(need === 0 ? "nothing needs you" : `${need} need${need === 1 ? "s" : ""} you`);
   if (c.flagged) parts.push(`${c.flagged} flagged`);
   if (c.approval) parts.push(`${c.approval} to approve`);
   if (c.review) parts.push(`${c.review} to review`);
   if (c.proposal) parts.push(`${c.proposal} proposal${c.proposal === 1 ? "" : "s"}`);
   if (c.question) parts.push(`${c.question} question${c.question === 1 ? "" : "s"}`);
+  if (c.update) parts.push(`${c.update} update${c.update === 1 ? "" : "s"}`);
   return parts.join(" · ");
 }
 

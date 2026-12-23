@@ -138,11 +138,12 @@ export interface ShellData {
   /**
    * Open Inbox items for the caller (src/lib/inbox-store.ts), their pending chat actions
    * included (chat_action items). The ⌘K palette's hint. What waits on an agent's own page
-   * (proposals, memory notes) isn't counted here; it makes that agent `needsYou`.
+   * (proposals, memory notes) isn't counted here; it makes that agent `needsYou`. Nor are the
+   * agents' updates, which need nothing.
    */
   needsYouCount: number;
   /**
-   * The caller's unread Inbox items — the Inbox nav badge (like an email client's unread
+   * The caller's unread Inbox items, updates included — the Inbox nav badge (like an email client's unread
    * count; opened-but-undecided items stay in the Inbox without nagging). Always unfiltered.
    * Older servers leave it out (the badge then falls back to needsYouCount).
    */

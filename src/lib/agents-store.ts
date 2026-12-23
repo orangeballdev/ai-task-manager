@@ -43,6 +43,7 @@ import { toMcpServerSummary, type McpServerRow, type McpServerSummary } from "./
 import { listRecentRepositories } from "./repo-service";
 import { cycleContext, recordAgentCycle } from "./agent-telemetry-runtime";
 import { applyCycleMemory, loadMemoryBlock, memorySummaryFor } from "./agent-memory-store";
+import { blockedUpdateText, failedUpdateText, failureKey, sameUpdate } from "./agent-updates";
 import { feedbackByTask, recordInstructionVersion, refreshStaleSuggestions, selfReviewTick, type ReviewCall } from "./agent-self-review-store";
 import { daysPerCycleFor } from "./agent-memory-store";
 import { allPrsMerged } from "./agent-self-review";
@@ -202,9 +203,42 @@ export async function agentSpend(agentId: string, now: Date = new Date(), db: Db
 
 /** Writes a cycle's final state and reports it to telemetry. Every path that ends a cycle goes through here. */
 async function endCycle(id: string, data: Record<string, unknown>, db: Db): Promise<PublicCycle> {
-  const row = await db.agentCycle.update({ where: { id }, data, include: { agent: { select: { name: true } } } });
+  let row = await db.agentCycle.update({ where: { id }, data, include: { agent: { select: { name: true } } } });
+  // The outcome is already saved: an update that can't be written never undoes it.
+  const update = await inboxUpdateFor(row, db).catch((err) => { console.error("Agent update not saved:", err); return null; });
+  if (update) row = await db.agentCycle.update({ where: { id }, data: update, include: { agent: { select: { name: true } } } });
   recordAgentCycle(row, row.agent.name);
   return serializeCycle(row);
+}
+
+/**
+ * What an ended cycle's Inbox update becomes, on top of the agent's own (finalizeCycle() sets that
+ * one). A failed cycle gets one from its error, once per ongoing problem: not when the same thing
+ * already failed since the last completed cycle, nor when the planning run has an open flag in the
+ * Inbox. A blocked agent's was written when it became blocked (blockAgent()). A completed cycle
+ * takes down the problems before it: they're over. null = nothing to change.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function inboxUpdateFor(row: any, db: Db): Promise<Record<string, unknown> | null> {
+  if (row.status === "completed") {
+    await db.agentCycle.updateMany({
+      where: { agentId: row.agentId, id: { not: row.id }, updateKind: { in: ["failed", "blocked"] }, updateDismissedAt: null },
+      data: { updateDismissedAt: row.finishedAt ?? new Date() },
+    });
+  }
+  // Blocked while it ran, but it ended some other way (the budget was raised meanwhile).
+  if (row.updateKind === "blocked" && (row.status === "completed" || row.status === "idle")) return { update: null, updateKind: null };
+  if (row.status !== "failed" || row.update) return null;
+
+  const updateKey = failureKey(row.error);
+  const lastGood: { finishedAt: Date } | null = await db.agentCycle.findFirst({
+    where: { agentId: row.agentId, status: "completed", finishedAt: { not: null } }, orderBy: { finishedAt: "desc" }, select: { finishedAt: true },
+  });
+  const [known, flagged] = await Promise.all([
+    db.agentCycle.findFirst({ where: { agentId: row.agentId, id: { not: row.id }, updateKey, ...(lastGood ? { finishedAt: { gt: lastGood.finishedAt } } : {}) }, select: { id: true } }),
+    row.taskId ? db.runFlag.findFirst({ where: { taskId: row.taskId, status: "open" }, select: { id: true } }) : null,
+  ]);
+  return known || flagged ? { updateKey } : { updateKey, update: failedUpdateText(row.error), updateKind: "failed" };
 }
 
 /** Ends every cycle matching `where`, each claimed on its status so it's reported once. */
@@ -218,10 +252,18 @@ async function endCyclesWhere(where: Record<string, unknown>, data: Record<strin
 
 /**
  * Stop the agent: status blocked with the reason, and park its queued tasks that haven't started
- * (running ones are already capped by their own budget). Logged on each parked task.
+ * (running ones are already capped by their own budget). Logged on each parked task. Becoming
+ * blocked puts one update in the Inbox, carried by the cycle in flight, or by one recorded for it
+ * (`wake`: what woke the agent; without it, a budget that ran out between wakes).
  */
-export async function blockAgent(agentId: string, reason: string, db: Db = prisma): Promise<number> {
-  await db.agent.update({ where: { id: agentId }, data: { status: "blocked", statusReason: reason } });
+export async function blockAgent(agentId: string, reason: string, db: Db = prisma, wake: { trigger: CycleTrigger; detail: string | null; now: Date } = { trigger: "budget", detail: null, now: new Date() }): Promise<number> {
+  const became = await db.agent.updateMany({ where: { id: agentId, status: { not: "blocked" } }, data: { status: "blocked", statusReason: reason } });
+  if (became.count === 1) {
+    const update = { update: blockedUpdateText(reason), updateKind: "blocked" };
+    const cycle = await inFlightCycle(agentId, db);
+    if (cycle) await db.agentCycle.update({ where: { id: cycle.id }, data: update });
+    else await recordBlockedCycle(agentId, reason, wake, db, update);
+  } else await db.agent.update({ where: { id: agentId }, data: { statusReason: reason } });
   const queued: { id: string }[] = await db.task.findMany({ where: { agentId, status: "pending", isEnabled: true, isRecurringTemplate: false }, select: { id: true } });
   if (queued.length === 0) return 0;
   const ids = queued.map((t) => t.id);
@@ -232,6 +274,15 @@ export async function blockAgent(agentId: string, reason: string, db: Db = prism
     await db.taskLog.create({ data: { taskId: t.id, level: "system", content: `Parked: the owning agent is blocked — ${reason} Raise the agent's budget and set it active, then start this task.` } }).catch(() => {});
   }
   return queued.length;
+}
+
+/** A cycle that never ran because a budget is used up, so the refusal shows in the history. */
+async function recordBlockedCycle(agentId: string, reason: string, wake: { trigger: CycleTrigger; detail: string | null; now: Date }, db: Db, update: Record<string, unknown> = {}): Promise<void> {
+  const row = await db.agentCycle.create({
+    data: { agentId, trigger: wake.trigger, triggerDetail: wake.detail, status: "blocked", error: reason, finishedAt: wake.now, createdAt: wake.now, ...update },
+    include: { agent: { select: { name: true } } },
+  });
+  recordAgentCycle(row, row.agent.name);
 }
 
 // ---------------------------------------------------------------------------------------
@@ -430,12 +481,18 @@ export async function getAgent(
   return { ok: true, value: { ...d, recentCycles: cycles.map((c: any) => serializeCycle(c, { includeInput: false })), openTasks: open } };
 }
 
-export async function listCycles(agentId: unknown, input: { limit?: unknown } = {}, db: Db = prisma): Promise<AgentServiceResult<PublicCycle[]>> {
+export async function listCycles(agentId: unknown, input: { limit?: unknown; include?: unknown } = {}, db: Db = prisma): Promise<AgentServiceResult<PublicCycle[]>> {
   const loaded = await loadAgent(agentId, db);
   if (!loaded.ok) return loaded;
   const limit = input.limit === undefined || input.limit === null || input.limit === "" ? 20 : Number(input.limit);
   if (!Number.isFinite(limit) || limit < 1) return fail(400, "invalid_request", "'limit' must be a positive number.");
   const rows = await db.agentCycle.findMany({ where: { agentId: loaded.value.id }, orderBy: { createdAt: "desc" }, take: Math.min(100, Math.floor(limit)) });
+  // An older cycle someone followed a link to (an Inbox update's) comes along after the newest ones.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  if (typeof input.include === "string" && input.include && !rows.some((c: any) => c.id === input.include)) {
+    const linked = await db.agentCycle.findFirst({ where: { id: input.include, agentId: loaded.value.id } });
+    if (linked) rows.push(linked);
+  }
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   return { ok: true, value: rows.map((c: any) => serializeCycle(c)) };
 }
@@ -607,6 +664,8 @@ export interface CycleCostRow {
   taskId: string | null;
   actions: number;
   summary: string | null;
+  /** The short update it sent to the Inbox, null when it had nothing to report. */
+  update: string | null;
   error: string | null;
   /** Triage call + planning run, in USD (null = nothing spent). */
   costUsd: number | null;
@@ -652,6 +711,7 @@ export async function listCyclesPage(
       taskId: c.taskId,
       actions: c.actions.length,
       summary: c.summary,
+      update: c.update,
       error: c.error,
       costUsd: c.estimatedCost,
       triageCostUsd: c.triage?.cost ?? null,
@@ -724,9 +784,9 @@ export async function wakeAgent(
 
   const reason = budgetBlockReason(budgetsOf(a), await agentSpend(a.id, now, db));
   if (reason) {
-    if (a.status !== "blocked") await blockAgent(a.id, reason, db);
-    const refused = await db.agentCycle.create({ data: { agentId: a.id, trigger, triggerDetail: opts.detail ?? null, status: "blocked", error: reason, finishedAt: now, createdAt: now } });
-    recordAgentCycle(refused, a.name);
+    const wake = { trigger, detail: opts.detail ?? null, now };
+    if (a.status !== "blocked") await blockAgent(a.id, reason, db, wake);
+    else await recordBlockedCycle(a.id, reason, wake, db);
     return fail(409, "budget_exceeded", `${a.name} is blocked: ${reason} Raise the budget to continue.`);
   }
 
@@ -832,11 +892,17 @@ async function lastResultLine(taskId: string, db: Db): Promise<string | null> {
   return row?.content ? String(row.content).replace(/## Test Plan[\s\S]*/i, "").trim() || null : null;
 }
 
+/** The last update the agent wrote itself, dismissed or not. */
+async function lastReport(agentId: string, db: Db): Promise<{ at: Date; text: string } | null> {
+  const row = await db.agentCycle.findFirst({ where: { agentId, updateKind: "report", finishedAt: { not: null } }, orderBy: { finishedAt: "desc" }, select: { update: true, finishedAt: true } });
+  return row?.update ? { at: row.finishedAt, text: row.update } : null;
+}
+
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 async function buildSummaryFor(a: any, cycle: any, spend: { week: Spend; goal: Spend }, availableRepos: CatalogRepo[], now: Date, db: Db): Promise<string> {
   const exclude = await cycleTaskIds(a.id, db);
   const taskSelect = { id: true, title: true, status: true, reviewStatus: true, prUrl: true, prUrls: true, changeRequestCount: true, updatedAt: true };
-  const [open, live, pending, decided, cycles, memoryBlock, deleted] = await Promise.all([
+  const [open, live, pending, decided, cycles, memoryBlock, deleted, lastUpdate] = await Promise.all([
     db.task.findMany({ where: { agentId: a.id, id: { notIn: exclude }, isRecurringTemplate: false, status: { in: ACTIVE_TASK_STATUSES } }, select: taskSelect, orderBy: { createdAt: "asc" }, take: 30 }),
     db.task.findMany({
       where: { agentId: a.id, id: { notIn: exclude }, isRecurringTemplate: false, status: { in: [...FINISHED_TASK_STATUSES] }, updatedAt: { gte: new Date(now.getTime() - OUTCOME_LOOKBACK_MS) } },
@@ -854,6 +920,7 @@ async function buildSummaryFor(a: any, cycle: any, spend: { week: Spend; goal: S
       where: { agentId: a.id, isCycle: false, status: { in: [...FINISHED_TASK_STATUSES] }, taskUpdatedAt: { gte: new Date(now.getTime() - OUTCOME_LOOKBACK_MS) } },
       orderBy: { taskUpdatedAt: "desc" }, take: 30,
     }),
+    lastReport(a.id, db),
   ]);
   // Finished tasks, with the ones deleted since in their place.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -888,6 +955,7 @@ async function buildSummaryFor(a: any, cycle: any, spend: { week: Spend; goal: S
     recentDecisions: decided.map((d: { title: string; status: string; dismissReason: string | null }) => ({ title: d.title, status: d.status, reason: d.dismissReason })),
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     recentCycles: cycles.map((c: any) => ({ createdAt: c.createdAt, status: c.status, summary: c.summary ?? c.triageReason ?? c.error ?? null })),
+    lastUpdate,
     spend,
     budgets: budgetsOf(a),
     now,
@@ -1152,7 +1220,10 @@ export async function finalizeCycle(cycleId: string, deps: CycleDeps = {}, now: 
       const summary = [lost > 0 ? `Not carried out: the ${lost} planned task(s)/proposal(s) were not created because a budget was reached.` : "", parsed.summary].filter(Boolean).join(" ");
       return finish({ status: "blocked", error: block, summary: summary || null, actions: JSON.stringify(actions) });
     }
-    return finish({ status: "completed", summary: parsed.summary || null, actions: JSON.stringify(actions) });
+    // Its short update goes to the Inbox, unless it only says again what the last one did.
+    const last = parsed.update ? await lastReport(a.id, db) : null;
+    const update = parsed.update && !(last && sameUpdate(last.text, parsed.update)) ? { update: parsed.update, updateKind: "report" } : {};
+    return finish({ status: "completed", summary: parsed.summary || null, actions: JSON.stringify(actions), ...update });
   } catch (err) {
     return finish({ status: "failed", error: `Processing the actions failed: ${err instanceof Error ? err.message : String(err)}` });
   }
@@ -1220,7 +1291,7 @@ export async function runAgentCycleTick(now: Date = new Date(), deps: CycleDeps 
     if (a.status === "blocked") continue;
     const reason = budgetBlockReason(budgetsOf(a), await agentSpend(a.id, now, db));
     if (reason) {
-      await blockAgent(a.id, reason, db);
+      await blockAgent(a.id, reason, db, { trigger: "budget", detail: null, now });
       result.blocked.push(a.name);
       continue;
     }

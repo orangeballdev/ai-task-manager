@@ -12,14 +12,18 @@
 // page (placeOf in src/lib/inbox.ts): loadInboxItems leaves them out unless asked (`agentItems`),
 // and their ids can still be read, decided and marked read.
 //
+// An agent's updates (agent_update) are information: listed and counted as unread, but left out of
+// every "needs you" number.
+//
 // Most items are global; chat actions and read state are per user. Callers that show the
 // Inbox to someone pass an InboxViewer ({ userId }, null while sign-in is off); without one
 // (the agent status) chat actions are left out and nothing is marked read.
 import { prisma } from "./db";
-import { agentAvatar } from "./agents";
+import { agentAvatar, parseStoredActions } from "./agents";
 import { needsUser } from "./shell";
 import {
   agentApprovals,
+  agentUpdateItem,
   applyReadState,
   chatActionItem,
   chatActionTargets,
@@ -39,6 +43,8 @@ import {
   itemsForTask,
   parseInboxId,
   memoryNoteItem,
+  needsDecision,
+  needsYouTotal,
   agentSuggestionItem,
   proposalItem,
   ruleApprovalItem,
@@ -371,10 +377,40 @@ const runFlagProvider: InboxProvider = {
   },
 };
 
+// What an agent's latest cycle had to report (AgentCycle.update — src/lib/agent-updates.ts), one
+// per agent: the newest it hasn't had dismissed. The earlier ones stay in the cycle history.
+const agentUpdateProvider: InboxProvider = {
+  kinds: ["agent_update"],
+  async load(agentRef, db) {
+    const agents: { id: string; status: string }[] = await db.agent.findMany({ select: { id: true, status: true } });
+    const items = await Promise.all(agents.map(async (a) => {
+      const agent = agentRef(a.id);
+      const c = await db.agentCycle.findFirst({
+        // "Blocked" is only true until the agent is set going again.
+        where: { agentId: a.id, update: { not: null }, updateDismissedAt: null, finishedAt: { not: null }, ...(a.status === "blocked" ? {} : { updateKind: { not: "blocked" } }) },
+        orderBy: { finishedAt: "desc" },
+        select: { id: true, update: true, updateKind: true, finishedAt: true, actions: true },
+      });
+      if (!c || !agent) return null;
+      const types = new Set(parseStoredActions(c.actions).map((x) => x.type));
+      return agentUpdateItem({ id: c.id, update: c.update, updateKind: c.updateKind, finishedAt: c.finishedAt, hasProposals: types.has("proposal"), hasNotes: types.has("memory") }, agent);
+    }));
+    return items.filter((it) => it !== null);
+  },
+  async decide(_kind, ref, decision) {
+    if (decision !== "reject") return fail(400, "invalid_request", "An update needs no decision. Use \"reject\" to dismiss it.");
+    const c = await prisma.agentCycle.findUnique({ where: { id: ref }, select: { agentId: true, update: true, finishedAt: true } });
+    if (!c?.update || !c.finishedAt) return fail(404, "not_found", `No agent update found with id '${ref}'.`);
+    // The ones it replaced go with it, or dismissing one would bring back the one before.
+    await prisma.agentCycle.updateMany({ where: { agentId: c.agentId, update: { not: null }, updateDismissedAt: null, finishedAt: { lte: c.finishedAt } }, data: { updateDismissedAt: new Date() } });
+    return { ok: true, value: "Dismissed." };
+  },
+};
+
 // Extension point with no producer yet: agent questions ("Refund outside the policy?"). The kind
 // exists in INBOX_KINDS so ids, filters and the UI already handle it; a provider added here
 // supplies the rows and the decision.
-const PROVIDERS: InboxProvider[] = [taskProvider, runFlagProvider, ruleApprovalProvider, proposalProvider, memoryNoteProvider, agentSuggestionProvider, voiceRuleProvider, chatActionProvider];
+const PROVIDERS: InboxProvider[] = [taskProvider, runFlagProvider, agentUpdateProvider, ruleApprovalProvider, proposalProvider, memoryNoteProvider, agentSuggestionProvider, voiceRuleProvider, chatActionProvider];
 
 interface TaskFacet {
   workload: string;
@@ -406,7 +442,7 @@ async function agentRefs(db: Db): Promise<(id: string | null) => InboxAgentRef |
 }
 
 /**
- * Every open item, newest first. With a viewer: plus their chat actions, and each item's
+ * Every open item, in the Inbox's order (sortInbox). With a viewer: plus their chat actions, and each item's
  * `read` flag from their read marks. Without one (the agent status), neither.
  *
  * Finished tasks to review are left out: they wait in the In Review column and hold nothing up.
@@ -526,7 +562,7 @@ export async function markInboxRead(
 
 export interface InboxListing {
   items: InboxItem[];
-  /** Every open item that needs the user — same as counts.all (unfiltered). */
+  /** Every open item that needs the user (unfiltered): counts.all without the agents' updates. */
   needsYou: number;
   /** Unread open items (unfiltered) — the sidebar's Inbox badge. */
   unread: number;
@@ -585,7 +621,7 @@ export async function listInbox(
     value: {
       // Each task's result as a preview; the full text is one item away (getInboxItem).
       items: await attachResults(db, shown.slice(0, limit), RESULT_PREVIEW_LIMIT),
-      needsYou: counts.all,
+      needsYou: needsYouTotal(counts),
       unread: unreadCount(all),
       counts,
       sources: inboxSources(all),
@@ -607,10 +643,10 @@ export async function listAgentApprovals(agentId: string, db: Db = prisma, viewe
   return attachResults(db, items, RESULT_PREVIEW_LIMIT);
 }
 
-/** Which decisions need feedback, from an item's actions ("reply" is null when it can't be replied to). */
+/** Which decisions need feedback, from an item's actions (null for one it doesn't offer). */
 export function feedbackRequirements(item: InboxItem): Record<InboxDecision, "none" | "optional" | "required" | null> {
   return {
-    approve: item.actions.primary.feedback,
+    approve: item.actions.primary?.feedback ?? null,
     reject: item.actions.secondary.feedback,
     reply: item.actions.reply ? item.actions.reply.feedback : null,
   };
@@ -642,7 +678,7 @@ export async function getInboxItem(id: unknown, db: Db = prisma, viewer: InboxVi
         ? `Chat action '${key}' isn't waiting for a decision any more (it's ${a.status === "pending" ? "expired or from before the chat was cleared" : a.status}).`
         : `No chat action '${key}' — its conversation was deleted or its history cleared.`);
     }
-    return fail(404, "not_found", `No open Inbox item '${key}' — it may have been decided already.`);
+    return fail(404, "not_found", `No open Inbox item '${key}' — it may have been decided already${parsed.kind === "agent_update" ? ", dismissed or replaced by a newer update" : ""}.`);
   }
   const feedback = feedbackRequirements(item);
   const [full] = await attachResults(db, [item], RESULT_FULL_LIMIT);
@@ -691,6 +727,10 @@ export async function inboxItemSubject(id: unknown, db: Db = prisma): Promise<{ 
     const s = await db.agentSuggestion.findUnique({ where: { id: ref }, select: { agentId: true } });
     return { taskId: null, agentId: s?.agentId ?? null };
   }
+  if (kind === "agent_update") {
+    const c = await db.agentCycle.findUnique({ where: { id: ref }, select: { taskId: true, agentId: true } });
+    return { taskId: c?.taskId ?? null, agentId: c?.agentId ?? null };
+  }
   if (kind === "voice_rule") {
     const v = await db.voiceSuggestion.findUnique({ where: { id: ref }, select: { taskId: true } });
     return { taskId: v?.taskId ?? null, agentId: null };
@@ -698,9 +738,9 @@ export async function inboxItemSubject(id: unknown, db: Db = prisma): Promise<{ 
   return { taskId: null, agentId: null };
 }
 
-/** How many items are open in the viewer's Inbox. */
+/** How many items in the viewer's Inbox need them (not updates). */
 export async function countInbox(db: Db = prisma, viewer: InboxViewer | null = null): Promise<number> {
-  return (await loadInboxItems(db, viewer)).length;
+  return (await loadInboxItems(db, viewer)).filter(needsDecision).length;
 }
 
 /**

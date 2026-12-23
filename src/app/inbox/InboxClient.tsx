@@ -13,12 +13,14 @@
 // from, workload, repository, unread) combine and live in the URL: Unread (the default) / All tabs,
 // and one Filter menu for the rest, whose picks show as removable chips. An item opened on the
 // Unread tab stays listed until the filters change, so it doesn't vanish while it's being read.
+// An agent's update (agent_update) is only there to be read: it comes after everything that needs
+// a decision, looks lighter, and has Dismiss instead of Approve / Reject and a reply box.
 // Pure rules in src/lib/inbox.ts.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { AlertTriangle, Brain, CheckCircle2, Columns2, Flag, Hand, HelpCircle, Inbox as InboxIcon, Lightbulb, List, ListFilter, Mail, MailOpen, MessageSquare, PenLine, Send, Sparkles, Wrench, X } from "lucide-react";
+import { AlertTriangle, Brain, CheckCircle2, Columns2, Flag, Hand, HelpCircle, Inbox as InboxIcon, Info, Lightbulb, List, ListFilter, Mail, MailOpen, MessageSquare, PenLine, Send, Sparkles, Wrench, X } from "lucide-react";
 import {
   ALWAYS_ALLOW_ACTION,
   NO_INBOX_FILTERS,
@@ -35,6 +37,7 @@ import {
   inboxKeyAction,
   inboxSummary,
   moveInboxSelection,
+  needsYouTotal,
   readInboxView,
   reconcileSelection,
   showRepoFilter,
@@ -70,9 +73,11 @@ const TONE_CLASS: Record<InboxItem["tone"], string> = {
   needs: "bg-status-needs-bg text-status-needs",
   review: "bg-status-review-bg text-status-review",
   bad: "bg-status-bad-bg text-status-bad",
+  info: "bg-soft text-muted-foreground",
 };
 
 function KindIcon({ item, className }: { item: InboxItem; className?: string }) {
+  if (item.kind === "agent_update") return item.tone === "bad" ? <AlertTriangle className={className} /> : <Info className={className} />;
   if (item.kind === "run_flag") return <Flag className={className} />;
   if (item.kind === "chat_action") return <MessageSquare className={className} />;
   if (item.kind === "tool_request") return <Wrench className={className} />;
@@ -411,11 +416,11 @@ export function InboxCard({ item, pending, onAct, onUndo, onToggleRead, selected
                 </>
               ) : (
                 <>
-                  <button type="button" className={`${item.destructive ? btnDanger : btnPri} h-[30px] px-[11px] text-[13px]`} onClick={() => press(primary)}>{primary.label}</button>
+                  {primary ? <button type="button" className={`${item.destructive ? btnDanger : btnPri} h-[30px] px-[11px] text-[13px]`} onClick={() => press(primary)}>{primary.label}</button> : null}
                   <AlwaysAllowButton item={item} className={`${btnSec} h-[30px] px-[11px] text-[13px]`} onConfirmed={press} />
                   <button type="button" className={`${btnSec} h-[30px] px-[11px] text-[13px]`} onClick={() => press(secondary)}>{secondary.label}</button>
                   {reply ? <button type="button" className={`${btnGhost} h-[30px] px-[11px] text-[13px]`} onClick={() => setComposer(reply)}>{isProposal ? `${reply.label}…` : "Reply"}</button> : null}
-                  {item.kind === "voice_rule" && primary.feedback === "optional" ? (
+                  {item.kind === "voice_rule" && primary?.feedback === "optional" ? (
                     <button type="button" className={`${btnGhost} h-[30px] px-[11px] text-[13px]`} onClick={() => setComposer(primary)}>Reword…</button>
                   ) : null}
                   {item.kind === "agent_suggestion" ? (
@@ -438,8 +443,75 @@ export function InboxCard({ item, pending, onAct, onUndo, onToggleRead, selected
   );
 }
 
-/** Split mode, left column: a compact row. */
+/**
+ * List mode, an agent's update: something to read, so it's lighter than the cards above it — no
+ * border or icon tile, the text itself as the link to the full cycle, and only Dismiss.
+ */
+function InboxUpdateCard({ item, pending, onAct, onUndo, onToggleRead, selected, now, cardRef, onSelect }: ActProps & { selected: boolean; now: Date; cardRef: (el: HTMLElement | null) => void; onSelect: () => void }) {
+  return (
+    <article
+      ref={cardRef}
+      onClick={onSelect}
+      aria-label={item.title}
+      data-kind={item.kind}
+      data-read={item.read ? "true" : "false"}
+      data-selected={selected || undefined}
+      className={`mb-1 rounded-card px-3.5 py-3 sm:px-[18px] transition-opacity ${pending ? "opacity-55" : ""} ${selected ? "bg-soft ring-2 ring-focus-soft" : "hover:bg-hover"}`}
+    >
+      <div className="flex items-center gap-2 text-[13px] text-muted-foreground">
+        <Avatar item={item} size={20} />
+        <span className="min-w-0 truncate font-[550] text-[var(--duet-text2)]">{sourceName(item)}</span>
+        <UpdateProblem item={item} />
+        <span className="ml-auto inline-flex shrink-0 items-center gap-2 text-faint">
+          {timeAgo(item.createdAt, now)}
+          <UnreadDot item={item} />
+        </span>
+      </div>
+      <p className={`mt-1.5 text-[14.5px] [overflow-wrap:anywhere] ${item.read ? "text-muted-foreground" : "text-foreground"}`} data-testid="inbox-item-title">
+        <Link href={item.href} className="rounded outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring">{item.summary}</Link>
+      </p>
+      {pending ? (
+        <Resolved pending={pending} onUndo={() => onUndo(item)} />
+      ) : (
+        <div className="mt-1.5 flex flex-wrap items-center gap-x-1 gap-y-1">
+          <UpdateLinks item={item} className={`${btnGhost} h-[30px] px-2 text-[13px]`} />
+          <span className="ml-auto flex items-center gap-1">
+            <ReadToggle item={item} onToggle={onToggleRead} />
+            <button type="button" className={`${btnGhost} h-[30px] px-2 text-[13px]`} aria-label={`${item.actions.secondary.label}: ${item.title}`} onClick={(e) => { e.stopPropagation(); void onAct(item, item.actions.secondary, ""); }}>
+              <X className="size-3.5" aria-hidden="true" />{item.actions.secondary.label}
+            </button>
+          </span>
+        </div>
+      )}
+    </article>
+  );
+}
+
+/** "Problem" / "Blocked" on an update about a failed cycle or a used-up budget. */
+function UpdateProblem({ item }: { item: InboxItem }) {
+  if (item.tone !== "bad") return null;
+  return (
+    <span className="inline-flex shrink-0 items-center gap-1 text-xs font-[550] text-status-bad">
+      <AlertTriangle className="size-3" aria-hidden="true" />{item.tag}
+    </span>
+  );
+}
+
+/** The full cycle, and the agent's tabs where what the cycle proposed is waiting. */
+function UpdateLinks({ item, className }: { item: InboxItem; className: string }) {
+  const tabs = item.preview?.kind === "links" ? item.preview.items : [];
+  return (
+    <>
+      {[{ label: "View cycle", href: item.href }, ...tabs].map((l) => (
+        <Link key={l.href} href={l.href} className={className}>{l.label}</Link>
+      ))}
+    </>
+  );
+}
+
+/** Split mode, left column: a compact row — for an agent's update just the text, without the icon tile. */
 function InboxRow({ item, pending, selected, now, rowRef, onSelect }: { item: InboxItem; pending: Pending | undefined; selected: boolean; now: Date; rowRef: (el: HTMLElement | null) => void; onSelect: () => void }) {
+  const update = item.kind === "agent_update";
   return (
     <button
       type="button"
@@ -450,18 +522,49 @@ function InboxRow({ item, pending, selected, now, rowRef, onSelect }: { item: In
       data-read={item.read ? "true" : "false"}
       className={`relative flex w-full gap-3 rounded-[14px] p-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring ${selected ? "bg-pill" : "hover:bg-hover"} ${pending ? "opacity-50" : ""}`}
     >
-      <TypeIcon item={item} size={32} />
+      {!update && <TypeIcon item={item} size={32} />}
       <span className="min-w-0 flex-1">
         <span className="flex items-center gap-1.5 text-[12.5px] text-muted-foreground">
           <Avatar item={item} size={18} />
           <span className="truncate">{sourceName(item)}</span>
+          {update && <UpdateProblem item={item} />}
           <span className="ml-auto shrink-0 text-faint">{timeAgo(item.createdAt, now)}</span>
         </span>
-        <span className={`mb-0.5 mt-[3px] block pr-4 text-[14.5px] leading-snug ${item.read ? "font-normal" : "font-semibold"}`} data-testid="inbox-item-title">{item.title}</span>
-        <span className="line-clamp-1 block text-[13px] text-muted-foreground">{pending ? pending.spec.done : `${item.tag} · ${item.summary}`}</span>
+        {update ? (
+          <span className={`mt-[3px] line-clamp-2 pr-4 text-[13.5px] leading-snug ${item.read ? "text-muted-foreground" : "text-foreground"}`} data-testid="inbox-item-title">{pending ? pending.spec.done : item.summary}</span>
+        ) : (
+          <>
+            <span className={`mb-0.5 mt-[3px] block pr-4 text-[14.5px] leading-snug ${item.read ? "font-normal" : "font-semibold"}`} data-testid="inbox-item-title">{item.title}</span>
+            <span className="line-clamp-1 block text-[13px] text-muted-foreground">{pending ? pending.spec.done : `${item.tag} · ${item.summary}`}</span>
+          </>
+        )}
       </span>
       {!pending && <UnreadDot item={item} className="absolute bottom-4 right-3" />}
     </button>
+  );
+}
+
+/** Split mode, right column, an agent's update: the text, where it came from, and Dismiss. */
+function InboxUpdateDetail({ item, pending, onAct, onUndo, onToggleRead, now }: ActProps & { now: Date }) {
+  return (
+    <section aria-labelledby="inbox-detail-title" data-testid="inbox-detail">
+      <div className="flex flex-wrap items-center gap-2 text-[13.5px] text-muted-foreground">
+        <Avatar item={item} />
+        <h2 id="inbox-detail-title" className="font-[550] text-[var(--duet-text2)]">{item.title}</h2>
+        <UpdateProblem item={item} />
+        <span>· {timeAgo(item.createdAt, now)}</span>
+        <span className="ml-auto"><ReadToggle item={item} onToggle={onToggleRead} /></span>
+      </div>
+      <p className="mt-3.5 text-[17px] leading-relaxed [overflow-wrap:anywhere]">{item.summary}</p>
+      {pending ? (
+        <Resolved pending={pending} onUndo={() => onUndo(item)} large />
+      ) : (
+        <div className="mt-6 flex flex-wrap gap-2.5 border-t border-line pt-5">
+          <UpdateLinks item={item} className={`${btnSec} h-10 px-[18px] text-[14.5px]`} />
+          <button type="button" className={`${btnGhost} h-10 px-[18px] text-[14.5px]`} onClick={() => void onAct(item, item.actions.secondary, "")}>{item.actions.secondary.label}</button>
+        </div>
+      )}
+    </section>
   );
 }
 
@@ -512,7 +615,7 @@ function InboxDetail({ item, pending, onAct, onUndo, onToggleRead, now, replyRef
       ) : (
         <>
           <div className="mt-6 flex flex-wrap gap-2.5 border-t border-line pt-5">
-            <button type="button" className={`${item.destructive ? btnDanger : btnPri} h-10 px-[18px] text-[14.5px]`} onClick={() => run(primary)}>{primary.label}</button>
+            {primary ? <button type="button" className={`${item.destructive ? btnDanger : btnPri} h-10 px-[18px] text-[14.5px]`} onClick={() => run(primary)}>{primary.label}</button> : null}
             <AlwaysAllowButton item={item} className={`${btnSec} h-10 px-[18px] text-[14.5px]`} onConfirmed={run} />
             <button type="button" className={`${btnSec} h-10 px-[18px] text-[14.5px]`} onClick={() => run(secondary)}>{secondary.label}</button>
             {item.kind === "agent_suggestion" ? (
@@ -549,7 +652,7 @@ function InboxDetail({ item, pending, onAct, onUndo, onToggleRead, now, replyRef
             ) : null}
           </div>
           <p className="mt-1.5 text-[12.5px] text-faint">
-            {isProposal ? `${reply?.label} has the proposal rewritten and brings it back for you to check; nothing runs until you approve. With ${secondary.label}, text here is the reason.` : reply ? `Text here goes with ${primary.label} as notes, is required for ${secondary.label}, or is sent on its own as a reply.` : `Text here is sent with ${secondary.label} as the reason.`}
+            {isProposal ? `${reply?.label} has the proposal rewritten and brings it back for you to check; nothing runs until you approve. With ${secondary.label}, text here is the reason.` : reply && primary ? `Text here goes with ${primary.label} as notes, is required for ${secondary.label}, or is sent on its own as a reply.` : `Text here is sent with ${secondary.label} as the reason.`}
           </p>
           </>)}
         </>
@@ -716,7 +819,7 @@ export function InboxClient({ initial, initialFilters = NO_INBOX_FILTERS }: { in
         if (!item) return;
         e.preventDefault();
         if (!item.read) { keep(item.id); markRead([item.id], true); }
-        if (view === "split") replyRef.current?.focus();
+        if (view === "split" && replyRef.current) replyRef.current.focus();
         else router.push(item.href);
         return;
       }
@@ -734,6 +837,7 @@ export function InboxClient({ initial, initialFilters = NO_INBOX_FILTERS }: { in
   }, [ids, selected, shown, view, router, markRead, keep]);
 
   const counts = listing.counts;
+  const need = needsYouTotal(counts);
   const unreadTotal = unreadCount(listing.items);
   const unreadShown = unreadCount(shown);
   const refFor = (id: string) => (el: HTMLElement | null) => { if (el) nodes.current.set(id, el); else nodes.current.delete(id); };
@@ -826,10 +930,10 @@ export function InboxClient({ initial, initialFilters = NO_INBOX_FILTERS }: { in
       <InboxIcon className="size-7 text-faint" aria-hidden="true" />
       <p className="font-[550]">{counts.all === 0 ? "You're all caught up" : filtered ? "Nothing matches these filters" : "Nothing unread"}</p>
       {counts.all === 0 ? (
-        <p className="text-sm text-muted-foreground">Approvals, chat actions and runs that flag something show up here. Tasks an agent proposes and notes it wants to remember are on its own page.</p>
+        <p className="text-sm text-muted-foreground">Approvals, chat actions, runs that flag something and updates from your agents show up here. Tasks an agent proposes and notes it wants to remember are on its own page.</p>
       ) : !filtered ? (
         <>
-          <p className="text-sm text-muted-foreground">{counts.all === 1 ? "1 item you've read still needs you." : `${counts.all} items you've read still need you.`}</p>
+          <p className="text-sm text-muted-foreground">{need === 0 ? "You've read every update, and nothing needs you." : need === 1 ? "1 item you've read still needs you." : `${need} items you've read still need you.`}</p>
           <button type="button" onClick={() => setFilter("unread", false)} className={`${btnSec} mt-1 h-8 px-3 text-[13px]`}>Show all</button>
         </>
       ) : (
@@ -898,7 +1002,11 @@ export function InboxClient({ initial, initialFilters = NO_INBOX_FILTERS }: { in
           </div>
           <div className="max-h-[calc(100dvh-160px)] overflow-auto px-12 pb-16 pt-9">
             {selectedItem ? (
-              <InboxDetail key={selectedItem.id} item={selectedItem} pending={pending[selectedItem.id]} onAct={act} onUndo={undo} onToggleRead={toggleRead} now={now} replyRef={replyRef} />
+              selectedItem.kind === "agent_update" ? (
+                <InboxUpdateDetail key={selectedItem.id} item={selectedItem} pending={pending[selectedItem.id]} onAct={act} onUndo={undo} onToggleRead={toggleRead} now={now} />
+              ) : (
+                <InboxDetail key={selectedItem.id} item={selectedItem} pending={pending[selectedItem.id]} onAct={act} onUndo={undo} onToggleRead={toggleRead} now={now} replyRef={replyRef} />
+              )
             ) : (
               <p className="text-sm text-muted-foreground">Select an item to see it in full.</p>
             )}
@@ -917,9 +1025,10 @@ export function InboxClient({ initial, initialFilters = NO_INBOX_FILTERS }: { in
           {groupByDay(shown, now).map((g) => (
             <div key={g.label}>
               <div className="mb-2 mt-5 text-[13px] font-semibold text-muted-foreground first:mt-1">{g.label}</div>
-              {g.items.map((it) => (
-                <InboxCard key={it.id} item={it} pending={pending[it.id]} onAct={act} onUndo={undo} onToggleRead={toggleRead} selected={it.id === selected} now={now} cardRef={refFor(it.id)} onSelect={() => openItem(it)} />
-              ))}
+              {g.items.map((it) => {
+                const Card = it.kind === "agent_update" ? InboxUpdateCard : InboxCard;
+                return <Card key={it.id} item={it} pending={pending[it.id]} onAct={act} onUndo={undo} onToggleRead={toggleRead} selected={it.id === selected} now={now} cardRef={refFor(it.id)} onSelect={() => openItem(it)} />;
+              })}
             </div>
           ))}
         </div>

@@ -1780,7 +1780,7 @@ model AgentCycle {
   id                 String    @id @default(cuid())
   agentId            String
   agent              Agent     @relation(fields: [agentId], references: [id], onDelete: Cascade)
-  // schedule | manual | task_completed | task_failed | proposal_decided
+  // schedule | manual | task_completed | task_failed | proposal_decided | budget (a budget ran out between wakes)
   trigger            String
   triggerDetail      String?
   // queued | triaging | planning | processing | completed | idle | blocked | failed
@@ -1800,6 +1800,13 @@ model AgentCycle {
   // JSON [{ type: "task" | "proposal" | "memory" | "metric" | "goal", id?, title?, detail? }]
   actions            String?
   summary            String?
+  // The short update shown in the Inbox, null when there was nothing to report.
+  update             String?
+  // report (the agent's own words) | failed | blocked
+  updateKind         String?
+  // Which problem a failed cycle hit, so an ongoing one is only reported once.
+  updateKey          String?
+  updateDismissedAt  DateTime?
   // Totals over triage + planning run.
   inputTokens        Int?
   outputTokens       Int?

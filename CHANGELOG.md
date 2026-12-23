@@ -9,6 +9,15 @@ user-noticeable fixes. Each entry is a `## YYYY-MM-DD · Title` heading, a one-p
 summary (shown on the homepage and in the feed), then optional detail. Link docs pages
 as root paths, e.g. `/docs/teams`.
 
+## 2026-12-23 · Short updates from your agents in the Inbox
+
+Your agents now tell you what they found or did in one or two sentences, right in your Inbox. You only hear from them when there is something worth knowing, and each update links to the full details.
+
+- An update can also say that an agent hit a problem or stopped because it used up its budget.
+- There is nothing to approve: read it, open it or dismiss it. Updates sit below the items that need a decision and aren't counted as needing you.
+- Only the latest update from each agent is listed. Older ones are in the history on the agent's page.
+- Assistants connected to the [MCP server](/docs/mcp) can list and dismiss them too.
+
 ## 2026-12-23 · One tidy folder per task, one subfolder per version
 
 When you ask for changes to a task's files, each round is now saved in its own version folder inside the task's folder. Every version is complete and file names stay the same, so the newest folder always has everything you need and nothing earlier is lost.

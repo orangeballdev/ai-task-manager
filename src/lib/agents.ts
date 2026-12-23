@@ -18,6 +18,7 @@
  */
 import { activeConnectors, parseConnectorsInput, type ConnectorTypeId } from "./connectors/registry";
 import { parseSubtaskRequests, type SubtaskRequest } from "./subtasks";
+import { UPDATE_MAX_CHARS, cleanUpdate } from "./agent-updates";
 import {
   DEFAULT_MEMORY_CAP_TOKENS,
   DEFAULT_MEMORY_EXPIRY_DAYS,
@@ -47,7 +48,8 @@ export const SETTABLE_AGENT_STATUSES = ["active", "paused", "completed"] as cons
 /** Event triggers an agent can subscribe to (besides its cron schedule). */
 export const AGENT_TRIGGERS = ["task_completed", "task_failed", "proposal_decided"] as const;
 export type AgentTrigger = (typeof AGENT_TRIGGERS)[number];
-export type CycleTrigger = "schedule" | "manual" | AgentTrigger;
+/** "budget" = no wake: a budget ran out between cycles, recorded so the block shows in the history. */
+export type CycleTrigger = "schedule" | "manual" | "budget" | AgentTrigger;
 
 export const AGENT_TRIGGER_LABELS: Record<AgentTrigger, string> = {
   task_completed: "One of its tasks finished",
@@ -650,6 +652,8 @@ export interface SummaryInput {
   pendingProposals: { id: string; title: string }[];
   recentDecisions: { title: string; status: string; reason?: string | null }[];
   recentCycles: { createdAt: Date; status: string; summary: string | null }[];
+  /** The last update the agent sent to the user's Inbox, so it doesn't report the same thing twice. */
+  lastUpdate?: { at: Date; text: string } | null;
   spend: { week: Spend; goal: Spend };
   budgets: AgentBudgets;
   now: Date;
@@ -727,6 +731,7 @@ export function buildCycleSummary(s: SummaryInput): string {
       "None.",
     );
   }
+  if (s.lastUpdate) out.push("", "## Your last update to the user", `- ${daysAgo(s.lastUpdate.at, s.now)}: "${clip(s.lastUpdate.text, UPDATE_MAX_CHARS)}"`);
   const budget = [
     budgetLine("This week", s.spend.week, s.budgets.weekTokens),
     budgetLine("Toward this goal", s.spend.goal, s.budgets.goalTokens),
@@ -798,6 +803,7 @@ Write your decisions as JSON to \`${ACTIONS_FILE}\` at the workspace root (not i
 \`\`\`json
 {
   "summary": "One or two sentences: what you saw and what you decided.",
+  "update": "",
   "usedNotes": ["<id of each learned note you relied on>"],
   "memoryNotes": [
     { "text": "One durable lesson worth remembering in future cycles", "reason": "Why it will matter again" }
@@ -818,6 +824,7 @@ ${a.requireTaskApproval
     : '- "tasks" are queued and run right away; use "proposals" for anything risky, expensive, or that a human should decide.'}
 - At most ${a.maxActions} tasks and proposals in total; extra ones are dropped. Empty lists are fine.
 - Set "metricCurrent" only when you measured the success metric; set "goalReached" only when the goal is clearly met.
+- "update" is the message your user reads in their Inbox: one or two plain sentences, at most ${UPDATE_MAX_CHARS} characters, separate from "summary" (which is kept in your cycle history). Write one only when there is something worth their time: a notable result or finding, a meaningful change in the metric, the goal reached, a problem, or something only they can do. Leave it "" when there was nothing to do, nothing changed since your last update, or you only did routine checks. Most cycles leave it empty. Say what happened and why it matters, with no task ids, file names or jargon. You may mention in a few words that tasks or notes are waiting for their approval, but don't list them.
 - Memory: list in "usedNotes" the ids of the learned notes you actually relied on — notes nobody uses are forgotten. Propose a "memoryNotes" entry (at most ${MAX_NOTES_PER_CYCLE}, each under ${MAX_NOTE_CHARS} characters) only for a durable lesson that will change what you do in future cycles (e.g. "the staging deploy needs X first"). Never note task status, results or history — that stays searchable with the task tools. Your user approves each note before it is kept, and memory has a hard size cap, so most cycles propose none.`;
 }
 
@@ -831,6 +838,8 @@ export interface ProposalAction {
 
 export interface ParsedAgentActions {
   summary: string;
+  /** The short update for the user's Inbox, "" when there's nothing to report. */
+  update: string;
   /** Learned notes proposed this cycle (queued for the user's approval). */
   memoryNotes: NoteProposal[];
   /** Ids of the approved learned notes the run relied on. */
@@ -889,6 +898,7 @@ export function parseAgentActions(raw: string, opts: { repoAliases: string[]; ma
   warnings.push(...mem.warnings);
   return {
     summary: typeof d.summary === "string" ? clip(d.summary, 1000) : "",
+    update: cleanUpdate(d.update),
     memoryNotes: mem.notes,
     usedNotes: mem.usedNotes,
     metricCurrent: metric,
@@ -1064,6 +1074,8 @@ export interface PublicCycle {
   tier: string | null;
   actions: CycleAction[];
   summary: string | null;
+  /** The short update it sent to the Inbox, null when it had nothing to report. */
+  update: string | null;
   inputTokens: number | null;
   outputTokens: number | null;
   estimatedCost: number | null;
@@ -1088,6 +1100,7 @@ export function serializeCycle(c: any, opts: { includeInput?: boolean } = {}): P
     tier: c.tier ?? null,
     actions: parseStoredActions(c.actions),
     summary: c.summary ?? null,
+    update: c.update ?? null,
     inputTokens: c.inputTokens ?? null,
     outputTokens: c.outputTokens ?? null,
     estimatedCost: c.estimatedCost ?? null,

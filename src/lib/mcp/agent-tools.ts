@@ -199,7 +199,7 @@ const listAgentsTool: Tool = {
     "tier that creates up to maxNewTasksPerCycle tasks (owned by the agent) or proposals (list_task_proposals). Returns every " +
     "agent with its status, budgets, spend this week and toward the goal, open task count, next scheduled wake and last cycle, plus " +
     "liveStatus (the derived live status — state working, idle, needs_you or blocked, its label and detail, e.g. \"Weekly budget " +
-    "reached\" or \"next run in 3h\"), waiting (what needs the user's decision, each item once: approvals — its Approvals tab, proposals and planned tasks included —, memoryNotes, other — flagged runs, only in the Inbox — and total), inboxCount (its open Inbox items — list_inbox with agent: <id> lists them; proposals and memory notes aren't in the Inbox), reviewCount (its finished tasks in In Review, which aren't either), connectors " +
+    "reached\" or \"next run in 3h\"), waiting (what needs the user's decision, each item once: approvals — its Approvals tab, proposals and planned tasks included —, memoryNotes, other — flagged runs, only in the Inbox — and total), inboxCount (its open Inbox items that need a decision — list_inbox with agent: <id> lists them, along with its latest update; proposals and memory notes aren't in the Inbox), reviewCount (its finished tasks in In Review, which aren't either), connectors " +
     "(the MCP servers attached to it: id, name, transport, url, enabled, authStatus) and secrets (the Vault secrets granted to it: " +
     "names and env vars, never values).",
   inputSchema: {
@@ -220,8 +220,8 @@ const getAgentTool: Tool = {
   description:
     "One agent in full (goal, metric, instructions, memory counts, budgets, spend) with its open tasks and last 5 cycles. With " +
     "cycles: true, returns its cycle history instead — each with the trigger, the inputs summary it was given, the triage verdict, " +
-    "the actions it took (tasks/proposals created, memory/metric updates) and its cost. Like list_agents, the agent carries its " +
-    "derived liveStatus, waiting (what needs the user's decision), inboxCount (open Inbox items), connectors (attached MCP servers) and secrets (granted Vault secret names).",
+    "the actions it took (tasks/proposals created, memory/metric updates), its full summary, the short update it sent to the Inbox (update, null when it had nothing to report) and its cost. Like list_agents, the agent carries its " +
+    "derived liveStatus, waiting (what needs the user's decision), inboxCount (open Inbox items that need a decision), connectors (attached MCP servers) and secrets (granted Vault secret names).",
   inputSchema: {
     type: "object",
     properties: {
@@ -430,7 +430,7 @@ const listAgentCyclesTool: Tool = {
   annotations: { readOnlyHint: true },
   description:
     "An agent's cycles (each wake), newest first, paged: id, trigger, status, triage verdict, model tier, planning task id, " +
-    "number of actions, summary, error, and the cost of each (costUsd = triage call + planning run; triageCostUsd; tokens). " +
+    "number of actions, summary, update (the short one shown in the Inbox, null when there was nothing to report), error, and the cost of each (costUsd = triage call + planning run; triageCostUsd; tokens). " +
     "Also the total matching and their total cost. Page with offset → nextOffset. get_agent (cycles: true) returns full " +
     "cycles with their inputs and actions.",
   inputSchema: {

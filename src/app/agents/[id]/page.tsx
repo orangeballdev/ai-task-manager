@@ -1,6 +1,6 @@
 "use client";
 import { AgentApprovalsPanel, ApprovalsCount, useAgentApprovals } from "./AgentApprovals";
-import { use, useCallback, useEffect, useState } from "react";
+import { use, useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
@@ -49,10 +49,13 @@ export default function AgentPage({ params }: { params: Promise<{ id: string }> 
   const [editing, setEditing] = useState(false);
   // The selected tab is mirrored in the URL hash (/agents/<id>#memory), like the task page.
   const [tab, setTab] = useState<TabId>("overview");
+  // An Inbox update links to its cycle in the Overview's history (/agents/<id>#cycle-<cycleId>).
+  const [linkedCycle, setLinkedCycle] = useState<string | null>(null);
   useEffect(() => {
     const fromHash = () => {
       const h = window.location.hash.replace(/^#/, "");
       setTab((TABS.find((t) => t.id === h)?.id ?? "overview") as TabId);
+      setLinkedCycle(h.startsWith("cycle-") ? h.slice("cycle-".length) : null);
     };
     fromHash();
     window.addEventListener("hashchange", fromHash);
@@ -72,14 +75,14 @@ export default function AgentPage({ params }: { params: Promise<{ id: string }> 
     try {
       const [a, c] = await Promise.all([
         fetchJson<Detail>(`/api/agents/${id}`),
-        fetchJson<PublicCycle[]>(`/api/agents/${id}/cycles`).catch(() => null),
+        fetchJson<PublicCycle[]>(`/api/agents/${id}/cycles${linkedCycle ? `?include=${encodeURIComponent(linkedCycle)}` : ""}`).catch(() => null),
       ]);
       setAgent(a);
       setCycles(c ?? a.recentCycles);
     } catch {
       setMissing(true);
     }
-  }, [id]);
+  }, [id, linkedCycle]);
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- load() is async; it sets state after the fetch
@@ -87,6 +90,18 @@ export default function AgentPage({ params }: { params: Promise<{ id: string }> 
     const t = setInterval(() => void load(), 10_000); // cycles move on in the worker
     return () => clearInterval(t);
   }, [load]);
+
+  // Opens and scrolls to the linked cycle once it's listed (once: the list reloads while you read).
+  const shownCycle = useRef<string | null>(null);
+  useEffect(() => {
+    if (!linkedCycle) { shownCycle.current = null; return; }
+    if (shownCycle.current === linkedCycle) return;
+    const el = document.getElementById(`cycle-${linkedCycle}`);
+    if (!(el instanceof HTMLDetailsElement)) return;
+    shownCycle.current = linkedCycle;
+    el.open = true;
+    el.scrollIntoView({ block: "start" });
+  }, [linkedCycle, cycles, agent]);
 
   async function act(fn: () => Promise<Response>, ok: string) {
     setBusy(true);
@@ -272,13 +287,15 @@ export default function AgentPage({ params }: { params: Promise<{ id: string }> 
         <CardHeader><CardTitle className="flex items-center gap-1.5">Cycles <InfoTip text={CYCLE_EXPLAINER} label="What is a cycle?" /></CardTitle></CardHeader>
         <CardContent className="flex flex-col gap-3 text-sm">
           {cycles.length === 0 ? <p className="text-muted-foreground">No cycles yet. Wake the agent to run one.</p> : cycles.map((c) => (
-            <details key={c.id} className="rounded-lg border border-line2 p-3">
+            <details key={c.id} id={`cycle-${c.id}`} className={`scroll-mt-20 rounded-lg border p-3 ${c.id === linkedCycle ? "border-ring" : "border-line2"}`}>
               <summary className="flex touch:min-h-10 cursor-pointer flex-wrap items-center gap-x-3 gap-y-1">
                 <CycleStatusWord status={c.status} />
-                <span className="text-muted-foreground">{formatWhen(c.createdAt)} · {c.trigger}{c.tier ? ` · ${c.tier} tier` : ""} · {formatUsd(c.estimatedCost)}</span>
+                <span className="text-muted-foreground">{formatWhen(c.createdAt)} · {c.trigger === "budget" ? "budget check" : c.trigger}{c.tier ? ` · ${c.tier} tier` : ""} · {formatUsd(c.estimatedCost)}</span>
                 <span className="min-w-0 flex-1 max-sm:basis-full truncate">{c.summary ?? c.error ?? c.triage?.reason ?? ""}</span>
               </summary>
               <div className="mt-3 flex flex-col gap-2">
+                {c.summary && <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{c.summary}</p>}
+                {c.update && <p className="[overflow-wrap:anywhere]"><span className="text-muted-foreground">Update sent to your Inbox: </span>{c.update}</p>}
                 {c.triggerDetail && <p><span className="text-muted-foreground">Woken by: </span>{c.triggerDetail}</p>}
                 {c.triage && <p><span className="text-muted-foreground">Triage ({c.triage.model ?? "fast model"}, {formatUsd(c.triage.cost)}): </span>{c.triage.result}{c.triage.reason ? ` — ${c.triage.reason}` : ""}</p>}
                 {c.taskId && <p><span className="text-muted-foreground">Planning run: </span><Link href={`/tasks/${c.taskId}`} className="underline">open task</Link></p>}

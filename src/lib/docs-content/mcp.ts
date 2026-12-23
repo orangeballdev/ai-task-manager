@@ -258,7 +258,7 @@ export const MCP_USE_CASES: { id: string; title: string; intro: string; prompts:
       "give_agent_task hands an agent one specific task that starts right away, without a cycle, using its instructions, memory, " +
       "repositories and team (also on the agent's page, under Give it a task); wake_agent runs a cycle now; pause_agent stops its wakes and resume_agent starts them again (a blocked agent only once its " +
       "limits allow it); set_agent_metric records the metric's current value with a note; list_agent_cycles pages through its " +
-      "cycles with the cost of each, and get_agent with cycles: true shows what each cycle saw and did. list_tasks and create_task " +
+      "cycles with the cost of each, and get_agent with cycles: true shows what each cycle saw and did. After a cycle with something to report the agent sends a short update to your Inbox; a cycle that found nothing new sends none. list_tasks and create_task " +
       "take an agentId to see or assign the tasks an agent owns. update_agent changes any of these settings; its connectors takes a " +
       "new list or { add, remove } to attach or detach some. list_mcp_servers lists the configured servers with their ids, URLs, " +
       "auth status and the agents they're attached to, never their credentials. grant_agent_secret and revoke_agent_secret give " +
@@ -295,10 +295,13 @@ export const MCP_USE_CASES: { id: string; title: string; intro: string; prompts:
     id: "inbox",
     title: "Work through your Inbox",
     intro:
-      "list_inbox returns everything waiting for you, urgent items first, then newest first — runs that flagged their result for you, team stages to approve, tool requests, actions approval rules stopped, " +
+      "list_inbox returns everything waiting for you and what your agents report, urgent items first, then newest first, updates last — runs that flagged their result for you, team stages to approve, tool requests, actions approval rules stopped, " +
       "edits agents suggest to their own instructions and your assistant-chat actions waiting for Approve / Reject — each with the agent, task " +
       "or conversation it comes from, its workload and repos, a summary, the full content, whether you've read it and the actions it offers, plus needsYou " +
-      "(the total waiting), unread and counts by type. Filter by type (approval, flagged, proposal, review, question), agent, task, workload, repo or unread. " +
+      "(how many need a decision), unread and counts by type. Filter by type (approval, flagged, proposal, review, question, update), agent, task, workload, repo or unread. " +
+      "Agents' updates (type update) are one or two sentences an agent sends after a cycle with something to report, or a note that a cycle failed or its budget ran out. " +
+      "Only the latest one per agent is listed; they count as unread but never in needsYou, and there is nothing to approve: decide_inbox_item with reject dismisses one. " +
+      "Older ones, and each cycle's full summary, are in list_agent_cycles. " +
       "Finished tasks stay in the In Review column rather than the Inbox; type review lists them. " +
       "What an agent asks for on its own page isn't in the Inbox either: tasks it proposes or plans are under Approvals (list_task_proposals) " +
       "and notes it wants to remember under Memory (get_agent_memory, update_agent_memory). Their ids, proposal:<id> and memory_note:<id>, still work with get_inbox_item and decide_inbox_item. " +
@@ -308,11 +311,12 @@ export const MCP_USE_CASES: { id: string; title: string; intro: string; prompts:
       "decision exactly like the Inbox's buttons: approve (Approve, Retry, Mark done, Accept, Mark as dealt with), reject (Request changes, Decline, " +
       "Dismiss) or reply (a message to the task's agent, or changes you want to a proposal), with optional feedback — required for change requests and replies. A chat action " +
       "is approved or rejected exactly like its card in the chat (it runs and the result goes back into that conversation); the assistant can't " +
-      "approve its own prepared actions, and neither can a task run. In the " +
+      "approve its own prepared actions, and neither can a task run, nor can one dismiss an agent's update. In the " +
       "assistant chat a decision asks you first. A task's own run can never decide its own items (or any item from its agent): " +
       "decide_inbox_item, approve_team_stage, decide_tool_request, review_task and decide_approval_request refuse it.",
     prompts: [
       "What's in my inbox?",
+      "What have my agents reported? Dismiss the updates I've read.",
       "Show me the full draft reply the support agent wants to send.",
       "Approve the docs agent's pending stage, and mark the two finished review tasks done.",
       "What's unread in my inbox for the api repository?",

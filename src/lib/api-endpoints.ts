@@ -174,6 +174,7 @@ const CYCLE_EXAMPLE = {
     { type: "memory", detail: "Proposed a memory note (waiting for approval): “/billing docs need the finance team's sign-off”" },
   ],
   summary: "Queued the next endpoint and proposed splitting the docs file.",
+  update: "Docs now cover 31 of 40 endpoints. One task is waiting for your approval.",
   inputTokens: 96000,
   outputTokens: 2100,
   estimatedCost: 0.21,
@@ -1278,15 +1279,18 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     path: "/api/v1/inbox",
     summary: "List the Inbox",
     description:
-      "Everything waiting for a human, urgent items first, then newest first: runs that flagged their result for you " +
+      "Everything waiting for a human, urgent items first, then newest first, then what agents report: runs that flagged their result for you " +
       "(`kind: \"run_flag\"`, `type: \"flagged\"`, `level` `attention` or `urgent`, the reason as the `title`, the run's " +
       "`result` and `task`; open until marked dealt with, even when the run changed no code), team stage approvals and tool " +
       "requests (tasks `awaiting_approval`), agents' self-review suggestions, and the key owner's assistant-chat " +
-      "actions waiting for Approve / Reject (`kind: \"chat_action\"`, with the `conversation` it came from and `destructive`). " +
+      "actions waiting for Approve / Reject (`kind: \"chat_action\"`, with the `conversation` it came from and `destructive`), " +
+      "and agents' updates (`kind: \"agent_update\"`, `type: \"update\"`: the `summary` is the one or two sentences an agent sent after " +
+      "a cycle with something to report, or that a cycle failed or its budget ran out; only the latest per agent, and `href` opens the full cycle). " +
+      "An update needs no decision: its `actions.primary` is `null` and `reject` dismisses it. " +
       "Each item has an `id` (`<kind>:<task, proposal or action id>`), its `kind` and filter `type`, the source `agent` and " +
       "`task`, its `workload` and `repos` (aliases), a `summary`, the full `body`, `createdAt`, `read` (whether the key owner " +
       "opened it since it last changed) and its `actions` — the primary (`approve`), secondary (`reject`) and `reply` decisions " +
-      "with their labels and whether feedback is required. `needsYou` is the total number of open items and `unread` how many " +
+      "with their labels and whether feedback is required. `needsYou` is the number of open items that need a decision (every one except agents' updates) and `unread` how many " +
       "are unread (the Inbox badge); `counts` has them by type. `needsYou`, `unread`, `counts` and `sources` cover every open " +
       "item whatever the filter; `workloads` and `repos` list the filter options with counts. Read one in full with " +
       "`GET /api/v1/inbox/{id}`; decide it with `POST /api/v1/inbox/decide`; mark items read with `POST /api/v1/inbox/read`. " +
@@ -1295,7 +1299,7 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
       "remember (`GET /api/v1/agents/{id}/memory`). Their ids (`proposal:<id>`, `memory_note:<id>`) still work with the two " +
       "item endpoints below; `type=proposal` only finds old proposals that belong to no agent.",
     queryParams: [
-      { name: "type", type: "string", description: "approval, flagged, proposal, review or question." },
+      { name: "type", type: "string", description: "approval, flagged, proposal, review, question or update." },
       { name: "agent", type: "string", description: "Only this agent's items (an agent id), or `tasks` for items no agent owns." },
       { name: "task", type: "string", description: "Only items about this task (a task id)." },
       { name: "workload", type: "string", description: "Only items of this workload (`coding`, `general`, `design`, `video`)." },
@@ -1309,7 +1313,7 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
       data: [INBOX_ITEM_EXAMPLE],
       needsYou: 1,
       unread: 1,
-      counts: { all: 1, approval: 0, flagged: 0, proposal: 0, review: 1, question: 0 },
+      counts: { all: 1, approval: 0, flagged: 0, proposal: 0, review: 1, question: 0, update: 0 },
       sources: [{ key: "cmagent0001", name: "Docs keeper", count: 1, agent: INBOX_ITEM_EXAMPLE.agent }],
       workloads: [{ id: "coding", label: "Coding", count: 1 }],
       repos: [{ alias: "api", count: 1 }],
@@ -1325,7 +1329,7 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
       "One open item in full: the complete `body` (a stage's output, a long draft reply, a proposal's instructions), its " +
       "`preview`, the source `agent` and `task` (repo/workload context and status), `createdAt` and its `actions`. `feedback` " +
       "says per decision (`approve`, `reject`, `reply`) whether feedback is `required`, `optional` or `none` (`null` = not " +
-      "available for this item); `feedbackRequired` is true when any decision requires it, and `decisions` lists the ones " +
+      "available for this item; an agent's update only takes `reject`, which dismisses it); `feedbackRequired` is true when any decision requires it, and `decisions` lists the ones " +
       "`POST /api/v1/inbox/decide` accepts. `read` says whether the key owner has opened it; reading it here doesn't mark it " +
       "read. URL-encode the id (`review%3Aclt9task0001`). Errors: 400 `invalid_request`, 404 `not_found` when there's no such " +
       "open item (it may have been decided).",
@@ -1348,7 +1352,7 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     description:
       "Carries out one decision on an item from `GET /api/v1/inbox`, exactly like its buttons in the app. `approve` is the " +
       "item's primary action (approve a team stage, approve or retry a tool request, mark a review done, accept a proposal, " +
-      "mark a flagged run dealt with); `reject` the secondary one (dismiss a flagged run, ask for a stage revision, decline a tool request, request changes, dismiss a proposal); " +
+      "mark a flagged run dealt with); `reject` the secondary one (dismiss a flagged run or an agent's update, ask for a stage revision, decline a tool request, request changes, dismiss a proposal); " +
       "`reply` sends `feedback` to the task's agent as a message, or asks for changes to a proposal (see `POST /api/v1/task-proposals/{id}/request-changes`). `feedback` is notes / a reason / the reply text, and is " +
       "required for revisions, change requests and replies. A `chat_action` is approved or rejected exactly like its card in " +
       "the chat: it runs, its result is posted back into the conversation (the assistant reports on it there) and the " +
@@ -1357,7 +1361,7 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
       "the item was already decided (in the chat, another tab or here), `expired` or `busy` (a reply is running in that chat), " +
       "422 `action_failed` when an approved chat action failed (its target no longer exists, say). (The MCP `decide_inbox_item` " +
       "tool additionally refuses a task run's own session for its own items — an agent never approves its own requests — " +
-      "never lets a task run close a flagged run, and never lets a task run or the assistant itself decide a chat action.)",
+      "never lets a task run close a flagged run or dismiss an agent's update, and never lets a task run or the assistant itself decide a chat action.)",
     bodyParams: [
       { name: "id", type: "string", required: true, description: "Inbox item id, e.g. `review:clt9task0001`, `proposal:<id>` or `memory_note:<id>`." },
       { name: "decision", type: "string", required: true, description: "approve, reject or reply." },
@@ -1558,7 +1562,7 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
       "(a task labelled `agent-cycle`) decide the next actions — tasks the agent owns (`agentId`), or proposals for you " +
       "to approve. Each agent comes with its spend (this week and toward the goal), open task count, next scheduled " +
       "wake and last cycle, plus `waiting` — what needs your decision, each item once: `approvals` (its Approvals tab), " +
-      "`memoryNotes`, `other` (flagged runs, only in the Inbox) and `total` — and `inboxCount`, how many of its items are in the Inbox.",
+      "`memoryNotes`, `other` (flagged runs, only in the Inbox) and `total` — and `inboxCount`, how many of those are in the Inbox.",
     queryParams: [{ name: "status", type: "string", description: "active, paused, blocked or completed." }],
     successStatus: 200,
     responseExample: JSON.stringify({ data: [{ ...AGENT_EXAMPLE, lastCycle: { ...CYCLE_EXAMPLE, inputSummary: null } }] }, null, 2),
@@ -1649,9 +1653,9 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     path: "/api/v1/agents/{id}/cycles",
     summary: "List an agent's cycles",
     description:
-      "The agent's cycles, newest first: what woke it, the inputs summary it was given, the triage verdict and its cost, the " +
-      "planning run (`taskId`, `tier`), the actions taken (tasks/proposals created, memory/metric updates, warnings) and the " +
-      "total tokens and cost. Status: `queued`, `triaging`, `planning`, `processing`, `completed`, `idle` (triage found nothing " +
+      "The agent's cycles, newest first: what woke it (`trigger`; `budget` = a budget ran out between cycles), the inputs summary it was given, the triage verdict and its cost, the " +
+      "planning run (`taskId`, `tier`), the actions taken (tasks/proposals created, memory/metric updates, warnings), the full `summary`, the short `update` it sent to the Inbox " +
+      "(`null` when it had nothing to report) and the total tokens and cost. Status: `queued`, `triaging`, `planning`, `processing`, `completed`, `idle` (triage found nothing " +
       "to do), `blocked` (a budget ran out) or `failed`.",
     pathParams: [AGENT_ID_PARAM],
     queryParams: [

@@ -5,7 +5,7 @@ import { callerUserId } from "@/lib/assistant-http";
 export const dynamic = "force-dynamic";
 
 // GET /api/inbox?type=&agent=&workload=&repo=&unread=&limit= — the Inbox page's list (polled to
-// stay live): every item that needs the caller (their pending chat actions included), with read
+// stay live): every item that needs the caller (their pending chat actions included) and the agents' updates, with read
 // flags, the chip counts, the "From" sources and the Workload / Repository options. Same service
 // layer (src/lib/inbox-store.ts) as /api/v1/inbox and the MCP list_inbox tool.
 export async function GET(req: NextRequest) {
