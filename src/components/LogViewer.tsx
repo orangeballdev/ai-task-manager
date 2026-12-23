@@ -211,7 +211,7 @@ function AgentTurn({ logs, isStreaming, searchQuery, filterMode = "all" }: { log
           <button
             onClick={() => setDetailsOpen((o) => !o)}
             aria-expanded={detailsOpen}
-            className="inline-flex items-center gap-1.5 self-start rounded-full border border-border bg-muted/40 px-2.5 py-1 text-xs text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
+            className="inline-flex items-center gap-1.5 self-start rounded-full border border-border bg-muted/40 px-2.5 py-1 touch:py-2.5 text-xs text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
           >
             <Settings2 className="size-3" />
             <span>
@@ -532,7 +532,7 @@ export function LogViewer({ taskId, initialStatus }: { taskId: string; initialSt
                   <button
                     key={mode}
                     onClick={() => setFilterMode(mode)}
-                    className={`px-2.5 py-1 text-xs rounded-md font-medium transition-colors flex items-center gap-1 ${
+                    className={`px-2.5 py-1 touch:py-2.5 text-xs rounded-md font-medium transition-colors flex items-center gap-1 ${
                       isActive
                         ? "bg-background text-foreground shadow-sm"
                         : "text-muted-foreground hover:text-foreground"
@@ -570,7 +570,7 @@ export function LogViewer({ taskId, initialStatus }: { taskId: string; initialSt
                   }}
                   title="Filter by team member"
                   aria-label="Filter by team member"
-                  className="mr-1 h-7 rounded-md border border-border bg-muted/50 px-2 text-xs text-foreground focus:outline-none focus:border-zinc-500"
+                  className="mr-1 h-7 touch:h-10 min-w-0 rounded-md border border-border bg-muted/50 px-2 text-xs text-foreground focus:outline-none focus:border-zinc-500"
                 >
                   <option value="">All members</option>
                   {members.map((m) => (
@@ -586,7 +586,7 @@ export function LogViewer({ taskId, initialStatus }: { taskId: string; initialSt
                 title={showSearch ? "Hide search" : "Search logs"}
                 aria-label={showSearch ? "Hide search" : "Search logs"}
                 aria-pressed={showSearch}
-                className={`inline-flex items-center justify-center size-7 rounded-md transition-colors ${
+                className={`inline-flex items-center justify-center size-7 touch:size-10 rounded-md transition-colors ${
                   showSearch ? "bg-muted text-foreground" : "text-muted-foreground hover:text-foreground hover:bg-muted"
                 }`}
               >
@@ -596,7 +596,7 @@ export function LogViewer({ taskId, initialStatus }: { taskId: string; initialSt
                 onClick={downloadLogs}
                 title="Download logs as text file"
                 aria-label="Download logs as text file"
-                className="inline-flex items-center justify-center size-7 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
+                className="inline-flex items-center justify-center size-7 touch:size-10 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
               >
                 <Download className="size-3.5" />
               </button>
@@ -612,12 +612,12 @@ export function LogViewer({ taskId, initialStatus }: { taskId: string; initialSt
                 value={logSearch}
                 onChange={(e) => setLogSearch(e.target.value)}
                 placeholder="Search logs…"
-                className="w-full bg-muted/50 border border-border rounded-lg pl-8 pr-8 py-1.5 text-xs text-foreground placeholder-muted-foreground focus:outline-none focus:border-zinc-500 focus:bg-muted"
+                className="w-full bg-muted/50 border border-border rounded-lg pl-8 pr-8 py-1.5 touch:py-2.5 text-xs text-foreground placeholder-muted-foreground focus:outline-none focus:border-zinc-500 focus:bg-muted"
               />
               {logSearch && (
                 <button
                   onClick={() => { setLogSearch(""); searchInputRef.current?.focus(); }}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 touch:right-0 touch:p-3 text-muted-foreground hover:text-foreground"
                   aria-label="Clear search"
                 >
                   <X className="size-3.5" />
@@ -640,7 +640,7 @@ export function LogViewer({ taskId, initialStatus }: { taskId: string; initialSt
         <div
           ref={containerRef}
           onScroll={handleScroll}
-          className="flex flex-col gap-4 max-h-[max(24rem,70vh)] overflow-y-auto pr-1"
+          className="flex flex-col gap-4 max-h-[max(24rem,70dvh)] overflow-y-auto pr-1"
         >
           {turns.length === 0 && logs.length > 0 && (
             <div className="text-center py-6 text-sm text-muted-foreground">
@@ -674,7 +674,7 @@ export function LogViewer({ taskId, initialStatus }: { taskId: string; initialSt
         {!autoScroll && (
           <button
             onClick={jumpToLatest}
-            className="absolute bottom-2 right-4 flex items-center gap-1.5 bg-primary/90 hover:bg-primary text-primary-foreground text-xs font-medium px-3 py-1.5 rounded-full shadow-lg transition-colors"
+            className="absolute bottom-2 right-4 flex items-center gap-1.5 bg-primary/90 hover:bg-primary text-primary-foreground text-xs font-medium px-3 py-1.5 touch:py-2.5 rounded-full shadow-lg transition-colors"
             aria-label="Jump to latest log entry"
           >
             <ArrowDown className="size-3" />

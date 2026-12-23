@@ -42,7 +42,7 @@ export function AboutDialog({ buildInfo, open, onClose }: { buildInfo: BuildInfo
           onClick={() => onClose()}
         >
           <div
-            className="relative bg-card border border-border rounded-xl shadow-2xl max-w-md w-full mx-auto my-auto p-4 sm:p-6 max-h-[calc(100vh-2rem)] overflow-y-auto"
+            className="relative bg-card border border-border rounded-xl shadow-2xl max-w-md w-full mx-auto my-auto p-4 sm:p-6 max-h-[calc(100dvh-2rem)] overflow-y-auto"
             onClick={(e) => e.stopPropagation()}
             role="dialog"
             aria-modal="true"
@@ -50,7 +50,7 @@ export function AboutDialog({ buildInfo, open, onClose }: { buildInfo: BuildInfo
           >
             <button
               onClick={() => onClose()}
-              className="absolute top-4 right-4 text-muted-foreground hover:text-foreground transition-colors"
+              className="absolute top-4 right-4 text-muted-foreground hover:text-foreground transition-colors touch:before:absolute touch:before:-inset-3 touch:before:content-['']"
               aria-label="Close"
             >
               <X size={16} />

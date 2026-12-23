@@ -132,7 +132,7 @@ export function BulkEditScheduledModal({ selectedIds, onClose, onSuccess }: Bulk
       />
 
       {/* Modal */}
-      <div className="relative bg-background border border-border rounded-xl shadow-xl w-full max-w-md flex flex-col gap-0 overflow-hidden">
+      <div className="relative bg-background border border-border rounded-xl shadow-xl w-full max-w-md max-h-full flex flex-col gap-0 overflow-hidden">
         {/* Header */}
         <div className="flex items-center justify-between px-5 py-4 border-b border-border">
           <div>
@@ -144,13 +144,13 @@ export function BulkEditScheduledModal({ selectedIds, onClose, onSuccess }: Bulk
           <button
             type="button"
             onClick={onClose}
-            className="text-muted-foreground hover:text-foreground transition-colors"
+            className="relative shrink-0 text-muted-foreground hover:text-foreground transition-colors touch:before:absolute touch:before:-inset-3 touch:before:content-['']"
           >
             <X size={18} />
           </button>
         </div>
 
-        <div className="px-5 py-4 flex flex-col gap-5 overflow-y-auto max-h-[70vh]">
+        <div className="px-5 py-4 flex flex-col gap-5 min-h-0 overflow-y-auto max-h-[70dvh]">
           {/* Cron Expression */}
           <div className="flex flex-col gap-2">
             <div className="flex items-center gap-2">
@@ -187,7 +187,7 @@ export function BulkEditScheduledModal({ selectedIds, onClose, onSuccess }: Bulk
                 {!showNaturalCron ? (
                   <button
                     type="button"
-                    className="text-xs text-primary hover:text-primary/80 transition-colors font-medium text-left"
+                    className="text-xs touch:min-h-10 text-primary hover:text-primary/80 transition-colors font-medium text-left"
                     onClick={() => setShowNaturalCron(true)}
                   >
                     ✦ Use plain English instead
@@ -219,7 +219,7 @@ export function BulkEditScheduledModal({ selectedIds, onClose, onSuccess }: Bulk
                     </Button>
                     <button
                       type="button"
-                      className="text-xs text-muted-foreground hover:text-foreground shrink-0"
+                      className="text-xs touch:min-h-10 text-muted-foreground hover:text-foreground shrink-0"
                       onClick={() => { setShowNaturalCron(false); setNaturalCronText(""); }}
                     >
                       Cancel

@@ -75,7 +75,7 @@ export function KeyboardShortcuts() {
           <h2 className="font-semibold text-sm">Keyboard Shortcuts</h2>
           <button
             onClick={() => setOpen(false)}
-            className="text-muted-foreground hover:text-foreground transition-colors text-sm"
+            className="relative text-muted-foreground hover:text-foreground transition-colors text-sm touch:before:absolute touch:before:-inset-3 touch:before:content-['']"
             aria-label="Close"
           >
             ✕

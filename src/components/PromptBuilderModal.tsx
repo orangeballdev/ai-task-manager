@@ -201,7 +201,7 @@ export function PromptBuilderModal({ initialDescription, repoHistory = [], onUse
       className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-sm"
     >
       <div
-        className="relative bg-card border border-border rounded-t-2xl sm:rounded-2xl shadow-2xl w-full sm:max-w-2xl mx-0 sm:mx-4 flex flex-col"
+        className="relative bg-card border border-border rounded-t-2xl sm:rounded-2xl shadow-2xl w-full sm:max-w-2xl mx-0 sm:mx-4 flex flex-col max-sm:pb-[env(safe-area-inset-bottom)]"
         style={{ maxHeight: "85dvh" }}
         onClick={(e) => e.stopPropagation()}
       >
@@ -214,7 +214,7 @@ export function PromptBuilderModal({ initialDescription, repoHistory = [], onUse
             </div>
             <button
               onClick={onClose}
-              className="text-muted-foreground hover:text-foreground transition-colors"
+              className="relative shrink-0 text-muted-foreground hover:text-foreground transition-colors touch:before:absolute touch:before:-inset-3 touch:before:content-['']"
               aria-label="Close"
             >
               <X size={16} />
@@ -268,7 +268,7 @@ export function PromptBuilderModal({ initialDescription, repoHistory = [], onUse
 
               <button
                 onClick={() => setShowGitInput((v) => !v)}
-                className={`flex items-center gap-1 text-xs px-2 py-1.5 rounded-md border transition-colors ${gitContext ? "border-green-500/50 bg-green-500/10 text-green-500" : "border-border text-muted-foreground hover:text-foreground hover:border-foreground/30"}`}
+                className={`flex items-center gap-1 text-xs px-2 py-1.5 touch:min-h-10 touch:px-3 rounded-md border transition-colors ${gitContext ? "border-green-500/50 bg-green-500/10 text-green-500" : "border-border text-muted-foreground hover:text-foreground hover:border-foreground/30"}`}
                 title={gitContext ? "Repo context loaded, click to change" : "Attach git repo for context"}
               >
                 {gitContext ? <Check size={12} /> : <GitBranch size={12} />}
@@ -285,7 +285,7 @@ export function PromptBuilderModal({ initialDescription, repoHistory = [], onUse
               Attach a git repository to give the assistant codebase context. This is ephemeral, it won&apos;t be saved to the task.
             </p>
             <div className="flex gap-2">
-              <div className="flex-1">
+              <div className="flex-1 min-w-0">
                 <RepoUrlInput
                   value={gitRepoUrl}
                   onChange={setGitRepoUrl}
@@ -314,7 +314,7 @@ export function PromptBuilderModal({ initialDescription, repoHistory = [], onUse
           {messages.map((msg, i) => (
             <div key={i} className={`flex ${msg.role === "user" ? "justify-end" : "justify-start"}`}>
               <div
-                className={`max-w-[85%] rounded-2xl px-4 py-2.5 text-sm whitespace-pre-wrap ${
+                className={`max-w-[85%] rounded-2xl px-4 py-2.5 text-sm whitespace-pre-wrap break-words ${
                   msg.role === "user"
                     ? "bg-primary text-primary-foreground rounded-br-sm"
                     : "bg-muted text-foreground rounded-bl-sm"
@@ -355,7 +355,7 @@ export function PromptBuilderModal({ initialDescription, repoHistory = [], onUse
         )}
 
         {/* Input */}
-        <div className="border-t border-border p-3 flex gap-2 items-end shrink-0">
+        <div className="border-t border-border p-3 flex gap-2 items-end shrink-0 max-sm:flex-wrap max-sm:justify-end">
           <Textarea
             ref={inputRef}
             value={input}
@@ -368,7 +368,7 @@ export function PromptBuilderModal({ initialDescription, repoHistory = [], onUse
             }}
             placeholder="Type a message… (Enter to send, Shift+Enter for newline)"
             rows={2}
-            className="flex-1 resize-none max-h-32 overflow-y-auto"
+            className="flex-1 max-sm:basis-full resize-none max-h-32 overflow-y-auto"
             disabled={loading}
           />
           <button
@@ -377,7 +377,7 @@ export function PromptBuilderModal({ initialDescription, repoHistory = [], onUse
             aria-label={isRecording ? "Stop recording" : "Start voice dictation"}
             title={isSpeechSupported ? (isRecording ? "Stop recording" : "Voice dictation") : "Voice dictation not supported in this browser"}
             disabled={!isSpeechSupported}
-            className={`shrink-0 p-2 rounded-lg border transition-colors ${
+            className={`shrink-0 p-2 touch:p-3 rounded-lg border transition-colors ${
               !isSpeechSupported
                 ? "border-border text-muted-foreground/40 cursor-not-allowed"
                 : isRecording

@@ -102,7 +102,7 @@ export function PreviewPromptModal({
         type="button"
         disabled={!title.trim() || !description.trim()}
         onClick={() => void loadPreview()}
-        className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+        className="flex items-center gap-1.5 text-xs touch:min-h-10 text-muted-foreground hover:text-foreground transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
         title="Preview the exact prompt that will be sent to the AI"
       >
         <Eye size={13} />
@@ -119,10 +119,10 @@ export function PreviewPromptModal({
           <div className="absolute inset-0 bg-background/80 backdrop-blur-sm" />
 
           {/* Modal */}
-          <div className="relative z-10 w-full max-w-3xl max-h-[90vh] flex flex-col rounded-xl border border-border bg-card shadow-2xl">
+          <div className="relative z-10 w-full max-w-3xl max-h-[90dvh] flex flex-col overflow-hidden rounded-xl border border-border bg-card shadow-2xl">
             {/* Header */}
-            <div className="flex items-center justify-between px-6 py-4 border-b border-border shrink-0">
-              <div className="flex items-center gap-2">
+            <div className="flex items-center justify-between gap-3 px-4 sm:px-6 py-4 border-b border-border shrink-0">
+              <div className="flex flex-wrap items-center gap-2 min-w-0">
                 <Eye size={16} className="text-muted-foreground" />
                 <h2 className="font-semibold text-base">Prompt Preview</h2>
                 {preview?.meta.usingCustomPrompt && (
@@ -132,7 +132,7 @@ export function PreviewPromptModal({
               <button
                 type="button"
                 onClick={() => setOpen(false)}
-                className="text-muted-foreground hover:text-foreground transition-colors"
+                className="relative shrink-0 text-muted-foreground hover:text-foreground transition-colors touch:before:absolute touch:before:-inset-3 touch:before:content-['']"
               >
                 <X size={18} />
               </button>
@@ -145,7 +145,7 @@ export function PreviewPromptModal({
             ) : preview ? (
               <div className="flex-1 overflow-y-auto">
                 {/* System prompt section */}
-                <div className="px-6 py-4 border-b border-border">
+                <div className="px-4 sm:px-6 py-4 border-b border-border">
                   <div className="flex items-center justify-between mb-2">
                     <div className="flex items-center gap-2">
                       <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">System</span>
@@ -155,24 +155,24 @@ export function PreviewPromptModal({
                     </div>
                     <CopyIconButton text={preview.system} />
                   </div>
-                  <pre className="text-xs text-foreground/80 font-mono whitespace-pre-wrap leading-relaxed max-h-48 overflow-y-auto bg-muted/40 rounded-lg p-3">
+                  <pre className="text-xs text-foreground/80 font-mono whitespace-pre-wrap break-words leading-relaxed max-h-48 overflow-y-auto bg-muted/40 rounded-lg p-3">
                     {preview.system}
                   </pre>
                 </div>
 
                 {/* User prompt section */}
-                <div className="px-6 py-4">
+                <div className="px-4 sm:px-6 py-4">
                   <div className="flex items-center justify-between mb-2">
                     <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">User</span>
                     <CopyIconButton text={preview.user} />
                   </div>
-                  <pre className="text-xs text-foreground/80 font-mono whitespace-pre-wrap leading-relaxed max-h-72 overflow-y-auto bg-muted/40 rounded-lg p-3">
+                  <pre className="text-xs text-foreground/80 font-mono whitespace-pre-wrap break-words leading-relaxed max-h-72 overflow-y-auto bg-muted/40 rounded-lg p-3">
                     {preview.user}
                   </pre>
                 </div>
 
                 {preview.meta.claudeMdNote && (
-                  <div className="mx-6 mb-4 rounded-md border border-sky-500/30 bg-sky-500/5 px-3 py-2.5 text-xs text-sky-400">
+                  <div className="mx-4 sm:mx-6 mb-4 rounded-md border border-sky-500/30 bg-sky-500/5 px-3 py-2.5 text-xs text-sky-400">
                     ℹ️ {preview.meta.claudeMdNote}
                   </div>
                 )}

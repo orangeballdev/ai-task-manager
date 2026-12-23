@@ -164,7 +164,7 @@ export function RepoUrlInput({
     return (
       <li
         key={r.url}
-        className="px-3 py-2 text-sm cursor-pointer hover:bg-accent flex items-center gap-2"
+        className="px-3 py-2 touch:py-3 text-sm cursor-pointer hover:bg-accent flex items-center gap-2"
         onMouseDown={(e) => {
           e.preventDefault();
           onChange(r.url);
@@ -182,7 +182,7 @@ export function RepoUrlInput({
         </div>
         <button
           type="button"
-          className={`shrink-0 p-1 rounded hover:bg-muted/60 transition-colors ${togglingUrl === r.url ? "opacity-50" : ""}`}
+          className={`shrink-0 p-1 touch:-my-2 touch:p-3.5 rounded hover:bg-muted/60 transition-colors ${togglingUrl === r.url ? "opacity-50" : ""}`}
           onMouseDown={(e) => void toggleSaved(r, e)}
           title={r.saved ? "Remove from saved repos" : "Save this repo for quick access"}
         >
@@ -449,7 +449,7 @@ export function RepoBranchInput({
           {suggestions.map((b) => (
             <li
               key={b}
-              className="px-3 py-2 text-sm font-mono cursor-pointer hover:bg-accent"
+              className="px-3 py-2 touch:py-3 text-sm font-mono break-all cursor-pointer hover:bg-accent"
               onMouseDown={(e) => {
                 e.preventDefault();
                 onChange(b);
@@ -670,7 +670,7 @@ function DependsOnInput({
         {value && !open && (
           <button
             type="button"
-            className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground text-xs px-1"
+            className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground text-xs px-1 touch:right-0 touch:p-3.5"
             onMouseDown={(e) => { e.preventDefault(); select(null); }}
           >
             ✕
@@ -679,7 +679,7 @@ function DependsOnInput({
         {open && (
           <ul className="absolute z-50 top-full left-0 right-0 mt-1 bg-popover border border-border rounded-lg shadow-md max-h-52 overflow-y-auto py-1">
             <li
-              className="px-3 py-2 text-sm cursor-pointer hover:bg-accent text-muted-foreground italic"
+              className="px-3 py-2 touch:py-3 text-sm cursor-pointer hover:bg-accent text-muted-foreground italic"
               onMouseDown={(e) => { e.preventDefault(); select(null); }}
             >
               No dependency
@@ -690,7 +690,7 @@ function DependsOnInput({
             {filtered.map((t) => (
               <li
                 key={t.id}
-                className={`px-3 py-2 text-sm cursor-pointer hover:bg-accent flex items-center justify-between gap-2 ${value === t.id ? "bg-accent/50" : ""}`}
+                className={`px-3 py-2 touch:py-3 text-sm cursor-pointer hover:bg-accent flex items-center justify-between gap-2 ${value === t.id ? "bg-accent/50" : ""}`}
                 onMouseDown={(e) => { e.preventDefault(); select(t.id); }}
               >
                 <span className="truncate">{t.title}</span>
@@ -1332,7 +1332,7 @@ export function TaskFormContent({
                   type="button"
                   disabled={estimatingWorkload || !description.trim()}
                   onClick={() => void estimateWorkload()}
-                  className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                  className="flex items-center gap-1.5 text-xs touch:min-h-10 text-muted-foreground hover:text-foreground transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                   title="Use AI to estimate task complexity and duration before running"
                 >
                   <Timer size={13} />
@@ -1342,7 +1342,7 @@ export function TaskFormContent({
                   type="button"
                   disabled={enhancingDescription}
                   onClick={() => void enhanceDescription()}
-                  className={`flex items-center gap-1.5 text-xs font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${
+                  className={`flex items-center gap-1.5 text-xs touch:min-h-10 font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${
                     autoEnhanceDescription
                       ? "text-green-600 hover:text-green-700 bg-green-500/10 border border-green-500/30 rounded-md px-2 py-0.5"
                       : "text-primary hover:text-primary/80"
@@ -1356,7 +1356,7 @@ export function TaskFormContent({
                   <button
                     type="button"
                     onClick={() => undoEnhanceDescription()}
-                    className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground hover:text-foreground transition-colors"
+                    className="flex items-center gap-1.5 text-xs touch:min-h-10 font-medium text-muted-foreground hover:text-foreground transition-colors"
                     title="Revert the description to what it was before the last enhancement"
                   >
                     <History size={13} />
@@ -1383,7 +1383,7 @@ export function TaskFormContent({
                       }
                       onOpenPromptBuilder();
                     }}
-                    className="flex items-center gap-1.5 text-xs text-primary hover:text-primary/80 transition-colors font-medium"
+                    className="flex items-center gap-1.5 text-xs touch:min-h-10 shrink-0 text-primary hover:text-primary/80 transition-colors font-medium"
                   >
                     <Wand2 size={13} />
                     Prompt Builder
@@ -1460,7 +1460,7 @@ export function TaskFormContent({
                     <button
                       type="button"
                       onClick={item.onRemove}
-                      className="shrink-0 flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground transition-colors"
+                      className="shrink-0 flex items-center gap-1 text-xs touch:-my-2.5 touch:min-h-10 text-muted-foreground hover:text-foreground transition-colors"
                       title="Unlink this item and take its text out of the task's context"
                     >
                       <X size={13} />
@@ -1497,7 +1497,7 @@ export function TaskFormContent({
                     </span>
                     <button
                       type="button"
-                      className="ml-auto text-muted-foreground/60 hover:text-muted-foreground"
+                      className="ml-auto text-muted-foreground/60 hover:text-muted-foreground relative touch:before:absolute touch:before:-inset-3 touch:before:content-['']"
                       onClick={() => setWorkloadEstimate(null)}
                     >
                       <X size={11} />
@@ -1722,7 +1722,7 @@ export function TaskFormContent({
 
                   {/* Title */}
                   <div>
-                    <div className="flex items-center justify-between mb-1">
+                    <div className="flex items-center justify-between gap-2 mb-1">
                       <Label htmlFor="title">
                         Title{" "}
                         <span className="text-muted-foreground font-normal">(optional, auto-generated from description if left blank)</span>
@@ -1731,7 +1731,7 @@ export function TaskFormContent({
                         type="button"
                         disabled={suggestingTitle || !description.trim()}
                         onClick={() => void suggestTitle()}
-                        className="flex items-center gap-1.5 text-xs text-primary hover:text-primary/80 transition-colors font-medium disabled:opacity-50 disabled:cursor-not-allowed"
+                        className="flex items-center gap-1.5 text-xs touch:min-h-10 shrink-0 text-primary hover:text-primary/80 transition-colors font-medium disabled:opacity-50 disabled:cursor-not-allowed"
                         title="Use AI to generate a concise title from your description"
                       >
                         <Sparkles size={13} />
@@ -1750,7 +1750,7 @@ export function TaskFormContent({
                         type="button"
                         disabled={checkingDuplicates || !description.trim()}
                         onClick={() => void checkDuplicates()}
-                        className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                        className="flex items-center gap-1.5 text-xs touch:min-h-10 text-muted-foreground hover:text-foreground transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                         title="Use AI to check if a similar task already exists"
                       >
                         <AlertTriangle size={13} />
@@ -1767,7 +1767,7 @@ export function TaskFormContent({
                           {duplicateWarnings.length === 1 ? "Possible duplicate detected" : `${duplicateWarnings.length} possible duplicates detected`}
                           <button
                             type="button"
-                            className="ml-auto text-amber-400/60 hover:text-amber-400"
+                            className="ml-auto text-amber-400/60 hover:text-amber-400 relative touch:before:absolute touch:before:-inset-3 touch:before:content-['']"
                             onClick={() => setDuplicateWarnings(null)}
                           >
                             <X size={13} />
@@ -1878,7 +1878,7 @@ export function TaskFormContent({
                             </div>
                             <button
                               type="button"
-                              className="text-muted-foreground/60 hover:text-muted-foreground"
+                              className="text-muted-foreground/60 hover:text-muted-foreground relative touch:before:absolute touch:before:-inset-3 touch:before:content-['']"
                               onClick={() => { setSubtaskPreview(null); setSplitIntoSubtasks(false); }}
                             >
                               <X size={13} />
@@ -1887,7 +1887,7 @@ export function TaskFormContent({
                           <div className="flex items-center justify-end gap-2 text-[11px] text-muted-foreground">
                             <button
                               type="button"
-                              className="hover:text-foreground underline underline-offset-2"
+                              className="touch:min-h-10 touch:px-1 hover:text-foreground underline underline-offset-2"
                               onClick={() => setSubtaskPreview((prev) => prev?.map((s) => ({ ...s, enabled: true })) ?? prev)}
                             >
                               Enable all
@@ -1895,7 +1895,7 @@ export function TaskFormContent({
                             <span>·</span>
                             <button
                               type="button"
-                              className="hover:text-foreground underline underline-offset-2"
+                              className="touch:min-h-10 touch:px-1 hover:text-foreground underline underline-offset-2"
                               onClick={() => setSubtaskPreview((prev) => prev?.map((s) => ({ ...s, enabled: false })) ?? prev)}
                             >
                               Disable all

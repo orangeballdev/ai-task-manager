@@ -17,7 +17,7 @@
 // (`remote`), "Attach files" becomes a menu: "From computer" (the file picker) or "From
 // remote storage" (the bucket browser in a dialog). Bucket entries are listed here with
 // the uploads. With no connection there's no storage UI at all.
-import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
+import { useEffect, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from "react";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
@@ -56,7 +56,7 @@ interface TaskFilesFieldProps {
     onChange: (v: RemoteInputSpec[]) => void;
   };
   /** Replaces the default "Or drop / paste them on the description…" line beside the button. */
-  hint?: string;
+  hint?: ReactNode;
   /** Told when an upload starts and when the queue empties, so a parent can hold its submit. */
   onBusyChange?: (busy: boolean) => void;
 }
@@ -168,7 +168,7 @@ export function TaskFilesField({
                 <FileIcon size={14} className="shrink-0 text-muted-foreground" />
               )}
               <span className="truncate">{att.name}</span>
-              <button type="button" onClick={() => onRemoveAttachment(att)} className="ml-auto shrink-0 text-muted-foreground hover:text-foreground" aria-label={`Remove ${att.name}`}>
+              <button type="button" onClick={() => onRemoveAttachment(att)} className="ml-auto shrink-0 relative text-muted-foreground hover:text-foreground touch:before:absolute touch:before:-inset-3 touch:before:content-['']" aria-label={`Remove ${att.name}`}>
                 <X size={14} />
               </button>
             </li>
@@ -178,7 +178,7 @@ export function TaskFilesField({
               <FileIcon size={14} className="shrink-0 text-muted-foreground" />
               <span className="truncate">{f.name}</span>
               <span className="ml-auto shrink-0 text-xs text-muted-foreground">{formatBytes(f.size)}</span>
-              <button type="button" onClick={() => removeUpload(f)} className="shrink-0 text-muted-foreground hover:text-foreground" aria-label={`Remove ${f.name}`}>
+              <button type="button" onClick={() => removeUpload(f)} className="shrink-0 relative text-muted-foreground hover:text-foreground touch:before:absolute touch:before:-inset-3 touch:before:content-['']" aria-label={`Remove ${f.name}`}>
                 <X size={14} />
               </button>
             </li>
@@ -190,7 +190,7 @@ export function TaskFilesField({
               <button
                 type="button"
                 onClick={() => remote?.onChange(remoteValue.filter((_, idx) => idx !== i))}
-                className="ml-auto shrink-0 text-muted-foreground hover:text-foreground"
+                className="ml-auto shrink-0 relative text-muted-foreground hover:text-foreground touch:before:absolute touch:before:-inset-3 touch:before:content-['']"
                 aria-label="Remove storage input"
               >
                 <X size={14} />
@@ -245,7 +245,7 @@ export function TaskFilesField({
       </div>
       {canPickRemote && remote && (
         <Dialog open={remoteOpen} onOpenChange={setRemoteOpen}>
-          <DialogContent className="max-w-2xl max-h-[85vh] overflow-y-auto">
+          <DialogContent className="max-w-2xl max-h-[85dvh] overflow-y-auto">
             <DialogHeader>
               <DialogTitle>Add files from remote storage</DialogTitle>
               <DialogDescription>

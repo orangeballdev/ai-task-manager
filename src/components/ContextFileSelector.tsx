@@ -69,7 +69,7 @@ export function ContextFileSelector({ value, onChange, repos }: ContextFileSelec
                 type="button"
                 onClick={() => removeFile(file)}
                 aria-label={`Remove ${file.path}`}
-                className="text-muted-foreground hover:text-foreground shrink-0 p-0.5 rounded hover:bg-muted transition-colors"
+                className="relative touch:before:absolute touch:before:-inset-3 touch:before:content-[''] text-muted-foreground hover:text-foreground shrink-0 p-0.5 rounded hover:bg-muted transition-colors"
               >
                 <X size={12} />
               </button>
@@ -219,7 +219,7 @@ function ContextFileBrowserDialog({
             <button
               type="button"
               onClick={onClose}
-              className="size-3 rounded-full bg-red-500/80 hover:bg-red-500 transition-colors"
+              className="relative size-3 rounded-full bg-red-500/80 hover:bg-red-500 transition-colors touch:before:absolute touch:before:-inset-4 touch:before:content-['']"
               aria-label="Close"
             />
             <span className="size-3 rounded-full bg-yellow-500/60" />
@@ -231,12 +231,12 @@ function ContextFileBrowserDialog({
         </div>
 
         {/* Toolbar — back, breadcrumbs, repo picker */}
-        <div className="flex items-center gap-2 px-3 py-2 border-b border-border bg-card">
+        <div className="flex items-center gap-2 max-sm:flex-wrap touch:gap-1 px-3 py-2 border-b border-border bg-card">
           <button
             type="button"
             onClick={goUp}
             disabled={segments.length === 0}
-            className="p-1 rounded hover:bg-accent disabled:opacity-30 disabled:cursor-not-allowed text-muted-foreground hover:text-foreground transition-colors"
+            className="p-1 touch:p-3 shrink-0 rounded hover:bg-accent disabled:opacity-30 disabled:cursor-not-allowed text-muted-foreground hover:text-foreground transition-colors"
             title="Go up one level"
           >
             <ArrowLeft size={14} />
@@ -245,13 +245,13 @@ function ContextFileBrowserDialog({
           <button
             type="button"
             onClick={() => navigateTo(-1)}
-            className="p-1 rounded hover:bg-accent text-muted-foreground hover:text-foreground transition-colors"
+            className="p-1 touch:p-3 shrink-0 rounded hover:bg-accent text-muted-foreground hover:text-foreground transition-colors"
             title="Go to root"
           >
             <Home size={13} />
           </button>
 
-          <div className="flex-1 flex items-center gap-1 px-2 py-1 rounded-md bg-muted/60 text-xs min-w-0 overflow-x-auto">
+          <div className="flex-1 flex items-center gap-1 px-2 py-1 touch:py-2.5 rounded-md bg-muted/60 text-xs min-w-0 overflow-x-auto">
             <button
               type="button"
               onClick={() => navigateTo(-1)}
@@ -281,7 +281,7 @@ function ContextFileBrowserDialog({
                 setSelectedRepoIdx(Number(e.target.value));
                 setCurrentPath("");
               }}
-              className="text-xs rounded border border-input bg-background px-1.5 py-1 max-w-32"
+              className="text-xs rounded border border-input bg-background px-1.5 py-1 touch:py-2 max-w-32 max-sm:max-w-full"
             >
               {repos.map((r, i) => (
                 <option key={r.url} value={i}>{r.alias || r.url}</option>
@@ -291,7 +291,7 @@ function ContextFileBrowserDialog({
         </div>
 
         {/* Body — folder + file list */}
-        <div className="min-h-72 max-h-96 overflow-y-auto bg-background">
+        <div className="min-h-[min(18rem,45dvh)] max-h-[min(24rem,55dvh)] overflow-y-auto bg-background">
           {loading ? (
             <div className="flex items-center justify-center h-32 text-sm text-muted-foreground">
               Loading files…
@@ -315,7 +315,7 @@ function ContextFileBrowserDialog({
                   key={entry.name}
                   type="button"
                   onClick={() => navigateInto(entry.name)}
-                  className="w-full flex items-center gap-2 px-3 py-1.5 text-sm hover:bg-accent/60 transition-colors text-left"
+                  className="w-full flex items-center gap-2 px-3 py-1.5 touch:py-3 text-sm hover:bg-accent/60 transition-colors text-left"
                 >
                   <Folder size={14} className="text-amber-500 shrink-0" fill="currentColor" fillOpacity={0.2} />
                   <span className="flex-1 truncate font-medium">{entry.name}</span>
@@ -336,7 +336,7 @@ function ContextFileBrowserDialog({
                     type="button"
                     onClick={() => !already && toggleFile(entry.name)}
                     disabled={already}
-                    className={`w-full flex items-center gap-2 px-3 py-1.5 text-sm text-left transition-colors ${
+                    className={`w-full flex items-center gap-2 px-3 py-1.5 touch:py-3 text-sm text-left transition-colors ${
                       already
                         ? "text-muted-foreground/60 cursor-not-allowed"
                         : pending

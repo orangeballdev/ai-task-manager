@@ -333,7 +333,7 @@ export default function FileDetailPage({ params }: { params: Promise<{ id: strin
         )}
 
         {/* Actions */}
-        <div className="flex items-center gap-2 self-end">
+        <div className="flex flex-wrap items-center justify-end gap-2 self-end">
           {!editing ? (
             <>
               {tool?.manage && (
@@ -404,7 +404,7 @@ export default function FileDetailPage({ params }: { params: Promise<{ id: strin
       <div
         className={
           fullscreen
-            ? "fixed inset-0 z-50 bg-background flex flex-col"
+            ? "fixed inset-0 z-50 bg-background flex flex-col p-[env(safe-area-inset-top)_env(safe-area-inset-right)_env(safe-area-inset-bottom)_env(safe-area-inset-left)]"
             : "border border-border rounded-lg overflow-hidden"
         }
       >
@@ -451,7 +451,7 @@ export default function FileDetailPage({ params }: { params: Promise<{ id: strin
             <iframe
               src={`${fileUrl}/download?inline=1`}
               title={file.name}
-              className="w-full h-[80vh] min-h-[500px] border-0 block"
+              className="w-full h-[80dvh] min-h-[500px] max-md:min-h-0 border-0 block"
             />
           ) : (isVideo || isAudio) && !playbackFailed ? (
             <div className="bg-black flex justify-center">
@@ -486,7 +486,7 @@ export default function FileDetailPage({ params }: { params: Promise<{ id: strin
                 <button
                   type="button"
                   onClick={() => setViewMode("rendered")}
-                  className={`flex items-center gap-1.5 px-3 py-1 rounded-md text-xs font-medium transition-colors ${
+                  className={`flex items-center gap-1.5 px-3 py-1 touch:py-2.5 rounded-md text-xs font-medium transition-colors ${
                     viewMode === "rendered"
                       ? "bg-background text-foreground shadow-sm border border-border"
                       : "text-muted-foreground hover:text-foreground"
@@ -498,7 +498,7 @@ export default function FileDetailPage({ params }: { params: Promise<{ id: strin
                 <button
                   type="button"
                   onClick={() => setViewMode("raw")}
-                  className={`flex items-center gap-1.5 px-3 py-1 rounded-md text-xs font-medium transition-colors ${
+                  className={`flex items-center gap-1.5 px-3 py-1 touch:py-2.5 rounded-md text-xs font-medium transition-colors ${
                     viewMode === "raw"
                       ? "bg-background text-foreground shadow-sm border border-border"
                       : "text-muted-foreground hover:text-foreground"

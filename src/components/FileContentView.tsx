@@ -197,17 +197,17 @@ function SlideViewer({ content, fileName }: { content: string; fileName: string 
   const isLast = current === slides.length - 1;
 
   return (
-    <div className={fullscreen ? "fixed inset-0 z-50 bg-background flex flex-col" : "flex flex-col gap-0"}>
+    <div className={fullscreen ? "fixed inset-0 z-50 bg-background flex flex-col p-[env(safe-area-inset-top)_env(safe-area-inset-right)_env(safe-area-inset-bottom)_env(safe-area-inset-left)]" : "flex flex-col gap-0"}>
       {/* Toolbar */}
-      <div className="flex items-center justify-between px-4 py-2 border-b border-border bg-muted/30">
-        <div className="flex items-center gap-2">
-          <Monitor className="size-4 text-pink-400" />
-          <span className="text-sm font-medium text-foreground">{fileName}</span>
-          <span className="text-xs text-muted-foreground">
+      <div className="flex items-center justify-between gap-2 px-4 py-2 border-b border-border bg-muted/30">
+        <div className="flex items-center gap-2 min-w-0">
+          <Monitor className="size-4 shrink-0 text-pink-400" />
+          <span className="text-sm font-medium text-foreground truncate">{fileName}</span>
+          <span className="text-xs text-muted-foreground shrink-0">
             · {slides.length} slide{slides.length !== 1 ? "s" : ""}
           </span>
         </div>
-        <div className="flex items-center gap-1">
+        <div className="flex items-center gap-1 shrink-0">
           <Button
             size="sm"
             variant="ghost"
@@ -216,7 +216,7 @@ function SlideViewer({ content, fileName }: { content: string; fileName: string 
             title="Download as HTML presentation"
           >
             <Download className="size-3.5" />
-            Download HTML
+            <span className="max-sm:sr-only">Download HTML</span>
           </Button>
           <Button
             size="sm"
@@ -231,19 +231,23 @@ function SlideViewer({ content, fileName }: { content: string; fileName: string 
       </div>
 
       {/* Slide area */}
-      <div className="relative flex-1 flex flex-col items-center justify-center min-h-[60vh] bg-gradient-to-br from-slate-900/40 to-slate-800/20 p-8 sm:p-16">
-        <div className="w-full max-w-3xl">
+      <div className={`relative flex-1 flex flex-col bg-gradient-to-br from-slate-900/40 to-slate-800/20 ${fullscreen ? "min-h-0" : "min-h-[60vh]"}`}>
+        {/* Scrolls inside: a slide can be taller than a phone's screen. `my-auto` (not
+            justify-center) keeps a short one centred without cutting off a tall one's top. */}
+        <div className="flex flex-1 min-h-0 flex-col items-center overflow-y-auto p-8 max-sm:px-5 max-sm:pb-20 sm:p-16">
+        <div className="my-auto w-full max-w-3xl">
           <MarkdownRenderer
             content={slide}
             className="text-base [&_h1]:text-3xl [&_h1]:font-bold [&_h1]:mb-4 [&_h2]:text-2xl [&_h2]:font-semibold [&_h2]:mb-3 [&_h3]:text-xl [&_h3]:font-semibold [&_h3]:mb-2 [&_p]:text-lg [&_p]:leading-relaxed [&_ul]:text-lg [&_li]:py-0.5"
           />
         </div>
+        </div>
 
-        {/* Prev/Next buttons */}
+        {/* Prev/Next buttons: beside the slide, or under the text on a phone */}
         <button
           onClick={prev}
           disabled={isFirst}
-          className="absolute left-3 top-1/2 -translate-y-1/2 p-2 rounded-full bg-muted/50 hover:bg-muted disabled:opacity-20 transition-all"
+          className="absolute left-3 top-1/2 -translate-y-1/2 max-sm:top-auto max-sm:bottom-3 max-sm:translate-y-0 p-2 touch:p-3 rounded-full bg-muted/50 hover:bg-muted disabled:opacity-20 transition-all"
           aria-label="Previous slide"
         >
           <ChevronLeft className="size-5" />
@@ -251,7 +255,7 @@ function SlideViewer({ content, fileName }: { content: string; fileName: string 
         <button
           onClick={next}
           disabled={isLast}
-          className="absolute right-3 top-1/2 -translate-y-1/2 p-2 rounded-full bg-muted/50 hover:bg-muted disabled:opacity-20 transition-all"
+          className="absolute right-3 top-1/2 -translate-y-1/2 max-sm:top-auto max-sm:bottom-3 max-sm:translate-y-0 p-2 touch:p-3 rounded-full bg-muted/50 hover:bg-muted disabled:opacity-20 transition-all"
           aria-label="Next slide"
         >
           <ChevronRight className="size-5" />
@@ -267,7 +271,7 @@ function SlideViewer({ content, fileName }: { content: string; fileName: string 
               <button
                 key={i}
                 onClick={() => setCurrent(i)}
-                className={`size-1.5 rounded-full transition-all ${
+                className={`relative size-1.5 rounded-full transition-all touch:before:absolute touch:before:-inset-x-0.5 touch:before:-inset-y-4 touch:before:content-[''] ${
                   i === current
                     ? "bg-foreground scale-125"
                     : "bg-muted-foreground/40 hover:bg-muted-foreground/70"
@@ -330,7 +334,7 @@ function FullscreenFrame({
   }
 
   return (
-    <div className={fullscreen ? "fixed inset-0 z-50 bg-background flex flex-col" : "flex flex-col gap-0"}>
+    <div className={fullscreen ? "fixed inset-0 z-50 bg-background flex flex-col p-[env(safe-area-inset-top)_env(safe-area-inset-right)_env(safe-area-inset-bottom)_env(safe-area-inset-left)]" : "flex flex-col gap-0"}>
       {/* Toolbar */}
       <div className="flex items-center justify-end px-4 py-2 border-b border-border bg-muted/30">
         {showLabel && (

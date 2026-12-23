@@ -249,7 +249,7 @@ function FolderBrowserDialog({
             <button
               type="button"
               onClick={onClose}
-              className="size-3 rounded-full bg-red-500/80 hover:bg-red-500 transition-colors"
+              className="relative size-3 rounded-full bg-red-500/80 hover:bg-red-500 transition-colors touch:before:absolute touch:before:-inset-4 touch:before:content-['']"
               aria-label="Close"
             />
             <span className="size-3 rounded-full bg-yellow-500/60" />
@@ -261,12 +261,12 @@ function FolderBrowserDialog({
         </div>
 
         {/* Toolbar — back button, breadcrumb path, repo picker */}
-        <div className="flex items-center gap-2 px-3 py-2 border-b border-border bg-card">
+        <div className="flex items-center gap-2 max-sm:flex-wrap touch:gap-1 px-3 py-2 border-b border-border bg-card">
           <button
             type="button"
             onClick={goUp}
             disabled={manualMode || segments.length === 0}
-            className="p-1 rounded hover:bg-accent disabled:opacity-30 disabled:cursor-not-allowed text-muted-foreground hover:text-foreground transition-colors"
+            className="p-1 touch:p-3 shrink-0 rounded hover:bg-accent disabled:opacity-30 disabled:cursor-not-allowed text-muted-foreground hover:text-foreground transition-colors"
             title="Go up one level"
           >
             <ArrowLeft size={14} />
@@ -276,14 +276,14 @@ function FolderBrowserDialog({
             type="button"
             onClick={() => navigateTo(-1)}
             disabled={manualMode}
-            className="p-1 rounded hover:bg-accent disabled:opacity-30 disabled:cursor-not-allowed text-muted-foreground hover:text-foreground transition-colors"
+            className="p-1 touch:p-3 shrink-0 rounded hover:bg-accent disabled:opacity-30 disabled:cursor-not-allowed text-muted-foreground hover:text-foreground transition-colors"
             title="Go to root"
           >
             <Home size={13} />
           </button>
 
           {/* Breadcrumb path */}
-          <div className="flex-1 flex items-center gap-1 px-2 py-1 rounded-md bg-muted/60 text-xs min-w-0 overflow-x-auto">
+          <div className="flex-1 flex items-center gap-1 px-2 py-1 touch:py-2.5 rounded-md bg-muted/60 text-xs min-w-0 overflow-x-auto">
             <button
               type="button"
               onClick={() => navigateTo(-1)}
@@ -312,7 +312,7 @@ function FolderBrowserDialog({
             <select
               value={selectedRepoIdx}
               onChange={(e) => { setSelectedRepoIdx(Number(e.target.value)); setCurrentPath(""); setSelectedPath(""); }}
-              className="text-xs rounded border border-input bg-background px-1.5 py-1 max-w-32"
+              className="text-xs rounded border border-input bg-background px-1.5 py-1 touch:py-2 max-w-32 max-sm:max-w-full"
             >
               {usableRepos.map((r, i) => (
                 <option key={r.url} value={i}>{r.alias || r.url}</option>
@@ -322,7 +322,7 @@ function FolderBrowserDialog({
         </div>
 
         {/* Body — folder list or manual entry */}
-        <div className="min-h-72 max-h-96 overflow-y-auto bg-background">
+        <div className="min-h-[min(18rem,45dvh)] max-h-[min(24rem,55dvh)] overflow-y-auto bg-background">
           {manualMode ? (
             <div className="p-4 flex flex-col gap-3">
               <div className="text-xs text-muted-foreground">
@@ -351,7 +351,7 @@ function FolderBrowserDialog({
               <div className="px-3 py-1.5 flex items-center gap-2 border-b border-border/50 bg-muted/20">
                 <Check size={12} className="text-primary" />
                 <span className="text-xs text-muted-foreground">Selected: </span>
-                <span className="text-xs font-mono font-medium text-foreground">
+                <span className="min-w-0 break-all text-xs font-mono font-medium text-foreground">
                   {selectedPath || "(repository root)"}
                 </span>
               </div>
@@ -374,14 +374,14 @@ function FolderBrowserDialog({
                   <button
                     type="button"
                     onClick={addNewFolder}
-                    className="text-xs text-primary hover:text-primary/80 font-medium"
+                    className="text-xs touch:min-h-10 touch:px-2 text-primary hover:text-primary/80 font-medium"
                   >
                     Add
                   </button>
                   <button
                     type="button"
                     onClick={() => { setShowNewFolder(false); setNewFolderInput(""); }}
-                    className="text-muted-foreground hover:text-foreground"
+                    className="relative text-muted-foreground hover:text-foreground touch:before:absolute touch:before:-inset-3 touch:before:content-['']"
                   >
                     <X size={12} />
                   </button>
@@ -390,7 +390,7 @@ function FolderBrowserDialog({
                 <button
                   type="button"
                   onClick={() => setShowNewFolder(true)}
-                  className="w-full px-3 py-1.5 flex items-center gap-2 text-xs text-muted-foreground hover:text-foreground hover:bg-accent/50 transition-colors border-b border-border/50"
+                  className="w-full px-3 py-1.5 touch:py-3 flex items-center gap-2 text-xs text-muted-foreground hover:text-foreground hover:bg-accent/50 transition-colors border-b border-border/50"
                 >
                   <Plus size={12} />
                   <span>New folder here</span>
@@ -410,31 +410,34 @@ function FolderBrowserDialog({
               )}
 
               {folderEntries.map((entry) => (
-                <button
+                <div
                   key={entry.name}
-                  type="button"
-                  onDoubleClick={() => navigateInto(entry.name)}
-                  onClick={() => {
-                    const next = [currentPath, entry.name].filter(Boolean).join("/");
-                    setSelectedPath(next);
-                  }}
-                  className={`w-full flex items-center gap-2 px-3 py-1.5 text-sm hover:bg-accent/60 transition-colors text-left ${
+                  className={`w-full flex items-center px-3 text-sm hover:bg-accent/60 transition-colors text-left touch:pr-0 ${
                     selectedPath === [currentPath, entry.name].filter(Boolean).join("/")
                       ? "bg-primary/10 text-foreground"
                       : "text-foreground/90"
                   }`}
                 >
-                  <Folder size={14} className="text-amber-500 shrink-0" fill="currentColor" fillOpacity={0.2} />
-                  <span className="flex-1 truncate font-medium">{entry.name}</span>
                   <button
                     type="button"
-                    onClick={(e) => { e.stopPropagation(); navigateInto(entry.name); }}
-                    className="p-1 rounded hover:bg-accent text-muted-foreground hover:text-foreground"
+                    onDoubleClick={() => navigateInto(entry.name)}
+                    onClick={() => setSelectedPath([currentPath, entry.name].filter(Boolean).join("/"))}
+                    className="flex min-w-0 flex-1 items-center gap-2 py-1.5 touch:py-3 pr-2 text-left"
+                  >
+                    <Folder size={14} className="text-amber-500 shrink-0" fill="currentColor" fillOpacity={0.2} />
+                    <span className="flex-1 truncate font-medium">{entry.name}</span>
+                  </button>
+                  {/* The only way in on a phone (no double-click), so it gets a full-size target. */}
+                  <button
+                    type="button"
+                    onClick={() => navigateInto(entry.name)}
+                    className="shrink-0 p-1 touch:p-4 rounded hover:bg-accent text-muted-foreground hover:text-foreground"
                     title="Open folder"
+                    aria-label={`Open ${entry.name}`}
                   >
                     <ChevronRight size={12} />
                   </button>
-                </button>
+                </div>
               ))}
 
               {fileEntries.length > 0 && (
@@ -460,7 +463,7 @@ function FolderBrowserDialog({
           <button
             type="button"
             onClick={() => setManualMode((m) => !m)}
-            className="text-xs text-muted-foreground hover:text-foreground transition-colors"
+            className="text-xs touch:min-h-10 text-left text-muted-foreground hover:text-foreground transition-colors"
           >
             {manualMode ? "← Browse folders" : "Type path manually →"}
           </button>

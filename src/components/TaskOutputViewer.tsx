@@ -219,12 +219,12 @@ export function TaskOutputViewer({
 
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
           {links.filesHref && (
-            <Link href={links.filesHref} className="inline-flex items-center gap-1 text-primary hover:underline">
+            <Link href={links.filesHref} className="inline-flex items-center gap-1 touch:min-h-10 text-primary hover:underline">
               <FolderOpen className="size-3.5" />Open in Files
             </Link>
           )}
           {links.workspaceHref && (
-            <Link href={links.workspaceHref} className="inline-flex items-center gap-1 text-primary hover:underline">
+            <Link href={links.workspaceHref} className="inline-flex items-center gap-1 touch:min-h-10 text-primary hover:underline">
               <ExternalLink className="size-3.5" />Browse workspace
             </Link>
           )}
@@ -232,15 +232,15 @@ export function TaskOutputViewer({
       </div>
 
       <Dialog open={expanded && !!selected} onOpenChange={setExpanded}>
-        <DialogContent className="!max-w-[min(96vw,80rem)] w-[96vw] h-[90vh] !p-0 flex flex-col overflow-hidden">
+        <DialogContent className="!max-w-[min(96vw,80rem)] w-[96vw] h-[90dvh] !p-0 flex flex-col overflow-hidden">
           {selected && (
             <>
               <div className="flex items-center gap-2 border-b border-border px-4 py-3 pr-12">
                 {getFileIcon({ name: selected.name, mimeType: selected.mimeType }, "size-4")}
                 <DialogTitle className="min-w-0 flex-1 truncate text-sm">{selected.path}</DialogTitle>
-                <span className="text-xs text-muted-foreground tabular-nums shrink-0">{selected.size != null ? formatBytes(selected.size) : ""}</span>
+                <span className="text-xs text-muted-foreground tabular-nums shrink-0 max-sm:hidden">{selected.size != null ? formatBytes(selected.size) : ""}</span>
                 <a href={selected.downloadUrl} download={selected.name} className={buttonVariants({ variant: "outline", size: "sm" })}>
-                  <Download />Download
+                  <Download /><span className="max-sm:sr-only">Download</span>
                 </a>
               </div>
               <div className="flex-1 min-h-0 overflow-auto">
@@ -280,7 +280,7 @@ function TreeNodes({
               <button
                 type="button"
                 onClick={() => onToggle(node.path)}
-                className="flex w-full items-center gap-1.5 py-1 pr-2 text-left text-sm hover:bg-muted/60"
+                className="flex w-full items-center gap-1.5 py-1 touch:py-2.5 pr-2 text-left text-sm hover:bg-muted/60"
                 style={pad}
                 title={node.path}
               >
@@ -315,7 +315,7 @@ function TreeNodes({
             <button
               type="button"
               onClick={() => onSelect(node.path)}
-              className="flex min-w-0 flex-1 items-center gap-1.5 py-1 pr-1 text-left text-sm"
+              className="flex min-w-0 flex-1 items-center gap-1.5 py-1 touch:py-2.5 pr-1 text-left text-sm"
               style={{ paddingLeft: `calc(${pad.paddingLeft} + 1.25rem)` }}
               title={node.path}
             >
@@ -326,7 +326,7 @@ function TreeNodes({
             <a
               href={node.file.downloadUrl}
               download={node.name}
-              className={`${buttonVariants({ variant: "ghost", size: "icon-xs" })} shrink-0 opacity-60 sm:opacity-0 group-hover:opacity-100 focus-visible:opacity-100`}
+              className={`${buttonVariants({ variant: "ghost", size: "icon-xs" })} shrink-0 opacity-60 sm:opacity-0 group-hover:opacity-100 focus-visible:opacity-100 touch:opacity-100`}
               title={`Download ${node.name}`}
               aria-label={`Download ${node.name}`}
             >
@@ -410,7 +410,7 @@ function FilePreview({ file, large }: { file: OutputViewerFile; large: boolean }
   const [mediaFailed, setMediaFailed] = useState(false);
 
   const box = large ? "min-h-full" : "max-h-72 overflow-auto";
-  const frameHeight = large ? "h-full min-h-[70vh]" : "h-64";
+  const frameHeight = large ? "h-full min-h-[70dvh]" : "h-64";
 
   if (kind === "binary" || htmlTooBig || mediaFailed) {
     return (

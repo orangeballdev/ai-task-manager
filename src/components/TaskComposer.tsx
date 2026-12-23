@@ -217,10 +217,10 @@ export function TaskComposer({
   };
 
   return (
-    <div className="rounded-xl border border-border bg-card/95 text-card-foreground shadow-lg backdrop-blur supports-[backdrop-filter]:bg-card/80">
-      <div className="flex items-start gap-2 px-4 pt-3">
+    <div className="rounded-xl border border-border bg-card/95 text-card-foreground shadow-lg max-md:max-h-[75dvh] max-md:overflow-y-auto backdrop-blur supports-[backdrop-filter]:bg-card/80">
+      <div className="flex items-start gap-2 px-4 pt-3 max-sm:flex-wrap">
         <MessageSquareText className="size-4 mt-0.5 shrink-0 text-primary" />
-        <div className="min-w-0">
+        <div className="min-w-0 max-sm:flex-1">
           <p className="text-sm font-semibold leading-tight flex items-center gap-2">
             {copy.title}
             {mode === "live" && (
@@ -233,10 +233,10 @@ export function TaskComposer({
           <p className="text-xs text-muted-foreground mt-0.5">{hint}</p>
         </div>
         {teamMembers.length > 0 && (
-          <div className="ml-auto flex shrink-0 items-center gap-1.5">
+          <div className="ml-auto flex shrink-0 items-center gap-1.5 max-sm:w-full">
             <span className="text-xs text-muted-foreground">Send to</span>
             <Select value={recipient} onValueChange={(v) => setRecipient((v as string | null) ?? WHOLE_TEAM)}>
-              <SelectTrigger className="h-7 w-40 text-xs" aria-label="Send to">
+              <SelectTrigger className="h-7 w-40 max-sm:flex-1 text-xs" aria-label="Send to">
                 <SelectValue>{member?.name ?? "Whole team"}</SelectValue>
               </SelectTrigger>
               <SelectContent>
@@ -250,7 +250,7 @@ export function TaskComposer({
         )}
       </div>
       <div className="p-3 pt-2">
-        <div className={`flex items-end gap-2 rounded-lg border border-input bg-background/60 focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/30 transition-colors pr-1.5 pb-1.5 ${dragOver ? "ring-2 ring-primary border-primary" : ""}`}>
+        <div className={`flex items-end gap-2 max-sm:flex-wrap max-sm:justify-end rounded-lg border border-input bg-background/60 focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/30 transition-colors pr-1.5 pb-1.5 ${dragOver ? "ring-2 ring-primary border-primary" : ""}`}>
           <Textarea
             ref={inputRef}
             value={message}
@@ -285,7 +285,7 @@ export function TaskComposer({
             aria-label={copy.title}
             disabled={sending}
             rows={1}
-            className="min-h-10 max-h-48 flex-1 border-0 bg-transparent dark:bg-transparent focus-visible:ring-0 resize-none shadow-none"
+            className="min-h-10 max-h-48 flex-1 max-sm:basis-full max-sm:max-h-32 border-0 bg-transparent dark:bg-transparent focus-visible:ring-0 resize-none shadow-none"
           />
           {canChangeSettings && (
             <button
@@ -294,7 +294,7 @@ export function TaskComposer({
               aria-label="Follow-up settings"
               aria-expanded={settingsOpen}
               title={settingsChanged ? "Follow-up settings (changed)" : "Follow-up settings: provider, model, effort"}
-              className={`relative shrink-0 inline-flex items-center justify-center size-8 rounded-md transition-colors ${
+              className={`relative shrink-0 inline-flex items-center justify-center size-8 touch:size-10 rounded-md transition-colors ${
                 settingsOpen || settingsChanged
                   ? "text-primary bg-primary/10"
                   : "text-muted-foreground hover:text-foreground hover:bg-muted"
@@ -310,7 +310,7 @@ export function TaskComposer({
               onClick={toggleRecording}
               aria-label={isRecording ? "Stop recording" : "Start voice dictation"}
               title={isRecording ? "Stop recording" : "Voice dictation"}
-              className={`shrink-0 inline-flex items-center justify-center size-8 rounded-md transition-colors ${
+              className={`shrink-0 inline-flex items-center justify-center size-8 touch:size-10 rounded-md transition-colors ${
                 isRecording
                   ? "text-red-500 bg-red-500/10 animate-pulse"
                   : "text-muted-foreground hover:text-foreground hover:bg-muted"
@@ -324,7 +324,7 @@ export function TaskComposer({
             onClick={send}
             disabled={!canSend}
             title={filesBusy ? "Waiting for files to finish uploading" : undefined}
-            className="shrink-0 inline-flex items-center gap-1.5 h-8 px-3 rounded-md bg-primary text-primary-foreground text-sm font-medium hover:bg-primary/90 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+            className="shrink-0 inline-flex items-center gap-1.5 h-8 touch:h-10 px-3 rounded-md bg-primary text-primary-foreground text-sm font-medium hover:bg-primary/90 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
           >
             {sending ? <Loader2 className="size-3.5 animate-spin" /> : <ArrowUp className="size-3.5" />}
             {sending ? "Sending…" : copy.cta}
@@ -350,7 +350,7 @@ export function TaskComposer({
                   <button
                     type="button"
                     onClick={() => setSettings(baseSettings)}
-                    className="shrink-0 text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+                    className="shrink-0 text-xs touch:min-h-10 text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
                   >
                     Reset
                   </button>
@@ -367,9 +367,9 @@ export function TaskComposer({
               changedSettings.effort !== undefined && "effort",
             ].filter(Boolean).join(", ")}
             {" · "}
-            <button type="button" className="underline underline-offset-2" onClick={() => setSettingsOpen(true)}>Edit</button>
+            <button type="button" className="underline underline-offset-2 touch:px-1 touch:py-2.5" onClick={() => setSettingsOpen(true)}>Edit</button>
             {" · "}
-            <button type="button" className="underline underline-offset-2" onClick={() => setSettings(baseSettings)}>Reset</button>
+            <button type="button" className="underline underline-offset-2 touch:px-1 touch:py-2.5" onClick={() => setSettings(baseSettings)}>Reset</button>
           </p>
         )}
         <TaskFilesField
@@ -379,9 +379,9 @@ export function TaskComposer({
           onAttachUploads={attachUploads}
           attachingFiles={attaching}
           onBusyChange={onBusyChange}
-          hint="Or paste / drop them on the message. Any file is copied into the agent's workspace."
+          hint={<span className="touch:hidden">Or paste / drop them on the message. Any file is copied into the agent&apos;s workspace.</span>}
         />
-        <p className="mt-1.5 px-1 text-[11px] text-muted-foreground/70">
+        <p className="mt-1.5 px-1 text-[11px] text-muted-foreground/70 touch:hidden">
           <kbd className="font-sans">Enter</kbd> to send · <kbd className="font-sans">Shift+Enter</kbd> for a new line
         </p>
       </div>

@@ -226,14 +226,14 @@ export function FileBrowser({ taskId, taskTitle, initialPath = "", initialFile }
           <nav className="flex items-center flex-wrap gap-1 text-sm text-muted-foreground">
             <Link
               href={`/tasks/${taskId}`}
-              className="hover:text-foreground transition-colors shrink-0"
+              className="hover:text-foreground transition-colors min-w-0 break-words touch:py-1"
             >
               {taskTitle}
             </Link>
             <ChevronRight className="size-3.5 shrink-0" />
             <button
               onClick={() => setViewState({ mode: "directory", path: "" })}
-              className="hover:text-foreground transition-colors shrink-0"
+              className="hover:text-foreground transition-colors shrink-0 touch:py-1.5"
             >
               Files
             </button>
@@ -244,11 +244,11 @@ export function FileBrowser({ taskId, taskTitle, initialPath = "", initialFile }
                 <span key={idx} className="flex items-center gap-1">
                   <ChevronRight className="size-3.5 shrink-0" />
                   {isLastDir ? (
-                    <span className="text-foreground font-medium">{part}</span>
+                    <span className="text-foreground font-medium break-all">{part}</span>
                   ) : (
                     <button
                       onClick={() => setViewState({ mode: "directory", path: partPath })}
-                      className="hover:text-foreground transition-colors"
+                      className="hover:text-foreground transition-colors text-left break-all touch:py-1.5"
                     >
                       {part}
                     </button>
@@ -269,12 +269,12 @@ export function FileBrowser({ taskId, taskTitle, initialPath = "", initialFile }
               {isFile ? (
                 <div className="flex items-center gap-2">
                   {getFileIcon({ name: currentName, type: "file" }, "size-4")}
-                  <h1 className="text-lg font-semibold text-foreground">{currentName}</h1>
+                  <h1 className="min-w-0 break-all text-lg font-semibold text-foreground">{currentName}</h1>
                 </div>
               ) : (
                 <div className="flex items-center gap-2">
                   <FolderOpen className="size-4 text-yellow-400" />
-                  <h1 className="text-lg font-semibold text-foreground">{currentName}</h1>
+                  <h1 className="min-w-0 break-all text-lg font-semibold text-foreground">{currentName}</h1>
                 </div>
               )}
             </div>
@@ -345,30 +345,30 @@ export function FileBrowser({ taskId, taskTitle, initialPath = "", initialFile }
         /* List view */
         <div className="rounded-lg border border-border overflow-hidden">
           {/* Header */}
-          <div className="grid grid-cols-[minmax(0,1fr)_auto_auto] gap-4 px-4 py-2 bg-muted/30 border-b border-border text-xs text-muted-foreground font-medium uppercase tracking-wide">
+          <div className="grid grid-cols-[minmax(0,1fr)_auto_auto] max-sm:grid-cols-[minmax(0,1fr)_auto] gap-4 px-4 py-2 bg-muted/30 border-b border-border text-xs text-muted-foreground font-medium uppercase tracking-wide">
             <span>Name</span>
             <span className="text-right">Size</span>
-            <span className="text-right w-24">Modified</span>
+            <span className="text-right w-24 max-sm:hidden">Modified</span>
           </div>
           {/* Back entry */}
           {!isRoot && (
             <button
               onClick={navigateUp}
-              className="w-full grid grid-cols-[minmax(0,1fr)_auto_auto] gap-4 px-4 py-2.5 hover:bg-muted/30 transition-colors border-b border-border/50 text-left items-center"
+              className="w-full grid grid-cols-[minmax(0,1fr)_auto_auto] max-sm:grid-cols-[minmax(0,1fr)_auto] gap-4 px-4 py-2.5 touch:py-3 hover:bg-muted/30 transition-colors border-b border-border/50 text-left items-center"
             >
               <span className="flex items-center gap-2.5 text-sm text-muted-foreground">
                 <Folder className="size-4 text-yellow-400/60 shrink-0" />
                 ..
               </span>
               <span />
-              <span className="w-24" />
+              <span className="w-24 max-sm:hidden" />
             </button>
           )}
           {entries.map((entry) => (
             <button
               key={entry.path}
               onClick={() => navigateTo(entry)}
-              className="w-full grid grid-cols-[minmax(0,1fr)_auto_auto] gap-4 px-4 py-2.5 hover:bg-muted/30 transition-colors border-b border-border/50 last:border-b-0 text-left items-center"
+              className="w-full grid grid-cols-[minmax(0,1fr)_auto_auto] max-sm:grid-cols-[minmax(0,1fr)_auto] gap-4 px-4 py-2.5 touch:py-3 hover:bg-muted/30 transition-colors border-b border-border/50 last:border-b-0 text-left items-center"
             >
               <span className="flex items-center gap-2.5 text-sm text-card-foreground min-w-0">
                 {getFileIcon(entry, "size-4")}
@@ -380,7 +380,7 @@ export function FileBrowser({ taskId, taskTitle, initialPath = "", initialFile }
               <span className="text-xs text-muted-foreground text-right tabular-nums">
                 {entry.type === "file" ? formatSize(entry.size) : ""}
               </span>
-              <span className="text-xs text-muted-foreground text-right w-24 whitespace-nowrap">
+              <span className="text-xs text-muted-foreground text-right w-24 whitespace-nowrap max-sm:hidden">
                 {formatDate(entry.modifiedAt)}
               </span>
             </button>
@@ -392,7 +392,7 @@ export function FileBrowser({ taskId, taskTitle, initialPath = "", initialFile }
           {!isRoot && (
             <button
               onClick={navigateUp}
-              className="flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground transition-colors self-start"
+              className="flex items-center gap-1.5 text-sm touch:min-h-10 text-muted-foreground hover:text-foreground transition-colors self-start"
             >
               <ArrowLeft className="size-3.5" />
               Up

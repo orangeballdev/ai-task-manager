@@ -205,7 +205,7 @@ export function FileOutputViewer({
 
       {/* ── Change History modal ─────────────────────────────────────────── */}
       <Dialog open={historyOpen} onOpenChange={setHistoryOpen}>
-        <DialogContent className="max-w-lg max-h-[80vh] overflow-y-auto">
+        <DialogContent className="max-w-lg max-h-[80dvh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>Change History</DialogTitle>
           </DialogHeader>
@@ -224,7 +224,7 @@ export function FileOutputViewer({
                     key={cr.id}
                     className="flex flex-col gap-1 rounded-lg border border-border p-3"
                   >
-                    <p className="text-sm text-card-foreground">{cr.description}</p>
+                    <p className="text-sm text-card-foreground break-words">{cr.description}</p>
                     <div className="flex items-center gap-1.5 mt-1">
                       <Icon
                         className={`size-3.5 ${color} ${isSpinning ? "animate-spin" : ""}`}

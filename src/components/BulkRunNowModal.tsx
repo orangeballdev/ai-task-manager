@@ -39,7 +39,7 @@ export function BulkRunNowModal({ selectedCount, running, onClose, onConfirm }: 
           <button
             type="button"
             onClick={onClose}
-            className="text-muted-foreground hover:text-foreground transition-colors"
+            className="relative shrink-0 text-muted-foreground hover:text-foreground transition-colors touch:before:absolute touch:before:-inset-3 touch:before:content-['']"
           >
             <X size={18} />
           </button>
