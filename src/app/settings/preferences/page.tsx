@@ -39,7 +39,7 @@ interface Profile {
   preferences: Preference[];
 }
 
-const selectClass = "h-9 rounded-md border border-input bg-transparent px-2 text-sm";
+const selectClass = "h-9 touch:h-10 max-w-full rounded-md border border-input bg-transparent px-2 text-sm";
 const label = (c: string) => PREFERENCE_CATEGORY_LABELS[c as PreferenceCategory] ?? c;
 
 export default function PreferencesPage() {

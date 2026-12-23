@@ -358,7 +358,7 @@ function TeamDefaultEditor({
           aria-label="Default team"
           value={value}
           onChange={(e) => onChange(e.target.value)}
-          className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm sm:h-8 sm:w-72"
+          className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm sm:h-8 sm:w-72 touch:h-10"
         >
           {missing && <option value={value}>Deleted team (no longer applies)</option>}
           {teams.map((t) => (
@@ -688,7 +688,7 @@ export function SavedRepoRow({
               id={`${panelId}-workload`}
               value={draft.workload}
               onChange={(e) => edit({ workload: e.target.value })}
-              className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm sm:h-8 sm:w-72"
+              className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm sm:h-8 sm:w-72 touch:h-10"
             >
               <option value="">Coding (default)</option>
               {/* Only workloads that can use a repo at all (video/general hide repos). */}

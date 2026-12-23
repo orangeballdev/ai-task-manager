@@ -17,7 +17,7 @@ import { confirm } from "@/components/ui/confirm-dialog";
 import { APPROVAL_ACTIONS, APPROVAL_ACTION_META, type ApprovalAction, type RuleScope } from "@/lib/approval-rules";
 import type { PublicApprovalRule } from "@/lib/approval-rules-store";
 
-const selectClass = "h-9 sm:h-8 rounded-md border border-input bg-transparent px-2 text-sm";
+const selectClass = "h-9 sm:h-8 touch:h-10 max-w-full rounded-md border border-input bg-transparent px-2 text-sm";
 
 interface Draft {
   id: string | null;

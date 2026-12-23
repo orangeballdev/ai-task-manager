@@ -327,7 +327,7 @@ export default function VaultPageContent() {
                       </div>
                     )}
                     <details className="text-xs text-muted-foreground">
-                      <summary className="cursor-pointer">Granted scopes ({c.scopes.length}) · last used {when(c.lastUsedAt)} · last tested {when(c.lastTestedAt)}</summary>
+                      <summary className="cursor-pointer touch:py-2">Granted scopes ({c.scopes.length}) · last used {when(c.lastUsedAt)} · last tested {when(c.lastTestedAt)}</summary>
                       <ul className="mt-1.5 flex flex-col gap-0.5 font-mono">
                         {c.scopes.length === 0 ? <li>Notion has no OAuth scopes: access is the pages you shared during sign-in.</li> : c.scopes.map((s) => <li key={s}>{s}</li>)}
                       </ul>

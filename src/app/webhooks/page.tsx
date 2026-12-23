@@ -488,7 +488,7 @@ function AssistantSettings({
             id="wh-run-as"
             value={form.runAsUserId}
             onChange={(e) => setForm((f) => ({ ...f, runAsUserId: e.target.value }))}
-            className="mt-1 h-9 w-full rounded-md border border-input bg-background px-2 text-sm"
+            className="mt-1 h-9 touch:h-10 w-full rounded-md border border-input bg-background px-2 text-sm"
           >
             <option value="">The webhook&apos;s owner</option>
             {users.map((u) => (

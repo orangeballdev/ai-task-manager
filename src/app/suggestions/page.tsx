@@ -186,7 +186,7 @@ function SuggestionCard({ s, onDone }: { s: PublicSuggestion; onDone: () => void
                   id={`dest-${s.id}`}
                   value={destination}
                   onChange={(e) => setDestination(e.target.value as Destination)}
-                  className="h-9 rounded-md border bg-background px-2 text-sm"
+                  className="h-9 touch:h-10 max-w-full rounded-md border bg-background px-2 text-sm"
                 >
                   {(Object.keys(DESTINATION_LABELS) as Destination[]).map((d) => (
                     <option key={d} value={d}>{DESTINATION_LABELS[d]}{d === s.recommended.destination ? " (recommended)" : ""}</option>

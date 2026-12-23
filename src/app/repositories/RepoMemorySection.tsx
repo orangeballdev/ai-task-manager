@@ -33,7 +33,7 @@ interface MemoryList {
   lessons: Lesson[];
 }
 
-const selectClass = "h-9 sm:h-8 rounded-md border border-input bg-transparent px-2 text-sm";
+const selectClass = "h-9 sm:h-8 touch:h-10 max-w-full rounded-md border border-input bg-transparent px-2 text-sm";
 
 export function RepoMemorySection({ repoUrl, onToggled }: { repoUrl: string; onToggled?: () => void }) {
   const [data, setData] = useState<MemoryList | null>(null);

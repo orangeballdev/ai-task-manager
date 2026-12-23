@@ -38,7 +38,7 @@ interface VaultResponse {
 
 const EMPTY_FORM = { name: "", kind: "api_key" as SecretKind, value: "", envVar: "", description: "", origin: "", username: "", requireApproval: false };
 
-const selectClass = "h-9 rounded-md border border-input bg-transparent px-2 text-sm";
+const selectClass = "h-9 touch:h-10 max-w-full rounded-md border border-input bg-transparent px-2 text-sm";
 
 async function send(url: string, method: string, body?: unknown): Promise<{ ok: boolean; data: Record<string, unknown> }> {
   const res = await fetch(url, { method, headers: body ? { "Content-Type": "application/json" } : undefined, body: body ? JSON.stringify(body) : undefined });
@@ -195,11 +195,11 @@ export function VaultSection() {
                 {s.grants.length === 0 && <p className="text-xs text-muted-foreground">Nothing yet — no task can use it.</p>}
                 <div className="flex flex-wrap gap-2">
                   {s.grants.map((gr) => (
-                    <span key={gr.id} className="inline-flex items-center gap-1 rounded-md border border-border px-2 py-0.5 text-xs">
+                    <span key={gr.id} className="inline-flex items-center gap-1 rounded-md border border-border px-2 py-0.5 touch:py-0 touch:pr-0 text-xs break-all">
                       {gr.scope === "agent" ? "Agent" : "Task"}: {gr.label ?? gr.taskId ?? gr.agentId}
                       {gr.envVar && <code>${gr.envVar}</code>}
-                      <button type="button" className="text-muted-foreground hover:text-foreground" onClick={() => void revoke(s, gr.id)} aria-label="Revoke">
-                        <X className="size-3" />
+                      <button type="button" className="shrink-0 touch:p-3 text-muted-foreground hover:text-foreground" onClick={() => void revoke(s, gr.id)} aria-label="Revoke">
+                        <X className="size-3 touch:size-4" />
                       </button>
                     </span>
                   ))}
