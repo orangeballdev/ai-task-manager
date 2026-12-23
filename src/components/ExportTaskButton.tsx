@@ -138,7 +138,7 @@ export function ExportTaskButton({
     <button
       onClick={exportMarkdown}
       title="Export task as file"
-      className="inline-flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground transition-colors px-2 py-1 rounded-md hover:bg-muted"
+      className="inline-flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground transition-colors px-2 py-1 touch:min-h-10 rounded-md hover:bg-muted"
     >
       <FileDown className="size-3.5" />
       Export

@@ -127,7 +127,7 @@ export function StorageBrowser({ connections, value, onChange, hideSelected }: S
             {crumbs.map((c, i) => (
               <span key={c.prefix} className="flex items-center gap-1">
                 {i > 0 && <ChevronRight className="size-3" />}
-                <button type="button" className="hover:text-foreground hover:underline" onClick={() => navigateTo(c.prefix)}>
+                <button type="button" className="hover:text-foreground hover:underline break-all touch:min-h-10 touch:px-1" onClick={() => navigateTo(c.prefix)}>
                   {c.label}
                 </button>
               </span>
@@ -149,7 +149,7 @@ export function StorageBrowser({ connections, value, onChange, hideSelected }: S
                   key={p}
                   type="button"
                   onClick={() => navigateTo(p)}
-                  className="flex items-center gap-2 px-3 py-2 text-sm text-left hover:bg-muted/50"
+                  className="flex items-center gap-2 px-3 py-2 touch:py-3 text-sm text-left hover:bg-muted/50"
                 >
                   <Folder className="size-4 text-muted-foreground shrink-0" />
                   <span className="truncate">{p.replace(prefix, "").replace(/\/$/, "")}</span>
@@ -176,7 +176,7 @@ export function StorageBrowser({ connections, value, onChange, hideSelected }: S
       )}
 
       {connectionId && (
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <Button type="button" size="sm" variant="outline" onClick={addSelectedFiles} disabled={selectedKeys.size === 0}>
             Add {selectedKeys.size > 0 ? selectedKeys.size : ""} selected file(s)
           </Button>
@@ -191,8 +191,8 @@ export function StorageBrowser({ connections, value, onChange, hideSelected }: S
           <span className="text-xs font-medium text-muted-foreground">Selected inputs</span>
           {value.map((entry, i) => (
             <div key={i} className="flex items-center justify-between gap-2 rounded-md border border-border px-2.5 py-1.5 text-xs">
-              <span className="truncate font-mono">{describeEntry(entry, connections)}</span>
-              <button type="button" onClick={() => removeEntry(i)} aria-label="Remove">
+              <span className="truncate touch:whitespace-normal touch:break-all font-mono">{describeEntry(entry, connections)}</span>
+              <button type="button" onClick={() => removeEntry(i)} aria-label="Remove" className="relative touch:before:absolute touch:before:-inset-3 touch:before:content-[''] shrink-0">
                 <X className="size-3.5 text-muted-foreground hover:text-destructive" />
               </button>
             </div>

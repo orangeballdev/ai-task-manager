@@ -1193,7 +1193,7 @@ export default async function TaskDetailPage({ params, searchParams }: { params:
                 <div className="flex flex-col gap-1.5 pt-2 border-t border-border">
                   <div className="flex items-center gap-1.5 min-w-0">
                     <GitBranch className="size-3.5 text-muted-foreground shrink-0" />
-                    <code className="bg-muted px-1.5 py-0.5 rounded text-xs truncate min-w-0" title={task.branchName}>{task.branchName}</code>
+                    <code className="bg-muted px-1.5 py-0.5 rounded text-xs truncate touch:whitespace-normal touch:break-all min-w-0" title={task.branchName}>{task.branchName}</code>
                     <CopyButton text={getCheckoutCommand(task.branchName)} label="Copy checkout command" successMessage="Copied checkout command" />
                   </div>
                   {task.repos.map((r: { id: string; alias: string; url: string }) => {

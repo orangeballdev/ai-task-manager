@@ -98,8 +98,8 @@ export function TaskExec({ taskId, repos }: TaskExecProps) {
 
   return (
     <div className="flex flex-col gap-3">
-      <div className="flex items-center gap-2 text-xs text-muted-foreground">
-        <span>Workspace: <code className="bg-muted px-1 py-0.5 rounded">/workspaces/{taskId}</code></span>
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+        <span>Workspace: <code className="bg-muted px-1 py-0.5 rounded break-all">/workspaces/{taskId}</code></span>
         {repos.length > 0 && (
           <span>
             Repos: {repos.map((r) => (
@@ -120,15 +120,15 @@ export function TaskExec({ taskId, repos }: TaskExecProps) {
         )}
         {history.map((entry, i) => (
           <div key={i} className="flex flex-col gap-0.5">
-            <div className="text-blue-400">
+            <div className="break-words text-blue-400">
               <span className="text-muted-foreground/60">$ </span>
               {entry.command}
             </div>
             {entry.stdout && (
-              <pre className="whitespace-pre-wrap text-green-300 text-xs">{entry.stdout}</pre>
+              <pre className="whitespace-pre-wrap break-words text-green-300 text-xs">{entry.stdout}</pre>
             )}
             {entry.stderr && (
-              <pre className="whitespace-pre-wrap text-red-400 text-xs">{entry.stderr}</pre>
+              <pre className="whitespace-pre-wrap break-words text-red-400 text-xs">{entry.stderr}</pre>
             )}
             {entry.timedOut && (
               <span className="text-yellow-400 text-xs">[timed out after 30s]</span>
@@ -145,7 +145,7 @@ export function TaskExec({ taskId, repos }: TaskExecProps) {
 
       {/* Command input */}
       <div className="flex flex-wrap gap-2">
-        <div className="flex items-center gap-1.5 flex-1 min-w-[12rem] bg-muted rounded-md px-3 py-1.5 font-mono text-sm border border-border focus-within:border-primary/50 transition-colors">
+        <div className="flex items-center gap-1.5 flex-1 min-w-[12rem] bg-muted rounded-md px-3 py-1.5 touch:py-2 font-mono text-sm border border-border focus-within:border-primary/50 transition-colors">
           <Terminal size={14} className="text-muted-foreground shrink-0" />
           <input
             ref={inputRef}
@@ -164,14 +164,14 @@ export function TaskExec({ taskId, repos }: TaskExecProps) {
             value={cwd}
             onChange={(e) => setCwd(e.target.value)}
             placeholder="cwd (e.g. myrepo)"
-            className="w-full sm:w-36 bg-muted rounded-md px-3 py-1.5 text-xs border border-border outline-none font-mono focus:border-primary/50 transition-colors"
+            className="w-full sm:w-36 bg-muted rounded-md px-3 py-1.5 touch:py-2 text-xs border border-border outline-none font-mono focus:border-primary/50 transition-colors"
             title="Working directory relative to workspace (leave blank for workspace root)"
           />
         )}
         <button
           onClick={() => void runCommand()}
           disabled={loading || !command.trim()}
-          className="px-3 py-1.5 rounded-md bg-primary text-primary-foreground text-sm font-medium disabled:opacity-50 transition-opacity hover:opacity-90"
+          className="px-3 py-1.5 touch:min-h-10 max-sm:w-full rounded-md bg-primary text-primary-foreground text-sm font-medium disabled:opacity-50 transition-opacity hover:opacity-90"
         >
           Run
         </button>

@@ -92,12 +92,12 @@ export function DocsSearch({ index }: { index: DocsSearchEntry[] }) {
       <button
         type="button"
         onClick={() => setOpenState(true)}
-        className="w-full flex items-center gap-2 rounded-md border border-border bg-muted/30 px-2.5 py-1.5 text-sm text-muted-foreground hover:text-foreground hover:border-foreground/30 transition-colors"
+        className="w-full flex items-center gap-2 rounded-md border border-border bg-muted/30 px-2.5 py-1.5 touch:min-h-11 text-sm text-muted-foreground hover:text-foreground hover:border-foreground/30 transition-colors"
         aria-label="Search docs (⌘K)"
       >
         <Search className="size-3.5 shrink-0" />
         <span className="flex-1 text-left">Search docs…</span>
-        <kbd className="text-[10px] bg-muted px-1.5 py-0.5 rounded font-mono leading-none">⌘K</kbd>
+        <kbd className="touch:hidden text-[10px] bg-muted px-1.5 py-0.5 rounded font-mono leading-none">⌘K</kbd>
       </button>
 
       <Dialog open={open} onOpenChange={setOpenState}>
@@ -125,7 +125,7 @@ export function DocsSearch({ index }: { index: DocsSearchEntry[] }) {
               autoComplete="off"
               spellCheck={false}
             />
-            <kbd className="text-[10px] bg-muted px-1.5 py-0.5 rounded font-mono leading-none text-muted-foreground">Esc</kbd>
+            <kbd className="touch:hidden text-[10px] bg-muted px-1.5 py-0.5 rounded font-mono leading-none text-muted-foreground">Esc</kbd>
           </div>
 
           <div className="max-h-[60vh] overflow-y-auto">

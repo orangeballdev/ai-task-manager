@@ -28,7 +28,7 @@ function FilterChip({
       type="button"
       onClick={onClick}
       aria-pressed={active}
-      className={`inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-full border px-[13px] text-[13.5px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring ${
+      className={`inline-flex h-8 touch:h-10 items-center gap-1.5 whitespace-nowrap rounded-full border px-[13px] text-[13.5px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring ${
         active ? "border-primary bg-primary text-primary-foreground" : "border-line2 bg-background text-[var(--duet-text2)] hover:bg-hover"
       }`}
     >
@@ -64,7 +64,7 @@ function LayoutToggle({ value }: { value: ViewMode }) {
           onClick={() => setViewMode(mode)}
           aria-pressed={value === mode}
           title={`${label} layout`}
-          className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs transition-colors ${
+          className={`inline-flex items-center gap-1 rounded-md px-2 py-1 touch:min-h-10 touch:min-w-10 touch:justify-center text-xs transition-colors ${
             value === mode ? "bg-muted text-foreground" : "text-muted-foreground hover:text-foreground"
           }`}
         >

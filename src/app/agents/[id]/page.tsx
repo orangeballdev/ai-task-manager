@@ -207,7 +207,7 @@ export default function AgentPage({ params }: { params: Promise<{ id: string }> 
                 <p>
                   {agent.memory.pinned} pinned fact{agent.memory.pinned === 1 ? "" : "s"} · {agent.memory.notes} learned note{agent.memory.notes === 1 ? "" : "s"} (≈{agent.memory.learnedTokens.toLocaleString()} / {agent.memory.capTokens.toLocaleString()} tokens)
                   {agent.memory.pending > 0 ? ` · ${agent.memory.pending} waiting for approval` : ""}{" "}
-                  <button type="button" className="underline" onClick={() => selectTab("memory")}>Open Memory</button>
+                  <button type="button" className="underline touch:px-1.5 touch:py-2.5" onClick={() => selectTab("memory")}>Open Memory</button>
                 </p>
               </div>
             )}
@@ -233,7 +233,7 @@ export default function AgentPage({ params }: { params: Promise<{ id: string }> 
             <p>
               <span className="text-muted-foreground">Weekly self-review: </span>
               {agent.selfReviewEnabled ? "on" : "off"}{" "}
-              <button type="button" className="underline" onClick={() => selectTab("self-review")}>Open</button>
+              <button type="button" className="underline touch:px-1.5 touch:py-2.5" onClick={() => selectTab("self-review")}>Open</button>
             </p>
             <table className="mt-2 w-full text-left">
               <thead><tr className="text-muted-foreground"><th className="font-normal">Token limit</th><th className="font-normal">Limit</th><th className="font-normal">Used</th></tr></thead>
@@ -273,10 +273,10 @@ export default function AgentPage({ params }: { params: Promise<{ id: string }> 
         <CardContent className="flex flex-col gap-3 text-sm">
           {cycles.length === 0 ? <p className="text-muted-foreground">No cycles yet. Wake the agent to run one.</p> : cycles.map((c) => (
             <details key={c.id} className="rounded-lg border border-line2 p-3">
-              <summary className="flex cursor-pointer flex-wrap items-center gap-x-3 gap-y-1">
+              <summary className="flex touch:min-h-10 cursor-pointer flex-wrap items-center gap-x-3 gap-y-1">
                 <CycleStatusWord status={c.status} />
                 <span className="text-muted-foreground">{formatWhen(c.createdAt)} · {c.trigger}{c.tier ? ` · ${c.tier} tier` : ""} · {formatUsd(c.estimatedCost)}</span>
-                <span className="min-w-0 flex-1 truncate">{c.summary ?? c.error ?? c.triage?.reason ?? ""}</span>
+                <span className="min-w-0 flex-1 max-sm:basis-full truncate">{c.summary ?? c.error ?? c.triage?.reason ?? ""}</span>
               </summary>
               <div className="mt-3 flex flex-col gap-2">
                 {c.triggerDetail && <p><span className="text-muted-foreground">Woken by: </span>{c.triggerDetail}</p>}

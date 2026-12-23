@@ -888,7 +888,7 @@ function NewTaskPageContent() {
           <span>✦ Draft restored from your last session.</span>
           <button
             type="button"
-            className="ml-4 text-sky-400/60 hover:text-sky-400 text-xs"
+            className="ml-4 shrink-0 text-sky-400/60 hover:text-sky-400 text-xs touch:min-h-10 touch:px-2"
             onClick={() => {
               setDraftRestored(false);
               setForm({ title: "", description: "", context: "", scheduledFor: "", tokenBudget: "", costBudget: "" });
@@ -934,7 +934,7 @@ function NewTaskPageContent() {
         <button
           type="button"
           onClick={() => setTab("manual")}
-          className={`flex-1 sm:flex-none px-4 py-1.5 rounded-md text-sm font-medium transition-colors ${
+          className={`flex-1 sm:flex-none px-4 py-1.5 touch:min-h-10 rounded-md text-sm font-medium transition-colors ${
             tab === "manual"
               ? "bg-background text-foreground shadow-sm"
               : "text-muted-foreground hover:text-foreground"
@@ -946,7 +946,7 @@ function NewTaskPageContent() {
           type="button"
           onClick={() => setTab("review")}
           title="A reminder to review work done elsewhere: goes straight to In Review and never runs an agent"
-          className={`flex-1 sm:flex-none px-4 py-1.5 rounded-md text-sm font-medium transition-colors ${
+          className={`flex-1 sm:flex-none px-4 py-1.5 touch:min-h-10 rounded-md text-sm font-medium transition-colors ${
             tab === "review"
               ? "bg-background text-foreground shadow-sm"
               : "text-muted-foreground hover:text-foreground"

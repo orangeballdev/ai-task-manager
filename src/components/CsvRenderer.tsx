@@ -63,15 +63,15 @@ export function CsvRenderer({ content }: CsvRendererProps) {
 
   return (
     <div className="flex flex-col gap-3">
-      <div className="flex items-center gap-3">
-        <div className="relative flex-1 max-w-xs">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+        <div className="relative min-w-40 flex-1 max-w-xs">
           <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 size-3.5 text-muted-foreground pointer-events-none" />
           <input
             type="text"
             placeholder="Filter rows…"
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
-            className="w-full pl-8 pr-3 py-1.5 text-sm bg-background border border-input rounded-md focus:outline-none focus:ring-1 focus:ring-ring"
+            className="w-full pl-8 pr-3 py-1.5 touch:py-2 text-sm bg-background border border-input rounded-md focus:outline-none focus:ring-1 focus:ring-ring"
           />
         </div>
         <span className="text-xs text-muted-foreground whitespace-nowrap">
@@ -81,7 +81,7 @@ export function CsvRenderer({ content }: CsvRendererProps) {
         </span>
       </div>
 
-      <div className="overflow-auto rounded-lg border border-border max-h-[600px]">
+      <div className="overflow-auto rounded-lg border border-border max-h-[min(600px,75dvh)]">
         <table className="w-full text-sm border-collapse">
           <thead className="sticky top-0 z-10">
             <tr className="bg-muted/90 backdrop-blur-sm">

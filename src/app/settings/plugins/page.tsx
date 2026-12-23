@@ -133,7 +133,7 @@ function ManualSetup({ plugin }: { plugin: PluginRow }) {
   if (steps.length === 0) return null;
   return (
     <div className="flex flex-col gap-3">
-      <button type="button" onClick={() => setOpen((v) => !v)} className="flex items-center gap-1 self-start text-xs text-muted-foreground hover:text-foreground">
+      <button type="button" onClick={() => setOpen((v) => !v)} className="flex items-center gap-1 self-start text-left text-xs touch:min-h-10 text-muted-foreground hover:text-foreground">
         {open ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
         Or install them yourself with your package manager
       </button>
@@ -241,7 +241,7 @@ function PluginCard({ plugin, deployment, onToggle, onChanged }: {
         <button
           type="button"
           onClick={() => setOpen(true)}
-          className="border-t border-border px-4 py-2 text-left text-xs text-amber-600 hover:underline sm:pl-16"
+          className="border-t border-border px-4 py-2 touch:py-3 text-left text-xs text-amber-600 hover:underline sm:pl-16"
         >
           {missingRequired.some(isComponentBusy)
             ? `Downloading ${missingRequired.map((c) => c.label).join(", ")}…`

@@ -358,7 +358,7 @@ function MemberRow({
       <button
         {...attributes}
         {...listeners}
-        className="cursor-grab active:cursor-grabbing text-muted-foreground/50 hover:text-muted-foreground shrink-0"
+        className="cursor-grab active:cursor-grabbing text-muted-foreground/50 hover:text-muted-foreground shrink-0 touch-none touch:-my-1.5 touch:-ml-2 touch:px-3 touch:py-3.5"
         aria-label="Drag to reorder"
       >
         <GripVertical className="size-4" />
@@ -367,7 +367,7 @@ function MemberRow({
       <button
         type="button"
         onClick={() => onEdit(member)}
-        className="flex-1 min-w-0 flex items-center gap-2 text-left"
+        className="touch:min-h-10 flex-1 min-w-0 flex items-center gap-2 text-left"
         title={member.instructions || undefined}
       >
         <span className="text-sm font-medium shrink-0">{member.name}</span>
@@ -379,7 +379,7 @@ function MemberRow({
           <span className="text-xs text-muted-foreground truncate">{member.instructions}</span>
         )}
       </button>
-      <div className="flex items-center gap-0.5 shrink-0 opacity-60 group-hover:opacity-100 transition-opacity">
+      <div className="flex items-center gap-0.5 shrink-0 opacity-60 group-hover:opacity-100 touch:opacity-100 transition-opacity">
         <Button variant="ghost" size="icon" className="size-7" onClick={() => onEdit(member)} aria-label="Edit member">
           <Pencil className="size-3.5" />
         </Button>
@@ -548,9 +548,9 @@ function TeamCard({
             ? <ChevronDown className="size-4 mt-0.5 text-muted-foreground shrink-0" />
             : <ChevronRight className="size-4 mt-0.5 text-muted-foreground shrink-0" />}
           <div className="flex-1 min-w-0 flex flex-col gap-1.5">
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <Users className="size-4 text-muted-foreground shrink-0" />
-              <span className="font-medium truncate">{team.name}</span>
+              <span className="font-medium min-w-0 truncate">{team.name}</span>
               {team.isDefault && <Badge className="text-xs">Default</Badge>}
               <WorkloadBadge plugins={plugins} workload={team.workload} />
               <span className="text-xs text-muted-foreground shrink-0">
@@ -593,7 +593,7 @@ function TeamCard({
 
       {expanded && (
         <div className="border-t border-border px-4 py-3 flex flex-col gap-3">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Label htmlFor={`workload-${team.id}`} className="text-xs text-muted-foreground shrink-0">Workload</Label>
             <Select
               value={team.workload ?? ANY_WORKLOAD}
@@ -776,8 +776,8 @@ export default function TeamsPage() {
 
   return (
     <div className="w-full flex flex-col gap-4">
-      <div className="flex items-start justify-between gap-4">
-        <div>
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div className="min-w-0 flex-1 basis-60">
           <h1 className="text-2xl font-bold">Teams</h1>
           <p className="text-sm text-muted-foreground mt-0.5">
             Pipelines of agents (e.g. Planner → Coder → Tester) that a task runs through in order instead of a single agent.
@@ -790,7 +790,7 @@ export default function TeamsPage() {
       </div>
 
       {enabledPlugins.length > 0 && teams.length > 0 && (
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Label htmlFor="team-workload-filter" className="text-xs text-muted-foreground shrink-0">Filter by workload</Label>
           <Select value={workloadFilter} onValueChange={(v) => { if (v) setWorkloadFilter(v); }}>
             <SelectTrigger id="team-workload-filter" size="sm" className="w-52">

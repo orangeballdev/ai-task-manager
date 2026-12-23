@@ -346,7 +346,7 @@ export function ProviderHealthCard({ row, now = new Date() }: { row: ProviderHea
       <footer className="flex flex-wrap gap-2 border-t border-border pt-3">
         <Link
           href={`/settings/ai#provider-${row.id}`}
-          className="inline-flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground"
+          className="inline-flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground touch:min-h-10"
         >
           <Settings2 className="size-3.5" aria-hidden="true" />
           Provider settings

@@ -326,7 +326,7 @@ export default function RepoChatClient() {
         <Link
           href="/repositories"
           aria-label="Back to Repositories"
-          className="flex size-9 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground sm:size-8"
+          className="flex size-9 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground sm:size-8 touch:size-11"
         >
           <ArrowLeft className="size-4" />
         </Link>
@@ -380,7 +380,7 @@ export default function RepoChatClient() {
             <button
               type="button"
               onClick={reloadContext}
-              className="flex items-center gap-1 text-muted-foreground underline-offset-2 transition-colors hover:text-foreground hover:underline"
+              className="flex items-center gap-1 touch:min-h-10 touch:px-1 text-muted-foreground underline-offset-2 transition-colors hover:text-foreground hover:underline"
             >
               <RefreshCw className="size-3" />
               {contextState === "error" ? "Retry" : "Refresh"}
@@ -521,7 +521,7 @@ export default function RepoChatClient() {
           aria-label={isRecording ? "Stop recording" : "Start voice dictation"}
           title={isSpeechSupported ? (isRecording ? "Stop recording" : "Voice dictation") : "Voice dictation not supported in this browser"}
           className={cn(
-            "shrink-0 rounded-lg border p-2.5 transition-colors sm:p-2",
+            "shrink-0 rounded-lg border p-2.5 transition-colors sm:p-2 touch:p-3.5",
             !isSpeechSupported
               ? "cursor-not-allowed border-border text-muted-foreground/40"
               : isRecording

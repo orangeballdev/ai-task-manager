@@ -334,10 +334,10 @@ export default function ApiKeysSettingsPage() {
           ) : (
             <div className="flex flex-col divide-y divide-border border border-border rounded-md">
               {keys.map((k) => (
-                <div key={k.id} className="flex items-center justify-between gap-3 px-4 py-3">
+                <div key={k.id} className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-4 py-3">
                   <div className="flex flex-col gap-0.5 min-w-0">
                     <span className="text-sm font-medium truncate">{k.name}</span>
-                    <span className="text-xs text-muted-foreground font-mono">{k.keyPrefix}</span>
+                    <span className="text-xs text-muted-foreground font-mono break-all">{k.keyPrefix}</span>
                     <span className="text-xs text-muted-foreground">
                       Created {formatDate(k.createdAt)} · Last used {formatDate(k.lastUsedAt)}
                     </span>
@@ -348,7 +348,7 @@ export default function ApiKeysSettingsPage() {
                       providers={providers}
                       onChange={(v) => { if (v !== apiKeyProviderValue(k)) void handleProviderChange(k, v); }}
                       disabled={savingProviderFor === k.id}
-                      className="w-48"
+                      className="w-48 max-sm:w-auto max-sm:min-w-0 max-sm:flex-1"
                     />
                     <Button variant="ghost" size="sm" onClick={() => handleDelete(k)} aria-label={`Revoke ${k.name}`}>
                       <Trash2 className="size-4 text-destructive" />

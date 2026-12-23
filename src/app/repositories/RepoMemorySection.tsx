@@ -211,7 +211,7 @@ export function RepoMemorySection({ repoUrl, onToggled }: { repoUrl: string; onT
       )}
 
       {archived.length > 0 && (
-        <button type="button" className="self-start text-xs text-muted-foreground underline underline-offset-2" onClick={() => setShowArchived((v) => !v)}>
+        <button type="button" className="self-start text-xs touch:min-h-10 text-muted-foreground underline underline-offset-2" onClick={() => setShowArchived((v) => !v)}>
           {showArchived ? "Hide archived" : `Show ${archived.length} archived`}
         </button>
       )}

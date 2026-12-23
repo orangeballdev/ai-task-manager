@@ -106,7 +106,7 @@ export function ConnectedSignInsCard({
               <a
                 key={p.id}
                 href={`${p.startUrl}?mode=link`}
-                className="inline-flex h-8 items-center gap-2 rounded-md border border-input bg-background px-3 text-sm font-medium hover:bg-accent hover:text-accent-foreground"
+                className="inline-flex h-8 touch:h-10 items-center gap-2 rounded-md border border-input bg-background px-3 text-sm font-medium hover:bg-accent hover:text-accent-foreground"
               >
                 <ProviderIcon brand={p.brand} />
                 Connect {p.name}

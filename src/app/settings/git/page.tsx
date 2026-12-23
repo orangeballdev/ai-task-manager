@@ -217,13 +217,13 @@ export default function GitSettingsPage() {
         <CardContent className="flex flex-col gap-4">
           <div>
             <Label>Provider</Label>
-            <div className="flex gap-2 mt-1">
+            <div className="flex flex-wrap gap-2 mt-1">
               {(["github", "gitlab", "bitbucket"] as Provider[]).map((p) => (
                 <button
                   key={p}
                   type="button"
                   onClick={() => handleProviderChange(p)}
-                  className={`px-3 py-1.5 rounded-md text-sm font-medium border transition-colors ${
+                  className={`px-3 py-1.5 touch:min-h-11 rounded-md text-sm font-medium border transition-colors ${
                     provider === p
                       ? "bg-primary text-primary-foreground border-primary"
                       : "border-border text-muted-foreground hover:text-foreground hover:border-foreground/30"

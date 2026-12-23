@@ -360,7 +360,7 @@ export function GitHostIntegrationCard({ id, name, provider }: { id: GitHostInte
               {suggestions.length > 0 && (
                 <div className="flex flex-wrap gap-1.5">
                   {suggestions.map((url) => (
-                    <button key={url} type="button" onClick={() => addRepo(url)} className="text-xs rounded-full border border-border px-2 py-0.5 text-muted-foreground hover:text-foreground hover:bg-muted font-mono">
+                    <button key={url} type="button" onClick={() => addRepo(url)} className="text-xs rounded-full border border-border px-2 py-0.5 touch:px-3 touch:py-2.5 text-left break-all text-muted-foreground hover:text-foreground hover:bg-muted font-mono">
                       + {url.replace(/^https?:\/\//, "").replace(/\.git$/, "")}
                     </button>
                   ))}
@@ -455,7 +455,7 @@ export function GitHostIntegrationCard({ id, name, provider }: { id: GitHostInte
 
           {enabled && (
             <div className="flex flex-col gap-3 border-t border-border pt-4">
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="text-sm font-medium">
                   {prReview || tracked.length > 0 ? "Tracked pull requests" : "Checks"}
                   <span className="ml-2 text-xs font-normal text-muted-foreground">Last checked {timeAgo(lastPolledAt)}</span>
@@ -482,15 +482,15 @@ export function GitHostIntegrationCard({ id, name, provider }: { id: GitHostInte
                     const st = prStatus(pr);
                     return (
                       <li key={pr.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 text-sm">
-                        <a href={pr.prUrl} target="_blank" rel="noreferrer" className="font-medium hover:underline min-w-0 flex-1 truncate">
+                        <a href={pr.prUrl} target="_blank" rel="noreferrer" className="font-medium hover:underline min-w-0 flex-1 max-sm:basis-full truncate touch:whitespace-normal touch:break-words touch:py-1">
                           #{pr.prNumber} {pr.title}
                         </a>
-                        <span className="text-xs text-muted-foreground font-mono truncate max-w-[16rem]">{pr.repoUrl.replace(/^https?:\/\//, "").replace(/\.git$/, "")}</span>
+                        <span className="text-xs text-muted-foreground font-mono truncate max-w-[16rem] touch:max-w-full">{pr.repoUrl.replace(/^https?:\/\//, "").replace(/\.git$/, "")}</span>
                         {pr.lastReviewedSha && (
                           <span className="text-xs text-muted-foreground">reviewed <code>{shortSha(pr.lastReviewedSha)}</code> {timeAgo(pr.lastReviewedAt)}</span>
                         )}
                         {pr.lastTaskId && (
-                          <Link href={`/tasks/${pr.lastTaskId}`} className="text-xs underline text-muted-foreground hover:text-foreground">task</Link>
+                          <Link href={`/tasks/${pr.lastTaskId}`} className="text-xs underline touch:px-1.5 touch:py-2 text-muted-foreground hover:text-foreground">task</Link>
                         )}
                         <span className={`text-xs px-2 py-0.5 rounded-full font-medium ${st.className}`}>{st.label}</span>
                       </li>
@@ -515,18 +515,18 @@ export function GitHostIntegrationCard({ id, name, provider }: { id: GitHostInte
                     return (
                       <li key={issue.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 text-sm">
                         <CircleDot className="size-3.5 shrink-0 text-muted-foreground" />
-                        <a href={issue.issueUrl} target="_blank" rel="noreferrer" className="font-medium hover:underline min-w-0 flex-1 truncate">
+                        <a href={issue.issueUrl} target="_blank" rel="noreferrer" className="font-medium hover:underline min-w-0 flex-1 max-sm:basis-[calc(100%-2rem)] truncate touch:whitespace-normal touch:break-words touch:py-1">
                           #{issue.issueNumber} {issue.title}
                         </a>
-                        <span className="text-xs text-muted-foreground font-mono truncate max-w-[16rem]">{issue.repoUrl.replace(/^https?:\/\//, "").replace(/\.git$/, "")}</span>
+                        <span className="text-xs text-muted-foreground font-mono truncate max-w-[16rem] touch:max-w-full">{issue.repoUrl.replace(/^https?:\/\//, "").replace(/\.git$/, "")}</span>
                         {issue.prUrls.map((url) => (
-                          <a key={url} href={url} target="_blank" rel="noreferrer" className="text-xs underline text-muted-foreground hover:text-foreground">PR</a>
+                          <a key={url} href={url} target="_blank" rel="noreferrer" className="text-xs underline touch:px-1.5 touch:py-2 text-muted-foreground hover:text-foreground">PR</a>
                         ))}
                         {issue.taskId && (
-                          <Link href={`/tasks/${issue.taskId}`} className="text-xs underline text-muted-foreground hover:text-foreground">task</Link>
+                          <Link href={`/tasks/${issue.taskId}`} className="text-xs underline touch:px-1.5 touch:py-2 text-muted-foreground hover:text-foreground">task</Link>
                         )}
-                        {issue.blockedReason && <span className="text-xs text-muted-foreground truncate max-w-[20rem]" title={issue.blockedReason}>{issue.blockedReason}</span>}
-                        {issue.lastError && <span className="text-xs text-red-500 truncate max-w-[20rem]" title={issue.lastError}>{issue.lastError}</span>}
+                        {issue.blockedReason && <span className="text-xs text-muted-foreground truncate max-w-[20rem] touch:max-w-full touch:whitespace-normal touch:break-words" title={issue.blockedReason}>{issue.blockedReason}</span>}
+                        {issue.lastError && <span className="text-xs text-red-500 truncate max-w-[20rem] touch:max-w-full touch:whitespace-normal touch:break-words" title={issue.lastError}>{issue.lastError}</span>}
                         <span className={`text-xs px-2 py-0.5 rounded-full font-medium ${st.className}`}>{st.label}</span>
                       </li>
                     );

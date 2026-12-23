@@ -141,7 +141,7 @@ export default function McpSettingsPage() {
             created on this page.
           </p>
           <p className="text-sm text-muted-foreground">
-            Server URL: <code className="text-xs bg-muted px-1 py-0.5 rounded">{mcpEndpoint(origin)}</code>
+            Server URL: <code className="text-xs bg-muted px-1 py-0.5 rounded break-all">{mcpEndpoint(origin)}</code>
           </p>
           <div className="flex flex-col gap-1 pt-2">
             <p className="text-sm font-medium">Connect with OAuth (no token needed)</p>

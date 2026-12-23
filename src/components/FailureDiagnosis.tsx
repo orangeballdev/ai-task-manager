@@ -84,7 +84,7 @@ export function FailureDiagnosis({ taskId }: FailureDiagnosisProps) {
           <div className="rounded-md bg-destructive/10 border border-destructive/30 px-4 py-3 text-sm text-destructive">
             {error}
             <button
-              className="ml-3 underline hover:no-underline text-xs"
+              className="ml-3 underline hover:no-underline text-xs touch:min-h-10 touch:px-2"
               onClick={() => void analyze()}
             >
               Retry
@@ -94,7 +94,7 @@ export function FailureDiagnosis({ taskId }: FailureDiagnosisProps) {
           <div className="space-y-0.5">{renderDiagnosis(diagnosis ?? "")}</div>
         )}
         <button
-          className="mt-4 text-xs text-muted-foreground hover:text-foreground underline transition-colors"
+          className="mt-4 touch:mt-2 touch:min-h-10 text-xs text-muted-foreground hover:text-foreground underline transition-colors"
           onClick={() => void analyze()}
           disabled={loading}
         >

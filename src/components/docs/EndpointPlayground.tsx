@@ -174,7 +174,7 @@ export function EndpointPlayground({ endpoint }: { endpoint: ApiEndpoint }) {
                   key={l.id}
                   type="button"
                   onClick={() => setLang(l.id)}
-                  className={`text-xs px-2 py-1 rounded-md transition-colors ${
+                  className={`text-xs px-2 py-1 touch:min-h-10 touch:px-3 rounded-md transition-colors ${
                     lang === l.id ? "bg-muted text-foreground font-medium" : "text-muted-foreground hover:text-foreground"
                   }`}
                 >

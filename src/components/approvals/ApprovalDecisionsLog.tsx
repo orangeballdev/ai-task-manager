@@ -39,7 +39,7 @@ export function ApprovalDecisionsLog({ agentId, taskId, limit = 50, title = "Dec
     <div className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="flex items-center gap-1.5 text-sm font-semibold"><History className="size-4" /> {title}</h3>
-        <select aria-label="Filter by decision" className="h-8 rounded-md border border-input bg-transparent px-2 text-sm" value={status} onChange={(e) => setStatus(e.target.value)}>
+        <select aria-label="Filter by decision" className="h-8 touch:h-10 rounded-md border border-input bg-transparent px-2 text-sm" value={status} onChange={(e) => setStatus(e.target.value)}>
           <option value="all">All</option>
           <option value="pending">Waiting</option>
           <option value="approved">Approved</option>

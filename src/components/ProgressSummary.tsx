@@ -91,7 +91,7 @@ export function ProgressSummary({ taskId }: ProgressSummaryProps) {
           <div className="rounded-md bg-destructive/10 border border-destructive/30 px-4 py-3 text-sm text-destructive">
             {error}
             <button
-              className="ml-3 underline hover:no-underline text-xs"
+              className="ml-3 underline hover:no-underline text-xs touch:min-h-10 touch:px-2"
               onClick={() => void fetchSummary()}
             >
               Retry
@@ -101,7 +101,7 @@ export function ProgressSummary({ taskId }: ProgressSummaryProps) {
           <div className="space-y-0.5">{renderSummary(summary ?? "")}</div>
         )}
         <button
-          className="mt-4 flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground underline transition-colors disabled:opacity-50"
+          className="mt-4 touch:mt-2 touch:min-h-10 flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground underline transition-colors disabled:opacity-50"
           onClick={() => void fetchSummary()}
           disabled={loading}
         >

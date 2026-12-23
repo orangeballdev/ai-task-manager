@@ -9,15 +9,15 @@ export function AppFooter() {
         href={OWNER_URL}
         target="_blank"
         rel="noopener noreferrer"
-        className="inline-flex items-center gap-2 hover:text-muted-foreground transition-colors"
+        className="inline-flex items-center gap-2 touch:min-h-10 hover:text-muted-foreground transition-colors"
       >
         <img src="/orangeball.svg" alt="" width={16} height={16} />
         <span>© {new Date().getFullYear()} {OWNER_NAME}</span>
       </a>
       <span>
-        <a href={PUBLIC_DOCS_URL} target="_blank" rel="noopener noreferrer" className="hover:text-muted-foreground transition-colors">Docs</a>
+        <a href={PUBLIC_DOCS_URL} target="_blank" rel="noopener noreferrer" className="touch:inline-block touch:px-2 touch:py-3 hover:text-muted-foreground transition-colors">Docs</a>
         {" · "}
-        <a href={GITHUB_URL} target="_blank" rel="noopener noreferrer" className="hover:text-muted-foreground transition-colors">GitHub</a>
+        <a href={GITHUB_URL} target="_blank" rel="noopener noreferrer" className="touch:inline-block touch:px-2 touch:py-3 hover:text-muted-foreground transition-colors">GitHub</a>
       </span>
     </footer>
   );

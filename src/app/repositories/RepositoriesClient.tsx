@@ -275,13 +275,13 @@ function GitDefaultsEditor({
                   {label}
                 </span>
                 {value === "target" && (
-                  <div className="w-40" onClick={() => onChange({ gitMode: "target" })}>
+                  <div className="w-40 max-sm:w-full" onClick={() => onChange({ gitMode: "target" })}>
                     <RepoBranchInput
                       value={values.targetBranch}
                       onChange={(targetBranch) => onChange({ targetBranch, gitMode: "target" })}
                       repoUrl={repoUrl}
                       placeholder={baseBranch}
-                      className="h-7"
+                      className="h-7 touch:h-10"
                     />
                   </div>
                 )}
@@ -1105,7 +1105,7 @@ export default function RepositoriesClient() {
                 type="button"
                 onClick={() => setShowNewGit((v) => !v)}
                 aria-expanded={showNewGit}
-                className="flex w-fit items-center gap-1.5 text-xs font-medium text-muted-foreground hover:text-foreground"
+                className="flex w-fit items-center gap-1.5 text-left text-xs touch:min-h-10 font-medium text-muted-foreground hover:text-foreground"
               >
                 <ChevronDown
                   aria-hidden

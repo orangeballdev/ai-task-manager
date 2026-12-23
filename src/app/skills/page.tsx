@@ -594,8 +594,8 @@ export default function SkillsPage() {
 
   return (
     <div className="w-full flex flex-col gap-6">
-      <div className="flex items-start justify-between gap-4">
-        <div>
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div className="min-w-0 flex-1 basis-72">
           <h1 className="text-2xl font-bold">Skills Library</h1>
           <p className="text-sm text-muted-foreground mt-0.5">
             Reusable instructions, written here or synced from a Git repository. Every task&apos;s agent gets them, and you
@@ -613,8 +613,8 @@ export default function SkillsPage() {
       </div>
 
       <Card className="px-4 py-3 gap-1">
-        <div className="flex items-center justify-between gap-2">
-          <div>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="min-w-0 flex-1 basis-60">
             <h2 className="font-semibold">Watched repositories</h2>
             <p className="text-xs text-muted-foreground">
               Pulled on their interval and on &ldquo;Sync now&rdquo;. Skills from a repository are read-only here — edit the file and commit.
@@ -654,7 +654,7 @@ export default function SkillsPage() {
             aria-label="Search skills"
           />
           <Select value={source} onValueChange={(v) => { if (v) setSource(v as SourceFilter); }}>
-            <SelectTrigger className="w-48" aria-label="Filter by source">
+            <SelectTrigger className="w-48 max-sm:w-full" aria-label="Filter by source">
               <SelectValue>{SOURCE_LABELS[source]}</SelectValue>
             </SelectTrigger>
             <SelectContent>

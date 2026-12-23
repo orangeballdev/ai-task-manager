@@ -390,7 +390,7 @@ function StageFilesList({
               ? `${stageName} didn't write any files`
               : `Files ${stageName} wrote (${files.length + omitted})`}
         </p>
-        <Link href={browseHref} target="_blank" className="text-xs text-muted-foreground hover:text-foreground inline-flex items-center gap-1">
+        <Link href={browseHref} target="_blank" className="text-xs text-muted-foreground hover:text-foreground inline-flex items-center gap-1 touch:min-h-10">
           <FolderOpen className="size-3.5" /> Open in Files view
         </Link>
       </div>
@@ -407,7 +407,7 @@ function StageFilesList({
                   <button
                     type="button"
                     onClick={() => setOpen(isOpen ? null : f.path)}
-                    className="min-w-0 flex-1 flex items-center gap-2 px-2.5 py-1.5 text-left text-sm"
+                    className="min-w-0 flex-1 flex items-center gap-2 px-2.5 py-1.5 touch:py-3 text-left text-sm"
                     aria-expanded={isOpen}
                   >
                     {isOpen ? <ChevronDown className="size-3.5 shrink-0" /> : <ChevronRight className="size-3.5 shrink-0" />}
@@ -420,7 +420,7 @@ function StageFilesList({
                     target="_blank"
                     title="Open in Files view"
                     aria-label={`Open ${f.path} in Files view`}
-                    className="shrink-0 px-2.5 py-1.5 text-muted-foreground hover:text-foreground"
+                    className="shrink-0 px-2.5 py-1.5 touch:px-3.5 touch:py-3.5 text-muted-foreground hover:text-foreground"
                   >
                     <ExternalLink className="size-3.5" />
                   </Link>

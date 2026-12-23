@@ -90,7 +90,7 @@ export function ToolAccessPicker({ value, onChange }: ToolAccessPickerProps) {
                       role="radio"
                       aria-checked={choice === o.id}
                       onClick={() => setChoice(tool.id, o.id)}
-                      className={`px-2.5 py-1 text-xs font-medium transition-colors border-r last:border-r-0 border-border ${
+                      className={`px-2.5 py-1 touch:py-3 text-xs font-medium transition-colors border-r last:border-r-0 border-border ${
                         choice === o.id
                           ? o.id === "deny"
                             ? "bg-destructive/20 text-destructive"

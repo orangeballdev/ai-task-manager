@@ -417,14 +417,14 @@ export function AdvancedOptions({
           {/* Cost Budget */}
           {shows("costBudget") && (
             <div>
-              <div className="flex items-center justify-between mb-1">
+              <div className="flex items-center justify-between gap-2 mb-1">
                 <Label htmlFor={id("costBudget")}>Cost Budget <span className="text-muted-foreground font-normal">(optional)</span></Label>
                 {onSuggestBudget && (
                   <button
                     type="button"
                     disabled={suggestingBudget}
                     onClick={onSuggestBudget}
-                    className="flex items-center gap-1.5 text-xs text-primary hover:text-primary/80 transition-colors font-medium disabled:opacity-50 disabled:cursor-not-allowed"
+                    className="flex shrink-0 items-center gap-1.5 text-xs touch:min-h-10 text-primary hover:text-primary/80 transition-colors font-medium disabled:opacity-50 disabled:cursor-not-allowed"
                     title="Use AI to estimate a cost budget based on your task description"
                   >
                     <Sparkles size={13} />
@@ -608,16 +608,16 @@ export function AdvancedOptions({
                 {labels.map((label) => (
                   <span
                     key={label}
-                    className="inline-flex items-center gap-1 bg-primary/10 text-primary text-xs px-2 py-0.5 rounded-full border border-primary/20"
+                    className="inline-flex items-center gap-1 bg-primary/10 text-primary text-xs px-2 py-0.5 touch:py-0 touch:pr-0 rounded-full border border-primary/20 min-w-0 max-w-full break-all"
                   >
                     {label}
                     <button
                       type="button"
                       onClick={() => update({ labels: labels.filter((l) => l !== label) }, "labels")}
-                      className="hover:text-primary/60 transition-colors ml-0.5"
+                      className="shrink-0 hover:text-primary/60 transition-colors ml-0.5 touch:ml-0 touch:p-3"
                       aria-label={`Remove label ${label}`}
                     >
-                      <X size={10} />
+                      <X size={10} className="touch:size-4" />
                     </button>
                   </span>
                 ))}
@@ -655,7 +655,7 @@ export function AdvancedOptions({
           {/* Additional Instructions / Context */}
           {shows("context") && (
             <div>
-              <div className="flex items-center justify-between mb-1">
+              <div className="flex items-center justify-between gap-2 mb-1">
                 <Label htmlFor={id("context")}>
                   Additional Instructions <span className="text-muted-foreground font-normal">(optional)</span>
                 </Label>
@@ -664,7 +664,7 @@ export function AdvancedOptions({
                     type="button"
                     disabled={suggestingContext}
                     onClick={onSuggestContext}
-                    className="flex items-center gap-1.5 text-xs text-primary hover:text-primary/80 transition-colors font-medium disabled:opacity-50 disabled:cursor-not-allowed"
+                    className="flex shrink-0 items-center gap-1.5 text-xs touch:min-h-10 text-primary hover:text-primary/80 transition-colors font-medium disabled:opacity-50 disabled:cursor-not-allowed"
                     title="Use AI to generate context suggestions from your description"
                   >
                     <Sparkles size={13} />

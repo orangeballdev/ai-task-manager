@@ -51,7 +51,7 @@ function WorkloadPicker({ value, onChange, workloads }: {
       <button
         type="button"
         onClick={() => onChange(null)}
-        className={`rounded-full border px-2.5 py-0.5 text-xs ${all ? "border-primary bg-primary text-primary-foreground" : "border-border text-muted-foreground hover:text-foreground"}`}
+        className={`rounded-full border px-2.5 py-0.5 touch:px-3.5 touch:py-2.5 text-xs ${all ? "border-primary bg-primary text-primary-foreground" : "border-border text-muted-foreground hover:text-foreground"}`}
       >
         Every workload
       </button>
@@ -62,7 +62,7 @@ function WorkloadPicker({ value, onChange, workloads }: {
             key={w.id}
             type="button"
             onClick={() => toggle(w.id)}
-            className={`rounded-full border px-2.5 py-0.5 text-xs ${on ? "border-primary bg-primary/10 text-foreground" : "border-border text-muted-foreground hover:text-foreground"}`}
+            className={`rounded-full border px-2.5 py-0.5 touch:px-3.5 touch:py-2.5 text-xs ${on ? "border-primary bg-primary/10 text-foreground" : "border-border text-muted-foreground hover:text-foreground"}`}
           >
             {w.label}
           </button>
