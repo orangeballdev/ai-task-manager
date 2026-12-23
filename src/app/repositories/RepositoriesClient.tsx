@@ -1,6 +1,6 @@
 "use client";
 import { copyToClipboard } from "@/lib/clipboard";
-import { useState, useEffect, useCallback, useId, useMemo } from "react";
+import { useState, useEffect, useCallback, useId, useMemo, useReducer, useRef } from "react";
 import Link from "next/link";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { CardGrid } from "@/components/ui/card-grid";
@@ -12,14 +12,25 @@ import { Badge } from "@/components/ui/badge";
 import { toast } from "sonner";
 import { confirm } from "@/components/ui/confirm-dialog";
 import { cn } from "@/lib/utils";
-import { PRIORITY_LABELS, DEFAULT_PRIORITY, normalizePriority, type TaskPriority } from "@/lib/priority";
-import { type TaskEffort } from "@/lib/effort";
+import { PRIORITY_LABELS, DEFAULT_PRIORITY, normalizePriority } from "@/lib/priority";
 import { shortRepoUrl } from "@/lib/git-urls";
 import {
-  AdvancedOptions,
-  type AdvancedOptionField,
-  type AdvancedOptionsValues,
-} from "@/components/AdvancedOptions";
+  EMPTY_GIT_VALUES,
+  deriveAlias,
+  gitDefaultsError,
+  initRepoCard,
+  isRepoDraftDirty,
+  matchesRepoQuery,
+  repoCardReducer,
+  replaceSavedRepo,
+  saveRepoDraft,
+  toGitPayload,
+  type GitDefaultsValues,
+  type GitMode,
+  type RepoDraftPatch,
+  type RepoItem,
+} from "@/lib/repo-card";
+import { AdvancedOptions, type AdvancedOptionField } from "@/components/AdvancedOptions";
 import { RepoBranchInput } from "@/components/TaskFormContent";
 import { WORKLOAD_PLUGINS } from "@/plugins/registry";
 import { RepoMemorySection } from "./RepoMemorySection";
@@ -42,29 +53,6 @@ import {
   Users,
 } from "lucide-react";
 
-interface RepoItem {
-  url: string;
-  alias: string;
-  saved: boolean;
-  defaultContext?: string;
-  defaultPriority?: TaskPriority;
-  defaultEffort?: TaskEffort;
-  defaultCostBudget?: number;
-  defaultAiProviderId?: string;
-  defaultUseSmartProvider?: boolean;
-  defaultModel?: string;
-  defaultLabels?: string[];
-  defaultCreateValidationTask?: boolean;
-  defaultBranch?: string;
-  defaultGitMode?: GitMode;
-  defaultTargetBranch?: string;
-  defaultAllowSubtasks?: boolean;
-  defaultTeamId?: string;
-  defaultWorkload?: string;
-  maxConcurrentTasks?: number;
-  memoryEnabled?: boolean;
-}
-
 /** A team as returned by GET /api/teams (only the fields this page needs). */
 interface TeamOption {
   id: string;
@@ -73,57 +61,12 @@ interface TeamOption {
   members: { id: string }[];
 }
 
-type GitMode = "branch" | "target" | "main" | "pr";
-
-/** Editable state of a repo's git defaults ("" mode = no default). */
-interface GitDefaultsValues {
-  branch: string;
-  gitMode: GitMode | "";
-  targetBranch: string;
-}
-
-function toGitValues(repo: RepoItem): GitDefaultsValues {
-  return {
-    branch: repo.defaultBranch ?? "",
-    gitMode: repo.defaultGitMode ?? "",
-    targetBranch: repo.defaultTargetBranch ?? "",
-  };
-}
-
-/**
- * Git defaults → PATCH /api/repos body. Like toDefaultsPayload, everything is
- * sent explicitly (null = clear) so clearing a default actually clears it.
- */
-function toGitPayload(v: GitDefaultsValues) {
-  return {
-    defaultBranch: v.branch.trim() || null,
-    defaultGitMode: v.gitMode || null,
-    defaultTargetBranch: v.gitMode === "target" ? v.targetBranch.trim() || null : null,
-  };
-}
-
-const EMPTY_GIT_VALUES: GitDefaultsValues = { branch: "", gitMode: "", targetBranch: "" };
-
 const GIT_MODE_SHORT_LABELS: Record<GitMode, string> = {
   branch: "Agent branch",
   target: "Push to branch",
   main: "Push to base",
   pr: "Open PR",
 };
-
-/** Text input value -> the number (or null to clear) the API expects. */
-function parseConcurrency(value: string): number | null {
-  const trimmed = value.trim();
-  if (!trimmed) return null;
-  const n = Number(trimmed);
-  if (!Number.isFinite(n)) return null;
-  const i = Math.floor(n);
-  return i >= 1 ? i : null;
-}
-
-function concurrencyToInput(repo: RepoItem): string {
-  return repo.maxConcurrentTasks != null ? String(repo.maxConcurrentTasks) : "";
-}
 
 /**
  * Advanced options that make sense as a per-repo default. The task-only ones
@@ -144,41 +87,6 @@ const REPO_DEFAULT_FIELDS: AdvancedOptionField[] = [
   "allowSubtasks",
 ];
 
-/** Repo preset → the shape the shared Advanced Options accordion edits. */
-function toAdvancedValues(repo: RepoItem): AdvancedOptionsValues {
-  return {
-    priority: normalizePriority(repo.defaultPriority),
-    effort: repo.defaultEffort ?? null,
-    costBudget: repo.defaultCostBudget != null ? String(repo.defaultCostBudget) : "",
-    aiProviderId: repo.defaultAiProviderId ?? null,
-    useSmartProvider: repo.defaultUseSmartProvider ?? false,
-    model: repo.defaultModel ?? null,
-    labels: repo.defaultLabels ?? [],
-    createValidationTask: repo.defaultCreateValidationTask ?? false,
-    allowSubtasks: repo.defaultAllowSubtasks ?? false,
-  };
-}
-
-/**
- * Accordion values → PATCH /api/repos body. Every field is sent explicitly
- * (null when unset) so clearing a default actually clears it — the API treats
- * an omitted key as "leave this one alone".
- */
-function toDefaultsPayload(v: AdvancedOptionsValues) {
-  return {
-    // "Normal" is the system default, i.e. the same as having no override.
-    defaultPriority: normalizePriority(v.priority) === DEFAULT_PRIORITY ? null : v.priority,
-    defaultEffort: v.effort ?? null,
-    defaultCostBudget: v.costBudget?.trim() ? v.costBudget.trim() : null,
-    defaultAiProviderId: v.useSmartProvider ? null : (v.aiProviderId ?? null),
-    defaultUseSmartProvider: Boolean(v.useSmartProvider),
-    defaultModel: v.model?.trim() || null,
-    defaultLabels: v.labels ?? [],
-    defaultCreateValidationTask: Boolean(v.createValidationTask),
-    defaultAllowSubtasks: Boolean(v.allowSubtasks),
-  };
-}
-
 /** How many advanced defaults this repo has set, for the collapsed-row badge. */
 function countAdvancedDefaults(repo: RepoItem): number {
   return [
@@ -191,10 +99,6 @@ function countAdvancedDefaults(repo: RepoItem): number {
     repo.defaultCreateValidationTask,
     repo.defaultAllowSubtasks,
   ].filter(Boolean).length;
-}
-
-function deriveAlias(url: string): string {
-  return url.split("/").pop()?.replace(/\.git$/, "") || "repo";
 }
 
 function repoChatHref(url: string, alias: string): string {
@@ -272,7 +176,11 @@ function CopyUrlButton({ url }: { url: string }) {
 
 interface SavedRepoRowProps {
   repo: RepoItem;
-  onSaved: () => void;
+  /** "Save changes" succeeded; `saved` is what the server stored (its URL may have changed). */
+  onSaved: (previousUrl: string, saved: RepoItem) => void;
+  onRemoved: () => void;
+  /** The expand/collapse button, so the page can focus it after a save. */
+  toggleRef?: React.Ref<HTMLButtonElement>;
   /** Global base branch from Settings → Git, shown as the fallback. */
   defaultBaseBranch: string;
   /** All teams, for the default-team picker. */
@@ -487,32 +395,26 @@ function TeamDefaultEditor({
  * One saved repository, rendered as a collapsible row. Collapsed it is a
  * single compact line (name + url + whether a default context is set); the
  * editor only unfolds on demand, which keeps a list of repos scannable
- * instead of a stack of tall always-open forms.
+ * instead of a stack of tall always-open forms. A successful save collapses
+ * it again (the rules are in src/lib/repo-card.ts).
  */
-function SavedRepoRow({ repo, onSaved, defaultBaseBranch, teams, teamsLoaded }: SavedRepoRowProps) {
-  const [open, setOpen] = useState(false);
-  const [alias, setAlias] = useState(repo.alias);
-  const [url, setUrl] = useState(repo.url);
-  const [context, setContext] = useState(repo.defaultContext ?? "");
-  const [concurrency, setConcurrency] = useState(() => concurrencyToInput(repo));
-  const [advanced, setAdvanced] = useState<AdvancedOptionsValues>(() => toAdvancedValues(repo));
-  const [git, setGit] = useState<GitDefaultsValues>(() => toGitValues(repo));
-  const [teamId, setTeamId] = useState(repo.defaultTeamId ?? "");
-  const [workload, setWorkload] = useState(repo.defaultWorkload ?? "");
+export function SavedRepoRow({
+  repo,
+  onSaved,
+  onRemoved,
+  toggleRef,
+  defaultBaseBranch,
+  teams,
+  teamsLoaded,
+}: SavedRepoRowProps) {
+  const [card, dispatch] = useReducer(repoCardReducer, repo, initRepoCard);
+  const { open, draft } = card;
+  const edit = (patch: RepoDraftPatch) => dispatch({ type: "edit", patch });
   const [saving, setSaving] = useState(false);
   const [removing, setRemoving] = useState(false);
   const panelId = useId();
 
-  const savedAdvanced = toAdvancedValues(repo);
-  const dirty =
-    alias !== repo.alias ||
-    url.trim() !== repo.url ||
-    context !== (repo.defaultContext ?? "") ||
-    parseConcurrency(concurrency) !== (repo.maxConcurrentTasks ?? null) ||
-    teamId !== (repo.defaultTeamId ?? "") ||
-    workload !== (repo.defaultWorkload ?? "") ||
-    JSON.stringify(toDefaultsPayload(advanced)) !== JSON.stringify(toDefaultsPayload(savedAdvanced)) ||
-    JSON.stringify(toGitPayload(git)) !== JSON.stringify(toGitPayload(toGitValues(repo)));
+  const dirty = isRepoDraftDirty(draft, repo);
   const gitSummary = [
     repo.defaultBranch ?? null,
     repo.defaultGitMode
@@ -536,76 +438,19 @@ function SavedRepoRow({ repo, onSaved, defaultBaseBranch, teams, teamsLoaded }: 
 
   // Re-sync the editable fields when the saved repo changes (adjusting state
   // during render rather than in an effect avoids a second, stale render).
-  const [syncedRepo, setSyncedRepo] = useState(repo);
-  if (syncedRepo !== repo) {
-    setSyncedRepo(repo);
-    setAlias(repo.alias);
-    setUrl(repo.url);
-    setContext(repo.defaultContext ?? "");
-    setConcurrency(concurrencyToInput(repo));
-    setAdvanced(toAdvancedValues(repo));
-    setGit(toGitValues(repo));
-    setTeamId(repo.defaultTeamId ?? "");
-    setWorkload(repo.defaultWorkload ?? "");
-  }
+  if (card.repo !== repo) dispatch({ type: "sync", repo });
 
   async function save() {
-    const trimmedUrl = url.trim();
-    if (!trimmedUrl) {
-      toast.error("Clone URL can't be empty");
-      return;
-    }
-    if (git.gitMode === "target" && !git.targetBranch.trim()) {
-      toast.error("Enter the branch to push to, or pick a different \"After task completes\" option");
-      return;
-    }
     setSaving(true);
-    try {
-      const res = await fetch("/api/repos", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          url: repo.url,
-          // Only sent when actually changed, so the API can tell "amend the
-          // clone URL" apart from "leave it as-is".
-          newUrl: trimmedUrl !== repo.url ? trimmedUrl : undefined,
-          alias: alias.trim() || deriveAlias(trimmedUrl),
-          defaultContext: context,
-          // null clears the cap (back to "only the global limit applies").
-          maxConcurrentTasks: parseConcurrency(concurrency),
-          ...toDefaultsPayload(advanced),
-          ...toGitPayload(git),
-          // null clears it (tasks run as a single agent).
-          defaultTeamId: teamId || null,
-          // null clears it (tasks for this repo are coding tasks unless they say otherwise).
-          defaultWorkload: workload || null,
-        }),
-      });
-      if (!res.ok) {
-        const body = await res.json().catch(() => null) as { error?: string } | null;
-        if (res.status === 409) {
-          toast.error(body?.error || "Another saved repository already uses that clone URL");
-        } else {
-          toast.error(body?.error || "Failed to save");
-        }
-        return;
-      }
-      toast.success("Saved");
-      onSaved();
-    } finally {
-      setSaving(false);
+    const result = await saveRepoDraft(repo, draft, fetch);
+    setSaving(false);
+    if (!result.ok) {
+      toast.error(result.error);
+      return;
     }
-  }
-
-  function reset() {
-    setAlias(repo.alias);
-    setUrl(repo.url);
-    setContext(repo.defaultContext ?? "");
-    setConcurrency(concurrencyToInput(repo));
-    setAdvanced(toAdvancedValues(repo));
-    setGit(toGitValues(repo));
-    setTeamId(repo.defaultTeamId ?? "");
-    setWorkload(repo.defaultWorkload ?? "");
+    toast.success("Saved");
+    dispatch({ type: "saved", repo: result.repo });
+    onSaved(repo.url, result.repo);
   }
 
   async function remove() {
@@ -628,7 +473,7 @@ function SavedRepoRow({ repo, onSaved, defaultBaseBranch, teams, teamsLoaded }: 
         return;
       }
       toast.success("Repository removed");
-      onSaved();
+      onRemoved();
     } finally {
       setRemoving(false);
     }
@@ -640,8 +485,9 @@ function SavedRepoRow({ repo, onSaved, defaultBaseBranch, teams, teamsLoaded }: 
           a link nested in a button is invalid HTML and swallows its own clicks. */}
       <div className={cn("flex items-center gap-1 pr-3 sm:pr-4", open && "bg-muted/30")}>
         <button
+          ref={toggleRef}
           type="button"
-          onClick={() => setOpen((v) => !v)}
+          onClick={() => dispatch({ type: "toggle" })}
           aria-expanded={open}
           aria-controls={panelId}
           className={cn(
@@ -785,8 +631,8 @@ function SavedRepoRow({ repo, onSaved, defaultBaseBranch, teams, teamsLoaded }: 
             </Label>
             <Input
               id={`${panelId}-alias`}
-              value={alias}
-              onChange={(e) => setAlias(e.target.value)}
+              value={draft.alias}
+              onChange={(e) => edit({ alias: e.target.value })}
               placeholder={deriveAlias(repo.url)}
               className="h-9 sm:h-8"
               autoComplete="off"
@@ -804,13 +650,13 @@ function SavedRepoRow({ repo, onSaved, defaultBaseBranch, teams, teamsLoaded }: 
             <div className="flex items-center gap-1.5">
               <Input
                 id={`${panelId}-url`}
-                value={url}
-                onChange={(e) => setUrl(e.target.value)}
+                value={draft.url}
+                onChange={(e) => edit({ url: e.target.value })}
                 className="h-9 min-w-0 flex-1 font-mono text-xs sm:h-8"
                 autoComplete="off"
                 spellCheck={false}
               />
-              <CopyUrlButton url={url.trim() || repo.url} />
+              <CopyUrlButton url={draft.url.trim() || repo.url} />
             </div>
             <p className="text-xs text-muted-foreground">
               Where this repo is cloned from. Update this if the remote moved or the URL was
@@ -820,16 +666,16 @@ function SavedRepoRow({ repo, onSaved, defaultBaseBranch, teams, teamsLoaded }: 
 
           <GitDefaultsEditor
             id={panelId}
-            repoUrl={url.trim() || repo.url}
-            values={git}
-            onChange={(patch) => setGit((v) => ({ ...v, ...patch }))}
+            repoUrl={draft.url.trim() || repo.url}
+            values={draft.git}
+            onChange={(patch) => edit({ git: patch })}
             defaultBaseBranch={defaultBaseBranch}
           />
 
           <TeamDefaultEditor
             id={panelId}
-            value={teamId}
-            onChange={setTeamId}
+            value={draft.teamId}
+            onChange={(teamId) => edit({ teamId })}
             teams={teams}
             teamsLoaded={teamsLoaded}
           />
@@ -840,8 +686,8 @@ function SavedRepoRow({ repo, onSaved, defaultBaseBranch, teams, teamsLoaded }: 
             </Label>
             <select
               id={`${panelId}-workload`}
-              value={workload}
-              onChange={(e) => setWorkload(e.target.value)}
+              value={draft.workload}
+              onChange={(e) => edit({ workload: e.target.value })}
               className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm sm:h-8 sm:w-72"
             >
               <option value="">Coding (default)</option>
@@ -867,8 +713,8 @@ function SavedRepoRow({ repo, onSaved, defaultBaseBranch, teams, teamsLoaded }: 
               min={1}
               step={1}
               inputMode="numeric"
-              value={concurrency}
-              onChange={(e) => setConcurrency(e.target.value)}
+              value={draft.concurrency}
+              onChange={(e) => edit({ concurrency: e.target.value })}
               placeholder="Unlimited"
               className="h-9 w-32 sm:h-8"
             />
@@ -896,8 +742,8 @@ function SavedRepoRow({ repo, onSaved, defaultBaseBranch, teams, teamsLoaded }: 
             </p>
             <Textarea
               id={`${panelId}-context`}
-              value={context}
-              onChange={(e) => setContext(e.target.value)}
+              value={draft.context}
+              onChange={(e) => edit({ context: e.target.value })}
               placeholder="e.g. Always run `npm run lint` before finishing. Use the existing design tokens in src/theme. The default base branch is develop."
               className="min-h-24"
             />
@@ -909,8 +755,8 @@ function SavedRepoRow({ repo, onSaved, defaultBaseBranch, teams, teamsLoaded }: 
           {/* The same accordion the new-task form uses, wired to this repo's
               defaults instead of a single task's settings. */}
           <AdvancedOptions
-            values={advanced}
-            onChange={(patch) => setAdvanced((v) => ({ ...v, ...patch }))}
+            values={draft.advanced}
+            onChange={(patch) => edit({ advanced: patch })}
             fields={REPO_DEFAULT_FIELDS}
             heading="Default advanced options"
             intro={
@@ -947,7 +793,7 @@ function SavedRepoRow({ repo, onSaved, defaultBaseBranch, teams, teamsLoaded }: 
                 <Button
                   variant="ghost"
                   className="h-9 flex-1 sm:h-8 sm:flex-none"
-                  onClick={reset}
+                  onClick={() => dispatch({ type: "discard" })}
                   disabled={saving}
                 >
                   <Undo2 className="size-3.5" />
@@ -1052,19 +898,41 @@ export default function RepositoriesClient() {
     };
   }, []);
 
+  const toggles = useRef(new Map<string, HTMLButtonElement>());
+  /** The card that was just saved and collapsed, until focus has moved to it. */
+  const justSavedUrl = useRef<string | null>(null);
+
+  function handleSaved(previousUrl: string, savedRepo: RepoItem) {
+    justSavedUrl.current = savedRepo.url;
+    setRepos((current) => replaceSavedRepo(current, previousUrl, savedRepo));
+    // A rename can stop the card matching the filter; don't make it vanish on save.
+    setQuery((current) => (matchesRepoQuery(savedRepo, current) ? current : ""));
+    // A new clone URL can also change what "Recently used" lists.
+    if (savedRepo.url !== previousUrl) void load();
+  }
+
+  // Collapsing removes the Save button, and with it the focus, and can leave the page scrolled
+  // past the card. Runs once the collapsed card is in the DOM (as a new row if its URL changed).
+  useEffect(() => {
+    const url = justSavedUrl.current;
+    if (!url) return;
+    justSavedUrl.current = null;
+    const toggle = toggles.current.get(url);
+    // Leave the user alone if they moved on to another card while this one was saving.
+    const active = document.activeElement;
+    if (!toggle || (active && active !== document.body && active !== toggle)) return;
+    toggle.focus({ preventScroll: true });
+    toggle.closest("[data-slot=card]")?.scrollIntoView({ block: "nearest" });
+  }, [repos]);
+
   const allSaved = useMemo(() => repos.filter((r) => r.saved), [repos]);
   const allRecent = useMemo(() => repos.filter((r) => !r.saved), [repos]);
 
   // Only worth showing a filter once the list is long enough to scroll past.
   const showFilter = !loading && repos.length > 5;
-  const q = showFilter ? query.trim().toLowerCase() : "";
-  const matches = useCallback(
-    (r: RepoItem) => !q || r.alias.toLowerCase().includes(q) || r.url.toLowerCase().includes(q),
-    [q]
-  );
-
-  const saved = allSaved.filter(matches);
-  const recent = allRecent.filter(matches);
+  const q = showFilter ? query.trim() : "";
+  const saved = allSaved.filter((r) => matchesRepoQuery(r, q));
+  const recent = allRecent.filter((r) => matchesRepoQuery(r, q));
   const noMatches = q.length > 0 && saved.length === 0 && recent.length === 0;
 
   async function addRepo() {
@@ -1073,8 +941,9 @@ export default function RepositoriesClient() {
       toast.error("Repository URL is required");
       return;
     }
-    if (newGit.gitMode === "target" && !newGit.targetBranch.trim()) {
-      toast.error("Enter the branch to push to, or pick a different \"After task completes\" option");
+    const gitError = gitDefaultsError(newGit);
+    if (gitError) {
+      toast.error(gitError);
       return;
     }
     setAdding(true);
@@ -1329,10 +1198,16 @@ export default function RepositoriesClient() {
           </div>
           <CardGrid align="start">
             {saved.map((repo) => (
-              <Card key={repo.url} className="@container gap-0 py-0">
+              // scroll-mt clears the sticky page header when a saved card is scrolled into view.
+              <Card key={repo.url} className="@container scroll-mt-20 gap-0 py-0">
                 <SavedRepoRow
                   repo={repo}
-                  onSaved={load}
+                  onSaved={handleSaved}
+                  onRemoved={load}
+                  toggleRef={(el) => {
+                    if (el) toggles.current.set(repo.url, el);
+                    else toggles.current.delete(repo.url);
+                  }}
                   defaultBaseBranch={defaultBaseBranch}
                   teams={teams}
                   teamsLoaded={teamsLoaded}
