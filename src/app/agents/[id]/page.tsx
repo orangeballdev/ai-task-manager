@@ -110,7 +110,7 @@ export default function AgentPage({ params }: { params: Promise<{ id: string }> 
         <div className="min-w-0">
           <Link href="/agents" className="text-sm text-muted-foreground hover:underline">Agents</Link>
           <h1 className="text-2xl font-semibold">{agent.name}</h1>
-          <div className="text-sm">{agent.liveStatus ? <AgentLiveStatusWord live={agent.liveStatus} agentId={agent.id} inboxCount={agent.inboxCount} reviewCount={agent.reviewCount} /> : <AgentStatusWord status={agent.status} reason={agent.statusReason} />}</div>
+          <div className="text-sm">{agent.liveStatus ? <AgentLiveStatusWord live={agent.liveStatus} agentId={agent.id} waiting={agent.waiting} reviewCount={agent.reviewCount} onOpenTab={selectTab} /> : <AgentStatusWord status={agent.status} reason={agent.statusReason} />}</div>
         </div>
         <div className="flex flex-wrap gap-2">
           <Button onClick={() => act(() => fetch(`/api/agents/${id}/wake`, { method: "POST" }), "Cycle queued — it runs within about 30 seconds")} disabled={busy || agent.status === "completed"}>

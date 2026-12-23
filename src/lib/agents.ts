@@ -1130,8 +1130,8 @@ export interface AgentLiveInput {
   statusReason?: string | null;
   /** A cycle is in flight or one of its tasks is running. */
   working: boolean;
-  /** Its Inbox items waiting on a decision: approvals, proposals, questions — not finished work to review. */
-  openInboxItems: number;
+  /** Its items waiting on a decision, each once: approvals, proposals, memory notes, flagged runs — not finished work to review. */
+  waitingItems: number;
   nextWakeAt: Date | null;
   /** The status of its most recent cycle ("failed" blocks it until a later cycle succeeds). */
   lastCycleStatus?: string | null;
@@ -1144,7 +1144,7 @@ export interface AgentLiveStatus {
   state: AgentLiveState;
   label: string;
   tone: "running" | "needs" | "blocked" | "review" | "scheduled" | "idle" | "muted";
-  /** After the status word: "Weekly budget reached", "2 in your inbox", "next run in 3h". */
+  /** After the status word: "Weekly budget reached", "2 waiting for you", "next run in 3h". */
   detail?: string;
 }
 
@@ -1152,12 +1152,13 @@ const firstClause = (s: string) => s.split(/[:\n]/)[0].trim().slice(0, 80);
 
 /**
  * The derived status of an agent: Blocked (over budget, its last cycle failed, or a connector
- * it uses isn't connected) → Working (a cycle or one of its tasks is running) → Needs you (an
- * open Inbox item from it other than finished work to review) → Idle (sleeping, with the next wake). Paused / goal-reached agents
+ * it uses isn't connected) → Working (a cycle or one of its tasks is running) → Needs you
+ * (something from it waits on a decision, in the Inbox or on its page; finished work to review
+ * doesn't count) → Idle (sleeping, with the next wake). Paused / goal-reached agents
  * are Idle with that as the detail unless something above applies.
  */
 export function deriveAgentStatus(a: AgentLiveInput, now: Date = new Date()): AgentLiveStatus {
-  const inbox = a.openInboxItems > 0 ? `${a.openInboxItems} in your inbox` : undefined;
+  const waiting = a.waitingItems > 0 ? `${a.waitingItems} waiting for you` : undefined;
   if (a.status === "blocked") {
     return { state: "blocked", label: "Blocked", tone: "blocked", detail: a.statusReason ? firstClause(a.statusReason) : "over budget" };
   }
@@ -1168,8 +1169,8 @@ export function deriveAgentStatus(a: AgentLiveInput, now: Date = new Date()): Ag
   if (a.lastCycleStatus === "failed" && !a.working) {
     return { state: "blocked", label: "Blocked", tone: "blocked", detail: a.lastCycleError ? `last cycle failed: ${firstClause(a.lastCycleError)}` : "last cycle failed" };
   }
-  if (a.working) return { state: "working", label: "Working", tone: "running", detail: inbox };
-  if (a.openInboxItems > 0) return { state: "needs_you", label: "Needs you", tone: "needs", detail: inbox };
+  if (a.working) return { state: "working", label: "Working", tone: "running", detail: waiting };
+  if (a.waitingItems > 0) return { state: "needs_you", label: "Needs you", tone: "needs", detail: waiting };
   if (a.status === "completed") return { state: "idle", label: "Idle", tone: "idle", detail: "goal reached" };
   if (a.status === "paused") return { state: "idle", label: "Idle", tone: "idle", detail: "paused" };
   return { state: "idle", label: "Idle", tone: a.nextWakeAt ? "scheduled" : "idle", detail: a.nextWakeAt ? untilText(a.nextWakeAt, now) : undefined };
@@ -1199,17 +1200,17 @@ export interface AgentShellRow {
 }
 
 /** A sidebar row from an already derived status; the needs-you dot shows for items waiting on a decision or a block. */
-export function agentShellRowFrom(a: { id: string; name: string }, s: AgentLiveStatus, openInboxItems: number): AgentShellRow {
+export function agentShellRowFrom(a: { id: string; name: string }, s: AgentLiveStatus, waitingItems: number): AgentShellRow {
   return {
     id: a.id, name: a.name, href: `/agents/${a.id}`, ...agentAvatar(a.id, a.name),
     statusLabel: s.label, tone: s.tone, detail: s.detail, state: s.state,
-    needsYou: openInboxItems > 0 || s.state === "blocked",
+    needsYou: waitingItems > 0 || s.state === "blocked",
   };
 }
 
 /** The sidebar's row for an agent: its derived status (deriveAgentStatus) + the needs-you dot. */
 export function agentShellRow(a: AgentShellInput, now: Date = new Date()): AgentShellRow {
-  return agentShellRowFrom(a, deriveAgentStatus(a, now), a.openInboxItems);
+  return agentShellRowFrom(a, deriveAgentStatus(a, now), a.waitingItems);
 }
 
 // ---------------------------------------------------------------------------------------

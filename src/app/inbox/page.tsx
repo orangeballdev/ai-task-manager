@@ -1,6 +1,6 @@
 // The Inbox: everything that needs the user — team stage approvals and tool requests, rule
-// approvals, agent proposals, memory notes, voice rules and their own
-// assistant-chat actions waiting for Approve / Reject. Items, counts, read flags and decisions
+// approvals, flagged runs, self-review suggestions, voice rules and their own assistant-chat
+// actions waiting for Approve / Reject. Items, counts, read flags and decisions
 // come from src/lib/inbox-store.ts; the interactive list / split view is InboxClient. Filters
 // (?type, ?agent, ?workload, ?repo, ?unread) are read here so a shared link opens filtered.
 import type { Metadata } from "next";

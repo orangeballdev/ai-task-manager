@@ -21,6 +21,7 @@ import {
   type PublicAgentMemory,
   type PublicMemoryNote,
 } from "@/lib/agent-memory";
+import { SHELL_REFRESH_EVENT } from "@/lib/shell";
 
 type Update = {
   capTokens?: number;
@@ -157,6 +158,7 @@ export function MemoryTab({ agentId, onChanged }: { agentId: string; onChanged?:
       setMemory(out as PublicAgentMemory);
       toast.success(ok);
       onChanged?.();
+      window.dispatchEvent(new Event(SHELL_REFRESH_EVENT)); // the Agents badge counts waiting notes
       return true;
     } finally {
       setBusy(false);
@@ -205,7 +207,7 @@ export function MemoryTab({ agentId, onChanged }: { agentId: string; onChanged?:
         <Card>
           <CardHeader><CardTitle>Waiting for approval ({memory.pending.length})</CardTitle></CardHeader>
           <CardContent className="flex flex-col gap-2 text-sm">
-            <p className="text-muted-foreground">The agent wants to remember these. They also appear in your Inbox; approved notes count toward the cap.</p>
+            <p className="text-muted-foreground">The agent wants to remember these, and uses them once you approve them. Approved notes count toward the cap.</p>
             <ul className="flex flex-col gap-2">
               {memory.pending.map((n) => {
                 const fits = memory.usage.learnedTokens + n.tokens <= memory.capTokens;
@@ -262,7 +264,7 @@ export function MemoryTab({ agentId, onChanged }: { agentId: string; onChanged?:
         <CardHeader><CardTitle>Learned notes ({memory.notes.length})</CardTitle></CardHeader>
         <CardContent className="flex flex-col gap-3 text-sm">
           {memory.notes.length === 0 ? (
-            <p className="text-muted-foreground">None yet. The agent proposes a note when it learns something worth keeping; you approve it in the Inbox.</p>
+            <p className="text-muted-foreground">None yet. The agent proposes a note when it learns something worth keeping; you approve it here.</p>
           ) : (
             <ul className="flex flex-col gap-2">
               {memory.notes.map((n) => (

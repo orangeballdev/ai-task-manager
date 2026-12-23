@@ -826,7 +826,7 @@ export function InboxClient({ initial, initialFilters = NO_INBOX_FILTERS }: { in
       <InboxIcon className="size-7 text-faint" aria-hidden="true" />
       <p className="font-[550]">{counts.all === 0 ? "You're all caught up" : filtered ? "Nothing matches these filters" : "Nothing unread"}</p>
       {counts.all === 0 ? (
-        <p className="text-sm text-muted-foreground">Approvals, chat actions, finished work to review and agent proposals show up here.</p>
+        <p className="text-sm text-muted-foreground">Approvals, chat actions and runs that flag something show up here. Tasks an agent proposes and notes it wants to remember are on its own page.</p>
       ) : !filtered ? (
         <>
           <p className="text-sm text-muted-foreground">{counts.all === 1 ? "1 item you've read still needs you." : `${counts.all} items you've read still need you.`}</p>

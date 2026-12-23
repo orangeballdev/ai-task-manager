@@ -1,10 +1,14 @@
 // The Inbox: everything that needs the user, in one list — team stage approvals and tool
 // requests (tasks awaiting_approval), approval requests raised by approval rules ("push to
 // main", "post publicly", "send a customer reply" — src/lib/approval-rules.ts), finished tasks
-// In Review, agent proposals, memory notes agents want to keep (src/lib/agent-memory.ts), the
-// caller's assistant-chat actions waiting for Approve / Reject (chat_action), runs that flagged
+// In Review, the caller's assistant-chat actions waiting for Approve / Reject (chat_action), runs that flagged
 // their result for the user (run_flag — src/lib/run-flags.ts), and (an extension point, no
 // producer yet) agent questions.
+//
+// Two kinds are waiting items without being in the Inbox: an agent's proposals and planned tasks
+// are on its page's Approvals tab, and the notes it wants to remember on its Memory tab
+// (src/lib/agent-memory.ts). placeOf() is the one rule for that. They share the item shape, the
+// decisions and the ids with everything else, but no Inbox list, count or badge includes them.
 //
 // Every item carries its workload and repo aliases (the Workload / Repository filters), and a
 // read flag per user (like email: opening marks it read, deciding removes it).
@@ -19,7 +23,8 @@
 // Adding a new kind of item (e.g. agent questions once agents can ask one): add the kind to
 // INBOX_KINDS with its type, write a builder here that returns an InboxItem, and register an
 // InboxProvider (load + decide) in src/lib/inbox-store.ts. Nothing else changes: the page,
-// the badge, the agent status and the API/MCP read the same list.
+// the badge, the agent status and the API/MCP read the same list. A kind that belongs on an
+// agent's page instead of in the Inbox also gets a line in AGENT_PAGE_KINDS.
 import { externalCallView, type ExternalCallView } from "./external-call-view";
 import { parseTaskPlan } from "./task-suggestions";
 import { awaitingApprovalIndex, parseTeamProgress } from "./team-progress";
@@ -508,7 +513,7 @@ export function proposalItem(p: InboxProposalRow, agent: InboxAgentRef | null, r
     task: null,
     workload: repos.length ? "coding" : null,
     repos,
-    href: agent ? agent.href : "/inbox",
+    href: agent ? `${agent.href}#approvals` : "/inbox",
     actions: {
       primary: { decision: "approve", label: "Approve & start", feedback: "none", done: "Approved" },
       secondary: { decision: "reject", label: "Dismiss", feedback: "optional", done: "Dismissed" },
@@ -933,12 +938,37 @@ export function filterInbox(items: InboxItem[], f: InboxFilter): InboxItem[] {
     && (!f.unread || !it.read || !!f.keep?.has(it.id)));
 }
 
+// ---------------------------------------------------------------------------------------
+// Where an item is shown
+// ---------------------------------------------------------------------------------------
+
+/** The Inbox, or a tab on the agent's page. */
+export type InboxPlace = "inbox" | "approvals" | "memory";
+
+/** Kinds that wait on the page of the agent they come from, and not in the Inbox. */
+const AGENT_PAGE_KINDS: Partial<Record<InboxKind, InboxPlace>> = { proposal: "approvals", memory_note: "memory" };
+
 /**
- * What an agent is waiting for the user to approve (the Approvals tab on its page): approvals
- * and proposals, which include the tasks a cycle planned — not finished work to review.
+ * Where an item waits for its decision. Without an agent there is no page to put it on, so a
+ * proposal left by the removed repo scans (or by a deleted agent) stays in the Inbox.
+ */
+export function placeOf(item: Pick<InboxItem, "kind" | "agent">): InboxPlace {
+  return (item.agent && AGENT_PAGE_KINDS[item.kind]) || "inbox";
+}
+
+/** Whether an item is part of the Inbox: its list, counts and badge. */
+export const isInInbox = (item: Pick<InboxItem, "kind" | "agent">): boolean => placeOf(item) === "inbox";
+
+/** Whether an item is on its agent's Approvals tab. */
+const isOnApprovalsTab = (it: InboxItem): boolean => (it.type === "approval" || it.type === "proposal") && placeOf(it) !== "memory";
+
+/**
+ * What an agent is waiting for the user to approve (the Approvals tab on its page): its proposals
+ * and planned tasks, which are only there, and its approvals, which the Inbox has too. Not
+ * finished work to review, and not memory notes (the Memory tab).
  */
 export function agentApprovals(items: InboxItem[], agentId: string): InboxItem[] {
-  return items.filter((it) => it.agent?.id === agentId && (it.type === "approval" || it.type === "proposal"));
+  return items.filter((it) => it.agent?.id === agentId && isOnApprovalsTab(it));
 }
 
 /** Whether any filter narrows the list (the header then says "3 of 12"). */
@@ -1090,12 +1120,38 @@ export function inboxSources(items: InboxItem[]): InboxSource[] {
 }
 
 /**
- * Open items per agent id: `waiting` on the user's decision (approvals, proposals, questions — the
- * "Needs you" half of the agent status) or finished work to `review`, which holds nothing up.
+ * Open items per agent id: `waiting` on the user's decision (approvals, flagged runs, questions)
+ * or finished work to `review`, which holds nothing up.
  */
 export function openItemsByAgent(items: InboxItem[], which: "waiting" | "review"): Map<string, number> {
   const m = new Map<string, number>();
   for (const it of items) if (it.agent && (it.type === "review") === (which === "review")) m.set(it.agent.id, (m.get(it.agent.id) ?? 0) + 1);
+  return m;
+}
+
+/** What waits on the user's decision for one agent. Each item is in exactly one of the parts. */
+export interface AgentWaiting {
+  total: number;
+  /** On its Approvals tab. */
+  approvals: number;
+  /** Notes on its Memory tab. */
+  memoryNotes: number;
+  /** Only in the Inbox: runs that flagged their result, questions. */
+  other: number;
+}
+
+export const NOTHING_WAITING: AgentWaiting = { total: 0, approvals: 0, memoryNotes: 0, other: 0 };
+
+/** What waits on the user per agent id, from every open item (the ones outside the Inbox too). */
+export function waitingByAgent(items: InboxItem[]): Map<string, AgentWaiting> {
+  const m = new Map<string, AgentWaiting>();
+  for (const it of items) {
+    if (!it.agent || it.type === "review") continue;
+    const cur = m.get(it.agent.id) ?? { ...NOTHING_WAITING };
+    cur.total++;
+    cur[placeOf(it) === "memory" ? "memoryNotes" : isOnApprovalsTab(it) ? "approvals" : "other"]++;
+    m.set(it.agent.id, cur);
+  }
   return m;
 }
 

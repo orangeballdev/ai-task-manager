@@ -9,7 +9,7 @@ import { loadShellAgents } from "./agents-store";
 import { loadInboxItems } from "./inbox-store";
 import { loadChatApprovals, loadRunningChats } from "./assistant-store";
 import { NO_CHAT_APPROVALS } from "./assistant-approvals";
-import { unreadCount } from "./inbox";
+import { isInInbox, unreadCount } from "./inbox";
 import { recentRowContext, recentRowStatus, type ShellData, type ShellTask } from "./shell";
 
 export type { ShellAgent, ShellData, ShellTask, ShellWorkload } from "./shell";
@@ -68,8 +68,10 @@ export function toShellTask(row: ShellTaskRow, now = new Date()): ShellTask {
  * per conversation owner, so they count only for the caller.
  */
 export async function loadShellData(userId: string | null = null): Promise<ShellData> {
-  // The caller's Inbox: shared items plus their chat actions, with their read flags.
-  const inbox = await loadInboxItems(prisma, { userId }).catch(() => []);
+  // Everything open for the caller, with their read flags: shared items, their chat actions, and
+  // what waits on the agents' own pages, which counts for the Agents badge but not the Inbox's.
+  const open = await loadInboxItems(prisma, { userId }, { agentItems: true }).catch(() => []);
+  const inbox = open.filter(isInInbox);
   const [recentRows, taskCount, enabled, agents, chatApprovals, chatRunning] = await Promise.all([
     prisma.task.findMany({
       where: { isRecurringTemplate: false },
@@ -79,7 +81,7 @@ export async function loadShellData(userId: string | null = null): Promise<Shell
     }) as Promise<ShellTaskRow[]>,
     prisma.task.count({ where: { isRecurringTemplate: false } }),
     getEnabledPlugins(prisma),
-    loadShellAgents(new Date(), undefined, inbox),
+    loadShellAgents(new Date(), undefined, open),
     loadChatApprovals(userId).catch(() => NO_CHAT_APPROVALS),
     loadRunningChats(userId).catch(() => []),
   ]);

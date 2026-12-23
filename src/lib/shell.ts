@@ -136,8 +136,9 @@ export interface ShellData {
   /** Recently updated tasks, for the command palette. */
   recent: ShellTask[];
   /**
-   * Everything that needs the user: open Inbox items for the caller (src/lib/inbox-store.ts),
-   * their pending chat actions included (chat_action items). The ⌘K palette's hint.
+   * Open Inbox items for the caller (src/lib/inbox-store.ts), their pending chat actions
+   * included (chat_action items). The ⌘K palette's hint. What waits on an agent's own page
+   * (proposals, memory notes) isn't counted here; it makes that agent `needsYou`.
    */
   needsYouCount: number;
   /**

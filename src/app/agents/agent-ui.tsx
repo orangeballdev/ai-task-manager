@@ -7,6 +7,7 @@ import Link from "next/link";
 import { Info } from "lucide-react";
 import type { StatusTone } from "@/lib/shell";
 import type { AgentLiveStatus } from "@/lib/agents";
+import { NOTHING_WAITING, type AgentWaiting } from "@/lib/inbox";
 
 const AGENT_STATUS: Record<string, { label: string; tone: StatusTone }> = {
   active: { label: "Active", tone: "running" },
@@ -38,20 +39,31 @@ export function AgentStatusWord({ status, reason }: { status: string; reason?: s
 
 /**
  * The derived live status (Working / Idle / Needs you / Blocked, deriveAgentStatus) as a coloured
- * dot + word, with its detail, and a link to the agent's Inbox items when there are any.
+ * dot + word, with its detail, and a link per place where something waits for a decision: the
+ * agent's Approvals and Memory tabs, and the Inbox for what is only there. Each item is counted
+ * in one of them. On the agent's own page `onOpenTab` switches tabs instead of navigating.
  */
-export function AgentLiveStatusWord({ live, agentId, inboxCount = 0, reviewCount = 0 }: { live: AgentLiveStatus; agentId: string; inboxCount?: number; reviewCount?: number }) {
-  // The derived detail repeats the waiting count while it needs you or works; the link says it.
-  const detail = inboxCount > 0 && (live.state === "needs_you" || live.state === "working") ? null : live.detail;
+export function AgentLiveStatusWord({ live, agentId, waiting = NOTHING_WAITING, reviewCount = 0, onOpenTab }: { live: AgentLiveStatus; agentId: string; waiting?: AgentWaiting; reviewCount?: number; onOpenTab?: (tab: "approvals" | "memory") => void }) {
+  // The derived detail repeats the waiting count while it needs you or works; the links say it.
+  const detail = waiting.total > 0 && (live.state === "needs_you" || live.state === "working") ? null : live.detail;
+  const parts: { text: string; tab?: "approvals" | "memory" }[] = [];
+  if (waiting.approvals > 0) parts.push({ text: `${waiting.approvals} waiting for approval`, tab: "approvals" });
+  if (waiting.memoryNotes > 0) parts.push({ text: `${waiting.memoryNotes} ${waiting.memoryNotes === 1 ? "note" : "notes"} to remember`, tab: "memory" });
+  if (waiting.other > 0) parts.push({ text: `${waiting.other} in your Inbox` });
   return (
     <span className="inline-flex flex-wrap items-center gap-x-1" data-state={live.state} data-testid="agent-live-status">
       <StatusWord label={live.label} tone={live.tone} />
       {detail ? <span className="text-muted-foreground">· {detail}</span> : null}
-      {inboxCount > 0 ? (
-        <span className="text-muted-foreground">
-          · <Link href={`/inbox?agent=${encodeURIComponent(agentId)}&unread=0`} className="text-status-needs hover:underline">{inboxCount} waiting for your decision</Link>
+      {parts.map((p) => (
+        <span key={p.text} className="text-muted-foreground">
+          ·{" "}
+          {p.tab && onOpenTab ? (
+            <button type="button" onClick={() => onOpenTab(p.tab!)} className="text-status-needs hover:underline">{p.text}</button>
+          ) : (
+            <Link href={p.tab ? `/agents/${encodeURIComponent(agentId)}#${p.tab}` : `/inbox?agent=${encodeURIComponent(agentId)}&unread=0`} className="text-status-needs hover:underline">{p.text}</Link>
+          )}
         </span>
-      ) : null}
+      ))}
       {reviewCount > 0 ? (
         <span className="text-muted-foreground">
           · <Link href="/tasks/kanban" className="hover:underline">{reviewCount} in review</Link>

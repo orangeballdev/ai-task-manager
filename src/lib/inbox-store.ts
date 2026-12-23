@@ -8,6 +8,10 @@
 // (loadShellAgents, listAgents), /api/v1/inbox and the MCP tools list_inbox / get_inbox_item /
 // decide_inbox_item.
 //
+// An agent's proposals and memory notes come from providers here too, but wait on the agent's
+// page (placeOf in src/lib/inbox.ts): loadInboxItems leaves them out unless asked (`agentItems`),
+// and their ids can still be read, decided and marked read.
+//
 // Most items are global; chat actions and read state are per user. Callers that show the
 // Inbox to someone pass an InboxViewer ({ userId }, null while sign-in is off); without one
 // (the agent status) chat actions are left out and nothing is marked read.
@@ -15,6 +19,7 @@ import { prisma } from "./db";
 import { agentAvatar } from "./agents";
 import { needsUser } from "./shell";
 import {
+  agentApprovals,
   applyReadState,
   chatActionItem,
   chatActionTargets,
@@ -28,6 +33,7 @@ import {
   inboxCounts,
   inboxSources,
   isInboxDecision,
+  isInInbox,
   isInboxType,
   INBOX_TYPES,
   itemsForTask,
@@ -405,14 +411,18 @@ async function agentRefs(db: Db): Promise<(id: string | null) => InboxAgentRef |
  *
  * Finished tasks to review are left out: they wait in the In Review column and hold nothing up.
  * `reviews: true` adds them (list_inbox type "review", one read by id, an agent's review count).
+ *
+ * So are the items that wait on an agent's page instead: its proposals and memory notes
+ * (placeOf). `agentItems: true` adds them (the Approvals tab, the agent status, one read by id).
+ * Filter with isInInbox before counting anything as the Inbox.
  */
-export async function loadInboxItems(db: Db = prisma, viewer: InboxViewer | null = null, opts: { reviews?: boolean } = {}): Promise<InboxItem[]> {
+export async function loadInboxItems(db: Db = prisma, viewer: InboxViewer | null = null, opts: { reviews?: boolean; agentItems?: boolean } = {}): Promise<InboxItem[]> {
   const ref = await agentRefs(db);
   const lists = await Promise.all(PROVIDERS.map((p) => p.load(ref, db, viewer).catch((err: unknown) => {
     console.error("Inbox provider failed (its items are left out):", err);
     return [] as InboxItem[];
   })));
-  const items = sortInbox(lists.flat().filter((it) => opts.reviews || it.type !== "review"));
+  const items = sortInbox(lists.flat().filter((it) => (opts.reviews || it.type !== "review") && (opts.agentItems || isInInbox(it))));
   if (!viewer) return items;
   return applyReadState(items, await loadReadMarks(db, viewer, items.map((it) => it.id)));
 }
@@ -470,14 +480,15 @@ async function loadReadMarks(db: Db, viewer: InboxViewer, ids: string[]): Promis
   return new Map(rows.map((r) => [r.itemId, r.version]));
 }
 
-/** Marks older than this whose item has left the Inbox are pruned when the viewer marks items. */
+/** Marks older than this whose item isn't open any more are pruned when the viewer marks items. */
 const READ_MARK_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 
 /**
  * Marks items read (at their current version) or unread for the viewer — the page (opening an
  * item, "Mark all as read", "Mark unread" / u), POST /api/inbox/read and /api/v1/inbox/read.
- * Ids that aren't open items are ignored. Returns how many were changed and the viewer's unread
- * count afterwards (the badge).
+ * Ids that aren't open items are ignored. Items on an agent's Approvals tab keep read marks too,
+ * but the unread count returned (the badge) is the Inbox's. Returns how many were changed and
+ * that count.
  */
 export async function markInboxRead(
   input: { ids?: unknown; read?: unknown },
@@ -489,7 +500,7 @@ export async function markInboxRead(
   }
   if (input.read !== undefined && typeof input.read !== "boolean") return fail(400, "invalid_request", "'read' must be true or false.");
   const read = input.read !== false;
-  const items = await loadInboxItems(db, viewer);
+  const items = await loadInboxItems(db, viewer, { agentItems: true });
   const byId = new Map(items.map((it) => [it.id, it]));
   const ids = [...new Set(input.ids as string[])].filter((id) => byId.has(id));
   const userKey = userPreferenceKey(viewer.userId);
@@ -505,12 +516,12 @@ export async function markInboxRead(
   } else if (ids.length) {
     await db.inboxRead.deleteMany({ where: { userKey, itemId: { in: ids } } });
   }
-  // Housekeeping: marks of items long gone from the Inbox.
+  // Housekeeping: marks of items decided long ago.
   await db.inboxRead
     .deleteMany({ where: { userKey, itemId: { notIn: items.map((it) => it.id) }, readAt: { lt: new Date(Date.now() - READ_MARK_RETENTION_MS) } } })
     .catch(() => {});
   const after = items.map((it) => (ids.includes(it.id) ? { ...it, read } : it));
-  return { ok: true, value: { updated: ids.length, ids, read, unread: unreadCount(after) } };
+  return { ok: true, value: { updated: ids.length, ids, read, unread: unreadCount(after.filter(isInInbox)) } };
 }
 
 export interface InboxListing {
@@ -587,6 +598,15 @@ export async function listInbox(
   };
 }
 
+/**
+ * GET /api/agents/{id}/approvals: what's on an agent's Approvals tab — its proposals and planned
+ * tasks (only there), and its approvals, which the Inbox lists too — with the viewer's read flags.
+ */
+export async function listAgentApprovals(agentId: string, db: Db = prisma, viewer: InboxViewer | null = null): Promise<InboxItem[]> {
+  const items = agentApprovals(await loadInboxItems(db, viewer, { agentItems: true }), agentId);
+  return attachResults(db, items, RESULT_PREVIEW_LIMIT);
+}
+
 /** Which decisions need feedback, from an item's actions ("reply" is null when it can't be replied to). */
 export function feedbackRequirements(item: InboxItem): Record<InboxDecision, "none" | "optional" | "required" | null> {
   return {
@@ -607,13 +627,14 @@ export interface InboxItemDetail {
 
 /**
  * get_inbox_item / GET /api/v1/inbox/{id}: one open item in full (body, preview, agent/task,
- * actions, read flag). Read-only: it doesn't mark the item read.
+ * actions, read flag), including an agent's proposal or memory note, which list_inbox leaves out.
+ * Read-only: it doesn't mark the item read.
  */
 export async function getInboxItem(id: unknown, db: Db = prisma, viewer: InboxViewer | null = null): Promise<InboxResult<InboxItemDetail>> {
   const parsed = parseInboxId(id);
   if (!parsed) return fail(400, "invalid_request", "'id' must be an inbox item id such as \"review:<taskId>\" (from list_inbox).");
   const key = `${parsed.kind}:${parsed.ref}`;
-  const item = (await loadInboxItems(db, viewer, { reviews: parsed.kind === "review" })).find((it) => it.id === key);
+  const item = (await loadInboxItems(db, viewer, { reviews: parsed.kind === "review", agentItems: true })).find((it) => it.id === key);
   if (!item) {
     if (parsed.kind === "chat_action") {
       const a = await db.assistantAction.findUnique({ where: { id: parsed.ref }, select: { status: true } }).catch(() => null);
@@ -677,7 +698,7 @@ export async function inboxItemSubject(id: unknown, db: Db = prisma): Promise<{ 
   return { taskId: null, agentId: null };
 }
 
-/** How many open items there are for the viewer. */
+/** How many items are open in the viewer's Inbox. */
 export async function countInbox(db: Db = prisma, viewer: InboxViewer | null = null): Promise<number> {
   return (await loadInboxItems(db, viewer)).length;
 }
@@ -685,7 +706,8 @@ export async function countInbox(db: Db = prisma, viewer: InboxViewer | null = n
 /**
  * Carry out a decision on one item: `approve` (the item's primary action — Approve, Retry,
  * Mark done, Accept), `reject` (Request changes, Decline, Dismiss) or `reply` (a message to the
- * task's agent). `feedback` is the notes / reason / reply text; some actions require it.
+ * task's agent). `feedback` is the notes / reason / reply text; some actions require it. Works for
+ * every kind, the ones shown on an agent's page (proposal, memory_note) included.
  */
 export async function decideInboxItem(
   input: { id?: unknown; decision?: unknown; feedback?: unknown },
