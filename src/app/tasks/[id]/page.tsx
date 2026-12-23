@@ -10,6 +10,7 @@ import {
   ListTree, SquareTerminal, Tag, Users, Eye, StickyNote, Clapperboard, Database,
   Package, Settings2, Brain, SlidersHorizontal, ShieldCheck, Flag,
 } from "lucide-react";
+import { hasOpenFlag } from "@/lib/run-flags";
 import { openRunFlagForTask } from "@/lib/run-flags-store";
 import { taskMemoryStats } from "@/lib/repo-memory";
 import { taskPreferenceStats } from "@/lib/user-preferences";
@@ -220,7 +221,7 @@ export default async function TaskDetailPage({ params, searchParams }: { params:
   }
 
   // The run flagged its result for the user (src/lib/run-flags.ts): its reason, as a banner.
-  const openFlag = task.flagLevel ? await openRunFlagForTask(prisma, task.id).catch(() => null) : null;
+  const openFlag = hasOpenFlag(task) ? await openRunFlagForTask(prisma, task.id).catch(() => null) : null;
 
   const TERMINAL_STATUSES_FOR_DURATION = ["completed", "no_changes", "failed", "killed", "timedout"] as const;
   // In Review <-> Done is the one board move a user makes by hand (same rule as the

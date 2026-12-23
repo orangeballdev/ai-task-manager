@@ -223,7 +223,7 @@ describe("Inbox items (REST/MCP)", () => {
     assert.equal(again.ok, false);
   });
 
-  it("dismissing closes it too; replying keeps it open", async () => {
+  it("dismissing closes it too; a refused (empty) reply keeps it open", async () => {
     const t = await newRun();
     writeFlag({ level: "attention", reason: "Slow queries" });
     const { flag } = await collect(t);

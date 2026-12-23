@@ -719,6 +719,8 @@ export async function sendTaskMessage(
         prSummary: null,
       },
     });
+    // The reply answers whatever the finished run flagged, so its flag is dealt with.
+    await resolveTaskRunFlags(prisma, id, "Replied to the task");
     await prisma.taskLog.create({ data: { taskId: id, content: logText, level: "user" } });
     if (settingsLog) await prisma.taskLog.create({ data: { taskId: id, content: settingsLog, level: "system" } });
     return { ok: true, value: { mode: "requeued" } };
@@ -778,6 +780,7 @@ export async function requestTaskChanges(id: string, description: string): Promi
     },
     include: { repos: true },
   });
+  await resolveTaskRunFlags(prisma, id, "Requested changes");
   recordTaskReview(id, "changes_requested");
   // The owning agent sees the comment in its next cycle and its weekly self-review (never blocks).
   void recordAgentFeedback(id, "changes_requested", "user", text);
@@ -1166,6 +1169,8 @@ export async function reviewTaskFiles(
   } else if (result.allApproved) {
     data.reviewStatus = "done";
   }
+  // Before the update, so the task it returns no longer carries the flag.
+  if (requeue || data.reviewStatus === "done") await resolveTaskRunFlags(prisma, id, requeue ? "Requested changes" : "Marked done via file review");
   const updated = await prisma.task.update({ where: { id }, data, include: { repos: true } });
   if (requeue) {
     recordTaskReview(id, "changes_requested");

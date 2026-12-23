@@ -27,13 +27,12 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import type { Task } from "@/lib/types";
-import { isHiddenOnBoard } from "@/lib/kanban-column";
+import { isHiddenOnBoard, taskPollMs } from "@/lib/kanban-column";
 import { toast } from "sonner";
 import { confirm, confirmWithOption } from "@/components/ui/confirm-dialog";
 import { deleteOutputsOption } from "@/components/delete-outputs-option";
 import { getAnalytics } from "@/components/WebAnalytics";
 
-const ACTIVE_STATUSES = new Set(["pending", "running", "paused", "throttled", "awaiting_approval"]);
 const FILTERABLE_STATUSES = ["completed", "no_changes", "failed", "killed", "timedout"] as const;
 const TERMINAL_STATUSES = new Set(["completed", "no_changes", "failed", "killed", "timedout"]);
 const PINNED_STORAGE_KEY = "pinned-tasks";
@@ -158,9 +157,7 @@ export function TaskList({ initialTasks, viewMode = "list" }: { initialTasks: Ta
   }, []);
 
   useEffect(() => {
-    const hasActive = tasks.some((t) => ACTIVE_STATUSES.has(t.status));
-    if (!hasActive) return;
-    const interval = setInterval(refreshTasks, 5000);
+    const interval = setInterval(refreshTasks, taskPollMs(tasks));
     return () => clearInterval(interval);
   }, [tasks, refreshTasks]);
 

@@ -38,8 +38,13 @@ export interface AIProvider {
  */
 export function getDisplayStatus(task: { status: TaskStatus | string; isEnabled: boolean; toolRequest?: string | null }): TaskStatus {
   if (!task.isEnabled && task.status === "pending") return "backlog";
-  if (task.status === "awaiting_approval" && toolRequestIsInstalling(task.toolRequest)) return "installing_tools";
+  if (isInstallingTools(task)) return "installing_tools";
   return task.status as TaskStatus;
+}
+
+/** Parked on a tool request the user has already approved: downloading, not waiting for them. */
+export function isInstallingTools(task: { status: string; toolRequest?: string | null }): boolean {
+  return task.status === "awaiting_approval" && toolRequestIsInstalling(task.toolRequest);
 }
 
 function toolRequestIsInstalling(raw: string | null | undefined): boolean {

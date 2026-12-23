@@ -501,8 +501,10 @@ describe("Inbox updates", () => {
     await store.processQueuedCycle(woke.value.id, deps());
     const { taskId } = await prisma.agentCycle.findUnique({ where: { id: woke.value.id } });
     await prisma.runFlag.create({ data: { taskId, level: "urgent", reason: "The site is down.", key: "site-down", status: "open" } });
-    await finishTask(taskId, "failed");
+    // The run finished with its flag, but wrote no actions, so the cycle counts as failed.
+    await finishTask(taskId, "completed");
     await store.finalizeCycle(woke.value.id, deps());
+    assert.equal((await prisma.agentCycle.findUnique({ where: { id: woke.value.id } })).status, "failed");
     assert.equal((await updates()).items.length, 0);
   });
 

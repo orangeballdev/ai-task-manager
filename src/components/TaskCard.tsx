@@ -7,6 +7,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Tooltip } from "@/components/ui/tooltip";
 import { StatusBadge } from "./StatusBadge";
+import { NeedsAttentionBadge } from "./NeedsAttentionBadge";
 import type { Task } from "@/lib/types";
 import { getDisplayStatus } from "@/lib/types";
 import { workloadBadge } from "@/lib/workloads";
@@ -260,6 +261,7 @@ export function TaskCard({ task, onDelete, onRetry, onResume, onRunNow, onToggle
                   {task.title}
                 </span>
                 <StatusBadge status={getDisplayStatus(task)} />
+                <NeedsAttentionBadge task={task} />
                 <WorkloadBadge workload={task.workload} />
                 <HiddenBadge task={task} />
                 {!task.reviewOnly && <WaitingReasonBadge reason={task.waitingReason} />}
@@ -326,6 +328,7 @@ export function TaskCard({ task, onDelete, onRetry, onResume, onRunNow, onToggle
                   {task.title}
                 </span>
                 <StatusBadge status={getDisplayStatus(task)} />
+                <NeedsAttentionBadge task={task} />
                 <WorkloadBadge workload={task.workload} />
                 <HiddenBadge task={task} />
                 {!task.reviewOnly && <WaitingReasonBadge reason={task.waitingReason} />}

@@ -331,7 +331,8 @@ model Task {
   agentId               String?
   // "attention" | "urgent" while this task holds an open RunFlag (the run flagged its result for
   // the user — src/lib/run-flags.ts). Keeps a finished task in In Review, even a no_changes one,
-  // until the flag is dealt with; null otherwise. Kept in step with RunFlag by run-flags-store.ts.
+  // until the flag is dealt with or the task runs again; null otherwise. Kept in step with RunFlag
+  // by run-flags-store.ts. Read it through hasOpenFlag(), which also checks the status.
   flagLevel             String?
   agent                 Agent?      @relation(fields: [agentId], references: [id], onDelete: SetNull)
   runFlags              RunFlag[]

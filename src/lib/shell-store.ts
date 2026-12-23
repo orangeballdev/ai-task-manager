@@ -28,6 +28,8 @@ const SHELL_TASK_SELECT = {
   scheduledFor: true,
   isEnabled: true,
   fileReviews: true,
+  flagLevel: true,
+  toolRequest: true,
   updatedAt: true,
   repos: { select: { alias: true } },
 } as const;
@@ -43,6 +45,8 @@ type ShellTaskRow = {
   scheduledFor: Date | null;
   isEnabled: boolean;
   fileReviews: string | null;
+  flagLevel: string | null;
+  toolRequest: string | null;
   updatedAt: Date;
   repos: { alias: string }[];
 };

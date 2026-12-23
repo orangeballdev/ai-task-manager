@@ -35,6 +35,16 @@ test("awaiting_approval reads 'Needs you' in orange and gets the blue dot", () =
   assert.deepEqual(recentRowStatus(t({ status: "awaiting_approval" }), NOW), { label: "Needs you", tone: "needs", needsYou: true });
 });
 
+test("an approved tool request that is installing reads 'Running', not 'Needs you'", () => {
+  const installing = t({ status: "awaiting_approval", toolRequest: JSON.stringify({ status: "installing" }) });
+  assert.deepEqual(recentRowStatus(installing, NOW), { label: "Running", tone: "running", needsYou: false });
+  assert.equal(needsUser(t({ status: "awaiting_approval", toolRequest: JSON.stringify({ status: "failed" }) })), true);
+});
+
+test("a flagged run that changed nothing is still In review, as on the board", () => {
+  assert.deepEqual(recentRowStatus(t({ status: "no_changes", flagLevel: "attention" }), NOW), { label: "In review", tone: "review", needsYou: true });
+});
+
 test("running work is green, no dot", () => {
   assert.deepEqual(recentRowStatus(t({ status: "running" }), NOW), { label: "Running", tone: "running", needsYou: false });
   assert.equal(recentRowStatus(t({ status: "installing_tools" }), NOW).tone, "running");

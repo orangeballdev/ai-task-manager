@@ -21,7 +21,7 @@ import { resolvePrHost, createPullRequest, findOpenPullRequest, commentOnPullReq
 import { syncTaskPRStatuses } from "../lib/pr-sync";
 import { parsePRUrls } from "../lib/git-urls";
 import { decidePrAction, decidePushAction } from "../lib/pr-decision";
-import { REVIEW_PR_MARKER } from "../lib/review-pr";
+import { REBASE_MARKER, REVIEW_PR_MARKER } from "../lib/review-pr";
 import { pollPrReviewIntegrations, postPolledReview } from "../lib/pr-review-runtime";
 import { reportIssueTaskOutcomes } from "../lib/issue-tasks-runtime";
 import { issueForTask } from "../lib/pr-review-store";
@@ -120,7 +120,7 @@ import {
 import { latestRunStart } from "../lib/run-history-runtime";
 import { isInternalPlanningRun } from "../lib/approval-rules";
 import { buildRunFlagPromptSection } from "../lib/run-flags";
-import { collectRunFlag, type CollectedRunFlag } from "../lib/run-flags-store";
+import { closeStaleRunFlags, collectRunFlag, settleEarlierRunFlags, type CollectedRunFlag } from "../lib/run-flags-store";
 import { buildLibraryPrompt, buildLibrarySaveSection, libraryFilesForWorkload, LIBRARY_SAVE_FILE, LIBRARY_SAVE_PROCESSED_FILE, parseLibrarySaveRequests } from "../lib/library";
 import { getLibraryDir, libraryFilePath, listLibraryFiles, presentOnDisk, saveLibraryFileFromPath } from "../lib/library-store";
 import { HEARTBEAT_INTERVAL_MS, HEARTBEAT_PING_MS, HEARTBEAT_STALE_MS, runnableWorkloads } from "../lib/capabilities";
@@ -950,6 +950,8 @@ async function runTaskOnce(taskId: string) {
     console.log(`Task ${taskId} was claimed by another worker (or is no longer queued) — skipping.`);
     return;
   }
+  const isRebaseOnly = task.context?.includes(REBASE_MARKER);
+  const isReviewPr = task.context?.includes(REVIEW_PR_MARKER);
   // Earlier runs' lines stay in the log (retries and follow-ups keep it, see
   // src/lib/run-history.ts), so "this run's" result / test plan is read from here on.
   let runStartedAt = new Date(Date.now() - 1);
@@ -1000,6 +1002,18 @@ async function runTaskOnce(taskId: string) {
   const { defaultBaseBranch: gitDefaultBaseBranch } = await loadGitProviderSettings();
 
   await ensureWorkspace(taskId);
+
+  // Whatever an earlier run flagged for the user is settled now that the agent works on the task
+  // again. Not for a push-only run (it finishes the previous run and may still raise its flag) or
+  // a maintenance pass over finished work.
+  let droppedFlagReason: string | null = null;
+  if (!approvedPush && !isRebaseOnly && !isReviewPr) {
+    try {
+      droppedFlagReason = (await settleEarlierRunFlags(prisma, taskId, getWorkspacePath(taskId), (m, level) => log(taskId, m, level ?? "system"))).droppedReason;
+    } catch (err) {
+      await log(taskId, `Couldn't close the earlier run's flag: ${err instanceof Error ? err.message : String(err)}`, "error");
+    }
+  }
 
   const isFileOutput = isFileBasedOutput(task.outputType);
   // File, design and inline-result tasks all treat repos as read-only context —
@@ -1272,8 +1286,6 @@ async function runTaskOnce(taskId: string) {
     }
   }
 
-  const isRebaseOnly = task.context?.includes("## Make Branch Mergeable");
-  const isReviewPr = task.context?.includes(REVIEW_PR_MARKER);
   const promptTask = isRebaseOnly
     ? { ...task, context: effectiveContext, description: "Follow the instructions in the Context section exactly. Do nothing else." }
     : isReviewPr && isReadOnly
@@ -1694,7 +1706,7 @@ async function runTaskOnce(taskId: string) {
   // How to flag the result for the user (.needs-attention.json, read after a successful run by
   // collectRunFlag()), so a finding from a run that changed nothing doesn't sit unseen in Done.
   // Not for maintenance passes or an agent's planning cycles. See src/lib/run-flags.ts.
-  const runFlagPrompt = isRebaseOnly || isReviewPr || isInternalPlanningRun(task.labels) ? "" : buildRunFlagPromptSection(getWorkspacePath(taskId));
+  const runFlagPrompt = isRebaseOnly || isReviewPr || isInternalPlanningRun(task.labels) ? "" : buildRunFlagPromptSection(getWorkspacePath(taskId), droppedFlagReason);
   // Approval rules: which actions this task must ask the user for (and how), and — once — what
   // the user decided about what it asked. See src/lib/approval-gates-runtime.ts.
   let approvalSections: string[] = [];
@@ -3439,6 +3451,10 @@ async function main() {
   // agent + global rules, saved-repo cleanup), before any task's approval gates run.
   // Idempotent; rule reads in the app run it too (src/lib/repo-settings-removal-runtime.ts).
   await ensureRepoSettingsRemoved().catch((err) => console.error("Converting repository approval rules failed:", err));
+  // Tasks left with a "Needs attention" chip from before a re-run closed the flag. Idempotent.
+  await closeStaleRunFlags(prisma)
+    .then((n) => { if (n > 0) console.log(`Closed ${n} stale flag(s) on tasks that have run again since.`); })
+    .catch((err) => console.error("Closing stale run flags failed:", err));
   // Liveness ping on its own timer, not the poll loop, so a slow pass through the loop
   // (recurring tasks, a long DB call) can't make this worker look gone to the others.
   const pingTimer = setInterval(() => {

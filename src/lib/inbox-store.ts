@@ -353,7 +353,7 @@ const chatActionProvider: InboxProvider = {
 
 // Runs that flagged their result for the user (.needs-attention.json — src/lib/run-flags.ts).
 // Open until marked dealt with or dismissed; neither does anything else. Reply sends the task a
-// follow-up (it runs again) and leaves the flag open.
+// follow-up: it runs again, which closes the flag (settleEarlierRunFlags()).
 const runFlagProvider: InboxProvider = {
   kinds: ["run_flag"],
   async load(agentRef, db) {

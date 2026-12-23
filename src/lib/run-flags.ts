@@ -3,7 +3,7 @@
 // The agent writes `.needs-attention.json` at the workspace root ({ level, reason, key? }); after a
 // successful run the worker records it as a RunFlag (src/lib/run-flags-store.ts), which shows in
 // the Inbox (kind run_flag) and keeps the task in In Review — even a no_changes one, which would
-// otherwise go straight to Done — until the user marks it dealt with.
+// otherwise go straight to Done — until the user marks it dealt with or the task runs again.
 //
 // Flagging only informs: it never approves anything, changes a task's permissions or starts work.
 //
@@ -114,9 +114,20 @@ export function planRunFlag(run: { taskId: string; scheduleId: string | null; ke
   return { kind: "create" };
 }
 
-/** Whether a task holds an open flag (Task.flagLevel), which keeps it out of Done. */
-export function hasOpenFlag(task: { flagLevel?: string | null }): boolean {
-  return isRunFlagLevel(task.flagLevel);
+/**
+ * The statuses in which a flag waits for the user. It's about the finished run's result, so once
+ * the task is queued, running, parked on a request or cancelled there's nothing left to deal with.
+ */
+export const RUN_FLAG_TASK_STATUSES = ["completed", "no_changes"] as const;
+
+/**
+ * Whether a task holds an open flag (Task.flagLevel) that waits for the user, which keeps it out
+ * of Done. The status counts too: however the task came to move on (a reply, a retry, an approval,
+ * a cancel, the worker by itself), its old flag stops showing at once. The row itself is closed
+ * when the next run starts (settleEarlierRunFlags()).
+ */
+export function hasOpenFlag(task: { status: string; flagLevel?: string | null }): boolean {
+  return isRunFlagLevel(task.flagLevel) && (RUN_FLAG_TASK_STATUSES as readonly string[]).includes(task.status);
 }
 
 /** "Urgent" / "Needs attention". */
@@ -135,13 +146,19 @@ export function runFlagSubjectPrefix(level: string): string {
   return level === "urgent" ? "[Urgent] " : "[Needs attention] ";
 }
 
-/** "## Flagging your result for the user" — appended to every run's system prompt (not rebase/PR-review/planning runs). */
-export function buildRunFlagPromptSection(workspacePath: string): string {
+/**
+ * "## Flagging your result for the user" — appended to every run's system prompt (not rebase/
+ * PR-review/planning runs). `droppedReason` is a flag the previous run wrote that was never
+ * raised (settleEarlierRunFlags()), so the agent can raise it again if it still holds.
+ */
+export function buildRunFlagPromptSection(workspacePath: string, droppedReason?: string | null): string {
   const file = `${workspacePath.replace(/\/+$/, "")}/${RUN_FLAG_FILE}`;
   return `## Flagging your result for the user
 A run that changes no code is filed as done without anyone looking at it. If you found something the user needs to know or act on (a serious problem you can't fix, or you couldn't check what you were asked to check, e.g. the monitoring data was unreadable), flag it so it reaches their Inbox:
 - Write \`${file}\` (outside every repo, so it's never committed): \`{"level": "urgent", "reason": "Checkout error rate is 12% since 03:00 and still rising", "key": "checkout-errors"}\`.
 - \`level\` is \`attention\` or \`urgent\` (urgent only when it can't wait). \`reason\` is one or two plain sentences, at most ${MAX_RUN_FLAG_REASON_CHARS} characters. \`key\` is optional: a short lowercase name for the problem, kept the same on every run, so a scheduled task raising it again updates the open item instead of adding another.
 - Never flag a routine "all is well" or a normal result. Put the details in your final message as usual; the flag only points the user at it.
-- Flagging only tells the user. It doesn't approve anything, change what this task may do or start any other work.`;
+- Don't flag something you're already asking for through an approval or tool request: that request reaches the user by itself, and the flag would still be there after they've decided.
+- Flagging only tells the user. It doesn't approve anything, change what this task may do or start any other work.${droppedReason ? `
+- Your previous run on this task wrote this flag, but it paused or stopped before the user saw it, so it was dropped: "${droppedReason}". The user may have dealt with it since. If it still holds when you finish, write the file again.` : ""}`;
 }

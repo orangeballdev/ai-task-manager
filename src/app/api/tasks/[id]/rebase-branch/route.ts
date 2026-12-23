@@ -3,9 +3,8 @@ import { prisma } from "@/lib/db";
 import { detectDefaultBranch } from "@/lib/git";
 import { getRepoDest } from "@/lib/workspace";
 import fs from "fs";
+import { REBASE_MARKER } from "@/lib/review-pr";
 import { REVIEW_ONLY_RUN_REFUSAL } from "@/lib/review-only";
-
-const REBASE_SECTION_HEADER = "## Make Branch Mergeable";
 
 /**
  * POST /api/tasks/[id]/rebase-branch
@@ -52,7 +51,7 @@ export async function POST(_req: NextRequest, { params }: { params: Promise<{ id
 
   const ciFailing = task.ciStatus === "failing";
 
-  const rebaseInstruction = `${REBASE_SECTION_HEADER}
+  const rebaseInstruction = `${REBASE_MARKER}
 This task's branch (\`${task.branchName}\`) currently can't be merged${ciFailing ? " — it has merge conflicts and/or failing CI checks" : " because the upstream base branch has moved ahead"}. Before doing anything else this run:
 
 1. For each repo below, fetch the base branch and rebase this branch onto it (\`git fetch origin <base> && git rebase origin/<base>\`).
@@ -64,7 +63,7 @@ ${ciFailing ? "5" : "4"}. Once the rebase is complete, all conflicts are resolve
 
   // Replace a previous rebase-request section if one exists, so repeated clicks don't accumulate.
   const existingContext = task.context ?? "";
-  const sectionRegex = new RegExp(`${REBASE_SECTION_HEADER}[\\s\\S]*?(?=\\n##\\s|$)`);
+  const sectionRegex = new RegExp(`${REBASE_MARKER}[\\s\\S]*?(?=\\n##\\s|$)`);
   const newContext = sectionRegex.test(existingContext)
     ? existingContext.replace(sectionRegex, rebaseInstruction)
     : [existingContext.trim(), rebaseInstruction].filter(Boolean).join("\n\n");

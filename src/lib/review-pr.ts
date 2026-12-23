@@ -10,6 +10,14 @@
  */
 export const REVIEW_PR_MARKER = "## Review PR";
 
+/** Heads the context section the "Make branch mergeable" action adds (rebase-only run). */
+export const REBASE_MARKER = "## Make Branch Mergeable";
+
+/** A maintenance pass over finished work (rebase only, or a PR review) rather than a run of the task itself. */
+export function isMaintenanceRun(context: string | null | undefined): boolean {
+  return Boolean(context && (context.includes(REBASE_MARKER) || context.includes(REVIEW_PR_MARKER)));
+}
+
 export function buildReviewPrContext(branchName: string): string {
   return `${REVIEW_PR_MARKER}
 This is a review pass over your own prior work, continuing on the existing branch \`${branchName}\` and its open pull request.

@@ -77,15 +77,15 @@ export const APPROVALS_DOC = {
     "changed no code goes straight to Done, where nobody looks. With one:",
   flagged: [
     "an item lands in your [Inbox](/inbox) (type **Flagged**) with the run's reason, its result and a link to the task. **Urgent** flags come first;",
-    "the task stays in **In Review** on the board, even when it made no changes, with a *Needs attention* or *Urgent* badge;",
+    "the task stays in **In Review** on the board, even when it made no changes, with a *Needs attention* or *Urgent* badge. The badge also marks tasks waiting for your approval, and goes as soon as nothing on the task waits for you;",
     "email and Slack notifications say the run was flagged. A flagged run is emailed even when emails for completed tasks are off (email notifications themselves must be on);",
     "if the same scheduled task raises the same problem again while its flag is still open, that item is updated (and shows how many runs raised it) instead of a new one being added every day.",
   ],
   flaggedAfter:
     "**Mark as dealt with** (or **Dismiss**) closes the item, and a run that made no changes then moves on to Done. Marking " +
     "the task done on the board does the same. Closing it does nothing else, and flagging can't approve anything, change a " +
-    "task's permissions or start other work. **Reply** sends the task a follow-up, which runs it again and leaves the flag " +
-    "open. Agents are told to flag only what you need to know or do, never a routine \"all is well\": they write a small " +
+    "task's permissions or start other work. **Reply** sends the task a follow-up, which runs it again and closes the flag; " +
+    "so does re-running it or requesting changes. The new run can flag its own result. Agents are told to flag only what you need to know or do, never a routine \"all is well\": they write a small " +
     "`.needs-attention.json` file with the level (`attention` or `urgent`) and a reason of at most 300 characters, and the " +
     "app ignores a file that isn't exactly that. Only you can close a flag: a task run can't, through MCP or otherwise. Over " +
     "the API it's `GET /api/v1/inbox?type=flagged` and `POST /api/v1/inbox/decide` with id `run_flag:<id>`; over MCP, " +

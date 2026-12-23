@@ -18,13 +18,13 @@ const fail = (status: 400 | 404, code: "invalid_request" | "not_found", message:
 /** The task columns Recent needs (status word, context, previews). */
 export const RECENT_TASK_SELECT = {
   id: true, title: true, workload: true, status: true, reviewStatus: true, prUrl: true, prUrls: true, prNumber: true,
-  targetBranch: true, scheduledFor: true, isEnabled: true, fileReviews: true, updatedAt: true,
+  targetBranch: true, scheduledFor: true, isEnabled: true, fileReviews: true, flagLevel: true, toolRequest: true, updatedAt: true,
   repos: { select: { alias: true, branch: true } },
 } as const;
 
 export interface RecentTaskRow {
   id: string; title: string; workload: string | null; status: string; reviewStatus: string | null; prUrl: string | null; prUrls: string | null;
-  prNumber: number | null; targetBranch: string | null; scheduledFor: Date | null; isEnabled: boolean; fileReviews: string | null; updatedAt: Date;
+  prNumber: number | null; targetBranch: string | null; scheduledFor: Date | null; isEnabled: boolean; fileReviews: string | null; flagLevel: string | null; toolRequest: string | null; updatedAt: Date;
   repos: { alias: string; branch: string | null }[];
 }
 

@@ -6,7 +6,7 @@
 import { CONNECTORS_ENABLED } from "./connectors/registry";
 import { columnFor } from "./kanban-column";
 import { parseFileReviews } from "./file-review";
-import type { Task } from "./types";
+import { isInstallingTools, type Task } from "./types";
 import { normalizeEffort, type TaskEffort } from "./effort";
 
 // ---------------------------------------------------------------------------------------
@@ -40,11 +40,15 @@ export interface ShellTaskInput {
   scheduledFor?: Date | string | null;
   isEnabled?: boolean;
   fileReviews?: string | null;
+  /** An open flag keeps a finished run in In Review (src/lib/run-flags.ts). */
+  flagLevel?: string | null;
+  /** Tells an approved tool request (installing) from one still waiting for the user. */
+  toolRequest?: string | null;
 }
 
 /** True when the task can't move without the user: awaiting a decision, or finished and unreviewed. */
 export function needsUser(task: ShellTaskInput): boolean {
-  if (task.status === "awaiting_approval") return true;
+  if (task.status === "awaiting_approval") return !isInstallingTools(task);
   return isUnreviewedInReview(task);
 }
 
@@ -72,7 +76,7 @@ function formatScheduled(when: Date, now: Date): string {
  */
 export function recentRowStatus(task: ShellTaskInput, now: Date = new Date()): { label: string; tone: StatusTone; needsYou: boolean } {
   const needsYou = needsUser(task);
-  switch (task.status) {
+  switch (isInstallingTools(task) ? "installing_tools" : task.status) {
     case "awaiting_approval":
       return { label: "Needs you", tone: "needs", needsYou };
     case "running":

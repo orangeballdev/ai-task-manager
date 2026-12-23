@@ -20,7 +20,7 @@ import {
 } from "@dnd-kit/core";
 import { SortableContext, verticalListSortingStrategy, arrayMove, useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { AlertTriangle, ArrowRight, Bot, Check, CheckSquare, ChevronDown, ChevronRight, CircleDashed, Copy, ExternalLink, Eye, EyeOff, Filter, Flag, FolderOpen, GitBranch, GitFork, GitMerge, Loader2, MessageSquarePlus, MinusCircle, Pause, PlayCircle, RefreshCw, RotateCcw, Search, Settings2, Square, Tag, Trash2, X } from "lucide-react";
+import { AlertTriangle, ArrowRight, Bot, Check, CheckSquare, ChevronDown, ChevronRight, CircleDashed, Copy, ExternalLink, Eye, EyeOff, Filter, FolderOpen, GitBranch, GitFork, GitMerge, Loader2, MessageSquarePlus, MinusCircle, Pause, PlayCircle, RefreshCw, RotateCcw, Search, Settings2, Square, Tag, Trash2, X } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -49,8 +49,8 @@ import { useIsMobile } from "@/hooks/useIsMobile";
 import { toggleKanbanColumnCollapsed, useCollapsedKanbanColumns } from "@/lib/use-layout-preferences";
 import type { Task } from "@/lib/types";
 import { comparePriorityThenPosition } from "@/lib/priority";
-import { hasOpenFlag, runFlagLevelLabel } from "@/lib/run-flags";
-import { canHideInColumn, columnFor, hasNothingToReview, isAgentCycleOnBoard, isAwaitingApproval, isHiddenOnBoard, visibleOnBoard, type ColumnKey } from "@/lib/kanban-column";
+import { NeedsAttentionBadge } from "./NeedsAttentionBadge";
+import { canHideInColumn, columnFor, hasNothingToReview, isAgentCycleOnBoard, isAwaitingApproval, isHiddenOnBoard, taskPollMs, visibleOnBoard, type ColumnKey } from "@/lib/kanban-column";
 import { githubCommitUrl, readReviewMetadata, shortSha } from "@/lib/review-only";
 import { beginDelete, endDelete } from "@/lib/delete-lock";
 import { confirmAndDeleteTask } from "@/components/delete-task";
@@ -101,8 +101,6 @@ class ModalAwareTouchSensor extends TouchSensor {
     },
   ];
 }
-
-const ACTIVE_STATUSES = new Set(["pending", "running", "paused", "throttled", "awaiting_approval"]);
 
 const COLUMNS: { key: ColumnKey; title: string }[] = [
   { key: "todo", title: "To Do" },
@@ -1068,15 +1066,7 @@ function KanbanCard({ task, column: col, onRequestChange, onUpdateStatus, onReba
                 </span>
               )}
               {task.hasConflict && !hasConflicts && <ConflictBadge message={task.conflictMessage} />}
-              {hasOpenFlag(task) && (
-                <span
-                  title="The run flagged its result for your attention. It stays here until you mark it as dealt with in the Inbox (or mark the task done)."
-                  className={`inline-flex items-center gap-1 text-xs px-1.5 py-0.5 rounded-full ${task.flagLevel === "urgent" ? "bg-status-bad-bg text-status-bad" : "bg-status-needs-bg text-status-needs"}`}
-                >
-                  <Flag className="size-3" />
-                  {runFlagLevelLabel(task.flagLevel ?? "")}
-                </span>
-              )}
+              <NeedsAttentionBadge task={task} />
               {task.noChanges && <NoChangesBadge />}
               <WorkloadBadge workload={task.workload} />
               {!reviewOnly && <WaitingReasonBadge reason={task.waitingReason} />}
@@ -1830,10 +1820,8 @@ export function KanbanBoard({ tasks: initialTasks, initialWorkload, workloads: e
   };
 
   useEffect(() => {
-    const hasActive = tasks.some((t) => ACTIVE_STATUSES.has(t.status));
-    // An agent's board always polls: the agent adds tasks by itself.
-    if (!hasActive && !agentId) return;
-    const interval = setInterval(refreshTasks, 5000);
+    // An agent's board always polls quickly: the agent adds tasks by itself.
+    const interval = setInterval(refreshTasks, agentId ? 5000 : taskPollMs(tasks));
     return () => clearInterval(interval);
   }, [tasks, refreshTasks, agentId]);
 
@@ -1855,13 +1843,6 @@ export function KanbanBoard({ tasks: initialTasks, initialWorkload, workloads: e
     document.addEventListener("mousedown", handler);
     return () => document.removeEventListener("mousedown", handler);
   }, [searchOpen, searchQuery]);
-
-  useEffect(() => {
-    const hasActive = tasks.some((t) => ACTIVE_STATUSES.has(t.status));
-    if (!hasActive) return;
-    const interval = setInterval(refreshTasks, 5000);
-    return () => clearInterval(interval);
-  }, [tasks, refreshTasks]);
 
   // Focus the search box as soon as it expands
   useEffect(() => {

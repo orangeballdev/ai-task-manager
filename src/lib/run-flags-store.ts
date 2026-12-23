@@ -1,18 +1,23 @@
 // Flagged runs, DB half (pure rules in src/lib/run-flags.ts): the worker's collectRunFlag() after a
 // successful run, the Inbox's loadOpenRunFlags(), and resolving a flag — from the Inbox
 // (resolveRunFlagById(), via resolveRunFlag() in task-actions.ts) or by marking its task done
-// (resolveTaskRunFlags()). Task.flagLevel mirrors "this task holds an open flag" so the board can
-// place it without a join; every write here keeps the two in step.
+// or replying (resolveTaskRunFlags()), or by the task running again (settleEarlierRunFlags(), where
+// every retry, approval and automatic resume ends up). Task.flagLevel mirrors "this task holds an
+// open flag" so the board can place it without a join; every write here keeps the two in step.
 import fs from "fs";
 import path from "path";
 import {
+  MAX_RUN_FLAG_FILE_BYTES,
   RUN_FLAG_FILE,
   RUN_FLAG_PROCESSED_FILE,
+  RUN_FLAG_TASK_STATUSES,
   parseRunFlagFile,
   planRunFlag,
   runFlagKey,
   type RunFlagLevel,
 } from "./run-flags";
+import { isMaintenanceRun } from "./review-pr";
+import { latestRunStart } from "./run-history-runtime";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Db = any;
@@ -119,14 +124,17 @@ export async function recordRunFlag(
   return { id: row.id, level, reason, count: row.count, repeated: plan.kind === "update" };
 }
 
-/** Open flags, most recently raised first (the Inbox sorts urgent ones to the top). */
+/** An open flag that waits for the user: the DB form of hasOpenFlag(), so the Inbox and the board agree. */
+const WAITING_FLAG_WHERE = { status: "open", task: { status: { in: [...RUN_FLAG_TASK_STATUSES] } } };
+
+/** Flags waiting for the user, most recently raised first (the Inbox sorts urgent ones to the top). */
 export async function loadOpenRunFlags(db: Db, take = 200): Promise<RunFlagRow[]> {
-  return db.runFlag.findMany({ where: { status: "open" }, orderBy: [{ lastRaisedAt: "desc" }], take });
+  return db.runFlag.findMany({ where: WAITING_FLAG_WHERE, orderBy: [{ lastRaisedAt: "desc" }], take });
 }
 
-/** The open flag a task holds, if any (notifications). */
+/** The flag of this task that waits for the user, if any (the task page, notifications). */
 export async function openRunFlagForTask(db: Db, taskId: string): Promise<RunFlagRow | null> {
-  return db.runFlag.findFirst({ where: { taskId, status: "open" }, orderBy: { lastRaisedAt: "desc" } });
+  return db.runFlag.findFirst({ where: { taskId, ...WAITING_FLAG_WHERE }, orderBy: { lastRaisedAt: "desc" } });
 }
 
 export type RunFlagResolution = "dealt_with" | "dismissed";
@@ -154,7 +162,11 @@ export async function resolveRunFlagById(
   return { flag: await db.runFlag.findUnique({ where: { id } }), alreadyClosed: false };
 }
 
-/** Marking a task done deals with the flags it holds (the board, review_task, the Inbox's review item). */
+/**
+ * Closes every flag a task holds, and its Task.flagLevel with them. The one way a flag is closed
+ * other than by its own Inbox item: marking the task done, replying, requesting changes, and the
+ * task running again (settleEarlierRunFlags()).
+ */
 export async function resolveTaskRunFlags(db: Db, taskId: string, via: string): Promise<number> {
   const r = await db.runFlag.updateMany({
     where: { taskId, status: "open" },
@@ -162,6 +174,64 @@ export async function resolveTaskRunFlags(db: Db, taskId: string, via: string): 
   });
   if (r.count > 0) await db.task.update({ where: { id: taskId }, data: { flagLevel: null } }).catch(() => {});
   return r.count;
+}
+
+/**
+ * Called by the worker once it has claimed a task and the agent is about to work on it again,
+ * whatever queued it: a reply, a retry, requested changes, an approval or tool request that was
+ * decided (anywhere), or the task carrying on by itself. What an earlier run flagged is about a
+ * result that's being replaced:
+ * - its open flags are closed (the new run raises one of its own if something still needs the user);
+ * - a `.needs-attention.json` it left behind is put aside. A run that parks for a decision or stops
+ *   early never gets to collectRunFlag(), so without this the next run would raise that flag after
+ *   the user had already decided. Returns its reason, for the prompt (buildRunFlagPromptSection()).
+ */
+export async function settleEarlierRunFlags(db: Db, taskId: string, workspacePath: string, log: Log): Promise<{ closed: number; droppedReason: string | null }> {
+  const closed = await resolveTaskRunFlags(db, taskId, "Task ran again");
+  if (closed > 0) await log("Closed the earlier run's flag, because the task is running again.", "system");
+  const file = path.join(workspacePath, RUN_FLAG_FILE);
+  if (!fs.existsSync(file)) return { closed, droppedReason: null };
+  let droppedReason: string | null = null;
+  try {
+    if (fs.statSync(file).size <= MAX_RUN_FLAG_FILE_BYTES) droppedReason = parseRunFlagFile(fs.readFileSync(file, "utf8")).flag?.reason ?? null;
+  } catch { /* unreadable: nothing to pass on */ }
+  fs.renameSync(file, path.join(workspacePath, RUN_FLAG_PROCESSED_FILE));
+  if (droppedReason) await log(`Put aside a flag the earlier run wrote but never raised: ${droppedReason}`, "system");
+  return { closed, droppedReason };
+}
+
+/**
+ * Worker start-up: corrects tasks left with a stale flag from before settleEarlierRunFlags()
+ * existed. Closes each open flag whose task has started a run since it was raised, and clears a
+ * Task.flagLevel with no open flag behind it. Idempotent, and safe beside other workers: a flag
+ * raised by the current run is newer than that run's start. Maintenance runs (rebase, PR review)
+ * don't replace the result, so their tasks are left alone. Neither write touches updatedAt, which
+ * orders the board and Recent.
+ */
+export async function closeStaleRunFlags(db: Db): Promise<number> {
+  const open: (RunFlagRow & { task: { context: string | null } })[] = await db.runFlag.findMany({
+    where: { status: "open" },
+    include: { task: { select: { context: true } } },
+  });
+  let closed = 0;
+  for (const f of open) {
+    if (isMaintenanceRun(f.task.context)) continue;
+    const started = await latestRunStart(db, f.taskId);
+    if (!started || started <= f.lastRaisedAt) continue;
+    const r = await db.runFlag.updateMany({
+      where: { id: f.id, status: "open", lastRaisedAt: f.lastRaisedAt },
+      data: { status: "dealt_with", resolvedAt: new Date(), resolvedVia: "Task ran again" },
+    });
+    closed += r.count;
+  }
+  const mirrored: { id: string; updatedAt: Date }[] = await db.task.findMany({
+    where: { flagLevel: { not: null }, runFlags: { none: { status: "open" } } },
+    select: { id: true, updatedAt: true },
+  });
+  for (const t of mirrored) {
+    await db.task.updateMany({ where: { id: t.id, runFlags: { none: { status: "open" } } }, data: { flagLevel: null, updatedAt: t.updatedAt } });
+  }
+  return closed;
 }
 
 async function clearTaskFlagIfNoneOpen(db: Db, taskId: string): Promise<void> {

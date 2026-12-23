@@ -410,7 +410,7 @@ export function runFlagItem(f: InboxRunFlagRow, task: InboxTaskRow | null, agent
     body: [
       f.reason,
       `${from} flagged its result as ${urgent ? "urgent" : "needing your attention"}.${repeat}`,
-      "Mark it as dealt with once you've handled it. That only closes this item: it doesn't approve, re-run or start anything.",
+      "Mark it as dealt with once you've handled it. That only closes this item: it doesn't approve, re-run or start anything. Replying runs the task again, which closes it too.",
     ].join("\n\n"),
     preview: null,
     createdAt: iso(f.lastRaisedAt),

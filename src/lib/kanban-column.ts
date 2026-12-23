@@ -1,7 +1,7 @@
 import { isInternalPlanningRun } from "./approval-rules";
 import { parsePRUrls } from "./git-urls";
-import { hasOpenFlag } from "./run-flags";
-import type { Task } from "./types";
+import { hasOpenFlag, type RunFlagLevel } from "./run-flags";
+import { isInstallingTools, type Task } from "./types";
 
 export type ColumnKey = "todo" | "in_progress" | "in_review" | "done";
 
@@ -44,7 +44,7 @@ export function columnFor(task: Task): ColumnKey | null {
   // A finished run that flagged its result for the user stays In Review until the flag is dealt
   // with — even a no_changes run, which would otherwise go straight to Done below. Marking it
   // done (reviewStatus "done", above) resolves the flag too (resolveTaskRunFlags()).
-  if (hasOpenFlag(task) && (task.status === "completed" || task.status === "no_changes")) return "in_review";
+  if (hasOpenFlag(task)) return "in_review";
   // No-change runs with no open PR go straight to Done and stay there — this has to be
   // checked before the manual reviewStatus override below, otherwise a retried task
   // whose earlier run was put In Review keeps showing up there with nothing to review.
@@ -135,4 +135,24 @@ export function visibleOnBoard(tasks: Task[], visibility: boolean | BoardVisibil
   return tasks.filter(
     (t) => (showHidden || !isHiddenOnBoard(t)) && (showScheduled || !isScheduledOnBoard(t, now)),
   );
+}
+
+/**
+ * The "Needs attention" / "Urgent" chip on a task card, or null. Derived from what is open right
+ * now, never remembered: a request the task is parked on (approval, tool request or team stage — it
+ * stays awaiting_approval until the last one is decided, wherever that happens), or a finished
+ * run's open flag. An approved tool request that is still installing waits for nobody.
+ */
+export function attentionChip(task: { status: string; flagLevel?: string | null; toolRequest?: string | null }): { level: RunFlagLevel; reason: "request" | "flag" } | null {
+  if (task.status === "awaiting_approval") return isInstallingTools(task) ? null : { level: "attention", reason: "request" };
+  return hasOpenFlag(task) ? { level: task.flagLevel as RunFlagLevel, reason: "flag" } : null;
+}
+
+/**
+ * How often the board and task list refetch: quickly while something is moving or waiting for the
+ * user (it may be handled in the Inbox, Slack or over the API), slowly otherwise, so a request on
+ * an idle board still turns up without a reload.
+ */
+export function taskPollMs(tasks: Parameters<typeof attentionChip>[0][]): number {
+  return tasks.some((t) => ACTIVE_STATUSES.has(t.status) || t.status === "awaiting_approval" || attentionChip(t)) ? 5_000 : 30_000;
 }

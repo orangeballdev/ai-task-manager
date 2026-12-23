@@ -110,6 +110,11 @@ function boardTask(p: Partial<Task> = {}): Task {
 describe("board placement", () => {
   it("unflagged runs behave exactly as before", () => {
     assert.equal(hasOpenFlag(boardTask()), false);
+    assert.equal(hasOpenFlag(boardTask({ flagLevel: "urgent" })), true);
+    // It's about a finished result: a task that moved on, however it did, shows no flag.
+    for (const status of ["pending", "running", "awaiting_approval", "killed", "failed"] as const) {
+      assert.equal(hasOpenFlag(boardTask({ flagLevel: "urgent", status })), false, status);
+    }
     assert.equal(columnFor(boardTask()), "done");
     assert.equal(columnFor(boardTask({ reviewStatus: "in_review" })), "done");
     assert.equal(columnFor(boardTask({ status: "completed" })), "in_review");

@@ -46,6 +46,7 @@ import { applyCycleMemory, loadMemoryBlock, memorySummaryFor } from "./agent-mem
 import { blockedUpdateText, failedUpdateText, failureKey, sameUpdate } from "./agent-updates";
 import { feedbackByTask, recordInstructionVersion, refreshStaleSuggestions, selfReviewTick, type ReviewCall } from "./agent-self-review-store";
 import { daysPerCycleFor } from "./agent-memory-store";
+import { openRunFlagForTask } from "./run-flags-store";
 import { allPrsMerged } from "./agent-self-review";
 import {
   ACTIONS_FILE,
@@ -236,7 +237,7 @@ async function inboxUpdateFor(row: any, db: Db): Promise<Record<string, unknown>
   });
   const [known, flagged] = await Promise.all([
     db.agentCycle.findFirst({ where: { agentId: row.agentId, id: { not: row.id }, updateKey, ...(lastGood ? { finishedAt: { gt: lastGood.finishedAt } } : {}) }, select: { id: true } }),
-    row.taskId ? db.runFlag.findFirst({ where: { taskId: row.taskId, status: "open" }, select: { id: true } }) : null,
+    row.taskId ? openRunFlagForTask(db, row.taskId) : null,
   ]);
   return known || flagged ? { updateKey } : { updateKey, update: failedUpdateText(row.error), updateKind: "failed" };
 }

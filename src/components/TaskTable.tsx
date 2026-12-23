@@ -10,6 +10,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, Columns3, GitFork, Layers, PlayCircle, Star, Tag } from "lucide-react";
 import { StatusBadge } from "@/components/StatusBadge";
+import { NeedsAttentionBadge } from "@/components/NeedsAttentionBadge";
 import { PriorityBadge } from "@/components/PriorityBadge";
 import { buttonVariants } from "@/components/ui/button";
 import {
@@ -109,6 +110,7 @@ function Cell({ task, column, pinned, queuePosition }: { task: Task; column: Tab
       return (
         <span className="inline-flex items-center gap-1.5">
           <StatusBadge status={getDisplayStatus(task)} />
+          <NeedsAttentionBadge task={task} />
           {queuePosition !== undefined && (
             <span className="text-xs text-muted-foreground tabular-nums" title="Position in the run queue">#{queuePosition}</span>
           )}
