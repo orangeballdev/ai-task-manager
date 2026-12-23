@@ -134,7 +134,7 @@ describe("list_inbox and get_inbox_item", () => {
     const { countInbox, listAgentApprovals, markInboxRead } = await import("../inbox-store");
     const { loadShellData } = await import("../shell-store");
     const agent = await newAgent();
-    const proposal = await newProposal(null);
+    const proposal = await newProposal(agent.id);
     const planned = await prisma.taskProposal.create({
       data: { repoUrl: "", repoKey: "", title: "Planned", description: "Do it.", rationale: "Next step.", agentId: agent.id, taskPlan: "{}" },
     });
@@ -226,7 +226,7 @@ describe("task results", () => {
       { taskId: stage.id, level: "info", content: "Old answer", createdAt: new Date(t0 - 4000) },
       { taskId: stage.id, level: "system", content: "Resuming task: Ship", createdAt: new Date(t0 - 3000) },
     ] });
-    const proposal = await newProposal(agent.id);
+    const proposal = await newProposal(null);
 
     const r = await call("list_inbox", {});
     assert.equal(r.isError, false, r.text);
