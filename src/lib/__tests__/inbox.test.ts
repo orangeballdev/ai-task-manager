@@ -127,7 +127,7 @@ describe("items from rows", () => {
   });
 
   it("an agent's proposals wait on its Approvals tab and its notes on its Memory tab; the rest is the Inbox", () => {
-    const proposal = (agent: typeof AGENT | null) => proposalItem({ id: "p1", title: "Add tests", description: "d", rationale: "r", size: "s", category: "tests", repoAlias: null, repoUrl: "u", agentId: agent?.id ?? null, createdAt: NOW }, agent);
+    const proposal = (agent: typeof AGENT | null) => proposalItem({ id: "p1", title: "Add tests", description: "d", rationale: "r", size: "s", category: "tests", repoAlias: "api", repoUrl: "u", agentId: agent?.id ?? null, createdAt: NOW }, agent);
     const note = memoryNoteItem({ id: "mn1", agentId: "ag1", text: "Use pnpm.", reason: null, createdAt: NOW, usedTokens: 0, capTokens: 2000 }, AGENT, 3);
     const rule = ruleApprovalItem({ id: "rq", action: "public_post", actionLabel: "x", phase: "during_run", title: "t", details: null, reason: "r", onReject: "n", requestedAt: NOW }, null, AGENT);
     const [stage] = itemsForTask(task({ id: "t2", status: "awaiting_approval", reviewStatus: null, teamProgress: progress }), AGENT);

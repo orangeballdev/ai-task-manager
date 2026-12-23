@@ -503,7 +503,7 @@ describe("memory", () => {
     const { listInbox, decideInboxItem } = await import("../inbox-store");
     const inbox = await listInbox();
     assert.ok(inbox.ok);
-    assert.equal(inbox.value.items.some((i) => i.kind === "memory_note"), false, "it waits on the Memory tab, not in the Inbox");
+    assert.equal(inbox.ok && inbox.value.items.some((i) => i.kind === "memory_note"), false, "it waits on the Memory tab, not in the Inbox");
     const item = { id: `memory_note:${proposed.data.note.id}` };
     const details = await call("get_agent", { id: a.id });
     assert.deepEqual([details.data.memory.pending, details.data.waiting], [1, { total: 1, approvals: 0, memoryNotes: 1, other: 0 }]);
