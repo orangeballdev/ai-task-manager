@@ -526,3 +526,11 @@ test("the pending bar: hidden with nothing pending; a count with Review and Appr
   assert.equal(renderToStaticMarkup(<PendingSendHint hint={null} />), "");
   assert.match(renderToStaticMarkup(<PendingSendHint hint={pendingSendHint(2, true)} />), /2 actions above are still waiting/);
 });
+
+test("a connected server's arguments keep their line breaks in the card", () => {
+  const html = renderToStaticMarkup(
+    <ConfirmationCard action={pendingAction({ toolName: "call_connected_tool", summary: { title: "Publish post on blog", lines: ["Server: blog", "Tool: publish_post", "body:\n  | one\n  | two"], destructive: false, count: 1 } })} />,
+  );
+  assert.match(html, /Server: blog/);
+  assert.match(html, /whitespace-pre-wrap[^>]*>body:\n {2}\| one\n {2}\| two/);
+});

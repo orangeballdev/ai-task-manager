@@ -17,7 +17,7 @@
  * same image as the worker in the Docker/Helm deployments.
  *
  * The same sessions carry agent runs' calls through the MCP relay (openMcpSession(), used by
- * src/lib/mcp-relay-runtime.ts).
+ * src/lib/mcp-relay-runtime.ts) and the assistant chat's (src/lib/connected-servers-runtime.ts).
  */
 import { httpFetch } from "./http-fetch";
 import { spawn } from "child_process";
@@ -57,12 +57,38 @@ export interface McpSessionOptions {
   /** stdio only: working directory and base environment of the command (default: this process's). */
   cwd?: string;
   env?: NodeJS.ProcessEnv;
+  /** Give up on an answer larger than this instead of holding it in memory (default: no limit). */
+  maxResponseBytes?: number;
+}
+
+function tooLarge(max: number): McpTestError {
+  return new McpTestError(`The server's answer was too large (over ${Math.round(max / 1_000_000)} MB). Ask it for less data.`);
+}
+
+/** The whole body as text, given up on once it passes `max` bytes. */
+async function readText(res: Response, max?: number): Promise<string> {
+  if (!max || !res.body) return res.text();
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let out = "";
+  let size = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) return out + decoder.decode();
+      size += value.byteLength;
+      if (size > max) throw tooLarge(max);
+      out += decoder.decode(value, { stream: true });
+    }
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
 }
 
 /** Opens a session over the server's transport. The caller sends `initialize` and closes it. */
 export async function openMcpSession(server: McpServerConfig, signal: AbortSignal, opts: McpSessionOptions = {}): Promise<McpSession> {
   if (server.transport === "stdio") return openStdioSession(server, signal, opts);
-  return server.transport === "sse" ? openSseSession(server, signal) : openHttpSession(server, signal);
+  return server.transport === "sse" ? openSseSession(server, signal, opts.maxResponseBytes) : openHttpSession(server, signal, opts.maxResponseBytes);
 }
 
 const CLIENT_INFO = { name: "ai-task-manager", version: "1.0.0" };
@@ -118,7 +144,8 @@ export async function testMcpServer(server: McpServerConfig, timeoutMs = MCP_TES
   }
 }
 
-function toTestError(err: unknown): McpTestError {
+/** Any failure as a message fit for the user ("Couldn't connect: …"). */
+export function toTestError(err: unknown): McpTestError {
   if (err instanceof McpTestError) return err;
   const e = err as Error & { cause?: { code?: string; message?: string } };
   const cause = e?.cause?.code || e?.cause?.message;
@@ -175,6 +202,12 @@ function openStdioSession(server: McpServerConfig, signal: AbortSignal, opts: Mc
   });
   child.stdout.on("data", (d: string) => {
     buffer += d;
+    if (opts.maxResponseBytes && buffer.length > opts.maxResponseBytes) {
+      buffer = "";
+      failAll(tooLarge(opts.maxResponseBytes));
+      child.kill("SIGTERM");
+      return;
+    }
     let nl: number;
     while ((nl = buffer.indexOf("\n")) !== -1) {
       const line = buffer.slice(0, nl).trim();
@@ -231,7 +264,7 @@ function openStdioSession(server: McpServerConfig, signal: AbortSignal, opts: Mc
 // Streamable HTTP
 // ---------------------------------------------------------------------------
 
-function openHttpSession(server: McpServerConfig, signal: AbortSignal): McpSession {
+function openHttpSession(server: McpServerConfig, signal: AbortSignal, maxBytes?: number): McpSession {
   const url = server.url!;
   let sessionId: string | null = null;
   let protocolVersion: string | null = null;
@@ -248,7 +281,7 @@ function openHttpSession(server: McpServerConfig, signal: AbortSignal): McpSessi
   const post = async (msg: JsonRpcMessage) => {
     const res = await httpFetch(url, { method: "POST", headers: headers(), body: JSON.stringify(msg), signal });
     if (!res.ok) {
-      const body = await res.text().catch(() => "");
+      const body = await readText(res, maxBytes).catch(() => "");
       throw describeHttpFailure(res.status, res.headers.get("www-authenticate"), body);
     }
     const sid = res.headers.get("mcp-session-id");
@@ -263,9 +296,9 @@ function openHttpSession(server: McpServerConfig, signal: AbortSignal): McpSessi
       const type = res.headers.get("content-type") ?? "";
       let msg: JsonRpcMessage | null = null;
       if (type.includes("text/event-stream")) {
-        msg = await readSseResponse(res, id);
+        msg = await readSseResponse(res, id, maxBytes);
       } else {
-        const text = await res.text();
+        const text = await readText(res, maxBytes);
         try {
           const parsed = JSON.parse(text);
           msg = Array.isArray(parsed) ? parsed.find((m) => m?.id === id) ?? null : parsed;
@@ -296,15 +329,18 @@ function openHttpSession(server: McpServerConfig, signal: AbortSignal): McpSessi
 }
 
 /** Read an SSE response body until the JSON-RPC message answering `id` arrives. */
-async function readSseResponse(res: Response, id: number): Promise<JsonRpcMessage | null> {
+async function readSseResponse(res: Response, id: number, maxBytes?: number): Promise<JsonRpcMessage | null> {
   if (!res.body) return null;
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
   const parser = createSseParser();
+  let size = 0;
   try {
     for (;;) {
       const { done, value } = await reader.read();
       if (done) return null;
+      size += value.byteLength;
+      if (maxBytes && size > maxBytes) throw tooLarge(maxBytes);
       for (const ev of parser.push(decoder.decode(value, { stream: true }))) {
         if (ev.event !== "message") continue;
         try {
@@ -322,11 +358,11 @@ async function readSseResponse(res: Response, id: number): Promise<JsonRpcMessag
 // Legacy SSE (HTTP+SSE, protocol 2024-11-05)
 // ---------------------------------------------------------------------------
 
-async function openSseSession(server: McpServerConfig, signal: AbortSignal): Promise<McpSession> {
+async function openSseSession(server: McpServerConfig, signal: AbortSignal, maxBytes?: number): Promise<McpSession> {
   const url = server.url!;
   const res = await httpFetch(url, { method: "GET", headers: { ...server.headers, Accept: "text/event-stream" }, signal });
   if (!res.ok) {
-    const body = await res.text().catch(() => "");
+    const body = await readText(res, maxBytes).catch(() => "");
     throw describeHttpFailure(res.status, res.headers.get("www-authenticate"), body);
   }
   if (!res.body) throw new McpTestError("The server returned an empty event stream.");
@@ -339,12 +375,15 @@ async function openSseSession(server: McpServerConfig, signal: AbortSignal): Pro
   let endpointReject: (e: Error) => void = () => {};
   const endpoint = new Promise<string>((resolve, reject) => { endpointResolve = resolve; endpointReject = reject; });
   let closed = false;
+  let size = 0;
 
   void (async () => {
     try {
       for (;;) {
         const { done, value } = await reader.read();
         if (done) break;
+        size += value.byteLength;
+        if (maxBytes && size > maxBytes) throw tooLarge(maxBytes);
         for (const ev of parser.push(decoder.decode(value, { stream: true }))) {
           if (ev.event === "endpoint") {
             try { endpointResolve(new URL(ev.data.trim(), url).toString()); } catch { endpointReject(new McpTestError(`Invalid endpoint announced: ${ev.data}`)); }
@@ -381,7 +420,7 @@ async function openSseSession(server: McpServerConfig, signal: AbortSignal): Pro
       signal,
     });
     if (!r.ok) {
-      const body = await r.text().catch(() => "");
+      const body = await readText(r, maxBytes).catch(() => "");
       throw describeHttpFailure(r.status, r.headers.get("www-authenticate"), body);
     }
     await r.body?.cancel().catch(() => {});

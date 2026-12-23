@@ -140,6 +140,11 @@ export function rowAuthType(row: Pick<McpServerRow, "authType" | "transport">): 
   return row.transport !== "stdio" && row.authType === "oauth" ? "oauth" : "none";
 }
 
+/** Whether connecting to the server uses stored credentials: what a `use_secret` rule on `mcp:<name>` covers. */
+export function mcpServerCarriesCredentials(row: Pick<McpServerRow, "authType" | "headers" | "env">): boolean {
+  return row.authType === "oauth" || Object.keys(parseStringRecord(row.headers)).length > 0 || Object.keys(parseStringRecord(row.env)).length > 0;
+}
+
 /** OAuth state for the API: whether it's signed in and until when, never the tokens. */
 export function publicOAuthState(row: McpServerRow): PublicMcpOAuthState | null {
   if (rowAuthType(row) !== "oauth") return null;

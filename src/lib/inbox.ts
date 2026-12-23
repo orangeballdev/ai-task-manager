@@ -29,7 +29,7 @@
 // InboxProvider (load + decide) in src/lib/inbox-store.ts. Nothing else changes: the page,
 // the badge, the agent status and the API/MCP read the same list. A kind that belongs on an
 // agent's page instead of in the Inbox also gets a line in AGENT_PAGE_KINDS.
-import { externalCallView, type ExternalCallView } from "./external-call-view";
+import { CALL_CONNECTED_TOOL, externalCallView, LIST_CONNECTED_TOOLS, type ExternalCallView } from "./external-call-view";
 import { parseTaskPlan } from "./task-suggestions";
 import { awaitingApprovalIndex, parseTeamProgress } from "./team-progress";
 import { parseToolRequestState, type ToolRequestItem } from "./agent-packages";
@@ -891,6 +891,8 @@ export function chatActionItem(a: InboxChatActionRow, facets: { workload: string
   const href = `/chat?c=${encodeURIComponent(a.conversation.id)}`;
   const shown = lines.slice(0, 3).join(" · ");
   const n = summary.count > 1 ? summary.count : null;
+  // A call to a connected server: its arguments are shown exactly as they'd be sent, not as Markdown.
+  const outside = a.toolName === CALL_CONNECTED_TOOL || a.toolName === LIST_CONNECTED_TOOLS;
   return {
     id: `chat_action:${a.id}`,
     kind: "chat_action",
@@ -899,7 +901,7 @@ export function chatActionItem(a: InboxChatActionRow, facets: { workload: string
     title: summary.title,
     summary: clip(`${shown ? `${shown}${lines.length > 3 ? ` · +${lines.length - 3} more` : ""}. ` : ""}From “${convTitle}”.`, SUMMARY_LIMIT),
     body: [
-      lines.length ? `${destructive ? "What will be deleted or changed (can't be undone)" : "What will happen"}:\n${lines.map((l) => `- ${l}`).join("\n")}` : null,
+      lines.length ? `${destructive ? "What will be deleted or changed (can't be undone)" : "What will happen"}:\n${outside ? verbatimBlock(lines.join("\n")) : lines.map((l) => `- ${l}`).join("\n")}` : null,
       `Prepared by the assistant in “${convTitle}” (${CHAT_SOURCE_LABEL[a.conversation.source] ?? "chat"}). Approving runs it and posts the result back into that conversation; rejecting changes nothing.`,
     ].filter(Boolean).join("\n\n"),
     preview: lines.length ? { kind: "text", label: destructive ? "Will delete / change" : "Will do", text: clip(lines.slice(0, 8).join("\n") + (lines.length > 8 ? `\n… and ${lines.length - 8} more` : ""), 900) } : null,

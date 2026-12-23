@@ -9,6 +9,7 @@
 // seq seen (turnCursor() / nextTurnCursor() skip anything already applied).
 import type { DisplayMessage, ToolResultView, ActionSummary } from "./assistant";
 import { toolResultView } from "./assistant";
+import { CALL_CONNECTED_TOOL, LIST_CONNECTED_TOOLS } from "./external-call-view";
 import { EFFORT_LEVELS, normalizeEffort, type TaskEffort } from "./effort";
 import { modelSupportsEffort } from "./models";
 
@@ -452,10 +453,24 @@ function fallbackLabels(name: string): [string, string] {
   return [`Running ${words}`, `Ran ${words}`];
 }
 
-export function toolCallLabel(call: Pick<ChatToolCall, "name" | "status" | "result">): string {
-  const [running, done] = TOOL_LABELS[call.name] ?? fallbackLabels(call.name);
+/** Rows for connected servers name the server and the tool ("Used get_stats on analytics"). */
+function connectedLabels(name: string, input: unknown): [string, string] | null {
+  if (name !== LIST_CONNECTED_TOOLS && name !== CALL_CONNECTED_TOOL) return null;
+  const i = input && typeof input === "object" ? (input as Record<string, unknown>) : {};
+  const server = typeof i.server === "string" ? i.server.trim() : "";
+  if (name === LIST_CONNECTED_TOOLS) {
+    return server ? [`Looking up tools on ${server}`, `Looked up tools on ${server}`] : ["Looking up connected servers", "Looked up connected servers"];
+  }
+  const what = `${typeof i.tool === "string" && i.tool ? i.tool : "a tool"} on ${server || "a connected server"}`;
+  return [`Using ${what}`, `Used ${what}`];
+}
+
+export function toolCallLabel(call: Pick<ChatToolCall, "name" | "status" | "result"> & { input?: unknown }): string {
+  const connected = connectedLabels(call.name, call.input);
+  const [running, done] = connected ?? TOOL_LABELS[call.name] ?? fallbackLabels(call.name);
   if (call.status === "running") return `${running}…`;
   if (call.status === "error") return `${running} failed`;
+  if (call.result?.awaitingActionId && connected) return `${running} — waiting for your approval`;
   if (call.result?.awaitingActionId) return call.name === "create_tasks" ? "Prepared tasks for your approval" : `${done} — waiting for your approval`;
   if (call.name === "create_tasks" && call.result) {
     const n = call.result.tasks.length;

@@ -8,7 +8,7 @@
 // DELETE clears the conversation's history (see clearConversationHistory()).
 import { NextRequest, NextResponse } from "next/server";
 import { assistantToolContext, backgroundTurnResponse, callerUserId } from "@/lib/assistant-http";
-import { clearConversationHistory, conversationDetail, findConversation } from "@/lib/assistant-store";
+import { chatMayUseConnectedServers, clearConversationHistory, conversationDetail, findConversation } from "@/lib/assistant-store";
 import { cancelAssistantTurn } from "@/lib/assistant-runtime";
 import { deleteConversationFiles } from "@/lib/assistant-attachments-store";
 import { prepareChatMessage, runChatMessageTurn } from "@/lib/assistant-send";
@@ -28,7 +28,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
   const prepared = await prepareChatMessage(conversation, userId, body);
   if (!prepared.ok) return NextResponse.json({ error: prepared.message }, { status: prepared.status });
-  const ctx = await assistantToolContext(req, userId);
+  const ctx = { ...(await assistantToolContext(req, userId)), connectedServers: chatMayUseConnectedServers(conversation) };
 
   // Usage is traced around the background turn, so it's counted whether or not anyone watches.
   return backgroundTurnResponse(req, (onTurnStarted) => runChatMessageTurn(prepared.value, ctx, onTurnStarted));

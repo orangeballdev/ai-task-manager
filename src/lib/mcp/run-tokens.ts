@@ -15,23 +15,13 @@
  */
 import { prisma } from "@/lib/db";
 import type { McpServerConfig } from "@/lib/mcp-servers";
-import { extractBearerToken, generateMcpToken, hashMcpToken, MCP_TOKEN_PREFIX } from "./tokens";
+import { candidateTokens, generateMcpToken, hashMcpToken } from "./tokens";
 
 /** A run token outlives any task timeout; it's deleted when the run ends anyway. */
 export const RUN_TOKEN_TTL_MS = 48 * 3_600_000;
 
-const TOKEN_IN_TEXT = new RegExp(`${MCP_TOKEN_PREFIX}[0-9a-f]{48}`, "g");
-
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Db = any;
-
-/** Candidate secrets in one string: a `Bearer …` value, and any `tm_mcp_…` token inside it. */
-export function candidateTokens(value: string): string[] {
-  const out = new Set<string>(value.match(TOKEN_IN_TEXT) ?? []);
-  const bearer = extractBearerToken(value);
-  if (bearer) out.add(bearer);
-  return [...out];
-}
 
 /**
  * Swap this app's tokens in `servers` for per-run tokens of `taskId`. Returns the rewritten

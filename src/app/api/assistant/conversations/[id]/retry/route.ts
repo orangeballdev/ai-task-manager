@@ -3,7 +3,7 @@
 // (see …/messages/route.ts). Optional body: { providerId, model, effort } as for a message.
 import { NextRequest, NextResponse } from "next/server";
 import { assistantToolContext, backgroundTurnResponse, callerUserId, resolveAssistantModel, traceAssistant } from "@/lib/assistant-http";
-import { conversationHistory, findConversation } from "@/lib/assistant-store";
+import { chatMayUseConnectedServers, conversationHistory, findConversation } from "@/lib/assistant-store";
 import { AssistantBusyError, NothingToRetryError, isConversationBusy, retryAssistantTurn } from "@/lib/assistant-runtime";
 
 export const dynamic = "force-dynamic";
@@ -23,7 +23,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     typeof body.effort === "string" ? body.effort : conversation.effort,
   );
   if (!resolved.ok) return NextResponse.json({ error: resolved.message }, { status: 400 });
-  const ctx = await assistantToolContext(req, userId);
+  const ctx = { ...(await assistantToolContext(req, userId)), connectedServers: chatMayUseConnectedServers(conversation) };
 
   return backgroundTurnResponse(req, (onTurnStarted) =>
     traceAssistant({ resolved: resolved.value, conversationId: id, userId, kind: "message" }, (telemetry) =>

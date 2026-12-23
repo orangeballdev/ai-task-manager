@@ -11,7 +11,7 @@
  */
 import { registerConnectorRun } from "./connectors/mcp-host-runtime";
 import { MCP_TEST_PROTOCOL_VERSION, type McpServerConfig } from "./mcp-servers";
-import { McpRpcError, openMcpSession, type McpSession } from "./mcp-server-check";
+import { McpRpcError, openMcpSession, type McpSession, type McpSessionOptions } from "./mcp-server-check";
 import { createMcpRelay, type RelayDeps, type RelayUpstream } from "./mcp-relay";
 
 const CONNECT_TIMEOUT_MS = 60_000;
@@ -24,7 +24,12 @@ export interface RelayOptions {
   env?: NodeJS.ProcessEnv;
 }
 
-function createUpstream(server: McpServerConfig, opts: RelayOptions): { get(): Promise<RelayUpstream>; close(): Promise<void> } {
+export interface UpstreamOptions extends McpSessionOptions {
+  connectTimeoutMs?: number;
+}
+
+/** One lazily opened connection to a server. Also used by the assistant chat (connected-servers-runtime.ts). */
+export function createUpstream(server: McpServerConfig, opts: UpstreamOptions): { get(): Promise<RelayUpstream>; close(): Promise<void> } {
   let current: Promise<RelayUpstream> | null = null;
   let closed = false;
   const open = new Set<{ session: McpSession | null; controller: AbortController }>();
@@ -41,7 +46,7 @@ function createUpstream(server: McpServerConfig, opts: RelayOptions): { get(): P
     let timer: NodeJS.Timeout | undefined;
     try {
       const handshake = (async () => {
-        entry.session = await openMcpSession(server, entry.controller.signal, { cwd: opts.cwd, env: opts.env });
+        entry.session = await openMcpSession(server, entry.controller.signal, { cwd: opts.cwd, env: opts.env, maxResponseBytes: opts.maxResponseBytes });
         const init = await entry.session.request("initialize", {
           protocolVersion: MCP_TEST_PROTOCOL_VERSION,
           capabilities: {},
@@ -51,7 +56,7 @@ function createUpstream(server: McpServerConfig, opts: RelayOptions): { get(): P
         return { session: entry.session, init };
       })();
       const timeout = new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error("timed out connecting")), CONNECT_TIMEOUT_MS);
+        timer = setTimeout(() => reject(new Error("timed out connecting")), opts.connectTimeoutMs ?? CONNECT_TIMEOUT_MS);
       });
       const { session, init } = await Promise.race([handshake, timeout]);
       if (closed) throw new Error("the run has ended");
@@ -103,7 +108,7 @@ export async function relayMcpServers(runId: string, servers: McpServerConfig[],
   try {
     const out: McpServerConfig[] = [];
     for (const server of servers) {
-      const upstream = createUpstream(server, opts);
+      const upstream = createUpstream(server, { cwd: opts.cwd, env: opts.env });
       const relay = createMcpRelay({ serverName: server.name, upstream: () => upstream.get(), gate: opts.gate, audit: opts.audit });
       const reg = await registerConnectorRun(runId, relay);
       cleanups.push(async () => { reg.release(); await upstream.close(); });

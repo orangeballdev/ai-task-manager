@@ -63,6 +63,14 @@ export function publicAction(a: AssistantAction) {
  */
 export type ConversationSource = "app" | "slack" | "webhook";
 
+/**
+ * Whether a chat may use the connected MCP servers: only one started on the Chat page. Results
+ * land in the conversation, and a Slack thread or webhook run is read (or written) by others.
+ */
+export function chatMayUseConnectedServers(conversation: { source: string }): boolean {
+  return conversation.source === "app";
+}
+
 export async function createConversation(userId: string | null, title?: string, source: ConversationSource = "app") {
   // (Without a title, the schema default: DEFAULT_CONVERSATION_TITLE.)
   return prisma.assistantConversation.create({

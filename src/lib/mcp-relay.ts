@@ -82,23 +82,27 @@ function rpcError(id: JsonRpcId, code: number, message: string): JsonRpcResponse
   return { jsonrpc: "2.0", id, error: { code, message } };
 }
 
+/** Every tool the server offers, all pages. Shared with the assistant chat (connected-servers-runtime.ts). */
+export async function listAllTools(up: Pick<RelayUpstream, "request">): Promise<Map<string, RelayTool>> {
+  const found = new Map<string, RelayTool>();
+  let cursor: string | undefined;
+  for (let page = 0; page < MAX_TOOL_PAGES; page++) {
+    const r = await up.request("tools/list", cursor ? { cursor } : {});
+    const list = isObject(r) && Array.isArray(r.tools) ? r.tools : [];
+    for (const t of list) if (isObject(t) && typeof t.name === "string") found.set(t.name, t as RelayTool);
+    cursor = isObject(r) && typeof r.nextCursor === "string" && r.nextCursor ? r.nextCursor : undefined;
+    if (!cursor) break;
+  }
+  return found;
+}
+
 export function createMcpRelay(deps: RelayDeps): McpRelay {
   // Kept per run: the server's own tool list decides what counts as reading.
   let tools: Map<string, RelayTool> | null = null;
 
   async function loadTools(): Promise<Map<string, RelayTool>> {
-    const up = await deps.upstream();
-    const found = new Map<string, RelayTool>();
-    let cursor: string | undefined;
-    for (let page = 0; page < MAX_TOOL_PAGES; page++) {
-      const r = await up.request("tools/list", cursor ? { cursor } : {});
-      const list = isObject(r) && Array.isArray(r.tools) ? r.tools : [];
-      for (const t of list) if (isObject(t) && typeof t.name === "string") found.set(t.name, t as RelayTool);
-      cursor = isObject(r) && typeof r.nextCursor === "string" && r.nextCursor ? r.nextCursor : undefined;
-      if (!cursor) break;
-    }
-    tools = found;
-    return found;
+    tools = await listAllTools(await deps.upstream());
+    return tools;
   }
 
   async function callTool(id: JsonRpcId, params: unknown): Promise<JsonRpcResponse> {
@@ -179,7 +183,7 @@ export const MAX_CALL_DETAILS_CHARS = 16_000;
  * The exact call, readable: one entry per argument, text with its real line breaks. Every line of
  * a value is prefixed, so text inside one argument can't pass itself off as another argument.
  */
-export function describeExternalCall(server: string, tool: string, args: Record<string, unknown>): { title: string; details: string } {
+export function describeExternalCall(server: string, tool: string, args: Record<string, unknown>): { title: string; details: string; args: string[] } {
   const quote = (text: string) => text.split(/\r\n|\n|\r|\u2028|\u2029/).map((l) => `  | ${l}`).join("\n");
   const lines = Object.entries(args).map(([k, v]) => {
     const key = /^[\w.-]{1,100}$/.test(k) ? k : JSON.stringify(k);
@@ -189,5 +193,6 @@ export function describeExternalCall(server: string, tool: string, args: Record<
   return {
     title: externalCallTitle(server, tool, args),
     details: [`Connection: ${server}`, `Tool: ${tool}`, "", lines.length ? lines.join("\n") : "(no arguments)"].join("\n"),
+    args: lines,
   };
 }

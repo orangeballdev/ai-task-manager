@@ -119,8 +119,8 @@ const KNOWN_SECRET_RULES: Array<[RegExp, string]> = [
   [/\b((?:Bearer|Basic)\s+)[A-Za-z0-9._~+/-]{12,}=*/g, `$1${REDACTED}`],
   // Other credential headers.
   [/\b((?:X-Api-Key|Api-Key|X-Auth-Token|Private-Token|X-Goog-Api-Key)\s*["']?\s*:\s*["']?)[^\s"',]+/gi, `$1${REDACTED}`],
-  // user:password@host in URLs.
-  [/\b([a-z][a-z0-9+.-]*:\/\/)[^\s/:@'"]+:[^\s/@'"]+@/gi, `$1${REDACTED}@`],
+  // user:password@host in URLs (the scheme is bounded: unbounded, a long run of "a.a.a." takes quadratic time).
+  [/\b([a-z][a-z0-9+.-]{0,30}:\/\/)[^\s/:@'"]+:[^\s/@'"]+@/gi, `$1${REDACTED}@`],
   // Credentials in query strings.
   [/([?&](?:access_token|refresh_token|id_token|client_secret|api_?key|apikey|password|passwd)=)[^&\s"'#]+/gi, `$1${REDACTED}`],
   // Provider token formats.

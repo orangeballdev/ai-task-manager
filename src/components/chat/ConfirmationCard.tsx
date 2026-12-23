@@ -128,7 +128,7 @@ function ItemLines({ lines, destructive, className = "" }: { lines: string[]; de
         className={`max-h-56 overflow-y-auto rounded-lg border divide-y text-sm ${destructive ? "border-status-bad/30 divide-status-bad/15 bg-status-bad-bg/40" : "border-border/60 divide-border/50 bg-background/40"}`}
       >
         {lines.map((line, i) => (
-          <li key={i} className="px-3 py-1.5 text-foreground/80 break-words">
+          <li key={i} className="px-3 py-1.5 text-foreground/80 break-words whitespace-pre-wrap">
             {line}
           </li>
         ))}

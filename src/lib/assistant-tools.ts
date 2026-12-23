@@ -4,8 +4,9 @@
 // except CHAT_EXCLUDED_TOOLS is offered with its own name, description and input schema,
 // and runs through its own handler, so the assistant validates and writes exactly like
 // MCP, the REST API and the UI (src/lib/task-actions.ts, src/lib/repo-service.ts). A tool
-// added to the MCP server appears here with no code change. The only addition is
-// create_tasks, which expands into one create_task call per task (see expandCreateTasks()).
+// added to the MCP server appears here with no code change. The additions are
+// create_tasks, which expands into one create_task call per task (see expandCreateTasks()),
+// and, in the user's own chats, the two tools for connected MCP servers (connected-servers.ts).
 // Which calls wait for the user's approval is needsConfirmation() in src/lib/assistant.ts.
 import type Anthropic from "@anthropic-ai/sdk";
 import { MCP_TOOLS, type McpToolContext } from "./mcp/tools";
@@ -25,6 +26,8 @@ import {
   summarizeAction,
   type ActionSummary,
 } from "./assistant";
+import { CONNECTED_TOOL_DEFINITIONS, isConnectedServerTool } from "./connected-servers";
+import { executeConnectedCall, prepareConnectedCall } from "./connected-servers-runtime";
 
 type McpTool = McpToolDefinition<McpToolContext>;
 
@@ -37,6 +40,12 @@ export interface AssistantToolContext {
   /** Settings → Plugins, so a disabled workload isn't offered. */
   enabledPlugins: Record<string, boolean>;
   /**
+   * May query the MCP servers in Settings → MCP Servers. Off unless set: only the user's own
+   * chats set it (chatMayUseConnectedServers()), not Slack, webhooks or MCP send_chat_message,
+   * where someone else may be writing or nobody is there to approve.
+   */
+  connectedServers?: boolean;
+  /**
    * Optional policy for write calls, asked before a write runs or is queued for
    * confirmation (read tools are never asked). A string denies the call: the model gets it
    * back as the tool's error and nothing is done. `taskCount` is create_tasks' expanded task
@@ -45,6 +54,8 @@ export interface AssistantToolContext {
    */
   reviewWrite?: (call: { toolName: string; input: Record<string, unknown>; taskCount: number }) => string | null | Promise<string | null>;
 }
+
+const CONNECTED_SERVERS_OFF = "Connected servers can only be used from the user's own chats on the Chat page.";
 
 function deniedResult(message: string): PreparedCall {
   return { kind: "result", result: { error: message, denied: true }, isError: true };
@@ -78,7 +89,7 @@ function mcpContext(ctx: AssistantToolContext): McpToolContext {
 }
 
 /** The Anthropic tool definitions, in a fixed order (stable prompt-cache prefix). */
-export function assistantToolDefinitions(enabledPlugins: Record<string, boolean>): Anthropic.Tool[] {
+export function assistantToolDefinitions(enabledPlugins: Record<string, boolean>, opts: { connectedServers?: boolean } = {}): Anthropic.Tool[] {
   const tools = withEnabledWorkloads([...chatMcpTools(), mcpTool("create_task")], enabledPlugins);
   const createTask = tools.pop()!;
 
@@ -87,6 +98,8 @@ export function assistantToolDefinitions(enabledPlugins: Record<string, boolean>
     description: t.description,
     input_schema: t.inputSchema as Anthropic.Tool.InputSchema,
   }));
+
+  if (opts.connectedServers) defs.push(...CONNECTED_TOOL_DEFINITIONS);
 
   const taskSchema = { ...createTask.inputSchema, description: "One task — the same fields as the MCP create_task tool." };
   defs.push({
@@ -166,8 +179,9 @@ async function preflightTasks(tasks: Record<string, unknown>[]): Promise<string[
  * Handles one tool call from the model: read tools run now; a write runs now unless
  * needsConfirmation() says it waits for the user (bulk, destructive or shared settings), in
  * which case it's returned as a pending action for the caller to store and show the user.
+ * `signal` (the turn's Stop) ends the wait for a connected server.
  */
-export async function prepareToolCall(name: string, rawInput: unknown, ctx: AssistantToolContext): Promise<PreparedCall> {
+export async function prepareToolCall(name: string, rawInput: unknown, ctx: AssistantToolContext, signal?: AbortSignal): Promise<PreparedCall> {
   const input = rawInput && typeof rawInput === "object" && !Array.isArray(rawInput) ? (rawInput as Record<string, unknown>) : {};
   try {
     if (name === CREATE_TASKS_TOOL) {
@@ -188,6 +202,10 @@ export async function prepareToolCall(name: string, rawInput: unknown, ctx: Assi
       }
       const result = await executeAction(name, normalized, ctx);
       return { kind: "result", result, isError: !isSuccess(result) };
+    }
+    if (isConnectedServerTool(name)) {
+      if (!ctx.connectedServers) return { kind: "result", result: { error: CONNECTED_SERVERS_OFF }, isError: true };
+      return await prepareConnectedCall(name, input, ctx, signal);
     }
     const tool = chatTool(name);
     if (tool) {
@@ -243,6 +261,10 @@ export async function executeAction(toolName: string, input: Record<string, unkn
     }
     const created = results.filter((r) => r.ok).length;
     return { created, failed: results.length - created, results } satisfies BulkCreateResult;
+  }
+  if (isConnectedServerTool(toolName)) {
+    if (!ctx.connectedServers) throw new McpToolError(CONNECTED_SERVERS_OFF);
+    return executeConnectedCall(toolName, input, ctx);
   }
   const tool = chatTool(toolName);
   if (!tool) throw new McpToolError(`Unknown action '${toolName}'.`);

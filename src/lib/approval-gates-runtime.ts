@@ -50,7 +50,7 @@ import { loadRulesForTask, taskRuleScope, type ApprovalRequestRow, type Approval
 import { activeConnectors, getConnectorType, serializeConnectors } from "./connectors/registry";
 import { resolveToolAccess } from "./agent-tools";
 import { loadAgentToolDefaults } from "./agent-tools-runtime";
-import { providerSupportsMcp } from "./mcp-servers";
+import { mcpServerCarriesCredentials, providerSupportsMcp } from "./mcp-servers";
 import { MAX_CALL_DETAILS_CHARS, describeExternalCall, type RelayGateResult, type RelayToolCall } from "./mcp-relay";
 import { AWAITING_APPROVAL_STATUS } from "./team-progress";
 import { listTaskVaultSecrets } from "./vault/runtime";
@@ -133,15 +133,6 @@ export interface TaskSecret {
   askEveryUse?: boolean;
 }
 
-function jsonKeys(raw: string | null | undefined): number {
-  try {
-    const v = JSON.parse(raw || "{}");
-    return v && typeof v === "object" ? Object.keys(v).length : 0;
-  } catch {
-    return 0;
-  }
-}
-
 /**
  * The stored credentials a run of this task would be handed: its selected connected accounts,
  * enabled MCP servers that carry credentials (headers, env or an OAuth sign-in) and granted agent
@@ -161,7 +152,7 @@ export async function listTaskSecrets(prisma: PrismaLike, task: GateTask, provid
       orderBy: { name: "asc" },
     });
     for (const s of servers) {
-      if (s.authType === "oauth" || jsonKeys(s.headers) > 0 || jsonKeys(s.env) > 0) out.push({ id: `mcp:${s.name}`, label: `${s.name} credentials (MCP server)` });
+      if (mcpServerCarriesCredentials(s)) out.push({ id: `mcp:${s.name}`, label: `${s.name} credentials (MCP server)` });
     }
   }
   const defaults = await loadAgentToolDefaults().catch(() => null);

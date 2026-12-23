@@ -3,6 +3,10 @@
 // as markup, so what is approved is what is shown. Pure and client-safe — unit-tested in
 // src/lib/__tests__/external-call-view.test.ts.
 
+/** The assistant chat's tools for connected servers (defined in connected-servers.ts). */
+export const LIST_CONNECTED_TOOLS = "list_connected_tools";
+export const CALL_CONNECTED_TOOL = "call_connected_tool";
+
 export interface ExternalCallField {
   label: string;
   value: string;

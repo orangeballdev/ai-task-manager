@@ -59,3 +59,13 @@ export function extractBearerToken(header: string | null | undefined): string | 
   const token = match?.[1]?.trim();
   return token ? token : null;
 }
+
+const TOKEN_IN_TEXT = new RegExp(`${MCP_TOKEN_PREFIX}[0-9a-f]{48}`, "g");
+
+/** Candidate secrets in one string: a `Bearer …` value, and any `tm_mcp_…` token inside it. */
+export function candidateTokens(value: string): string[] {
+  const out = new Set<string>(value.match(TOKEN_IN_TEXT) ?? []);
+  const bearer = extractBearerToken(value);
+  if (bearer) out.add(bearer);
+  return [...out];
+}

@@ -4,6 +4,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { MIN_ASSISTANT_MAX_TOKENS, ModelRefusalError } from "./anthropic-reply";
 import type { TaskEffort } from "./effort";
+import { CONNECTED_SERVERS_PROMPT, isConnectedServerTool } from "./connected-servers";
 import { reportAnthropicPrompt, reportAnthropicUsage } from "./llm-usage-context";
 import { preferencesForChat } from "./user-preferences-store";
 import {
@@ -215,12 +216,12 @@ async function runLoop(
   const emitUnlessCleared: Emit = (event) => {
     if (!wasCleared(cancel)) turn.emit(event);
   };
-  const tools = assistantToolDefinitions(ctx.enabledPlugins);
+  const tools = assistantToolDefinitions(ctx.enabledPlugins, { connectedServers: ctx.connectedServers });
   // The user's reply-style preferences (summary, tone, always/never; ≤ the preference budget)
   // go in a second block after the cached prompt, so the shared prefix stays cacheable.
   const replyPrefs = (await preferencesForChat(ctx.userId)).section.trim();
   const system: Anthropic.TextBlockParam[] = [
-    { type: "text", text: ASSISTANT_SYSTEM_PROMPT, cache_control: { type: "ephemeral" } },
+    { type: "text", text: ctx.connectedServers ? `${ASSISTANT_SYSTEM_PROMPT}\n\n${CONNECTED_SERVERS_PROMPT}` : ASSISTANT_SYSTEM_PROMPT, cache_control: { type: "ephemeral" } },
     ...(replyPrefs ? [{ type: "text" as const, text: replyPrefs }] : []),
   ];
   const save = async (h: Anthropic.MessageParam[]) => {
@@ -285,7 +286,7 @@ async function runLoop(
         emit({ type: "tool_call", id: call.id, name: call.name, input: call.input });
         const prepared = await telemetry.toolCall(
           { id: call.id, name: call.name, input: call.input },
-          () => prepareToolCall(call.name, call.input, ctx),
+          () => prepareToolCall(call.name, call.input, ctx, signal),
           (p) => (p.kind === "confirm" ? { ...chatToolOutcome(p), confirmation: "prepared" } : chatToolOutcome(p)),
         );
         if (prepared.kind === "confirm") {
@@ -475,7 +476,7 @@ export async function decideAssistantAction(
         // the history and the cleared conversation hears nothing more about it.
         if (wasCleared(cancel)) throw new ConversationClearedError();
         finished.push(await finishAction(action.id, status, status === "rejected" ? undefined : result));
-        notes.push({ type: "text", text: decisionNote(action.id, summary, decision, result) });
+        notes.push({ type: "text", text: decisionNote(action.id, summary, decision, result, { outsideData: isConnectedServerTool(action.toolName) }) });
       }
       try {
         opts.onActionsDecided?.(finished.map(publicAction));

@@ -14,7 +14,7 @@
 //   decideChatActionNow()  the Inbox's form: starts that turn in the background and waits only
 //                          for the actions' outcome (not the model's reply) to report it.
 import { prisma } from "./db";
-import { claimActions, findConversation, releaseActions } from "./assistant-store";
+import { chatMayUseConnectedServers, claimActions, findConversation, releaseActions } from "./assistant-store";
 import { AssistantBusyError, decideAssistantAction, isConversationBusy, type DecidedAction } from "./assistant-runtime";
 import { isActionExpired, approvalOutcome } from "./assistant-approvals";
 import { resolveAssistantModel, traceAssistant } from "./assistant-http";
@@ -105,7 +105,12 @@ export async function runChatDecision(
   // (without a reply) when no provider is available.
   const resolved = await resolveAssistantModel(conversation.providerId, conversation.model, conversation.effort).catch(() => ({ ok: false as const, message: "" }));
   const model = resolved.ok ? resolved.value : null;
-  const ctx = { userId: opts.userId, origin: opts.origin, enabledPlugins: await getEnabledPlugins(prisma) };
+  const ctx = {
+    userId: opts.userId,
+    origin: opts.origin,
+    enabledPlugins: await getEnabledPlugins(prisma),
+    connectedServers: chatMayUseConnectedServers(conversation),
+  };
   try {
     await traceAssistant({ resolved: model, conversationId: conversation.id, userId: opts.userId, kind: "decision" }, (telemetry) =>
       decideAssistantAction({
