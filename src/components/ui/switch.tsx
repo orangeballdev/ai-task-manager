@@ -20,6 +20,8 @@ function Switch({ checked = false, onCheckedChange, className, id, disabled, ...
       onClick={() => onCheckedChange?.(!checked)}
       className={cn(
         "relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border-2 border-transparent transition-colors",
+        // A ~44px tap area around the 20px switch on touch screens.
+        "touch:before:absolute touch:before:-inset-x-1.5 touch:before:-inset-y-3.5 touch:before:content-['']",
         "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
         "disabled:cursor-not-allowed disabled:opacity-50",
         checked ? "bg-primary" : "bg-input",

@@ -110,7 +110,7 @@ export function IconRail({ data, active, onSearch, onNavigate, taskBoardEnabled 
           <Bot className="size-5" aria-hidden="true" />
           Task Manager
         </Link>
-        <button type="button" onClick={onNavigate} aria-label="Close menu" className="grid size-9 place-items-center rounded-[10px] outline-none hover:bg-rail-hover hover:text-white focus-visible:ring-2 focus-visible:ring-focus-soft">
+        <button type="button" onClick={onNavigate} aria-label="Close menu" className="grid size-11 place-items-center rounded-[10px] outline-none hover:bg-rail-hover hover:text-white focus-visible:ring-2 focus-visible:ring-focus-soft">
           <X className="size-5" aria-hidden="true" />
         </button>
       </div>

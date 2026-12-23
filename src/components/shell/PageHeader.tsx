@@ -27,7 +27,7 @@ export function PageHeader({ title, icon, drawerOpen, onMenu, menuButtonRef }: {
         aria-label={drawerOpen ? "Close menu" : "Open menu"}
         aria-expanded={drawerOpen}
         aria-controls="shell-drawer"
-        className="shell-menu-btn -ml-1 grid size-[30px] place-items-center rounded-lg text-muted-foreground outline-none hover:bg-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+        className="shell-menu-btn -ml-2.5 grid size-11 shrink-0 place-items-center rounded-lg text-muted-foreground outline-none hover:bg-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
         data-testid="drawer-button"
       >
         <Menu className="size-5" aria-hidden="true" />

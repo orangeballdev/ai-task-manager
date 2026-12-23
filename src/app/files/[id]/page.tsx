@@ -277,7 +277,7 @@ export default function FileDetailPage({ params }: { params: Promise<{ id: strin
           <Input
             value={editName}
             onChange={(e) => setEditName(e.target.value)}
-            className="text-xl font-bold h-auto py-1 border-0 border-b border-border rounded-none px-0 focus-visible:ring-0 focus-visible:border-primary"
+            className="text-xl touch:!text-xl font-bold h-auto py-1 border-0 border-b border-border rounded-none px-0 focus-visible:ring-0 focus-visible:border-primary"
             placeholder="File name"
             autoFocus
           />

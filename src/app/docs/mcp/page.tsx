@@ -104,7 +104,7 @@ export default function McpDocsPage() {
         <div id="prompts" className="scroll-mt-6 flex flex-col gap-2">
           <h3 className="font-semibold">Built-in prompts</h3>
           <Prose text={d.promptsIntro} />
-          <div className="rounded-md border border-border overflow-hidden">
+          <div className="rounded-md border border-border overflow-x-auto">
             <table className="w-full text-sm">
               <tbody className="divide-y divide-border">
                 {MCP_PROMPTS.map((p) => (
@@ -113,7 +113,7 @@ export default function McpDocsPage() {
                       <code className="text-xs font-mono">{p.name}</code>
                       {p.access === "write" && <span className="ml-1.5 text-[10px] text-amber-500 align-middle">write</span>}
                     </td>
-                    <td className="align-top px-3 py-2 text-muted-foreground">
+                    <td className="min-w-48 align-top px-3 py-2 text-muted-foreground">
                       {p.description}
                       {p.arguments?.length ? (
                         <span className="block text-xs mt-0.5">

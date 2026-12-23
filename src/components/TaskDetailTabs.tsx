@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type React from "react";
 import { AlertCircle } from "lucide-react";
+import { useActiveTabInView } from "@/hooks/useActiveTabInView";
 import { TEAM_MEMBER_FILTER_EVENT, type TeamMemberFilterDetail } from "@/components/TeamProgressTracker";
 import { TASK_LOG_ERRORS_EVENT, type TaskLogErrorsDetail } from "@/components/LogViewer";
 
@@ -64,6 +65,8 @@ export function TaskDetailTabs({
     : ids.includes(defaultTab) ? defaultTab
     : ids[0];
 
+  const stripRef = useActiveTabInView<HTMLDivElement>(active);
+
   const select = useCallback((id: string, opts?: { focus?: boolean }) => {
     setChosen(id);
     const url = new URL(window.location.href);
@@ -119,6 +122,7 @@ export function TaskDetailTabs({
   return (
     <div className="rounded-xl border border-border bg-card text-card-foreground shadow-sm min-w-0">
       <div
+        ref={stripRef}
         role="tablist"
         aria-label="Task sections"
         onKeyDown={onKeyDown}

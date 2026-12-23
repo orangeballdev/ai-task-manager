@@ -56,7 +56,7 @@ function DrawerContent({
             // select-text: ensure text inside the drawer is always selectable, overriding
             // any user-select:none that may bubble from draggable card wrappers via React's
             // synthetic event system through portals.
-            "w-full max-h-[85vh] overflow-y-auto rounded-t-xl bg-card text-card-foreground p-6 pt-3 shadow-lg ring-1 ring-foreground/10 duration-150 data-open:animate-in data-open:slide-in-from-bottom data-closed:animate-out data-closed:slide-out-to-bottom select-text",
+            "w-full max-h-[85dvh] overflow-y-auto overscroll-contain rounded-t-xl bg-card text-card-foreground p-6 pt-3 pb-[calc(1.5rem+env(safe-area-inset-bottom))] shadow-lg ring-1 ring-foreground/10 duration-150 data-open:animate-in data-open:slide-in-from-bottom data-closed:animate-out data-closed:slide-out-to-bottom select-text",
             className
           )}
           {...props}

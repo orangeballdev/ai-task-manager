@@ -1,6 +1,6 @@
 "use client";
 // Small shared bits of the Agents pages.
-import { useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { BodyPortal } from "@/components/ui/body-portal";
 import { StatusWord } from "@/components/shell/StatusWord";
 import Link from "next/link";
@@ -97,7 +97,7 @@ export const CYCLE_EXPLAINER =
   "The tasks it queues run on their own afterwards and aren't part of the cycle.";
 
 /**
- * A small ⓘ that shows `text` on hover or keyboard focus. The bubble is portalled into <body> with
+ * A small ⓘ that shows `text` on hover, tap or keyboard focus (a tap elsewhere closes it). The bubble is portalled into <body> with
  * fixed coordinates, so a Card's overflow-hidden can't clip it; it opens below the icon (above it
  * near the bottom of the screen) and stays inside the viewport horizontally.
  */
@@ -105,14 +105,27 @@ export function InfoTip({ text, label = "More info" }: { text: string; label?: s
   const ref = useRef<HTMLButtonElement>(null);
   const tipId = useId();
   const [pos, setPos] = useState<{ left: number; top?: number; bottom?: number } | null>(null);
-  const show = () => {
+  const show = useCallback(() => {
     const r = ref.current?.getBoundingClientRect();
     if (!r) return;
     const width = 288; // w-72
     const left = Math.min(Math.max(8, r.left + r.width / 2 - width / 2), window.innerWidth - width - 8);
     setPos(r.bottom + 160 > window.innerHeight ? { left, bottom: window.innerHeight - r.top + 6 } : { left, top: r.bottom + 6 });
-  };
+  }, []);
   const hide = () => setPos(null);
+  const open = pos !== null;
+  // Touch screens send no reliable "leave", so a press elsewhere closes it; the fixed bubble
+  // follows its icon while the page scrolls.
+  useEffect(() => {
+    if (!open) return;
+    const onPress = (e: PointerEvent) => { if (!ref.current?.contains(e.target as Node)) setPos(null); };
+    document.addEventListener("pointerdown", onPress, true);
+    document.addEventListener("scroll", show, true);
+    return () => {
+      document.removeEventListener("pointerdown", onPress, true);
+      document.removeEventListener("scroll", show, true);
+    };
+  }, [open, show]);
   return (
     <>
       <button
@@ -120,12 +133,13 @@ export function InfoTip({ text, label = "More info" }: { text: string; label?: s
         type="button"
         aria-label={label}
         aria-describedby={pos ? tipId : undefined}
+        onClick={show}
         onMouseEnter={show}
         onMouseLeave={hide}
         onFocus={show}
         onBlur={hide}
         onKeyDown={(e) => { if (e.key === "Escape") hide(); }}
-        className="inline-flex align-middle text-muted-foreground hover:text-foreground focus-visible:text-foreground focus-visible:outline-none"
+        className="relative inline-flex align-middle touch:before:absolute touch:before:-inset-3.5 touch:before:content-[''] text-muted-foreground hover:text-foreground focus-visible:text-foreground focus-visible:outline-none"
       >
         <Info className="size-3.5" />
       </button>

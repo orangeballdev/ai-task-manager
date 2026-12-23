@@ -1,10 +1,10 @@
 "use client";
 // ⌘K / Ctrl-K command palette: jump to pages, recent tasks (and a live task search), and
 // actions. Opened from the rail's Search icon or the shortcut; Esc or a click outside
-// closes it. On /docs pages ⌘K stays with the docs search (it calls preventDefault first).
+// closes it (on touch screens the "esc" hint is a close button). On /docs pages ⌘K stays with the docs search (it calls preventDefault first).
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Search } from "lucide-react";
+import { Search, X } from "lucide-react";
 import { filterPalette, moveSelection, type PaletteItem } from "@/lib/shell";
 import { ShellIconView } from "./icons";
 
@@ -105,7 +105,7 @@ export function CommandPalette({ open, onClose, items }: { open: boolean; onClos
 
   return (
     <div
-      className="fixed inset-0 z-[100] flex items-start justify-center bg-[rgba(20,20,24,.28)] px-4 pt-[12vh]"
+      className="fixed inset-0 z-[100] flex items-start justify-center bg-[rgba(20,20,24,.28)] px-4 pt-[12vh] touch:px-3 touch:pt-[max(0.75rem,env(safe-area-inset-top))]"
       onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}
     >
       <div role="dialog" aria-modal="true" aria-label="Search and jump to" className="w-[620px] max-w-full overflow-hidden rounded-2xl border border-line bg-background shadow-[0_24px_70px_rgba(0,0,0,.22)]">
@@ -122,11 +122,20 @@ export function CommandPalette({ open, onClose, items }: { open: boolean; onClos
             aria-expanded="true"
             aria-controls="shell-palette-list"
             aria-activedescendant={sel >= 0 && results[sel] ? `palette-${results[sel].id}` : undefined}
-            className="flex-1 bg-transparent text-[17px] text-foreground outline-none placeholder:text-faint"
+            className="min-w-0 flex-1 bg-transparent text-[17px] text-foreground outline-none placeholder:text-faint"
           />
-          <kbd className="rounded-[5px] border border-b-2 border-line2 px-1.5 text-[11.5px] text-muted-foreground">esc</kbd>
+          <kbd className="rounded-[5px] border border-b-2 border-line2 px-1.5 text-[11.5px] text-muted-foreground touch:hidden">esc</kbd>
+          <button
+            type="button"
+            tabIndex={-1}
+            onClick={onClose}
+            aria-label="Close search"
+            className="-my-3 -mr-3 hidden size-11 shrink-0 place-items-center rounded-lg text-muted-foreground touch:grid"
+          >
+            <X className="size-5" aria-hidden="true" />
+          </button>
         </div>
-        <div ref={listRef} id="shell-palette-list" role="listbox" aria-label="Results" className="max-h-[min(60vh,480px)] overflow-y-auto p-2">
+        <div ref={listRef} id="shell-palette-list" role="listbox" aria-label="Results" className="max-h-[min(60vh,480px)] overflow-y-auto overscroll-contain p-2 touch:max-h-[min(55dvh,480px)]">
           {results.length === 0 && <p className="px-2.5 py-6 text-center text-sm text-muted-foreground">Nothing matches “{q}”.</p>}
           {results.map((it, i) => {
             const header = i === 0 || results[i - 1].group !== it.group ? it.group : null;
@@ -140,11 +149,11 @@ export function CommandPalette({ open, onClose, items }: { open: boolean; onClos
                   data-index={i}
                   onMouseMove={() => setSelected(i)}
                   onClick={() => go(it)}
-                  className={`flex cursor-pointer items-center gap-[11px] rounded-[9px] px-2.5 py-[9px] text-[14.5px] ${i === sel ? "bg-pill" : ""}`}
+                  className={`flex cursor-pointer items-center gap-[11px] rounded-[9px] px-2.5 py-[9px] text-[14.5px] touch:min-h-11 ${i === sel ? "bg-pill" : ""}`}
                 >
                   <ShellIconView name={it.icon} className="size-4 shrink-0 text-muted-foreground" />
                   <span className="min-w-0 flex-1 truncate">{it.label}</span>
-                  {it.hint && <span className="ml-auto shrink-0 text-[12.5px] text-faint">{it.hint}</span>}
+                  {it.hint && <span className="ml-auto max-w-[40%] shrink-0 truncate text-[12.5px] text-faint">{it.hint}</span>}
                 </div>
               </div>
             );

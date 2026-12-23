@@ -21,7 +21,7 @@ export function LlmGatewaySnippets() {
             role="tab"
             aria-selected={s.id === current.id}
             onClick={() => setActive(s.id)}
-            className={`px-2.5 py-1 rounded-md text-xs font-medium border transition-colors ${
+            className={`px-2.5 py-1 touch:min-h-10 rounded-md text-xs font-medium border transition-colors ${
               s.id === current.id
                 ? "bg-foreground text-background border-foreground"
                 : "border-border text-muted-foreground hover:text-foreground"

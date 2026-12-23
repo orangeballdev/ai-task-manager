@@ -16,7 +16,7 @@ export function TasksTabs({ active, boardEnabled, scheduledCount }: { active: Ta
             key={t.id}
             href={t.href}
             aria-current={on ? "page" : undefined}
-            className={`relative inline-flex items-center gap-1.5 whitespace-nowrap rounded-t-md px-3 py-2.5 text-sm font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:px-4 ${
+            className={`relative inline-flex items-center gap-1.5 whitespace-nowrap rounded-t-md px-3 py-2.5 touch:min-h-11 text-sm font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:px-4 ${
               on ? "text-foreground after:absolute after:inset-x-0 after:bottom-0 after:h-0.5 after:rounded-full after:bg-foreground" : "text-muted-foreground hover:text-foreground"
             }`}
           >

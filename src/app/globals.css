@@ -6,6 +6,16 @@
 
 @custom-variant dark (&:is(.dark *));
 
+/* `touch:` — a phone-width screen, or any device whose main pointer is a finger (tablets of any
+   width). Used for what fingers need: ~44px tap targets and controls that would otherwise only
+   appear on hover. A mouse on a desktop-width screen never matches, so the desktop look is
+   untouched. (Block form: the shorthand would split the media query at its comma.) */
+@custom-variant touch {
+  @media (max-width: 767.98px), (pointer: coarse) {
+    @slot;
+  }
+}
+
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
@@ -263,6 +273,18 @@
    iPhone notch/Dynamic Island when installed as a standalone PWA. */
 #site-header {
   padding-top: env(safe-area-inset-top);
+}
+
+/* iOS Safari zooms the page in when a focused field's text is under 16px, and doesn't zoom back
+   out. Same condition as the `touch:` variant above. Unlayered so it beats every text-* utility,
+   including the ones on hand-written fields. Fields that set a larger size with an inline style
+   or `touch:!text-*` keep it. */
+@media (max-width: 767.98px), (pointer: coarse) {
+  input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"], [type="color"], [type="button"], [type="submit"]),
+  select,
+  textarea {
+    font-size: 16px;
+  }
 }
 
 /* Indeterminate progress bar (tool downloads on the task page, ToolRequestCard). */

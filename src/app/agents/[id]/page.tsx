@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { Pause, Pencil, Play, Trash2, Zap } from "lucide-react";
 import { fetchJson } from "@/lib/fetch-json";
+import { useActiveTabInView } from "@/hooks/useActiveTabInView";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { AGENT_TRIGGER_LABELS, type PublicCycle } from "@/lib/agents";
@@ -57,6 +58,9 @@ export default function AgentPage({ params }: { params: Promise<{ id: string }> 
     window.addEventListener("hashchange", fromHash);
     return () => window.removeEventListener("hashchange", fromHash);
   }, []);
+  // (The strip only renders once the agent has loaded.)
+  const tabStripRef = useActiveTabInView<HTMLDivElement>(agent ? tab : "");
+
   const selectTab = (id: TabId) => {
     setTab(id);
     const url = new URL(window.location.href);
@@ -137,7 +141,7 @@ export default function AgentPage({ params }: { params: Promise<{ id: string }> 
 
       {editing && <EditAgentCard agent={agent} onClose={() => setEditing(false)} onSaved={() => { void load(); router.refresh(); }} />}
 
-      <div role="tablist" aria-label="Agent sections" className="flex items-center gap-1 border-b border-border">
+      <div ref={tabStripRef} role="tablist" aria-label="Agent sections" className="flex items-center gap-1 border-b border-border touch:overflow-x-auto touch:overflow-y-hidden touch:[scrollbar-width:none] touch:[&::-webkit-scrollbar]:hidden">
         {TABS.map((t) => (
           <button
             key={t.id}
@@ -147,7 +151,7 @@ export default function AgentPage({ params }: { params: Promise<{ id: string }> 
             aria-selected={tab === t.id}
             aria-controls={`agent-panel-${t.id}`}
             onClick={() => selectTab(t.id)}
-            className={`-mb-px flex items-center gap-1.5 border-b-2 px-3 py-2.5 text-sm font-medium transition-colors ${tab === t.id ? "border-primary text-foreground" : "border-transparent text-muted-foreground hover:text-foreground"}`}
+            className={`-mb-px flex shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 px-3 py-2.5 text-sm touch:mb-0 touch:min-h-11 font-medium transition-colors ${tab === t.id ? "border-primary text-foreground" : "border-transparent text-muted-foreground hover:text-foreground"}`}
           >
             {t.label}
             {t.id === "approvals" && <ApprovalsCount count={approvals.items?.length ?? 0} />}

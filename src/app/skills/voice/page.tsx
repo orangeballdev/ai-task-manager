@@ -531,7 +531,7 @@ export default function VoicePage() {
       <div className="flex flex-wrap gap-1 border-b border-border" role="tablist">
         {tabs.map((t) => (
           <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} onClick={() => setTab(t.id)}
-            className={`px-3 py-2 text-sm -mb-px border-b-2 ${tab === t.id ? "border-foreground font-medium" : "border-transparent text-muted-foreground hover:text-foreground"}`}>
+            className={`px-3 py-2 text-sm -mb-px border-b-2 touch:min-h-11 ${tab === t.id ? "border-foreground font-medium" : "border-transparent text-muted-foreground hover:text-foreground"}`}>
             {t.label}
           </button>
         ))}

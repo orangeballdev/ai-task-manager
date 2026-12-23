@@ -59,7 +59,7 @@ function DialogContent({
       >
         {children}
         {showClose && (
-          <DialogClose className="absolute top-4 right-4 rounded-md text-muted-foreground hover:text-foreground transition-colors outline-none">
+          <DialogClose className="absolute top-4 right-4 touch:top-1.5 touch:right-1.5 touch:flex touch:size-11 touch:items-center touch:justify-center rounded-md text-muted-foreground hover:text-foreground transition-colors outline-none">
             <XIcon className="size-4" />
             <span className="sr-only">Close</span>
           </DialogClose>
@@ -73,7 +73,7 @@ function DialogHeader({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
       data-slot="dialog-header"
-      className={cn("flex flex-col gap-1 mb-4", className)}
+      className={cn("flex flex-col gap-1 mb-4 touch:pr-8", className)}
       {...props}
     />
   )
@@ -83,7 +83,7 @@ function DialogFooter({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
       data-slot="dialog-footer"
-      className={cn("flex justify-end gap-2 mt-6", className)}
+      className={cn("flex flex-wrap justify-end gap-2 mt-6", className)}
       {...props}
     />
   )
