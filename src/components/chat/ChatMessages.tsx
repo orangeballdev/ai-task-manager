@@ -87,7 +87,7 @@ export function AttachmentChip({
           type="button"
           onClick={onRemove}
           aria-label={`Remove ${attachment.name}`}
-          className="absolute -right-1.5 -top-1.5 flex size-5 items-center justify-center rounded-full border border-border bg-background text-muted-foreground opacity-100 sm:opacity-0 group-hover:opacity-100 hover:text-foreground transition-opacity"
+          className="absolute -right-1.5 -top-1.5 touch:size-7 touch:-right-2.5 touch:-top-2.5 touch:before:absolute touch:before:-inset-1.5 touch:before:content-[''] flex size-5 items-center justify-center rounded-full border border-border bg-background text-muted-foreground opacity-100 sm:opacity-0 group-hover:opacity-100 touch:opacity-100 hover:text-foreground transition-opacity"
         >
           <X className="size-3" />
         </button>
@@ -114,7 +114,7 @@ export function ToolCallRow({ call }: { call: ChatToolCall }) {
         type="button"
         onClick={() => setOpen((o) => !o)}
         aria-expanded={open}
-        className="group inline-flex max-w-full items-center gap-2 rounded-lg px-2 py-1 -ml-2 text-sm text-muted-foreground hover:bg-muted/50 hover:text-foreground transition-colors"
+        className="group inline-flex touch:min-h-10 max-w-full items-center gap-2 rounded-lg px-2 py-1 -ml-2 text-sm text-muted-foreground hover:bg-muted/50 hover:text-foreground transition-colors"
       >
         <span className="shrink-0">
           {call.status === "running" ? (
@@ -268,7 +268,7 @@ function AssistantMessage({
               onClick={onRetry}
               disabled={busy}
               data-testid="retry-turn"
-              className="inline-flex shrink-0 items-center gap-1 rounded-md border border-red-500/40 px-2 py-0.5 text-xs font-medium hover:bg-red-500/15 disabled:opacity-50"
+              className="inline-flex touch:min-h-10 shrink-0 items-center gap-1 rounded-md border border-red-500/40 px-2 py-0.5 text-xs font-medium hover:bg-red-500/15 disabled:opacity-50"
             >
               <RotateCcw className="size-3" />
               Retry
@@ -277,7 +277,7 @@ function AssistantMessage({
         </div>
       )}
       {!message.streaming && plainText && (
-        <div className={`mt-1 flex items-center gap-1 ${isLast ? "opacity-100" : "opacity-0 group-hover/msg:opacity-100"} transition-opacity`}>
+        <div className={`mt-1 flex items-center gap-1 ${isLast ? "opacity-100" : "opacity-0 group-hover/msg:opacity-100 touch:opacity-100"} transition-opacity`}>
           <CopyButton text={plainText} />
         </div>
       )}

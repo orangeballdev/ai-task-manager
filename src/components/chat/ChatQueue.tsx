@@ -63,7 +63,7 @@ function QueuedItem({
                 setDraft(message.text);
                 setEditing(false);
               }}
-              className="rounded-md px-2.5 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
+              className="rounded-md px-2.5 py-1 touch:min-h-10 touch:px-3 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
             >
               Cancel
             </button>
@@ -71,7 +71,7 @@ function QueuedItem({
               type="button"
               onClick={save}
               disabled={!canSave}
-              className="rounded-md bg-foreground px-2.5 py-1 text-xs text-background hover:opacity-90 disabled:opacity-40"
+              className="rounded-md bg-foreground px-2.5 py-1 touch:min-h-10 touch:px-3 text-xs text-background hover:opacity-90 disabled:opacity-40"
             >
               Save
             </button>
@@ -98,7 +98,7 @@ function QueuedItem({
             }}
             aria-label="Edit queued message"
             title="Edit"
-            className="rounded-md p-1 hover:bg-muted hover:text-foreground"
+            className="rounded-md p-1 touch:p-3.5 hover:bg-muted hover:text-foreground"
           >
             <Pencil className="size-3" />
           </button>
@@ -107,7 +107,7 @@ function QueuedItem({
             onClick={() => onRemove(message.id)}
             aria-label="Remove queued message"
             title="Remove from the queue"
-            className="rounded-md p-1 hover:bg-muted hover:text-foreground"
+            className="rounded-md p-1 touch:p-3.5 hover:bg-muted hover:text-foreground"
           >
             <X className="size-3" />
           </button>
@@ -146,7 +146,7 @@ export function ChatQueue({
           action above.
         </span>
         {onSendAnyway && (
-          <button type="button" onClick={onSendAnyway} className="shrink-0 rounded-md border border-border px-2 py-0.5 hover:bg-muted hover:text-foreground">
+          <button type="button" onClick={onSendAnyway} className="touch:min-h-10 shrink-0 rounded-md border border-border px-2 py-0.5 hover:bg-muted hover:text-foreground">
             Send anyway
           </button>
         )}
@@ -158,7 +158,7 @@ export function ChatQueue({
           <button
             type="button"
             onClick={onResume}
-            className="inline-flex shrink-0 items-center gap-1 rounded-md border border-border px-2 py-0.5 hover:bg-muted hover:text-foreground"
+            className="inline-flex touch:min-h-10 shrink-0 items-center gap-1 rounded-md border border-border px-2 py-0.5 hover:bg-muted hover:text-foreground"
           >
             <Play className="size-3" />
             Resume queue

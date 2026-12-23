@@ -191,7 +191,7 @@ export function ConfirmationCard({ action, onDecide, deciding, disabled, highlig
           onClick={() => setExpanded(true)}
           aria-expanded={false}
           title={stateNote(state, destructive)}
-          className="flex w-full min-w-0 items-center gap-2 px-3 py-1.5 text-left text-xs hover:bg-muted/40 rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="flex touch:min-h-11 w-full min-w-0 items-center gap-2 px-3 py-1.5 text-left text-xs hover:bg-muted/40 rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
           <span className="min-w-0 flex-1 truncate text-muted-foreground">
@@ -244,7 +244,7 @@ export function ConfirmationCard({ action, onDecide, deciding, disabled, highlig
             onClick={() => setExpanded(false)}
             aria-label="Collapse"
             aria-expanded
-            className="-mr-1 shrink-0 rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+            className="-mr-1 touch:-mr-3 touch:-mt-3 touch:p-3.5 shrink-0 rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
           >
             <ChevronDown className="size-4" />
           </button>
@@ -381,7 +381,7 @@ export function ConfirmationGroup({
               className={`scroll-mt-24 px-4 py-2.5 transition-shadow${highlightedId === a.id ? RING : ""}`}
             >
               <div className="flex flex-wrap items-start gap-x-3 gap-y-2">
-                <span className="mt-0.5 shrink-0" aria-hidden="true">
+                <span className="mt-0.5 touch:mt-3 shrink-0" aria-hidden="true">
                   {isPending ? (
                     destructive ? <AlertTriangle className="size-4 text-status-bad" /> : <span className="block size-4 rounded border-2 border-status-needs" />
                   ) : state === "approved" || state === "auto_approved" ? (
@@ -400,7 +400,7 @@ export function ConfirmationGroup({
                     onClick={() => setOpen((o) => ({ ...o, [a.id]: !expanded }))}
                     aria-expanded={expanded}
                     disabled={!lines.length}
-                    className="flex max-w-full items-center gap-1 rounded text-left text-sm font-medium text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default"
+                    className="flex touch:min-h-10 max-w-full items-center gap-1 rounded text-left text-sm font-medium text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default"
                   >
                     {lines.length > 0 && <ChevronRight className={`size-3.5 shrink-0 text-muted-foreground transition-transform ${expanded ? "rotate-90" : ""}`} aria-hidden="true" />}
                     <span className="min-w-0 break-words">{title}</span>

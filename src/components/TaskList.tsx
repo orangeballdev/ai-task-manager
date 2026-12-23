@@ -1,5 +1,5 @@
 "use client";
-import { useState, useCallback, useEffect, useRef } from "react";
+import { useState, useCallback, useEffect, useRef, type ReactNode, type SyntheticEvent } from "react";
 import {
   DndContext,
   closestCenter,
@@ -15,7 +15,16 @@ import { ArrowDownUp, ChevronDown, Filter, RotateCcw, Star, Tag, Trash2, X } fro
 import { useCompactView, type ViewMode } from "@/lib/use-layout-preferences";
 import { TaskCard } from "./TaskCard";
 import { TaskTable } from "./TaskTable";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import type { Task } from "@/lib/types";
 import { isHiddenOnBoard } from "@/lib/kanban-column";
 import { toast } from "sonner";
@@ -90,6 +99,53 @@ function savePinnedIds(ids: Set<string>): void {
   } catch { /* ignore */ }
 }
 
+/** One "filter by" menu (repository, label). `null` means no filter. */
+function FilterMenu({ icon, name, title, allLabel, value, onChange, options }: {
+  icon: ReactNode;
+  name: string;
+  title: string;
+  allLabel: string;
+  value: string | null;
+  onChange: (value: string | null) => void;
+  options: { value: string; content: ReactNode }[];
+}) {
+  // The clear button sits inside the menu's trigger, which opens on press as well as on click.
+  const stop = (e: SyntheticEvent) => e.stopPropagation();
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        className={`${buttonVariants({ variant: value !== null ? "secondary" : "ghost", size: "sm" })} max-w-full`}
+        title={title}
+      >
+        {icon}
+        <span className="min-w-0 truncate">{value ?? name}</span>
+        {value !== null ? (
+          <span
+            className="ml-0.5 text-muted-foreground hover:text-foreground touch:-my-3 touch:-mr-2.5 touch:ml-0 touch:p-3.5"
+            onPointerDown={stop}
+            onMouseDown={stop}
+            onClick={(e) => { stop(e); onChange(null); }}
+            aria-label={`Clear ${name.toLowerCase()} filter`}
+          >
+            <X className="size-3" />
+          </span>
+        ) : (
+          <ChevronDown className="size-3" />
+        )}
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="w-auto min-w-[180px] sm:max-w-80">
+        <DropdownMenuRadioGroup value={value ?? ""} onValueChange={(v) => onChange((v as string) || null)}>
+          <DropdownMenuRadioItem value="" closeOnClick>{allLabel}</DropdownMenuRadioItem>
+          <DropdownMenuSeparator />
+          {options.map((o) => (
+            <DropdownMenuRadioItem key={o.value} value={o.value} closeOnClick>{o.content}</DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
 export function TaskList({ initialTasks, viewMode = "list" }: { initialTasks: Task[]; viewMode?: ViewMode }) {
   const router = useRouter();
   const [tasks, setTasks] = useState(initialTasks);
@@ -98,25 +154,17 @@ export function TaskList({ initialTasks, viewMode = "list" }: { initialTasks: Ta
   const [hiddenStatuses, setHiddenStatuses] = useState<Set<string>>(new Set(["completed", "no_changes", "failed", "killed", "timedout"]));
   const [hideDisabled, setHideDisabled] = useState(true);
   const [hideHiddenTasks, setHideHiddenTasks] = useState(true);
-  const [clearMenuOpen, setClearMenuOpen] = useState(false);
   const [clearing, setClearing] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [retrying, setRetrying] = useState(false);
   const [sortMode, setSortMode] = useState<SortMode>("default");
-  const [sortMenuOpen, setSortMenuOpen] = useState(false);
   const compactView = useCompactView();
   const [repoFilter, setRepoFilter] = useState<string | null>(null);
-  const [repoMenuOpen, setRepoMenuOpen] = useState(false);
   const [labelFilter, setLabelFilter] = useState<string | null>(null);
-  const [labelMenuOpen, setLabelMenuOpen] = useState(false);
   const [pinnedIds, setPinnedIds] = useState<Set<string>>(() => loadPinnedIds());
   // Track tasks pending deletion so we can undo within the grace period
   const deleteTimeoutsRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
   const deletedTasksRef = useRef<Map<string, Task>>(new Map());
-  const clearMenuRef = useRef<HTMLDivElement>(null);
-  const sortMenuRef = useRef<HTMLDivElement>(null);
-  const repoMenuRef = useRef<HTMLDivElement>(null);
-  const labelMenuRef = useRef<HTMLDivElement>(null);
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 5 } })
   );
@@ -145,54 +193,6 @@ export function TaskList({ initialTasks, viewMode = "list" }: { initialTasks: Ta
       labelFilter,
     });
   }, [hiddenStatuses, hideDisabled, hideHiddenTasks, sortMode, repoFilter, labelFilter]);
-
-  // Close the clear menu when clicking outside of it
-  useEffect(() => {
-    if (!clearMenuOpen) return;
-    const handler = (e: MouseEvent) => {
-      if (clearMenuRef.current && !clearMenuRef.current.contains(e.target as Node)) {
-        setClearMenuOpen(false);
-      }
-    };
-    document.addEventListener("mousedown", handler);
-    return () => document.removeEventListener("mousedown", handler);
-  }, [clearMenuOpen]);
-
-  // Close the sort menu when clicking outside of it
-  useEffect(() => {
-    if (!sortMenuOpen) return;
-    const handler = (e: MouseEvent) => {
-      if (sortMenuRef.current && !sortMenuRef.current.contains(e.target as Node)) {
-        setSortMenuOpen(false);
-      }
-    };
-    document.addEventListener("mousedown", handler);
-    return () => document.removeEventListener("mousedown", handler);
-  }, [sortMenuOpen]);
-
-  // Close the repo filter menu when clicking outside of it
-  useEffect(() => {
-    if (!repoMenuOpen) return;
-    const handler = (e: MouseEvent) => {
-      if (repoMenuRef.current && !repoMenuRef.current.contains(e.target as Node)) {
-        setRepoMenuOpen(false);
-      }
-    };
-    document.addEventListener("mousedown", handler);
-    return () => document.removeEventListener("mousedown", handler);
-  }, [repoMenuOpen]);
-
-  // Close the label filter menu when clicking outside of it
-  useEffect(() => {
-    if (!labelMenuOpen) return;
-    const handler = (e: MouseEvent) => {
-      if (labelMenuRef.current && !labelMenuRef.current.contains(e.target as Node)) {
-        setLabelMenuOpen(false);
-      }
-    };
-    document.addEventListener("mousedown", handler);
-    return () => document.removeEventListener("mousedown", handler);
-  }, [labelMenuOpen]);
 
   const refreshTasks = useCallback(async () => {
     try {
@@ -368,7 +368,6 @@ export function TaskList({ initialTasks, viewMode = "list" }: { initialTasks: Ta
     });
     if (!confirmed) return;
     setClearing(true);
-    setClearMenuOpen(false);
     beginDelete();
     try {
       const res = await fetch("/api/tasks/delete-by-status", {
@@ -603,176 +602,91 @@ export function TaskList({ initialTasks, viewMode = "list" }: { initialTasks: Ta
         <div className="flex items-center gap-2 flex-wrap">
         {/* Repo filter dropdown — only shown when tasks have repos attached */}
         {allRepos.length > 0 && (
-          <div className="relative" ref={repoMenuRef}>
-            <Button
-              variant={repoFilter !== null ? "secondary" : "ghost"}
-              size="sm"
-              onClick={() => setRepoMenuOpen((o) => !o)}
-              className="gap-1"
-              title="Filter by repository"
-            >
-              <Filter className="size-3.5" />
-              {repoFilter ?? "Repo"}
-              {repoFilter && (
-                <span
-                  className="ml-0.5 hover:text-foreground text-muted-foreground"
-                  onClick={(e) => { e.stopPropagation(); setRepoFilter(null); setRepoMenuOpen(false); }}
-                  aria-label="Clear repo filter"
-                >
-                  <X className="size-3" />
+          <FilterMenu
+            icon={<Filter className="size-3.5" />}
+            name="Repo"
+            title="Filter by repository"
+            allLabel="All repositories"
+            value={repoFilter}
+            onChange={setRepoFilter}
+            options={allRepos.map((repo) => ({
+              value: repo.alias,
+              content: (
+                <span className="flex min-w-0 flex-col">
+                  <span className="break-words font-mono">{repo.alias}</span>
+                  <span className="truncate text-xs opacity-60">{repo.url}</span>
                 </span>
-              )}
-              {!repoFilter && <ChevronDown className="size-3" />}
-            </Button>
-            {repoMenuOpen && (
-              <div className="absolute left-0 top-full mt-1 z-50 bg-popover border border-border rounded-lg shadow-md py-1 min-w-[180px]">
-                <button
-                  className={`w-full text-left px-3 py-2 text-sm hover:bg-accent transition-colors flex items-center justify-between gap-2 ${repoFilter === null ? "text-foreground font-medium" : "text-muted-foreground"}`}
-                  onMouseDown={(e) => { e.preventDefault(); setRepoFilter(null); setRepoMenuOpen(false); }}
-                >
-                  All repositories
-                  {repoFilter === null && <span className="text-primary text-xs">✓</span>}
-                </button>
-                <div className="border-t border-border my-1" />
-                {allRepos.map((repo) => (
-                  <button
-                    key={repo.alias}
-                    className={`w-full text-left px-3 py-2 text-sm hover:bg-accent transition-colors flex items-start justify-between gap-2 ${repoFilter === repo.alias ? "text-foreground font-medium" : "text-muted-foreground"}`}
-                    onMouseDown={(e) => { e.preventDefault(); setRepoFilter(repo.alias); setRepoMenuOpen(false); }}
-                  >
-                    <span className="flex flex-col gap-0 min-w-0">
-                      <span className="font-mono">{repo.alias}</span>
-                      <span className="text-xs opacity-60 truncate max-w-[140px]">{repo.url}</span>
-                    </span>
-                    {repoFilter === repo.alias && <span className="text-primary text-xs shrink-0 mt-0.5">✓</span>}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
+              ),
+            }))}
+          />
         )}
         {/* Label filter dropdown — only shown when tasks have labels */}
         {allLabels.length > 0 && (
-          <div className="relative" ref={labelMenuRef}>
-            <Button
-              variant={labelFilter !== null ? "secondary" : "ghost"}
-              size="sm"
-              onClick={() => setLabelMenuOpen((o) => !o)}
-              className="gap-1"
-              title="Filter by label"
-            >
-              <Tag className="size-3.5" />
-              {labelFilter ?? "Label"}
-              {labelFilter && (
-                <span
-                  className="ml-0.5 hover:text-foreground text-muted-foreground"
-                  onClick={(e) => { e.stopPropagation(); setLabelFilter(null); setLabelMenuOpen(false); }}
-                  aria-label="Clear label filter"
-                >
-                  <X className="size-3" />
+          <FilterMenu
+            icon={<Tag className="size-3.5" />}
+            name="Label"
+            title="Filter by label"
+            allLabel="All labels"
+            value={labelFilter}
+            onChange={setLabelFilter}
+            options={allLabels.map((label) => ({
+              value: label,
+              content: (
+                <span className="flex min-w-0 items-center gap-1.5">
+                  <Tag className="size-3" />
+                  <span className="min-w-0 break-words">{label}</span>
                 </span>
-              )}
-              {!labelFilter && <ChevronDown className="size-3" />}
-            </Button>
-            {labelMenuOpen && (
-              <div className="absolute left-0 top-full mt-1 z-50 bg-popover border border-border rounded-lg shadow-md py-1 min-w-[160px]">
-                <button
-                  className={`w-full text-left px-3 py-2 text-sm hover:bg-accent transition-colors flex items-center justify-between gap-2 ${labelFilter === null ? "text-foreground font-medium" : "text-muted-foreground"}`}
-                  onMouseDown={(e) => { e.preventDefault(); setLabelFilter(null); setLabelMenuOpen(false); }}
-                >
-                  All labels
-                  {labelFilter === null && <span className="text-primary text-xs">✓</span>}
-                </button>
-                <div className="border-t border-border my-1" />
-                {allLabels.map((label) => (
-                  <button
-                    key={label}
-                    className={`w-full text-left px-3 py-2 text-sm hover:bg-accent transition-colors flex items-center justify-between gap-2 ${labelFilter === label ? "text-foreground font-medium" : "text-muted-foreground"}`}
-                    onMouseDown={(e) => { e.preventDefault(); setLabelFilter(label); setLabelMenuOpen(false); }}
-                  >
-                    <span className="flex items-center gap-1.5">
-                      <Tag className="size-3 shrink-0" />
-                      {label}
-                    </span>
-                    {labelFilter === label && <span className="text-primary text-xs shrink-0">✓</span>}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
+              ),
+            }))}
+          />
         )}
         {/* Sort dropdown */}
-        <div className="relative" ref={sortMenuRef}>
-          <Button
-            variant={sortMode !== "default" ? "secondary" : "ghost"}
-            size="sm"
-            onClick={() => setSortMenuOpen((o) => !o)}
-            className="gap-1"
+        <DropdownMenu>
+          <DropdownMenuTrigger
+            className={buttonVariants({ variant: sortMode !== "default" ? "secondary" : "ghost", size: "sm" })}
             title="Sort tasks"
           >
             <ArrowDownUp className="size-3.5" />
             {sortMode !== "default" ? SORT_LABELS[sortMode] : "Sort"}
             <ChevronDown className="size-3" />
-          </Button>
-          {sortMenuOpen && (
-            <div className="absolute right-0 top-full mt-1 z-50 bg-popover border border-border rounded-lg shadow-md py-1 min-w-[160px]">
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="w-auto min-w-[160px]">
+            <DropdownMenuRadioGroup value={sortMode} onValueChange={(v) => setSortMode(v as SortMode)}>
               {(Object.entries(SORT_LABELS) as [SortMode, string][]).map(([mode, label]) => (
-                <button
-                  key={mode}
-                  className={`w-full text-left px-3 py-2 text-sm hover:bg-accent transition-colors flex items-center justify-between gap-2 ${sortMode === mode ? "text-foreground font-medium" : "text-muted-foreground"}`}
-                  onMouseDown={(e) => { e.preventDefault(); setSortMode(mode); setSortMenuOpen(false); }}
-                >
-                  {label}
-                  {sortMode === mode && <span className="text-primary text-xs">✓</span>}
-                </button>
+                <DropdownMenuRadioItem key={mode} value={mode} closeOnClick>{label}</DropdownMenuRadioItem>
               ))}
-            </div>
-          )}
-        </div>
+            </DropdownMenuRadioGroup>
+          </DropdownMenuContent>
+        </DropdownMenu>
         {/* Bulk-clear dropdown — only shown when there are terminal tasks to remove */}
         {FILTERABLE_STATUSES.some((s) => counts[s] > 0) && (
-          <div className="relative" ref={clearMenuRef}>
-            <Button
-              variant="ghost"
-              size="sm"
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              className={buttonVariants({ variant: "ghost", size: "sm" })}
               disabled={clearing || deleting}
-              onClick={() => setClearMenuOpen((o) => !o)}
-              className="gap-1"
             >
               <Trash2 className="size-3.5" />
               Clear
               <ChevronDown className="size-3" />
-            </Button>
-            {clearMenuOpen && (
-              <div
-                className="absolute right-0 top-full mt-1 z-50 bg-popover border border-border rounded-lg shadow-md py-1 min-w-[170px]"
-                onBlur={() => setClearMenuOpen(false)}
-              >
-                {FILTERABLE_STATUSES
-                  .filter((s) => counts[s] > 0)
-                  .map((s) => (
-                    <button
-                      key={s}
-                      className="w-full text-left px-3 py-2 text-sm hover:bg-accent capitalize transition-colors"
-                      onMouseDown={(e) => { e.preventDefault(); void handleBulkClear(s); }}
-                    >
-                      Clear {s.replace(/_/g, " ")} ({counts[s]})
-                    </button>
-                  ))}
-                {FILTERABLE_STATUSES.filter((s) => counts[s] > 0).length > 1 && (
-                  <>
-                    <div className="border-t border-border my-1" />
-                    <button
-                      className="w-full text-left px-3 py-2 text-sm hover:bg-accent text-destructive transition-colors"
-                      onMouseDown={(e) => { e.preventDefault(); void handleBulkClear("all"); }}
-                    >
-                      Clear all finished
-                    </button>
-                  </>
-                )}
-              </div>
-            )}
-          </div>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-auto min-w-[170px]">
+              {FILTERABLE_STATUSES
+                .filter((s) => counts[s] > 0)
+                .map((s) => (
+                  <DropdownMenuItem key={s} className="capitalize" onClick={() => void handleBulkClear(s)}>
+                    Clear {s.replace(/_/g, " ")} ({counts[s]})
+                  </DropdownMenuItem>
+                ))}
+              {FILTERABLE_STATUSES.filter((s) => counts[s] > 0).length > 1 && (
+                <>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem variant="destructive" onClick={() => void handleBulkClear("all")}>
+                    Clear all finished
+                  </DropdownMenuItem>
+                </>
+              )}
+            </DropdownMenuContent>
+          </DropdownMenu>
         )}
         {/* Bulk-retry button — shown when there are failed/killed/timed-out tasks */}
         {(counts["failed"] > 0 || counts["killed"] > 0 || counts["timedout"] > 0) && (
@@ -817,7 +731,7 @@ export function TaskList({ initialTasks, viewMode = "list" }: { initialTasks: Ta
           <button
             key={status}
             onClick={() => toggleStatus(status)}
-            className={`text-xs px-3 py-1 rounded-full border transition-colors ${
+            className={`text-xs px-3 py-1 touch:min-h-10 rounded-full border transition-colors ${
               hidden
                 ? "border-zinc-700 text-zinc-500 bg-transparent"
                 : "border-zinc-500 text-zinc-300 bg-zinc-800"
@@ -830,7 +744,7 @@ export function TaskList({ initialTasks, viewMode = "list" }: { initialTasks: Ta
       {disabledCount > 0 && (
         <button
           onClick={() => setHideDisabled((h) => !h)}
-          className={`text-xs px-3 py-1 rounded-full border transition-colors ${
+          className={`text-xs px-3 py-1 touch:min-h-10 rounded-full border transition-colors ${
             hideDisabled
               ? "border-zinc-700 text-zinc-500 bg-transparent"
               : "border-zinc-500 text-zinc-300 bg-zinc-800"
@@ -843,7 +757,7 @@ export function TaskList({ initialTasks, viewMode = "list" }: { initialTasks: Ta
         <button
           onClick={() => setHideHiddenTasks((h) => !h)}
           title="To Do tasks hidden from the board"
-          className={`text-xs px-3 py-1 rounded-full border transition-colors ${
+          className={`text-xs px-3 py-1 touch:min-h-10 rounded-full border transition-colors ${
             hideHiddenTasks
               ? "border-zinc-700 text-zinc-500 bg-transparent"
               : "border-zinc-500 text-zinc-300 bg-zinc-800"

@@ -2,7 +2,16 @@
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ChevronDown, RotateCcw, PencilLine } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Textarea } from "@/components/ui/textarea";
 import type { AIProvider } from "@/lib/types";
 
@@ -20,17 +29,13 @@ export function RetryTaskButton({
   const router = useRouter();
   const [providers, setProviders] = useState<AIProvider[]>([]);
   const [loading, setLoading] = useState(false);
-  const [pickerOpen, setPickerOpen] = useState(false);
   const [editMode, setEditMode] = useState(false);
   const [editedDescription, setEditedDescription] = useState(description ?? "");
   const [editedContext, setEditedContext] = useState(context ?? "");
   const panelRef = useRef<HTMLDivElement>(null);
-  const menuRef = useRef<HTMLDivElement>(null);
-  // Whether the open popup (options menu or edit panel) should hug the left
-  // or right edge of its trigger. Recomputed on open so a trigger sitting
-  // near the edge of a narrow (mobile) viewport doesn't render the popup
-  // partly or fully off-screen.
-  const [menuAlign, setMenuAlign] = useState<"left" | "right">("right");
+  const openingEditRef = useRef(false);
+  // Which edge of the trigger the edit panel hugs. Recomputed on open, so a trigger near the edge
+  // of a narrow window doesn't push the panel off-screen.
   const [editAlign, setEditAlign] = useState<"left" | "right">("left");
 
   useEffect(() => {
@@ -61,24 +66,8 @@ export function RetryTaskButton({
     return () => document.removeEventListener("mousedown", handler);
   }, [editMode]);
 
-  // Keep the options menu on-screen: it defaults to right-aligned (hugs the
-  // chevron button), but on a narrow/mobile viewport a trigger near the left
-  // edge would push most of the menu off-screen. Flip to left-aligned when
-  // that would happen, and back if it would then overflow the right edge.
-  useEffect(() => {
-    if (!pickerOpen) return;
-    const el = menuRef.current;
-    if (!el) return;
-    const rect = el.getBoundingClientRect();
-    if (rect.left < 0) {
-      setMenuAlign("left");
-    } else if (rect.right > window.innerWidth) {
-      setMenuAlign("right");
-    }
-  }, [pickerOpen]);
-
-  // Same idea for the "retry with edits" panel, which is much wider and so
-  // is even more likely to run off the edge of a phone screen.
+  // Keep the "retry with edits" panel on-screen on tablets and narrow windows. (On a phone it
+  // spans the screen instead, see its classes.)
   useEffect(() => {
     if (!editMode) return;
     const el = panelRef.current;
@@ -93,7 +82,6 @@ export function RetryTaskButton({
 
   async function retry(providerId?: string) {
     setLoading(true);
-    setPickerOpen(false);
     try {
       const res = await fetch(`/api/tasks/${taskId}`, {
         method: "PATCH",
@@ -149,84 +137,65 @@ export function RetryTaskButton({
       </Button>
 
       {hasDropdown && (
-        <div className="relative" ref={editMode ? panelRef : undefined}>
-          <Button
-            variant="ghost"
-            size="sm"
+        <DropdownMenu
+          onOpenChange={(open) => {
+            if (!open) return;
+            openingEditRef.current = false;
+            setEditMode(false);
+          }}
+        >
+          <DropdownMenuTrigger
             disabled={loading}
-            onClick={() => { setPickerOpen((o) => !o); setEditMode(false); setMenuAlign("right"); }}
+            aria-label="More retry options"
             title="More retry options"
-            className="px-1.5"
+            className={buttonVariants({ variant: "ghost", size: "sm" }) + " px-1.5 touch:min-w-11"}
           >
             <ChevronDown className="size-3.5" />
-          </Button>
-          {pickerOpen && !editMode && (
-            <>
-              {/* Backdrop */}
-              <div
-                className="fixed inset-0 z-40"
-                onClick={() => setPickerOpen(false)}
-              />
-              <div
-                ref={menuRef}
-                className={`absolute top-full mt-1 z-50 bg-popover border border-border rounded-lg shadow-md py-1 min-w-[200px] max-w-[calc(100vw-1.5rem)] ${
-                  menuAlign === "right" ? "right-0" : "left-0"
-                }`}
-              >
-                <div className="max-h-[60vh] overflow-y-auto">
-                {/* menu items */}
-                {alternateProviders.length > 0 && (
-                  <>
-                    <p className="px-3 py-1.5 text-xs text-muted-foreground font-medium uppercase tracking-wide">
-                      Retry with…
-                    </p>
-                    {alternateProviders.map((p) => (
-                      <button
-                        key={p.id}
-                        className="w-full text-left px-3 py-2 text-sm hover:bg-accent transition-colors flex items-center gap-2"
-                        onMouseDown={(e) => { e.preventDefault(); void retry(p.id); }}
-                      >
-                        <RotateCcw className="size-3.5 text-muted-foreground shrink-0" />
-                        <span className="truncate">{p.name}</span>
-                        {p.isDefault && (
-                          <span className="text-xs text-muted-foreground ml-auto shrink-0">default</span>
-                        )}
-                      </button>
-                    ))}
-                    {description !== undefined && (
-                      <div className="border-t border-border my-1" />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent
+            align="end"
+            className="w-auto min-w-[200px]"
+            // "Retry with edits" moves focus to its own text box, so don't pull it back here.
+            finalFocus={() => !openingEditRef.current}
+          >
+            {alternateProviders.length > 0 && (
+              <DropdownMenuGroup>
+                <DropdownMenuLabel>Retry with…</DropdownMenuLabel>
+                {alternateProviders.map((p) => (
+                  <DropdownMenuItem key={p.id} onClick={() => void retry(p.id)}>
+                    <RotateCcw className="size-3.5 text-muted-foreground" />
+                    <span className="truncate">{p.name}</span>
+                    {p.isDefault && (
+                      <span className="ml-auto shrink-0 text-xs text-muted-foreground">default</span>
                     )}
-                  </>
-                )}
-                {description !== undefined && (
-                  <button
-                    className="w-full text-left px-3 py-2 text-sm hover:bg-accent transition-colors flex items-center gap-2"
-                    onMouseDown={(e) => {
-                      e.preventDefault();
-                      setPickerOpen(false);
-                      setEditAlign("left");
-                      setEditMode(true);
-                    }}
-                  >
-                    <PencilLine className="size-3.5 text-muted-foreground shrink-0" />
-                    <span>Retry with edits…</span>
-                  </button>
-                )}
-                </div>
-              </div>
-            </>
-          )}
-        </div>
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuGroup>
+            )}
+            {alternateProviders.length > 0 && description !== undefined && <DropdownMenuSeparator />}
+            {description !== undefined && (
+              <DropdownMenuItem
+                onClick={() => {
+                  openingEditRef.current = true;
+                  setEditAlign("left");
+                  setEditMode(true);
+                }}
+              >
+                <PencilLine className="size-3.5 text-muted-foreground" />
+                Retry with edits…
+              </DropdownMenuItem>
+            )}
+          </DropdownMenuContent>
+        </DropdownMenu>
       )}
 
       {/* Inline edit panel — shown below the button row when editMode is true */}
       {editMode && (
         <div
           ref={panelRef}
-          className={`absolute mt-1 z-50 bg-popover border border-border rounded-lg shadow-lg p-4 w-[min(420px,calc(100vw-1.5rem))] flex flex-col gap-3 ${
-            editAlign === "left" ? "left-0" : "right-0"
+          className={`absolute top-[calc(100%+4px)] mt-1 z-50 bg-popover border border-border rounded-lg shadow-lg p-4 w-[min(420px,calc(100vw-1.5rem))] flex flex-col gap-3 max-sm:fixed max-sm:inset-x-3 max-sm:top-[calc(env(safe-area-inset-top)+4rem)] max-sm:mt-0 max-sm:w-auto max-sm:max-h-[calc(100dvh-6rem)] max-sm:overflow-y-auto ${
+            editAlign === "left" ? "sm:left-0" : "sm:right-0"
           }`}
-          style={{ top: "calc(100% + 4px)" }}
         >
           <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide">
             Edit prompt, then retry
@@ -255,7 +224,7 @@ export function RetryTaskButton({
           <div className="flex gap-2 justify-end">
             <button
               type="button"
-              className="text-xs text-muted-foreground hover:text-foreground"
+              className="px-2 text-xs text-muted-foreground hover:text-foreground touch:min-h-11 touch:px-3"
               onClick={() => setEditMode(false)}
             >
               Cancel

@@ -167,7 +167,7 @@ export function ChatComposer({
         }}
         className="block w-full resize-none bg-transparent px-4 pt-3.5 pb-1 text-[15px] leading-relaxed text-foreground placeholder:text-muted-foreground focus:outline-none disabled:opacity-60"
       />
-      <div className="flex items-center gap-2 px-2.5 pb-2.5 pt-1">
+      <div className="flex items-center gap-2 px-2.5 pb-2.5 pt-1 max-sm:flex-wrap">
         <input
           ref={fileRef}
           type="file"
@@ -185,18 +185,19 @@ export function ChatComposer({
           disabled={disabled || full}
           aria-label="Attach files"
           title={full ? `At most ${MAX_ATTACHMENTS_PER_MESSAGE} files per message` : "Attach files (text, code, images, PDFs)"}
-          className="flex size-8 items-center justify-center rounded-lg border border-border text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-40 transition-colors"
+          className="flex size-8 touch:size-11 shrink-0 items-center justify-center rounded-lg border border-border text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-40 transition-colors max-sm:mr-auto"
         >
           <Paperclip className="size-4" />
         </button>
-        <div className="flex min-w-0 flex-1 items-center text-xs text-muted-foreground">{footer}</div>
+        {/* On a phone the pickers get a row of their own above the buttons. */}
+        <div className="flex min-w-0 flex-1 items-center text-xs text-muted-foreground max-sm:order-first max-sm:basis-full">{footer}</div>
         {busy && sendable && (
           <button
             type="button"
             onClick={submit}
             aria-label="Queue message"
             title="Queue this message: it's sent when the assistant finishes"
-            className="flex size-8 items-center justify-center rounded-lg border border-border text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+            className="flex size-8 touch:size-11 shrink-0 items-center justify-center rounded-lg border border-border text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
           >
             <ListPlus className="size-4" />
           </button>
@@ -207,7 +208,7 @@ export function ChatComposer({
             onClick={onStop}
             aria-label="Stop"
             title="Stop waiting for the reply (it still finishes and is saved)"
-            className="flex size-8 items-center justify-center rounded-lg bg-foreground text-background hover:opacity-90 transition-opacity"
+            className="flex size-8 touch:size-11 shrink-0 items-center justify-center rounded-lg bg-foreground text-background hover:opacity-90 transition-opacity"
           >
             <Square className="size-3.5" fill="currentColor" />
           </button>
@@ -217,7 +218,7 @@ export function ChatComposer({
             onClick={submit}
             disabled={!sendable}
             aria-label="Send message"
-            className="flex size-8 items-center justify-center rounded-lg bg-[#c96442] text-white hover:bg-[#b85a3b] disabled:bg-[#c96442]/40 disabled:text-white/60 transition-colors"
+            className="flex size-8 touch:size-11 shrink-0 items-center justify-center rounded-lg bg-[#c96442] text-white hover:bg-[#b85a3b] disabled:bg-[#c96442]/40 disabled:text-white/60 transition-colors"
           >
             <ArrowUp className="size-4" />
           </button>

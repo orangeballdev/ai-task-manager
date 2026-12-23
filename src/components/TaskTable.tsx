@@ -250,12 +250,12 @@ export function TaskTable({
                     key={c.key}
                     scope="col"
                     aria-sort={dir ? (dir === "asc" ? "ascending" : "descending") : undefined}
-                    className={`px-3 py-2 text-left font-medium whitespace-nowrap ${COLUMN_CLASS[c.key]}`}
+                    className={`px-3 py-2 touch:py-0 text-left font-medium whitespace-nowrap ${COLUMN_CLASS[c.key]}`}
                   >
                     <button
                       type="button"
                       onClick={() => setTableSort(serializeTableSort(nextTableSort(sort, c.key)))}
-                      className={`inline-flex items-center gap-1 hover:text-foreground transition-colors ${dir ? "text-foreground" : ""}`}
+                      className={`inline-flex touch:min-h-11 items-center gap-1 hover:text-foreground transition-colors ${dir ? "text-foreground" : ""}`}
                       title={`Sort by ${c.label.toLowerCase()}`}
                     >
                       {c.label}
@@ -277,7 +277,7 @@ export function TaskTable({
                       <button
                         type="button"
                         onClick={() => toggleSection(section.key)}
-                        className="inline-flex items-center gap-1.5 text-xs font-medium text-foreground capitalize"
+                        className="inline-flex touch:min-h-10 items-center gap-1.5 text-xs font-medium text-foreground capitalize"
                         aria-expanded={!isCollapsed}
                       >
                         {isCollapsed ? <ChevronRight className="size-3.5" /> : <ChevronDown className="size-3.5" />}
@@ -305,13 +305,13 @@ export function TaskTable({
                           <Cell task={task} column={c.key} pinned={pinned} queuePosition={queuePositions.get(task.id)} />
                         </td>
                       ))}
-                      <td className="px-2 py-2 align-middle" onClick={(e) => e.stopPropagation()}>
-                        <span className="flex items-center justify-end gap-1 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
+                      <td className="px-2 py-2 touch:py-0 align-middle" onClick={(e) => e.stopPropagation()}>
+                        <span className="flex items-center justify-end gap-1 opacity-0 group-hover:opacity-100 focus-within:opacity-100 touch:opacity-100 transition-opacity">
                           {isBacklog && (
                             <button
                               type="button"
                               onClick={() => onRunNow(task.id)}
-                              className="p-1 rounded text-muted-foreground hover:text-foreground hover:bg-muted"
+                              className="p-1 touch:p-[15px] rounded text-muted-foreground hover:text-foreground hover:bg-muted"
                               title="Queue this task"
                               aria-label="Queue this task"
                             >
@@ -321,7 +321,7 @@ export function TaskTable({
                           <button
                             type="button"
                             onClick={() => onPin(task.id)}
-                            className="p-1 rounded text-muted-foreground hover:text-foreground hover:bg-muted"
+                            className="p-1 touch:p-[15px] rounded text-muted-foreground hover:text-foreground hover:bg-muted"
                             title={pinned ? "Unpin" : "Pin to top"}
                             aria-label={pinned ? "Unpin" : "Pin to top"}
                           >

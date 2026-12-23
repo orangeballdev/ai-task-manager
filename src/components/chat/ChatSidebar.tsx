@@ -86,7 +86,7 @@ function ConversationRow({
         active ? "bg-muted text-foreground" : "text-muted-foreground hover:bg-muted/60 hover:text-foreground"
       }`}
     >
-      <button type="button" onClick={onSelect} className="min-w-0 flex-1 truncate px-3 py-2 text-left" aria-current={active ? "page" : undefined}>
+      <button type="button" onClick={onSelect} className="min-w-0 flex-1 touch:min-h-11 truncate px-3 py-2 text-left" aria-current={active ? "page" : undefined}>
         {c.title}
       </button>
       {c.running && (
@@ -123,8 +123,8 @@ function ConversationRow({
       <DropdownMenu>
         <DropdownMenuTrigger
           aria-label={`Options for ${c.title}`}
-          className={`mr-1 flex size-7 shrink-0 items-center justify-center rounded-md hover:bg-background/60 ${
-            active ? "opacity-100" : "opacity-100 sm:opacity-0 sm:group-hover:opacity-100"
+          className={`mr-1 touch:mr-0 flex size-7 touch:size-11 shrink-0 items-center justify-center rounded-md hover:bg-background/60 ${
+            active ? "opacity-100" : "opacity-100 sm:opacity-0 sm:group-hover:opacity-100 touch:opacity-100"
           }`}
         >
           <MoreHorizontal className="size-4" />
@@ -167,7 +167,7 @@ export function ManageHistoryMenu({
         aria-label="Manage history"
         title="Manage history"
         data-testid="manage-history"
-        className="flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+        className="flex size-8 touch:size-11 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
       >
         <History className="size-4" />
       </DropdownMenuTrigger>
@@ -248,14 +248,14 @@ export function ChatSidebar({
       <aside
         data-testid="chat-sidebar"
         className={`flex w-72 shrink-0 flex-col border-r border-border bg-muted/20 md:static md:z-auto md:flex md:translate-x-0 md:rounded-l-xl ${
-          open ? "fixed inset-y-0 left-0 z-40 translate-x-0 bg-background shadow-xl" : "hidden"
+          open ? "fixed inset-y-0 left-0 z-40 max-w-[85vw] translate-x-0 bg-background pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] shadow-xl md:p-0" : "hidden"
         }`}
       >
         <div className="flex items-center gap-2 p-3">
           <button
             type="button"
             onClick={onNew}
-            className="flex flex-1 items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium text-foreground hover:bg-muted transition-colors"
+            className="flex touch:min-h-11 flex-1 items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium text-foreground hover:bg-muted transition-colors"
           >
             <span className="flex size-6 items-center justify-center rounded-full bg-[#c96442] text-white">
               <MessageSquarePlus className="size-3.5" />
@@ -272,7 +272,7 @@ export function ChatSidebar({
             />
           )}
           {onClose && (
-            <button type="button" onClick={onClose} aria-label="Close conversations" className="rounded-md p-1.5 text-muted-foreground hover:bg-muted md:hidden">
+            <button type="button" onClick={onClose} aria-label="Close conversations" className="flex size-11 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted md:hidden">
               <X className="size-4" />
             </button>
           )}

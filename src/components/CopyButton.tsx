@@ -37,7 +37,7 @@ export function CopyButton({ text, label = "Copy to clipboard", successMessage =
       onClick={handleCopy}
       title={copied ? "Copied!" : label}
       aria-label={copied ? "Copied!" : label}
-      className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground transition-colors px-1.5 py-1 rounded-md hover:bg-muted shrink-0"
+      className="relative touch:before:absolute touch:before:-inset-2.5 touch:before:content-[''] inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground transition-colors px-1.5 py-1 rounded-md hover:bg-muted shrink-0"
     >
       {copied ? (
         <Check className="size-3.5 text-green-400" />

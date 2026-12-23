@@ -244,7 +244,7 @@ export function TaskCard({ task, onDelete, onRetry, onResume, onRunNow, onToggle
               <button
                 {...attributes}
                 {...listeners}
-                className="relative z-[1] cursor-grab active:cursor-grabbing text-muted-foreground/40 hover:text-muted-foreground shrink-0"
+                className="relative z-[1] touch-none touch:before:absolute touch:before:-inset-3 touch:before:content-[''] cursor-grab active:cursor-grabbing text-muted-foreground/40 hover:text-muted-foreground shrink-0"
                 aria-label="Drag to reorder"
                 suppressHydrationWarning
               >
@@ -254,9 +254,9 @@ export function TaskCard({ task, onDelete, onRetry, onResume, onRunNow, onToggle
                   <circle cx="5" cy="12" r="1.5" /><circle cx="11" cy="12" r="1.5" />
                 </svg>
               </button>
-              <Link href={`/tasks/${task.id}`} className="relative z-[1] flex-1 min-w-0 flex items-center gap-2">
+              <Link href={`/tasks/${task.id}`} className="relative z-[1] flex-1 min-w-0 flex items-center gap-2 max-sm:flex-wrap max-sm:gap-y-1">
                 {pinned && <Star className="size-3 fill-yellow-400 text-yellow-400 shrink-0" />}
-                <span className="font-medium text-card-foreground truncate text-sm">
+                <span className="font-medium text-card-foreground truncate text-sm max-sm:basis-[calc(100%-1.5rem)]">
                   {task.title}
                 </span>
                 <StatusBadge status={getDisplayStatus(task)} />
@@ -286,13 +286,13 @@ export function TaskCard({ task, onDelete, onRetry, onResume, onRunNow, onToggle
                   </span>
                 )}
               </Link>
-              {/* Desktop: hover to reveal */}
-              <div className="relative z-[1] hidden sm:flex gap-1 shrink-0 opacity-0 group-hover:opacity-100 transition-opacity">
+              {/* With a mouse: hover to reveal */}
+              <div className="relative z-[1] hidden sm:flex touch:hidden gap-1 shrink-0 opacity-0 group-hover:opacity-100 transition-opacity">
                 <ActionButtons task={task} onDelete={onDelete} onRetry={onRetry} onResume={onResume} onRunNow={onRunNow} onToggle={onToggle} onEditThrottled={onEditThrottled} onMoveToTop={onMoveToTop} onPin={onPin} pinned={pinned} queuePosition={queuePosition} />
               </div>
             </div>
-            {/* Mobile: always visible */}
-            <div className="relative z-[1] flex sm:hidden gap-1 mt-1.5 justify-end">
+            {/* On phones and touch screens (nothing to hover with): always visible */}
+            <div className="relative z-[1] flex flex-wrap sm:hidden touch:flex gap-1 mt-1.5 justify-end">
               <ActionButtons task={task} onDelete={onDelete} onRetry={onRetry} onResume={onResume} onRunNow={onRunNow} onToggle={onToggle} onEditThrottled={onEditThrottled} onMoveToTop={onMoveToTop} onPin={onPin} pinned={pinned} queuePosition={queuePosition} />
             </div>
           </CardContent>
@@ -309,7 +309,7 @@ export function TaskCard({ task, onDelete, onRetry, onResume, onRunNow, onToggle
             <button
               {...attributes}
               {...listeners}
-              className="relative z-[1] mt-1 cursor-grab active:cursor-grabbing text-muted-foreground/50 hover:text-muted-foreground shrink-0"
+              className="relative z-[1] mt-1 touch-none touch:before:absolute touch:before:-inset-3 touch:before:content-[''] cursor-grab active:cursor-grabbing text-muted-foreground/50 hover:text-muted-foreground shrink-0"
               aria-label="Drag to reorder"
               suppressHydrationWarning
             >
@@ -320,9 +320,9 @@ export function TaskCard({ task, onDelete, onRetry, onResume, onRunNow, onToggle
               </svg>
             </button>
             <Link href={`/tasks/${task.id}`} className="relative z-[1] flex-1 min-w-0 block">
-              <div className="flex items-center gap-2 mb-1">
+              <div className="flex items-center gap-2 mb-1 max-sm:flex-wrap max-sm:gap-y-1">
                 {pinned && <Star className="size-3.5 fill-yellow-400 text-yellow-400 shrink-0" />}
-                <span className="font-medium text-card-foreground truncate">
+                <span className="font-medium text-card-foreground truncate max-sm:basis-[calc(100%-1.5rem)]">
                   {task.title}
                 </span>
                 <StatusBadge status={getDisplayStatus(task)} />
@@ -344,14 +344,14 @@ export function TaskCard({ task, onDelete, onRetry, onResume, onRunNow, onToggle
               {(task.repos.length > 0 || task.aiProvider?.name || task.model || (task.estimatedCost != null && task.estimatedCost > 0 && isFinished)) && (
                 <div className="flex gap-1 mt-2 flex-wrap">
                   {task.repos.map((r) => (
-                    <span key={r.id} className="inline-flex items-center gap-1 text-xs bg-muted text-muted-foreground px-2 py-0.5 rounded">
-                      <GitFork className="size-3" />
-                      {r.alias}
+                    <span key={r.id} className="inline-flex max-w-full items-center gap-1 text-xs bg-muted text-muted-foreground px-2 py-0.5 rounded">
+                      <GitFork className="size-3 shrink-0" />
+                      <span className="min-w-0 truncate">{r.alias}</span>
                       {r.branch && (
                         <>
                           <span className="text-muted-foreground/40">·</span>
-                          <GitBranch className="size-3" />
-                          <span className="font-mono">{r.branch}</span>
+                          <GitBranch className="size-3 shrink-0" />
+                          <span className="min-w-0 truncate font-mono" title={r.branch}>{r.branch}</span>
                         </>
                       )}
                     </span>
@@ -386,10 +386,10 @@ export function TaskCard({ task, onDelete, onRetry, onResume, onRunNow, onToggle
                     {labelList.map((label) => (
                       <span
                         key={label}
-                        className="inline-flex items-center gap-1 text-xs bg-primary/10 text-primary/80 px-2 py-0.5 rounded-full border border-primary/20"
+                        className="inline-flex max-w-full items-center gap-1 text-xs bg-primary/10 text-primary/80 px-2 py-0.5 rounded-full border border-primary/20"
                       >
                         <Tag className="size-2.5 shrink-0" />
-                        {label}
+                        <span className="min-w-0 truncate">{label}</span>
                       </span>
                     ))}
                   </div>
@@ -454,13 +454,13 @@ export function TaskCard({ task, onDelete, onRetry, onResume, onRunNow, onToggle
                 </p>
               )}
             </Link>
-            {/* Desktop: hover to reveal */}
-            <div className="relative z-[1] hidden sm:flex gap-1 shrink-0 self-center opacity-0 group-hover:opacity-100 transition-opacity">
+            {/* With a mouse: hover to reveal */}
+            <div className="relative z-[1] hidden sm:flex touch:hidden gap-1 shrink-0 self-center opacity-0 group-hover:opacity-100 transition-opacity">
               <ActionButtons task={task} onDelete={onDelete} onRetry={onRetry} onResume={onResume} onRunNow={onRunNow} onToggle={onToggle} onEditThrottled={onEditThrottled} onMoveToTop={onMoveToTop} onPin={onPin} pinned={pinned} queuePosition={queuePosition} />
             </div>
           </div>
-          {/* Mobile: always visible below content */}
-          <div className="relative z-[1] flex sm:hidden gap-1 mt-2 justify-end">
+          {/* On phones and touch screens: always visible below the content */}
+          <div className="relative z-[1] flex flex-wrap sm:hidden touch:flex gap-1 mt-2 justify-end">
             <ActionButtons task={task} onDelete={onDelete} onRetry={onRetry} onResume={onResume} onRunNow={onRunNow} onToggle={onToggle} onEditThrottled={onEditThrottled} onMoveToTop={onMoveToTop} onPin={onPin} pinned={pinned} queuePosition={queuePosition} />
           </div>
         </CardContent>

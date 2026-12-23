@@ -128,14 +128,17 @@ function RowMenu({ t, onRunNow, onDelete }: { t: ScheduleTemplate } & Pick<Sched
 
 function Checkbox({ checked, indeterminate, onChange, label }: { checked: boolean; indeterminate?: boolean; onChange: () => void; label: string }) {
   return (
-    <input
-      type="checkbox"
-      checked={checked}
-      ref={(el) => { if (el) el.indeterminate = !!indeterminate; }}
-      onChange={onChange}
-      aria-label={label}
-      className="size-4 cursor-pointer rounded accent-primary"
-    />
+    // The label pads the tap area on touch screens without moving anything.
+    <label className="inline-flex cursor-pointer touch:-m-3 touch:p-3">
+      <input
+        type="checkbox"
+        checked={checked}
+        ref={(el) => { if (el) el.indeterminate = !!indeterminate; }}
+        onChange={onChange}
+        aria-label={label}
+        className="size-4 cursor-pointer rounded accent-primary"
+      />
+    </label>
   );
 }
 
@@ -144,7 +147,7 @@ function TitleCell({ t, group }: { t: ScheduleTemplate; group: ScheduleGroup }) 
   return (
     <span className="flex min-w-0 items-center gap-1.5">
       {t.isHailMary && <Flame className="size-3.5 shrink-0 text-orange-500" aria-label="Hail Mary task" />}
-      <Link href={`/tasks/${t.id}`} className="truncate font-medium text-foreground hover:underline" title={t.title}>
+      <Link href={`/tasks/${t.id}`} className="truncate font-medium text-foreground hover:underline touch:-my-2 touch:py-2" title={t.title}>
         {title}
       </Link>
       {t.maxRuns != null && !hasReachedRunLimit(t) && (
@@ -210,7 +213,7 @@ function SectionHeader({
         type="button"
         onClick={onToggle}
         aria-expanded={!collapsed}
-        className="flex min-w-0 flex-1 items-center gap-2 rounded text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="flex touch:min-h-11 min-w-0 flex-1 items-center gap-2 rounded text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
         {collapsed ? <ChevronRight className="size-4 shrink-0 text-muted-foreground" /> : <ChevronDown className="size-4 shrink-0 text-muted-foreground" />}
         <span className="shrink-0 truncate text-sm font-medium text-foreground max-w-[45%]">{section.label}</span>

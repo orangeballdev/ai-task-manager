@@ -129,7 +129,7 @@ function ViewSwitch({ value, onChange }: { value: ScheduleView; onChange: (v: Sc
           onClick={() => onChange(v)}
           aria-pressed={value === v}
           title={v === "agenda" ? "Runs coming up in the next 7 days" : "All schedules in a table"}
-          className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+          className={`inline-flex touch:min-h-10 items-center gap-1 rounded-md px-2 py-1 touch:px-3 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
             value === v ? "bg-muted text-foreground" : "text-muted-foreground hover:text-foreground"
           }`}
         >
@@ -512,13 +512,13 @@ export function ScheduledTasksView({ initial, renderedAt }: { initial: Recurring
           Recurring <span className="font-normal text-muted-foreground">· {enabledCount} of {templates.length} on</span>
         </h2>
         <span className="text-xs text-muted-foreground">Times are in {timeZone}, the server&apos;s time zone.</span>
-        <div className="ml-auto flex items-center gap-2">
+        <div className="ml-auto flex flex-wrap items-center gap-2">
           {hailMaryCount > 0 && (
             <button
               type="button"
               disabled={runningHailMary}
               onClick={() => void handleRunAllHailMary()}
-              className="flex items-center gap-1.5 rounded text-xs font-medium text-orange-600 transition-colors hover:text-orange-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 dark:text-orange-400"
+              className="flex touch:min-h-11 items-center gap-1.5 rounded text-xs font-medium text-orange-600 transition-colors hover:text-orange-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 dark:text-orange-400"
               title={`Run all ${hailMaryCount} Hail Mary task${hailMaryCount !== 1 ? "s" : ""} now`}
             >
               <Flame size={13} aria-hidden="true" />
@@ -596,7 +596,7 @@ export function ScheduledTasksView({ initial, renderedAt }: { initial: Recurring
       {/* Selection row (table) */}
       {view === "table" && filtered.length > 0 && (
         <div className="flex min-h-8 flex-wrap items-center gap-x-3 gap-y-2 text-xs text-muted-foreground">
-          <label className="inline-flex cursor-pointer items-center gap-2">
+          <label className="inline-flex touch:min-h-11 cursor-pointer items-center gap-2">
             <input
               type="checkbox"
               checked={allState === "all"}
@@ -610,7 +610,7 @@ export function ScheduledTasksView({ initial, renderedAt }: { initial: Recurring
             <button
               type="button"
               onClick={() => setAllCollapsed(!allCollapsed)}
-              className="inline-flex items-center gap-1 rounded hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className="inline-flex touch:min-h-11 items-center gap-1 rounded hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               {allCollapsed ? <ChevronsUpDown className="size-3.5" aria-hidden="true" /> : <ChevronsDownUp className="size-3.5" aria-hidden="true" />}
               {allCollapsed ? "Expand all" : "Collapse all"}
@@ -671,7 +671,7 @@ export function ScheduledTasksView({ initial, renderedAt }: { initial: Recurring
               <button
                 type="button"
                 onClick={() => setSelected(new Set())}
-                className="rounded text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="touch:min-h-10 touch:px-2 rounded text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 Cancel
               </button>

@@ -1086,7 +1086,7 @@ export function ChatApp() {
             type="button"
             onClick={() => setSidebarOpen(true)}
             aria-label="Show conversations"
-            className="rounded-md p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground md:hidden"
+            className="-ml-2 flex size-11 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground md:hidden"
           >
             <Menu className="size-4" />
           </button>
@@ -1098,7 +1098,7 @@ export function ChatApp() {
               disabled={clearing}
               aria-label="Clear history"
               title="Clear history"
-              className="rounded-md p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
+              className="flex touch:size-11 items-center justify-center rounded-md p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
             >
               <Eraser className="size-4" />
             </button>
@@ -1109,7 +1109,7 @@ export function ChatApp() {
               onClick={newChat}
               aria-label="New chat"
               title="New chat"
-              className="rounded-md p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+              className="flex touch:size-11 items-center justify-center rounded-md p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
             >
               <SquarePen className="size-4" />
             </button>
@@ -1129,7 +1129,7 @@ export function ChatApp() {
                   key={s}
                   type="button"
                   onClick={() => void send(s)}
-                  className="rounded-full border border-border px-3 py-1.5 text-xs text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+                  className="rounded-full border border-border px-3 py-1.5 touch:min-h-10 text-xs text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
                 >
                   {s}
                 </button>

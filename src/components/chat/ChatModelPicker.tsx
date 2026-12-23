@@ -152,7 +152,7 @@ export function chatPickerLabels(
 // The triggers shrink (down to just the chevron) and the row wraps before anything is
 // clipped; the label itself truncates with an ellipsis, so the chevron always shows.
 const triggerClass =
-  "h-7 w-auto min-w-0 shrink gap-1 border-transparent bg-transparent px-2 text-xs text-muted-foreground hover:bg-muted hover:text-foreground dark:bg-transparent dark:hover:bg-muted";
+  "h-7 touch:min-h-10 w-auto min-w-0 shrink gap-1 border-transparent bg-transparent px-2 text-xs text-muted-foreground hover:bg-muted hover:text-foreground dark:bg-transparent dark:hover:bg-muted";
 const valueClass = "min-w-0 flex-1 overflow-hidden";
 // Menus grow to fit their longest name (up to the viewport) and wrap anything longer.
 const contentClass = "w-max min-w-(--anchor-width) max-w-[min(24rem,calc(100vw-2rem))]";
