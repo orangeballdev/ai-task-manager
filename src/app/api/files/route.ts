@@ -89,7 +89,8 @@ export async function GET(req: NextRequest) {
   if (parentId === TASK_OUTPUTS_FOLDER_ID) {
     const entries = await prisma.file.findMany({
       where: TASK_OUTPUT_ROOTS,
-      orderBy: [{ isFolder: "desc" }, { createdAt: "desc" }],
+      // Saving a new version bumps the task folder's updatedAt.
+      orderBy: [{ isFolder: "desc" }, { updatedAt: "desc" }],
       select: fileSelect,
     });
     return NextResponse.json({ entries, breadcrumbs: [{ id: TASK_OUTPUTS_FOLDER_ID, name: "Task outputs" }], parentId });

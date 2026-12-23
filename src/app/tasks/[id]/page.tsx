@@ -43,7 +43,7 @@ import { DisableTaskButton } from "@/components/DisableTaskButton";
 import { buttonVariants } from "@/components/ui/button";
 import type { TaskStatus } from "@/lib/types";
 import { getDisplayStatus } from "@/lib/types";
-import { isFileBasedOutput, isReadOnlyOutput, isResultOutput, getTaskFilesHref } from "@/lib/output-type";
+import { isFileBasedOutput, isReadOnlyOutput, isResultOutput, getTaskFilesHref, TASK_FILES_LINK_SELECT } from "@/lib/output-type";
 import { formatRunUsage, hasReachedRunLimit } from "@/lib/max-runs";
 import { SMART_CHOICE } from "@/lib/effort";
 import { LiveTokenUsage } from "@/components/LiveTokenUsage";
@@ -156,9 +156,8 @@ export default async function TaskDetailPage({ params, searchParams }: { params:
       dependents: { select: { id: true, title: true, status: true } },
       parentTask: { select: { id: true, title: true, status: true } },
       subtasks: { select: { id: true, title: true, status: true }, orderBy: { position: "asc" } },
-      // Top-level file entries only (a task's output files live inside a single
-      // wrapper folder, so this is normally just that one folder).
-      files: { where: { parentId: null }, select: { id: true, isFolder: true }, orderBy: { createdAt: "asc" } },
+      // Just what the "View files" link needs: the task's folder and its version folders.
+      files: TASK_FILES_LINK_SELECT,
     },
   });
 

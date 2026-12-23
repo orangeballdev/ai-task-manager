@@ -53,20 +53,30 @@ export function normalizeOutputType(value: unknown): OutputType {
   return value === "file" || value === "design" || value === "video" || value === "result" ? value : "repository";
 }
 
+/** The File rows a "View files" link needs: pass as a Prisma `files` select on Task. */
+export const TASK_FILES_LINK_SELECT = {
+  where: { OR: [{ parentId: null }, { outputVersion: { not: null } }] },
+  select: { id: true, isFolder: true, outputVersion: true },
+  orderBy: { createdAt: "asc" },
+} as const;
+
 /**
- * Where a task's "View files" link should point. `files` is the task's
- * top-level file entries — a task's output normally lives in one wrapper
- * folder, so that folder opens directly in the file browser
- * (`/files?folder=<id>`). A single top-level file opens its detail view, and
- * anything else falls back to the Files root.
+ * Where a task's "View files" link should point. `files` is what TASK_FILES_LINK_SELECT loads:
+ * the task's top-level entries and its version folders, oldest first. The latest version's
+ * folder opens directly in the file browser (`/files?folder=<id>`); a task saved in the old
+ * layout (one top-level folder per run, see output-versions.ts) opens its newest folder. A
+ * single top-level file opens its detail view, and anything else falls back to the Files root.
  *
  * Never link to `/tasks/<id>/files` here: that is the raw workspace browser,
  * not the task's output.
  */
-export function getTaskFilesHref(files?: { id: string; isFolder?: boolean }[] | null): string {
+export function getTaskFilesHref(files?: { id: string; isFolder?: boolean; outputVersion?: number | null }[] | null): string {
   if (!files || files.length === 0) return "/files";
-  // A re-run saves its output as a new version folder ("Title (v2)", …) beside the earlier
-  // ones; callers list them oldest first, so the last folder is the latest run's.
+  const versions = files.filter((f) => typeof f.outputVersion === "number");
+  if (versions.length > 0) {
+    const latest = versions.reduce((a, b) => (b.outputVersion! >= a.outputVersion! ? b : a));
+    return `/files?folder=${encodeURIComponent(latest.id)}`;
+  }
   if (files.length > 1) {
     return files.every((f) => f.isFolder)
       ? `/files?folder=${encodeURIComponent(files[files.length - 1]!.id)}`
@@ -80,87 +90,63 @@ export function getTaskFilesHref(files?: { id: string; isFolder?: boolean }[] | 
     : `/files/${encodeURIComponent(entry.id)}`;
 }
 
-/**
- * Name of a task's output folder for its `version`-th saved run: the first is just the task
- * title, later runs get " (v2)", " (v3)", … so a re-run never overwrites earlier output.
- */
-export function outputVersionFolderName(title: string, version: number): string {
-  const base = title.trim().slice(0, 100) || "Output";
-  return version <= 1 ? base : `${base} (v${version})`;
-}
-
-/**
- * The version number for a task's next saved run, from the names of its existing top-level
- * output folders: one past the highest " (vN)" suffix (an unsuffixed folder counts as v1), so
- * deleting a middle version never makes a later run reuse a name. 1 when there are none.
- */
-export function nextOutputVersion(existingFolderNames: string[]): number {
-  let max = 0;
-  for (const name of existingFolderNames) {
-    const m = /\(v(\d+)\)$/.exec(name.trim());
-    max = Math.max(max, m ? Number(m[1]) : 1);
-  }
-  return max + 1;
-}
-
 /** Most earlier output files listed by name in the prompt; the rest are summarised as a count. */
 export const MAX_LISTED_EXISTING_OUTPUTS = 50;
 
 /**
- * The next free versioned name for `fileName` among `taken` (paths relative to output/):
- * `promo-video.mp4` → `promo-video_v2.mp4` → `promo-video_v3.mp4`, … continuing from the
- * highest `_vN` already taken. Returns `fileName` unchanged when it isn't taken yet.
+ * Files in `existing` that are extra copies of one deliverable under a version suffix
+ * (`promo.mp4` + `promo_v2.mp4`), as agents were once told to write them: groups of two or more,
+ * each oldest first with the plain name to keep. A lone `report_v2.md` isn't one.
  */
-export function nextVersionedFileName(fileName: string, taken: string[]): string {
-  const takenSet = new Set(taken.map((t) => t.toLowerCase()));
-  if (!takenSet.has(fileName.toLowerCase())) return fileName;
-  const slash = fileName.lastIndexOf("/");
-  const dir = slash >= 0 ? fileName.slice(0, slash + 1) : "";
-  const base = fileName.slice(dir.length);
-  const dot = base.lastIndexOf(".");
-  const ext = dot > 0 ? base.slice(dot) : "";
-  const stem = (dot > 0 ? base.slice(0, dot) : base).replace(/_v\d+$/i, "");
-  let version = 2;
-  const pattern = new RegExp(`^${escapeRegExp(dir + stem)}_v(\\d+)${escapeRegExp(ext)}$`, "i");
-  for (const t of taken) {
-    const m = pattern.exec(t);
-    if (m) version = Math.max(version, Number(m[1]) + 1);
+export function suffixedVersionGroups(existing: string[]): { name: string; files: string[] }[] {
+  const groups = new Map<string, { name: string; files: { file: string; version: number }[] }>();
+  for (const file of existing) {
+    const m = /^(.*?)(?:_v(\d+))?(\.[^./]+)?$/i.exec(file);
+    if (!m) continue;
+    const name = `${m[1]}${m[3] ?? ""}`;
+    const key = name.toLowerCase();
+    const group = groups.get(key) ?? { name, files: [] };
+    group.files.push({ file, version: m[2] ? Number(m[2]) : 1 });
+    groups.set(key, group);
   }
-  let candidate = `${dir}${stem}_v${version}${ext}`;
-  while (takenSet.has(candidate.toLowerCase())) candidate = `${dir}${stem}_v${++version}${ext}`;
-  return candidate;
-}
-
-function escapeRegExp(s: string): string {
-  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return [...groups.values()]
+    .filter((g) => g.files.length > 1)
+    .map((g) => ({ name: g.name, files: g.files.sort((a, b) => a.version - b.version).map((f) => f.file) }));
 }
 
 /**
- * The "### Output file names" prompt section for file/video/design tasks. Output files are
- * saved per run, but the workspace's `output/` keeps the previous run's files, so a follow-up
- * that writes `final.mp4` again silently replaces the earlier deliverable. This tells the agent
- * to pick descriptive names and, when a name is already taken by an earlier run, to add `_v2`,
- * `_v3`, … instead of overwriting — listing the files already there (`existing`, relative to
- * output/; `manifest.json` is exempt since it describes the whole folder).
+ * The "### Output file names" prompt section for file/video/design tasks. The workspace's
+ * `output/` keeps the previous run's files, and the app saves the whole folder as a new version
+ * (`v2/`, `v3/`, … in Files) after each run. So a follow-up changes files in place under their
+ * usual names and leaves the rest alone, and the folder is always the complete current set.
+ * `existing` lists what's there, relative to output/ (`manifest.json` is exempt since it
+ * describes the whole folder).
  */
 export function buildOutputNamingSection(existing: string[]): string {
   const rules =
     "### Output file names\n" +
     "Name every output file after what it actually is, using words from the task (e.g. `podcast-intro-teaser.mp4`, `q3-sales-summary.md`), not generic names like `final.mp4`, `output.md` or `result.csv`. " +
+    "Don't put a version in the name (no `_v2`, `-final`, …): each run's `output/` is saved as its own version automatically. " +
     "You can write as many files as the task needs, and use subfolders to group them.\n";
   const files = existing.filter((f) => f !== "manifest.json");
   if (files.length === 0) return `${rules}\n`;
   const listed = files.slice(0, MAX_LISTED_EXISTING_OUTPUTS);
   const more = files.length - listed.length;
-  const example = listed.find((f) => /\.[a-z0-9]+$/i.test(f)) ?? listed[0];
+  const suffixed = suffixedVersionGroups(files);
+  const example = suffixed[0];
   return (
     rules +
-    "\n**Files from earlier runs of this task are already in `output/`** — this run is a follow-up or re-run:\n" +
+    "\n**`output/` holds this task's current deliverables** from its earlier run — this run is a follow-up or re-run:\n" +
     listed.map((f) => `- \`${f}\``).join("\n") +
     (more > 0 ? `\n- … and ${more} more` : "") +
-    "\n\nNever overwrite or delete these. When you produce a new or revised version of one of them, keep the same descriptive name and add a version suffix before the extension — " +
-    `\`${example}\` becomes \`${nextVersionedFileName(example, files)}\` (then \`_v3\`, … — use the next number not already taken). ` +
-    "New deliverables that don't replace an earlier file just get their own descriptive name. " +
-    "If the task keeps a `manifest.json`, update it in place: keep the earlier entries and add the new files.\n\n"
+    "\n\nWhatever is in `output/` when you finish becomes the new version, as a complete set. The earlier version is already saved separately, so:\n" +
+    "- Update a file in place: write the revised one under exactly the same name, replacing the old one. Never add a version suffix or keep an old copy beside it.\n" +
+    "- Leave the files you aren't asked to change where they are, untouched. They're part of the new version too.\n" +
+    "- Delete a file only when it's no longer a deliverable.\n" +
+    "- If there's a `manifest.json`, update it so it describes exactly the files now in `output/`.\n" +
+    (example
+      ? `- Some files there are older copies kept under version suffixes (e.g. ${example.files.map((f) => `\`${f}\``).join(", ")}). Tidy those up first: keep only the newest of each, under its plain name (\`${example.name}\`), and delete the older copies.\n`
+      : "") +
+    "\n"
   );
 }

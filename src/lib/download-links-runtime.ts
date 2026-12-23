@@ -17,7 +17,6 @@ import {
   DOWNLOAD_SECRET_SETTING_KEY,
   curlDownloadCommand,
   downloadFileName,
-  latestOutputFolder,
   outputRelativePath,
   savedOutputFiles,
   signDownloadToken,
@@ -26,6 +25,7 @@ import {
   type SavedOutputFile,
   type TaskOutputSummary,
 } from "@/lib/download-links";
+import { currentOutputCopies, latestOutputFolder, outputFolderLabel, splitVersionPath } from "@/lib/output-versions";
 
 /** The HMAC key for local download links: a Setting row, generated the first time it's needed. */
 export async function getDownloadSecret(): Promise<string> {
@@ -50,28 +50,51 @@ export async function localDownloadUrl(origin: string, target: DownloadTarget): 
 }
 
 export interface TaskOutputs {
-  /** Name of the newest saved output folder in Files (null when nothing was saved). */
+  /** Latest version's folder in Files, e.g. "Task title/v2" (null when nothing was saved). */
   savedFolder: string | null;
+  /** The latest version's files. */
   saved: SavedOutputFile[];
   remote: RemoteOutputFile[];
+  /** Number of the latest version (null for output saved before versions had folders of their own). */
+  version: number | null;
+  /** Every version in Files, oldest first, for asking for a file of an earlier one ("v1/report.md"). */
+  versions: { version: number; files: SavedOutputFile[] }[];
 }
 
-/** A task's outputs in the Files section (newest run's folder) and in remote storage. */
+/** A task's latest outputs, in the Files section and in remote storage. */
 export async function getTaskOutputs(taskId: string, remoteOutputsJson?: string | null): Promise<TaskOutputs> {
   const rows: SavedFileRow[] = await prisma.file.findMany({
     where: { taskId },
-    select: { id: true, parentId: true, name: true, isFolder: true, size: true, mimeType: true, createdAt: true },
+    select: { id: true, parentId: true, name: true, isFolder: true, size: true, mimeType: true, createdAt: true, outputVersion: true },
   });
   const root = latestOutputFolder(rows);
   const remoteJson =
     remoteOutputsJson !== undefined
       ? remoteOutputsJson
       : (await prisma.task.findUnique({ where: { id: taskId }, select: { remoteOutputs: true } }))?.remoteOutputs;
+  const manifest = parseRemoteOutputs(remoteJson);
+  const current = currentOutputCopies(root?.outputVersion, manifest?.version);
   return {
-    savedFolder: root?.name ?? null,
-    saved: root ? savedOutputFiles(rows, root.id) : [],
-    remote: parseRemoteOutputs(remoteJson)?.files ?? [],
+    savedFolder: root && current.saved ? outputFolderLabel(rows, root) : null,
+    saved: root && current.saved ? savedOutputFiles(rows, root.id) : [],
+    remote: current.remote ? manifest?.files ?? [] : [],
+    version: Math.max(root?.outputVersion ?? 0, manifest?.version ?? 0) || null,
+    versions: rows
+      .filter((r) => r.isFolder && typeof r.outputVersion === "number")
+      .sort((a, b) => a.outputVersion! - b.outputVersion!)
+      .map((r) => ({ version: r.outputVersion!, files: savedOutputFiles(rows, r.id) })),
   };
+}
+
+/**
+ * The saved file at `rel` (relative to output/): from the latest version, or from a particular
+ * one when the path starts with it ("v1/report.md") and the latest has no such path itself.
+ */
+export function findSavedOutput(outputs: Pick<TaskOutputs, "saved" | "versions">, rel: string): SavedOutputFile | null {
+  const latest = outputs.saved.find((f) => f.path === rel);
+  if (latest) return latest;
+  const at = splitVersionPath(rel);
+  return at ? outputs.versions.find((v) => v.version === at.version)?.files.find((f) => f.path === at.path) ?? null : null;
 }
 
 /** Saved + remote outputs as one list (a file in both places is listed once, as "files"). */
@@ -99,7 +122,8 @@ export type DownloadLinkResult = { ok: true; link: DownloadLink } | { ok: false;
 
 /**
  * A download URL for one of a task's files. Without `source` it looks in the Files section
- * (newest saved run), then remote storage, then the live workspace.
+ * (latest version, or an earlier one with a "v1/…" path), then remote storage, then the live
+ * workspace.
  */
 export async function taskDownloadLink(
   taskId: string,
@@ -113,14 +137,15 @@ export async function taskDownloadLink(
 
   for (const s of order) {
     if (s === "files" && rel) {
-      const f = outputs.saved.find((x) => x.path === rel);
+      const f = findSavedOutput(outputs, rel);
       if (f) {
         const { url, expiresAt } = await localDownloadUrl(origin, { kind: "file", fileId: f.fileId });
         return ok("files", f.path, f.size, url, expiresAt);
       }
     }
     if (s === "remote" && rel) {
-      const f = outputs.remote.find((x) => x.path === rel);
+      const f = outputs.remote.find((x) => x.path === rel)
+        ?? outputs.remote.find((x) => outputs.version !== null && `v${outputs.version}/${x.path}` === rel);
       if (f) {
         const manifest = parseRemoteOutputs(
           (await prisma.task.findUnique({ where: { id: taskId }, select: { remoteOutputs: true } }))?.remoteOutputs,
@@ -196,7 +221,7 @@ export type SavedReadResult =
 export async function readSavedOutput(taskId: string, rawPath: string, maxBytes: number): Promise<SavedReadResult> {
   const rel = outputRelativePath(rawPath);
   if (!rel) return { ok: false, reason: "not_found" };
-  const f = (await getTaskOutputs(taskId)).saved.find((x) => x.path === rel);
+  const f = findSavedOutput(await getTaskOutputs(taskId), rel);
   if (!f) return { ok: false, reason: "not_found" };
   const row = await prisma.file.findUnique({ where: { id: f.fileId } });
   if (!row) return { ok: false, reason: "not_found" };

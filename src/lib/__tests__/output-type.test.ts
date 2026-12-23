@@ -6,8 +6,8 @@ import {
   isResultOutput,
   normalizeOutputType,
   getTaskFilesHref,
-  nextOutputVersion,
-  outputVersionFolderName,
+  buildOutputNamingSection,
+  suffixedVersionGroups,
 } from "../output-type";
 
 describe("output types", () => {
@@ -30,24 +30,15 @@ describe("output types", () => {
   });
 });
 
-describe("versioned task output folders", () => {
-  it("names the first run after the task and later runs with a version suffix", () => {
-    assert.equal(outputVersionFolderName("Cut the trailer", 1), "Cut the trailer");
-    assert.equal(outputVersionFolderName("Cut the trailer", 2), "Cut the trailer (v2)");
-    assert.equal(outputVersionFolderName("   ", 3), "Output (v3)");
+describe("View files link", () => {
+  it("opens the latest version folder", () => {
+    assert.equal(
+      getTaskFilesHref([{ id: "task", isFolder: true, outputVersion: null }, { id: "v10", isFolder: true, outputVersion: 10 }, { id: "v9", isFolder: true, outputVersion: 9 }]),
+      "/files?folder=v10",
+    );
   });
 
-  it("numbers the next run one past the highest existing version", () => {
-    assert.equal(nextOutputVersion([]), 1);
-    assert.equal(nextOutputVersion(["Cut the trailer"]), 2);
-    assert.equal(nextOutputVersion(["Cut the trailer", "Cut the trailer (v2)"]), 3);
-    // v2 deleted: never reuse v3's name.
-    assert.equal(nextOutputVersion(["Cut the trailer", "Cut the trailer (v3)"]), 4);
-    // Task renamed between runs: the suffix still counts.
-    assert.equal(nextOutputVersion(["Old title", "New title (v2)"]), 3);
-  });
-
-  it("links View files to the latest version folder", () => {
+  it("opens the newest folder of the older layout", () => {
     assert.equal(getTaskFilesHref([{ id: "a", isFolder: true }, { id: "b", isFolder: true }]), "/files?folder=b");
     assert.equal(getTaskFilesHref([{ id: "a", isFolder: true }]), "/files?folder=a");
     assert.equal(getTaskFilesHref([{ id: "a", isFolder: true }, { id: "f", isFolder: false }]), "/files");
@@ -56,29 +47,27 @@ describe("versioned task output folders", () => {
 });
 
 describe("output file naming", () => {
-  it("leaves a free name alone and versions a taken one", async () => {
-    const { nextVersionedFileName } = await import("../output-type");
-    assert.equal(nextVersionedFileName("promo.mp4", []), "promo.mp4");
-    assert.equal(nextVersionedFileName("promo.mp4", ["promo.mp4"]), "promo_v2.mp4");
-    assert.equal(nextVersionedFileName("promo.mp4", ["promo.mp4", "promo_v2.mp4"]), "promo_v3.mp4");
-    assert.equal(nextVersionedFileName("promo_v2.mp4", ["promo.mp4", "promo_v2.mp4"]), "promo_v3.mp4");
-    assert.equal(nextVersionedFileName("cuts/a.b.mov", ["cuts/a.b.mov"]), "cuts/a.b_v2.mov");
-    assert.equal(nextVersionedFileName("README", ["README"]), "README_v2");
+  it("asks for descriptive names without a version suffix", () => {
+    const fresh = buildOutputNamingSection([]);
+    assert.match(fresh, /after what it actually is/);
+    assert.match(fresh, /Don't put a version in the name/);
+    assert.doesNotMatch(fresh, /follow-up/);
+    assert.equal(buildOutputNamingSection(["manifest.json"]), fresh);
   });
 
-  it("asks for descriptive names and lists earlier files on a follow-up", async () => {
-    const { buildOutputNamingSection } = await import("../output-type");
-    const fresh = buildOutputNamingSection([]);
-    assert.match(fresh, /descriptive|after what it actually is/);
-    assert.match(fresh, /final\.mp4/);
-    assert.doesNotMatch(fresh, /earlier runs/);
-    assert.equal(buildOutputNamingSection(["manifest.json"]), fresh);
-
+  it("on a follow-up, lists the current files and asks for changes in place", () => {
     const followUp = buildOutputNamingSection(["manifest.json", "launch-teaser.mp4"]);
-    assert.match(followUp, /earlier runs/);
-    assert.match(followUp, /`launch-teaser\.mp4`/);
-    assert.match(followUp, /launch-teaser_v2\.mp4/);
-    assert.match(followUp, /Never overwrite/);
+    assert.match(followUp, /- `launch-teaser\.mp4`/);
+    assert.match(followUp, /exactly the same name/);
+    assert.match(followUp, /Never add a version suffix/);
+    assert.match(followUp, /Leave the files you aren't asked to change/);
     assert.doesNotMatch(followUp, /- `manifest\.json`/);
+    assert.doesNotMatch(followUp, /launch-teaser_v2|Tidy those up/);
+  });
+
+  it("asks for copies left by older runs to be tidied up", () => {
+    const files = ["promo.mp4", "promo_v3.mp4", "promo_v2.mp4", "cuts/a.mov", "report_v2.md"];
+    assert.deepEqual(suffixedVersionGroups(files), [{ name: "promo.mp4", files: ["promo.mp4", "promo_v2.mp4", "promo_v3.mp4"] }]);
+    assert.match(buildOutputNamingSection(files), /`promo\.mp4`, `promo_v2\.mp4`, `promo_v3\.mp4`\)\. Tidy those up first/);
   });
 });

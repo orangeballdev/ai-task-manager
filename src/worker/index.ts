@@ -132,10 +132,10 @@ import { stageReferencedFiles, startFileRequestWatcher } from "../lib/file-refs-
 import { recordLibraryFileAccess } from "../lib/file-access";
 import { buildFileRequestsSection } from "../lib/file-refs";
 import { workloadPluginOrDefault } from "../plugins/registry";
-import { formatBytes, readStoredStorageSpec } from "../lib/storage";
+import { formatBytes, parseRemoteOutputs, readStoredStorageSpec } from "../lib/storage";
 import { stageStorageInputs, uploadStorageOutputs, saveOutputDirToFiles } from "../lib/storage-runtime";
 import { BACKGROUND_GRACE_ENV, BACKGROUND_GRACE_SETTING_KEY, resolveBackgroundGraceMinutes } from "../lib/providers/cli-background";
-import { publishTaskOutputs } from "../lib/output-publish";
+import { hasOutputFiles, publishTaskOutputs } from "../lib/output-publish";
 import { LONG_RUNNING_COMMANDS_GUIDANCE } from "../plugins/shared-prompts";
 import { teamStageFilesNote } from "../lib/stage-files";
 import { collectStageFiles } from "../lib/stage-files-runtime";
@@ -1011,6 +1011,23 @@ async function runTaskOnce(taskId: string) {
     const outputDir = path.join(getWorkspacePath(taskId), "output");
     if (!fs.existsSync(outputDir)) {
       fs.mkdirSync(outputDir, { recursive: true });
+    }
+    // A follow-up updates the earlier deliverables in place and saves them as the next version,
+    // so it has to start from the complete set. output/ normally survives between runs; when the
+    // workspace was lost, bring the latest saved version back.
+    if (!hasOutputFiles(outputDir)) {
+      try {
+        const restored = await materializeSourceTaskFiles(prisma, taskId, outputDir);
+        if (restored.length > 0) {
+          await log(taskId, `Restored ${restored.length} file${restored.length === 1 ? "" : "s"} of this task's latest saved output into output/.`, "system");
+        }
+        const missing = (parseRemoteOutputs(task.remoteOutputs)?.files ?? []).filter((f) => !f.local && !restored.includes(f.path));
+        if (missing.length > 0) {
+          await log(taskId, `Earlier output not restored, because it's only in remote storage: ${missing.map((f) => f.path).join(", ")}.`, "system");
+        }
+      } catch (err) {
+        await log(taskId, `Couldn't restore this task's earlier output: ${err instanceof Error ? err.message : String(err)}`, "error");
+      }
     }
   }
 

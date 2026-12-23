@@ -3,6 +3,7 @@
 import fs from "fs";
 import path from "path";
 import { pipeline } from "stream/promises";
+import { latestOutputFolder, subtreeRows } from "./output-versions";
 import { resolveTaskFilePath } from "./task-files";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -16,39 +17,32 @@ interface FileRow {
   content: string | null;
   blob: Uint8Array | null;
   diskPath: string | null;
+  createdAt: Date;
+  outputVersion: number | null;
 }
 
-/** A task's output files as paths relative to its top-level output folder. */
+/**
+ * A task's output files as paths relative to its output folder: the latest version's only (each
+ * version is a complete set). Files saved outside any folder are returned under their own names.
+ */
 export async function listTaskOutputFiles(db: Db, taskId: string): Promise<{ path: string; row: FileRow }[]> {
   const rows: FileRow[] = await db.file.findMany({
     where: { taskId },
-    select: { id: true, name: true, parentId: true, isFolder: true, content: true, blob: true, diskPath: true },
+    select: { id: true, name: true, parentId: true, isFolder: true, content: true, blob: true, diskPath: true, createdAt: true, outputVersion: true },
     orderBy: { createdAt: "asc" },
   });
   const byId = new Map(rows.map((r) => [r.id, r]));
-  const roots = rows.filter((r) => r.parentId === null);
-  // A task's outputs sit inside a folder named after the task, one per saved run ("Title",
-  // "Title (v2)", …): hand off only the latest run's, with that wrapper stripped.
-  const wrapper = roots.length > 0 && roots.every((r) => r.isFolder) ? roots[roots.length - 1].id : null;
-  const rel = (r: FileRow): string | null => {
-    const parts: string[] = [r.name];
-    let p = r.parentId;
-    while (p) {
-      if (p === wrapper) break;
-      const parent = byId.get(p);
-      if (!parent) return null;
-      // Inside an earlier version's folder: not part of the hand-off.
-      if (wrapper && parent.parentId === null) return null;
-      parts.unshift(parent.name);
-      p = parent.parentId;
-    }
-    const joined = parts.join("/");
-    return joined.split("/").some((s) => s === ".." || s === "") ? null : joined;
-  };
-  return rows
-    .filter((r) => !r.isFolder)
-    .map((r) => ({ path: rel(r), row: r }))
-    .filter((x): x is { path: string; row: FileRow } => Boolean(x.path));
+  const looseFiles = rows.some((r) => r.parentId === null && !r.isFolder);
+  const root = looseFiles ? null : latestOutputFolder(rows);
+  if (!root && !looseFiles) return [];
+  const out: { path: string; row: FileRow }[] = [];
+  for (const row of root ? subtreeRows(rows, root.id) : rows) {
+    if (row.isFolder) continue;
+    const parts = [row.name];
+    for (let p = row.parentId; p && p !== root?.id; p = byId.get(p)?.parentId ?? null) parts.unshift(byId.get(p)?.name ?? "");
+    if (parts.every((s) => s && s !== "..")) out.push({ path: parts.join("/"), row });
+  }
+  return out;
 }
 
 /**

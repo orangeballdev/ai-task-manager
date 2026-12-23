@@ -67,4 +67,15 @@ describe("computeDeletableFileIds", () => {
     ];
     assert.deepEqual(computeDeletableFileIds(files, CUTOFF).sort(), ["child1", "child2", "folder"]);
   });
+
+  it("keeps a task's folder while it holds a newer version, and cleans up the old one", () => {
+    const files = [
+      node("task", null),
+      node("v1", "task"),
+      node("v1file", "v1"),
+      node("v2", "task", { createdAt: NEW }),
+      node("v2file", "v2", { createdAt: NEW }),
+    ];
+    assert.deepEqual(computeDeletableFileIds(files, CUTOFF).sort(), ["v1", "v1file"]);
+  });
 });

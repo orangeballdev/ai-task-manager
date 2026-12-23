@@ -7,7 +7,7 @@
  * cmxtpefn9000201mvo8hqc9cm: a finished HTML guide sat in output/ and never reached Files because
  * the task was cancelled while waiting on a hung background job).
  *
- * - `final` (the run completed): exactly the old behaviour. The remote upload goes first and an
+ * - `final` (the run completed): saved as the task's next version (output-versions.ts). The remote upload goes first and an
  *   upload that doesn't land fails the task (`ok: false`), in which case nothing is saved locally.
  * - `partial` (anything else): best effort. The remote copy and the local copy are each tried,
  *   failures are logged and returned but never thrown, so they can't mask the run's real status.
@@ -45,7 +45,7 @@ export interface PublishDeps {
     output: StorageOutputSpec;
     log: PublishLog;
     partial?: boolean;
-  }) => Promise<{ ok: true; manifest: { files: unknown[] } } | { ok: false; error: string }>;
+  }) => Promise<{ ok: true; manifest: { files: unknown[]; version?: number } } | { ok: false; error: string }>;
   save: (opts: {
     prisma: unknown;
     taskId: string;
@@ -54,6 +54,8 @@ export interface PublishDeps {
     mode: StorageOutputMode;
     log: PublishLog;
     partial?: boolean;
+    /** The version the remote upload used, so both copies carry the same number. */
+    version?: number;
   }) => Promise<{ saved: number; errors: number; folderName?: string | null }>;
 }
 
@@ -66,7 +68,7 @@ export interface PublishResult {
   uploaded: number;
   /** What went wrong, when `ok` is false. */
   error?: string;
-  /** Name of the Files → Task outputs folder this publish saved into, when it saved anything. */
+  /** The Files → Task outputs folder this publish saved into ("Task title/v2"), when it saved anything. */
   folderName?: string;
 }
 
@@ -143,11 +145,13 @@ export async function publishTaskOutputs(
       await safeLog("The run didn't finish, saving the output files it produced so far.", "system");
     }
 
+    let version: number | undefined;
     if (output.mode !== "local") {
       try {
         const uploaded = await deps.upload({ prisma, taskId, title, workspacePath, output, log: safeLog, partial });
         if (uploaded.ok) {
           result.uploaded = uploaded.manifest.files.length;
+          version = uploaded.manifest.version;
         } else {
           errors.push(uploaded.error);
           await safeLog(`Uploading outputs to remote storage failed: ${uploaded.error}`, "error");
@@ -164,7 +168,7 @@ export async function publishTaskOutputs(
     }
 
     try {
-      const saved = await deps.save({ prisma, taskId, title, outputDir, mode: output.mode, log: safeLog, partial });
+      const saved = await deps.save({ prisma, taskId, title, outputDir, mode: output.mode, log: safeLog, partial, version });
       result.saved = saved.saved;
       if (saved.folderName) result.folderName = saved.folderName;
       if (saved.errors > 0) errors.push(`${saved.errors} file${saved.errors === 1 ? "" : "s"} couldn't be saved to Files`);

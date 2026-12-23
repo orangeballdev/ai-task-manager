@@ -175,7 +175,8 @@ async function childrenOf(target: FilesTarget): Promise<FilesEntry[]> {
       const rows: Row[] = await prisma.file.findMany({
         where: TASK_OUTPUT_ROOTS,
         select: rowSelect,
-        orderBy: [{ isFolder: "desc" }, { createdAt: "desc" }],
+        // Saving a new version bumps the task folder's updatedAt.
+        orderBy: [{ isFolder: "desc" }, { updatedAt: "desc" }],
       });
       return rows.map((r) => fileRowEntry(r, joinFilesPath(TASK_OUTPUTS_NAME, r.name)));
     }
@@ -291,7 +292,7 @@ export async function fileInfo(target: FilesTarget) {
     case "task-outputs":
       return { id: TASK_OUTPUTS_FOLDER_ID, name: TASK_OUTPUTS_NAME, path: target.path, type: "folder", virtual: true,
         count: await prisma.file.count({ where: TASK_OUTPUT_ROOTS }),
-        note: "Every task's saved output, one folder per run (Title, Title (v2), …)." };
+        note: "Every task's saved output, one folder per task with a subfolder per version (v1, v2, …; the highest is the latest)." };
     case "agent-tools":
       return { id: AGENT_TOOLS_FOLDER_ID, name: AGENT_TOOLS_NAME, path: target.path, type: "folder", virtual: true,
         note: "Plugin downloads, packages and files approved from agents' tool requests, and the Library (files offered to agents on every matching task). list_agent_tools summarises the tools." };

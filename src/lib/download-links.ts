@@ -92,6 +92,8 @@ export interface SavedFileRow {
   size: number | null;
   mimeType: string | null;
   createdAt: Date;
+  /** Set on version folders (src/lib/output-versions.ts). */
+  outputVersion?: number | null;
 }
 
 export interface SavedOutputFile {
@@ -100,13 +102,6 @@ export interface SavedOutputFile {
   path: string;
   size: number | null;
   mimeType: string | null;
-}
-
-/** The newest top-level output folder among a task's Files rows (each run saves a new version). */
-export function latestOutputFolder(rows: SavedFileRow[]): SavedFileRow | null {
-  const roots = rows.filter((r) => r.isFolder && r.parentId === null);
-  if (roots.length === 0) return null;
-  return roots.reduce((a, b) => (b.createdAt.getTime() > a.createdAt.getTime() ? b : a));
 }
 
 /** Every file under `rootId`, with its path relative to that folder, sorted by path. */
@@ -162,6 +157,9 @@ export interface TaskOutputSummary {
  * download rather than fetch everything unasked (outputs can be gigabytes of video).
  */
 export function downloadOffer(taskId: string, outputs: TaskOutputSummary[]): string {
+  // Every version comes with a manifest.json describing it; that isn't something to offer.
+  const files = outputs.filter((o) => o.path !== "manifest.json");
+  if (files.length > 0) outputs = files;
   const total = outputs.reduce((sum, o) => sum + (o.size ?? 0), 0);
   const size = total > 0 ? ` (${formatBytes(total)} in total)` : "";
   return (

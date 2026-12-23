@@ -1,5 +1,6 @@
 import { KanbanBoard } from "@/components/KanbanBoard";
 import { prisma } from "@/lib/db";
+import { TASK_FILES_LINK_SELECT } from "@/lib/output-type";
 import { RememberTasksView } from "@/components/RememberTasksView";
 import { TasksTabs } from "@/components/TasksTabs";
 import { loadTasksTabs } from "@/lib/tasks-tabs-store";
@@ -20,9 +21,8 @@ export default async function KanbanPage({ searchParams }: { searchParams: Promi
     include: {
       repos: true,
       aiProvider: { select: { name: true, type: true, model: true } },
-      // Top-level file entries only (a task's output files live inside a single
-      // wrapper folder, so this is normally just that one folder).
-      files: { where: { parentId: null }, select: { id: true, isFolder: true }, orderBy: { createdAt: "asc" } },
+      // Just what the "View files" link needs: the task's folder and its version folders.
+      files: TASK_FILES_LINK_SELECT,
     },
     orderBy: { updatedAt: "desc" },
   });

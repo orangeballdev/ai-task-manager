@@ -49,6 +49,7 @@ function fakePrisma(row: Conn | null) {
   const updates: unknown[] = [];
   return {
     updates,
+    file: { findMany: async () => [] },
     storageConnection: { findUnique: async () => row },
     task: { update: async (args: unknown) => { updates.push(args); return {}; } },
   };
@@ -320,13 +321,22 @@ describe("stageStorageInputs / uploadStorageOutputs", () => {
     await fsp.writeFile(p, text);
   }
 
+  /** The generated manifest.json: its size in the bucket is whatever was uploaded. */
+  function headManifest(key: string) {
+    s3.on(HeadObjectCommand, { Key: key }).callsFake(async () => {
+      const put = s3.commandCalls(PutObjectCommand).map((c) => c.args[0].input).filter((i) => i.Key === key).pop();
+      return { ContentLength: (put?.Body as Buffer).length, ETag: '"mf"' };
+    });
+  }
+
   it("uploads output/ under the prefix, verifies sizes and saves the manifest", async () => {
     await writeOutput("final.mp4", "12345");
     await writeOutput("captions/en.srt", "ab");
     await writeOutput(".hidden", "skip me");
     s3.on(PutObjectCommand).resolves({ ETag: '"put"' });
-    s3.on(HeadObjectCommand, { Key: "out/final.mp4" }).resolves({ ContentLength: 5, ETag: '"m1"' });
-    s3.on(HeadObjectCommand, { Key: "out/captions/en.srt" }).resolves({ ContentLength: 2, ETag: '"m2"' });
+    s3.on(HeadObjectCommand, { Key: "out/v1/final.mp4" }).resolves({ ContentLength: 5, ETag: '"m1"' });
+    s3.on(HeadObjectCommand, { Key: "out/v1/captions/en.srt" }).resolves({ ContentLength: 2, ETag: '"m2"' });
+    headManifest("out/v1/manifest.json");
 
     const prisma = fakePrisma(conn());
     const res = await uploadStorageOutputs({
@@ -334,24 +344,26 @@ describe("stageStorageInputs / uploadStorageOutputs", () => {
       output: { mode: "remote", connectionId: "conn1", prefix: "out/" }, log: noLog,
     });
     assert.ok(res.ok, !res.ok ? res.error : "");
-    assert.equal(res.bytes, 7);
+    assert.equal(res.manifest.files.filter((f) => f.path !== "manifest.json").reduce((n, f) => n + f.size, 0), 7);
     assert.deepEqual(
-      res.manifest.files.map((f) => [f.path, f.key, f.etag, f.contentType]).sort(),
-      [["captions/en.srt", "out/captions/en.srt", "m2", res.manifest.files.find((f) => f.path === "captions/en.srt")!.contentType],
-       ["final.mp4", "out/final.mp4", "m1", "video/mp4"]],
+      res.manifest.files.filter((f) => f.path !== "manifest.json").map((f) => [f.path, f.key, f.etag, f.contentType]).sort(),
+      [["captions/en.srt", "out/v1/captions/en.srt", "m2", res.manifest.files.find((f) => f.path === "captions/en.srt")!.contentType],
+       ["final.mp4", "out/v1/final.mp4", "m1", "video/mp4"]],
     );
     const putKeys = s3.commandCalls(PutObjectCommand).map((c) => c.args[0].input.Key).sort();
-    assert.deepEqual(putKeys, ["out/captions/en.srt", "out/final.mp4"], "dotfiles are not uploaded");
+    assert.deepEqual(putKeys, ["out/v1/captions/en.srt", "out/v1/final.mp4", "out/v1/manifest.json"], "dotfiles are not uploaded");
     assert.equal(prisma.updates.length, 1);
     const saved = JSON.parse((prisma.updates[0] as { data: { remoteOutputs: string } }).data.remoteOutputs);
     assert.equal(saved.bucket, "my-bucket");
-    assert.equal(saved.prefix, "out/");
+    assert.equal(saved.prefix, "out/v1/");
+    assert.equal(saved.version, 1);
   });
 
   it("marks an unfinished run's upload pending, and the next upload reuses that prefix", async () => {
     await writeOutput("guide.html", "12345");
     s3.on(PutObjectCommand).resolves({ ETag: '"put"' });
     s3.on(HeadObjectCommand).resolves({ ContentLength: 5, ETag: '"m"' });
+    headManifest("first/v1/manifest.json");
 
     // The cancelled run: manifest saved as pending.
     const first = fakePrisma(conn());
@@ -366,6 +378,7 @@ describe("stageStorageInputs / uploadStorageOutputs", () => {
     const pendingManifest = (first.updates[0] as { data: { remoteOutputs: string } }).data.remoteOutputs;
     const secondUpdates: unknown[] = [];
     const second = {
+      file: { findMany: async () => [] },
       storageConnection: { findUnique: async () => conn() },
       task: {
         update: async (args: unknown) => { secondUpdates.push(args); return {}; },
@@ -378,9 +391,9 @@ describe("stageStorageInputs / uploadStorageOutputs", () => {
       output: { mode: "remote", connectionId: "conn1", prefix: "second/" }, log: noLog,
     });
     assert.ok(final.ok, !final.ok ? final.error : "");
-    assert.equal(final.manifest.prefix, "first/");
+    assert.equal(final.manifest.prefix, "first/v1/");
     assert.equal(final.manifest.pending, undefined);
-    assert.deepEqual(s3.commandCalls(PutObjectCommand).map((c) => c.args[0].input.Key), ["first/guide.html"]);
+    assert.deepEqual(s3.commandCalls(PutObjectCommand).map((c) => c.args[0].input.Key), ["first/v1/guide.html", "first/v1/manifest.json"]);
   });
 
   it("fails when the bucket's size doesn't match what was uploaded", async () => {

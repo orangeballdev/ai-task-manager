@@ -99,13 +99,17 @@ describe("parseStorageSpec", () => {
 });
 
 describe("prefix templating", () => {
-  const vars = { taskId: "abc123", title: "My Trip: Day 1!", now: new Date("2026-11-29T10:00:00Z") };
+  const vars = { taskId: "abc123", title: "My Trip: Day 1!", version: 2, now: new Date("2026-11-29T10:00:00Z") };
   it("expands placeholders", () => {
-    assert.equal(renderOutputPrefix("renders/{date}/{slug}-{taskId}", vars), "renders/2026-11-29/my-trip-day-1-abc123/");
+    assert.equal(renderOutputPrefix("renders/{date}/{slug}-{taskId}", vars), "renders/2026-11-29/my-trip-day-1-abc123/v2/");
   });
   it("defaults under the connection's prefix", () => {
-    assert.equal(renderOutputPrefix("", vars, "/videos"), "videos/2026-11-29/my-trip-day-1-abc123/");
-    assert.equal(renderOutputPrefix(null, vars), "2026-11-29/my-trip-day-1-abc123/");
+    assert.equal(renderOutputPrefix("", vars, "/videos"), "videos/2026-11-29/my-trip-day-1-abc123/v2/");
+    assert.equal(renderOutputPrefix(null, vars), "2026-11-29/my-trip-day-1-abc123/v2/");
+  });
+  it("puts the version where the prefix says, else last", () => {
+    assert.equal(renderOutputPrefix("cuts/{version}/{slug}", vars), "cuts/v2/my-trip-day-1/");
+    assert.equal(renderOutputPrefix("cuts", vars), "cuts/v2/");
   });
   it("normalizes prefixes", () => {
     assert.equal(normalizePrefix(""), "");

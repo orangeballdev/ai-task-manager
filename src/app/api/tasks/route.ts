@@ -9,7 +9,7 @@ import { serializeToolAccess } from "@/lib/agent-tools";
 import { resolveTaskWorkload, workloadColumns } from "@/lib/task-actions";
 import { getEnabledPlugins, listHeartbeats } from "@/lib/workload-settings";
 import { explainWhyNotRunnable } from "@/lib/capabilities";
-import { normalizeOutputType } from "@/lib/output-type";
+import { normalizeOutputType, TASK_FILES_LINK_SELECT } from "@/lib/output-type";
 import { normalizeMaxRuns } from "@/lib/max-runs";
 import { resolveRepoBranches, resolveRepoDefaults } from "@/lib/repos";
 import { applyRepoTaskDefaults } from "@/lib/repo-task-defaults";
@@ -82,12 +82,11 @@ export async function GET(req: NextRequest) {
         dependsOn: { select: { id: true, title: true, status: true } },
         aiProvider: { select: { name: true, type: true, model: true, isEnabled: true } },
         team: { select: { id: true, name: true } },
-        // Top-level file entries only (a task's output files live inside a single
-        // wrapper folder, so this is normally just that one folder). Without this,
-        // the Kanban board's "View files" link loses the file id on every poll
-        // refresh — since this route backs that polling — and falls back to the
+        // Just what the "View files" link needs: the task's folder and its version
+        // folders. Without this, the Kanban board's link loses the file id on every
+        // poll refresh — since this route backs that polling — and falls back to the
         // generic /files listing instead of the output folder.
-        files: { where: { parentId: null }, select: { id: true, isFolder: true }, orderBy: { createdAt: "asc" } },
+        files: TASK_FILES_LINK_SELECT,
       },
       orderBy: { updatedAt: "desc" },
     }),

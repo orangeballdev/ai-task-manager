@@ -18,7 +18,8 @@ export interface FileCleanupNode {
 //   2. File.parentId cascades ON DELETE — deleting an old, unprotected
 //      folder would delete every descendant row regardless of the
 //      descendant's own age or protected flag. So a folder can only be
-//      deleted if nothing anywhere in its subtree is protected.
+//      deleted if nothing anywhere in its subtree is protected or newer than
+//      the cutoff (a task's folder outlives its first version, src/lib/output-versions.ts).
 export function computeDeletableFileIds(files: FileCleanupNode[], cutoff: Date): string[] {
   const byId = new Map(files.map((f) => [f.id, f]));
   const childrenOf = new Map<string, FileCleanupNode[]>();
@@ -41,25 +42,25 @@ export function computeDeletableFileIds(files: FileCleanupNode[], cutoff: Date):
     return result;
   }
 
-  const subtreeProtectedCache = new Map<string, boolean>();
-  function subtreeHasProtected(id: string): boolean {
-    const cached = subtreeProtectedCache.get(id);
+  const subtreeKeptCache = new Map<string, boolean>();
+  function subtreeMustStay(id: string): boolean {
+    const cached = subtreeKeptCache.get(id);
     if (cached !== undefined) return cached;
     const node = byId.get(id);
-    let result = !!node?.protected;
+    let result = !!node && (node.protected || node.createdAt >= cutoff);
     if (!result) {
       for (const child of childrenOf.get(id) ?? []) {
-        if (subtreeHasProtected(child.id)) {
+        if (subtreeMustStay(child.id)) {
           result = true;
           break;
         }
       }
     }
-    subtreeProtectedCache.set(id, result);
+    subtreeKeptCache.set(id, result);
     return result;
   }
 
   return files
-    .filter((f) => f.createdAt < cutoff && !hasProtectedAncestor(f.id) && !subtreeHasProtected(f.id))
+    .filter((f) => !hasProtectedAncestor(f.id) && !subtreeMustStay(f.id))
     .map((f) => f.id);
 }

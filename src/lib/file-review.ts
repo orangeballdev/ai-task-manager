@@ -85,7 +85,7 @@ export function applyFileReviews(
 
 /** The context section a "request changes on files" re-run gets. */
 export function fileChangesContext(changes: { file: string; comment: string }[]): string {
-  return `## Requested changes to deliverables\nThe reviewer asked for changes to these files in \`output/\`. Revise only what's asked, keep the other deliverables as they are, and update \`output/manifest.json\`.\n\n${changes
+  return `## Requested changes to deliverables\nThe reviewer asked for changes to these files in \`output/\`. Revise only what's asked, writing each revised file under the same name (no version suffix; the earlier version is already saved), leave the other deliverables where they are, and update \`output/manifest.json\`.\n\n${changes
     .map((c) => `### ${c.file}\n${c.comment}`)
     .join("\n\n")}`;
 }

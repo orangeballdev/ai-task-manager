@@ -5,7 +5,8 @@ import path from "path";
 import { prisma } from "@/lib/db";
 import { getWorkspacePath } from "@/lib/workspace";
 import { contentTypeFor, parseRemoteOutputs } from "@/lib/storage";
-import { latestOutputFolder, savedOutputFiles, type SavedFileRow } from "@/lib/download-links";
+import { savedOutputFiles, type SavedFileRow } from "@/lib/download-links";
+import { currentOutputCopies, latestOutputFolder, outputFolderLabel } from "@/lib/output-versions";
 import { listDirFiles } from "@/lib/output-dir-listing";
 import {
   chooseOutputSource,
@@ -26,11 +27,14 @@ export async function listTaskOutputViewer(taskId: string): Promise<OutputViewer
 
   const rows: SavedFileRow[] = await prisma.file.findMany({
     where: { taskId },
-    select: { id: true, parentId: true, name: true, isFolder: true, size: true, mimeType: true, createdAt: true },
+    select: { id: true, parentId: true, name: true, isFolder: true, size: true, mimeType: true, createdAt: true, outputVersion: true },
   });
-  const folder = latestOutputFolder(rows);
+  const latest = latestOutputFolder(rows);
+  const manifest = parseRemoteOutputs(task.remoteOutputs);
+  const current = currentOutputCopies(latest?.outputVersion, manifest?.version);
+  const folder = current.saved ? latest : null;
   const saved = folder ? savedOutputFiles(rows, folder.id) : [];
-  const remote = parseRemoteOutputs(task.remoteOutputs)?.files ?? [];
+  const remote = current.remote ? manifest?.files ?? [] : [];
   const workspace = await listDirFiles(path.join(getWorkspacePath(taskId), "output"));
 
   const source = chooseOutputSource({
@@ -70,7 +74,7 @@ export async function listTaskOutputViewer(taskId: string): Promise<OutputViewer
   return {
     source,
     folderId: folder?.id ?? null,
-    folderName: folder?.name ?? null,
+    folderName: folder ? outputFolderLabel(rows, folder) : null,
     files,
     truncated: source === "workspace" && workspace.truncated,
   };

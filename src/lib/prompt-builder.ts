@@ -446,7 +446,8 @@ export async function buildPrompt(task: Task, isResume = false, priorLogs?: stri
       : "";
 
     // output/ survives between runs (follow-ups and re-runs reuse the workspace), so tell the
-    // agent which files an earlier run left there and not to overwrite them.
+    // agent which files an earlier run left there and to update them in place (each run's
+    // output/ is saved as its own version, see src/lib/output-versions.ts).
     const namingSection = isResult ? "" : buildOutputNamingSection(listExistingOutputFiles(outputDir));
 
     return {

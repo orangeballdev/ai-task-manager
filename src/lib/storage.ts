@@ -77,7 +77,7 @@ export type StorageOutputMode = "local" | "remote" | "both";
 export interface StorageOutputSpec {
   mode: StorageOutputMode;
   connectionId?: string;
-  /** Supports {taskId}, {date} (YYYY-MM-DD) and {slug} placeholders. */
+  /** Supports {taskId}, {date} (YYYY-MM-DD), {slug} and {version} (v1, v2, …) placeholders. */
   prefix?: string;
 }
 
@@ -167,9 +167,9 @@ export function parseStorageSpec(input: { inputs?: unknown; output?: unknown }):
         return { ok: false, field: "storageOutput.connectionId", message: "'storageOutput.connectionId' is required when the output goes to remote storage." };
       }
       const prefix = typeof e.prefix === "string" ? e.prefix.trim() : "";
-      const unknownPlaceholder = prefix.match(/\{(?!taskId\}|date\}|slug\})[^}]*\}/);
+      const unknownPlaceholder = prefix.match(/\{(?!taskId\}|date\}|slug\}|version\})[^}]*\}/);
       if (unknownPlaceholder) {
-        return { ok: false, field: "storageOutput.prefix", message: `'storageOutput.prefix' has an unknown placeholder ${unknownPlaceholder[0]} (use {taskId}, {date} or {slug}).` };
+        return { ok: false, field: "storageOutput.prefix", message: `'storageOutput.prefix' has an unknown placeholder ${unknownPlaceholder[0]} (use {taskId}, {date}, {slug} or {version}).` };
       }
       if (unsafeKey(prefix)) return { ok: false, field: "storageOutput.prefix", message: "'storageOutput.prefix' can't contain '..' segments." };
       output = { mode, connectionId: e.connectionId.trim(), prefix };
@@ -250,18 +250,21 @@ export function slugifyTitle(title: string): string {
 }
 
 /**
- * Expands `{taskId}`, `{date}` and `{slug}` in an output prefix, prepends the connection's
- * default prefix when the task's prefix is empty, and normalises the result.
+ * Expands `{taskId}`, `{date}`, `{slug}` and `{version}` (`v1`, `v2`, …) in an output prefix,
+ * prepends the connection's default prefix when the task's prefix is empty, and normalises the
+ * result. A prefix without `{version}` gets the version as its last folder, so a revised task
+ * never overwrites the objects of an earlier version.
  */
 export function renderOutputPrefix(
   template: string | null | undefined,
-  vars: { taskId: string; title: string; now: Date },
+  vars: { taskId: string; title: string; now: Date; version: number },
   connectionDefaultPrefix?: string | null,
 ): string {
   const t = (template ?? "").trim() || `${normalizePrefix(connectionDefaultPrefix)}{date}/{slug}-{taskId}`;
   const date = vars.now.toISOString().slice(0, 10);
+  const versioned = t.includes("{version}") ? t : `${normalizePrefix(t)}{version}`;
   return normalizePrefix(
-    t.replaceAll("{taskId}", vars.taskId).replaceAll("{date}", date).replaceAll("{slug}", slugifyTitle(vars.title)),
+    versioned.replaceAll("{version}", `v${vars.version}`).replaceAll("{taskId}", vars.taskId).replaceAll("{date}", date).replaceAll("{slug}", slugifyTitle(vars.title)),
   );
 }
 
@@ -363,6 +366,8 @@ export interface RemoteOutputManifest {
   prefix: string;
   uploadedAt: string;
   files: RemoteOutputFile[];
+  /** Which version of the task's output this is. Missing on uploads from before versions had their own prefix. */
+  version?: number;
   /**
    * Uploaded from a run that didn't finish. The task's next upload reuses this prefix (so the
    * same keys are overwritten rather than copied under a second prefix) and replaces the manifest.

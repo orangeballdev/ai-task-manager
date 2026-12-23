@@ -141,9 +141,8 @@ const DRAG_TARGETS: Partial<Record<ColumnKey, ColumnKey>> = {
 const COLUMN_DROP_IDS = new Set(["in_progress", "in_review", "done"]);
 
 function getFilesHref(task: Task): string {
-  // `task.files` holds only top-level entries (see the query in tasks/kanban/page.tsx) —
-  // a task's output files are grouped into a single wrapper folder, which opens
-  // directly in the file browser.
+  // `task.files` holds only the task's output folders (see the query in tasks/kanban/page.tsx);
+  // the latest version opens directly in the file browser.
   return getTaskFilesHref(task.files);
 }
 

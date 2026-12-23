@@ -4,7 +4,6 @@ import {
   curlDownloadCommand,
   downloadFileName,
   downloadOffer,
-  latestOutputFolder,
   outputRelativePath,
   savedOutputFiles,
   shellQuote,
@@ -12,6 +11,7 @@ import {
   verifyDownloadToken,
   type SavedFileRow,
 } from "../download-links";
+import { latestOutputFolder } from "../output-versions";
 
 const SECRET = "test-secret";
 const NOW = 1_800_000_000_000;
@@ -76,4 +76,7 @@ test("the download offer tells the assistant to ask first", () => {
   assert.match(text, /1 output file \(2\.0 KB in total\)/);
   assert.match(text, /Ask the user whether they want it downloaded/);
   assert.match(text, /get_download_url with id 't1'/);
+  // The generated manifest isn't something to offer beside real files.
+  const withManifest = [{ path: "a.mp4", size: 2048, location: "files" as const }, { path: "manifest.json", size: 90, location: "files" as const }];
+  assert.match(downloadOffer("t1", withManifest), /1 output file \(2\.0 KB in total\)/);
 });

@@ -178,7 +178,8 @@ export interface Task {
   updatedAt: string;
   repos: TaskRepo[];
   logs?: TaskLog[];
-  files?: { id: string; isFolder?: boolean }[];
+  /** Output folders (the task's folder and its versions), for the "View files" link — TASK_FILES_LINK_SELECT. */
+  files?: { id: string; isFolder?: boolean; outputVersion?: number | null }[];
   // ── Workload plugins (coding / general / design / video, …) — see src/lib/workloads.ts ──
   /** Plugin id; "coding" (the default) gets no badge — see workloadBadge(). */
   workload?: string | null;

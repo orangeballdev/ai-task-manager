@@ -9,7 +9,8 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 import { hasOutputFiles, needsOutputBackfill, publishTaskOutputs, type PublishDeps } from "../output-publish";
-import { saveOutputDirToFiles, subtreeRows } from "../task-files-runtime";
+import { subtreeRows } from "../output-versions";
+import { saveOutputDirToFiles } from "../task-files-runtime";
 
 interface Row {
   id: string;
@@ -22,6 +23,8 @@ interface Row {
   protected: boolean;
   taskOutput: boolean;
   outputPending: boolean;
+  outputVersion: number | null;
+  size: number | null;
   createdAt: Date;
 }
 
@@ -40,12 +43,13 @@ function fakePrisma() {
       findFirst: async ({ where }: { where: Record<string, unknown> }) => rows.find((r) => matches(r, where)) ?? null,
       create: async ({ data }: { data: Partial<Row> }) => {
         const row: Row = {
-          id: `f${++n}`, taskId: null, parentId: null, name: "", isFolder: false, protected: false, taskOutput: false, outputPending: false,
+          id: `f${++n}`, taskId: null, parentId: null, name: "", isFolder: false, protected: false, taskOutput: false, outputPending: false, outputVersion: null, size: null,
           createdAt: new Date(Date.now() + n), ...data,
         } as Row;
         rows.push(row);
         return row;
       },
+      update: async ({ where, data }: { where: { id: string }; data: Partial<Row> }) => Object.assign(rows.find((r) => r.id === where.id)!, data),
       deleteMany: async ({ where }: { where: { id: string } }) => {
         const doomed = new Set(subtreeRows(rows, where.id).map((r) => r.id));
         for (let i = rows.length - 1; i >= 0; i--) if (doomed.has(rows[i].id)) rows.splice(i, 1);
@@ -57,6 +61,8 @@ function fakePrisma() {
 
 const noLog = async () => {};
 const topFolders = (prisma: ReturnType<typeof fakePrisma>) => prisma.rows.filter((r) => r.isFolder && r.parentId === null);
+const versionFolders = (prisma: ReturnType<typeof fakePrisma>) =>
+  prisma.rows.filter((r) => r.outputVersion !== null).sort((a, b) => a.outputVersion! - b.outputVersion!);
 const filesIn = (prisma: ReturnType<typeof fakePrisma>, folderId: string) =>
   subtreeRows(prisma.rows, folderId).filter((r) => !r.isFolder).map((r) => r.name).sort();
 
@@ -95,9 +101,9 @@ describe("saveOutputDirToFiles with partial runs", () => {
     write("guide.html", "<h1>draft</h1>");
     write("assets/hero.png", Buffer.alloc(10, 1));
     const first = await saveOutputDirToFiles({ prisma, taskId: "t1", title: "Guide", outputDir: path.join(workspace, "output"), mode: "local", log: noLog, partial: true });
-    assert.equal(first.saved, 2);
+    assert.equal(first.saved, 3, "two files and the version's manifest.json");
     assert.equal(topFolders(prisma).length, 1);
-    assert.equal(topFolders(prisma)[0].outputPending, true);
+    assert.equal(versionFolders(prisma)[0].outputPending, true);
     const oldPng = prisma.rows.find((r) => r.name === "hero.png")!.diskPath!;
     assert.ok(fs.existsSync(path.join(tmp, "task-files", oldPng)));
 
@@ -106,17 +112,18 @@ describe("saveOutputDirToFiles with partial runs", () => {
     write("guide.html", "<h1>final</h1>");
     const second = await saveOutputDirToFiles({ prisma, taskId: "t1", title: "Guide", outputDir: path.join(workspace, "output"), mode: "local", log: noLog });
     assert.equal(second.replaced, true);
-    const folders = topFolders(prisma);
-    assert.equal(folders.length, 1, "no duplicate version");
-    assert.equal(folders[0].name, "Guide");
+    const folders = versionFolders(prisma);
+    assert.deepEqual(topFolders(prisma).map((f) => f.name), ["Guide"]);
+    assert.deepEqual(folders.map((f) => f.name), ["v1"], "no duplicate version");
     assert.equal(folders[0].outputPending, false);
-    assert.deepEqual(filesIn(prisma, folders[0].id), ["guide.html"]);
+    assert.deepEqual(filesIn(prisma, folders[0].id), ["guide.html", "manifest.json"]);
     assert.equal(prisma.rows.find((r) => r.name === "guide.html")!.content, "<h1>final</h1>");
     assert.ok(!fs.existsSync(path.join(tmp, "task-files", oldPng)), "the replaced copy's bytes are removed");
 
     // A later successful re-run still gets its own version.
     await saveOutputDirToFiles({ prisma, taskId: "t1", title: "Guide", outputDir: path.join(workspace, "output"), mode: "local", log: noLog });
-    assert.deepEqual(topFolders(prisma).map((f) => f.name).sort(), ["Guide", "Guide (v2)"]);
+    assert.deepEqual(topFolders(prisma).map((f) => f.name), ["Guide"]);
+    assert.deepEqual(versionFolders(prisma).map((f) => f.name), ["v1", "v2"]);
   });
 
   it("keeps the version number when replacing, and leaves a protected pending folder alone", async () => {
@@ -125,11 +132,11 @@ describe("saveOutputDirToFiles with partial runs", () => {
     await saveOutputDirToFiles({ prisma, taskId: "t1", title: "T", outputDir: path.join(workspace, "output"), mode: "local", log: noLog });
     await saveOutputDirToFiles({ prisma, taskId: "t1", title: "T", outputDir: path.join(workspace, "output"), mode: "local", log: noLog, partial: true });
     await saveOutputDirToFiles({ prisma, taskId: "t1", title: "T", outputDir: path.join(workspace, "output"), mode: "local", log: noLog, partial: true });
-    assert.deepEqual(topFolders(prisma).map((f) => `${f.name}${f.outputPending ? " [pending]" : ""}`).sort(), ["T", "T (v2) [pending]"]);
+    assert.deepEqual(versionFolders(prisma).map((f) => `${f.name}${f.outputPending ? " [pending]" : ""}`), ["v1", "v2 [pending]"]);
 
-    topFolders(prisma).find((f) => f.outputPending)!.protected = true;
+    versionFolders(prisma).find((f) => f.outputPending)!.protected = true;
     await saveOutputDirToFiles({ prisma, taskId: "t1", title: "T", outputDir: path.join(workspace, "output"), mode: "local", log: noLog });
-    assert.deepEqual(topFolders(prisma).map((f) => f.name).sort(), ["T", "T (v2)", "T (v3)"]);
+    assert.deepEqual(versionFolders(prisma).map((f) => f.name), ["v1", "v2", "v3"]);
   });
 
   it("an unfinished run with nothing in output/ creates nothing and logs nothing", async () => {
@@ -142,6 +149,64 @@ describe("saveOutputDirToFiles with partial runs", () => {
   });
 });
 
+describe("versions of a revised task's output", () => {
+  const save = (prisma: ReturnType<typeof fakePrisma>) =>
+    saveOutputDirToFiles({ prisma, taskId: "t1", title: "Manatee reels", outputDir: path.join(workspace, "output"), mode: "local", log: noLog });
+  const inVersion = (prisma: ReturnType<typeof fakePrisma>, v: number, name: string) =>
+    subtreeRows(prisma.rows, versionFolders(prisma).find((f) => f.outputVersion === v)!.id).find((r) => r.name === name)!;
+
+  it("saves v1/, v2/, v3/ in one task folder, each complete and with plain file names", async () => {
+    const prisma = fakePrisma();
+    write("reel.mp4", Buffer.alloc(64, 1));
+    write("cover/thumb.png", Buffer.alloc(32, 9));
+    write("notes.md", "one");
+    await save(prisma);
+    write("reel.mp4", Buffer.alloc(64, 2)); // same size, new contents
+    await save(prisma);
+    write("notes.md", "three");
+    const last = await save(prisma);
+
+    assert.deepEqual(topFolders(prisma).map((f) => f.name), ["Manatee reels"]);
+    assert.deepEqual(versionFolders(prisma).map((f) => f.name), ["v1", "v2", "v3"]);
+    assert.equal(last.version, 3);
+    for (const f of versionFolders(prisma)) assert.deepEqual(filesIn(prisma, f.id), ["manifest.json", "notes.md", "reel.mp4", "thumb.png"]);
+    assert.ok(prisma.rows.every((r) => !/_v\d+/.test(r.name)));
+
+    // Unchanged files are carried over without storing them again; changed ones never touch the old bytes.
+    const [r1, r2, r3] = [1, 2, 3].map((v) => inVersion(prisma, v, "reel.mp4").diskPath!);
+    assert.notEqual(r1, r2);
+    assert.equal(r2, r3);
+    assert.equal(fs.readFileSync(path.join(tmp, "task-files", r1))[0], 1);
+    assert.equal(fs.readFileSync(path.join(tmp, "task-files", r3))[0], 2);
+    assert.equal(new Set([1, 2, 3].map((v) => inVersion(prisma, v, "thumb.png").diskPath)).size, 1);
+    assert.equal(inVersion(prisma, 1, "notes.md").content, "one");
+    assert.equal(inVersion(prisma, 3, "notes.md").content, "three");
+  });
+
+  it("gives each version its own manifest.json", async () => {
+    const prisma = fakePrisma();
+    write("reel.mp4", Buffer.alloc(8, 1));
+    write("manifest.json", JSON.stringify({ deliverables: [{ file: "reel.mp4", type: "edit", title: "Reel" }] }));
+    await save(prisma);
+    write("reel.srt", "1");
+    await save(prisma);
+    const manifest = (v: number) => JSON.parse(inVersion(prisma, v, "manifest.json").content!);
+    assert.deepEqual(manifest(1), { version: 1, deliverables: [{ file: "reel.mp4", type: "edit", title: "Reel" }] });
+    assert.equal(manifest(2).version, 2);
+    assert.deepEqual(manifest(2).deliverables.map((d: { file: string }) => d.file), ["reel.mp4", "reel.srt"]);
+  });
+
+  it("replacing an unfinished version keeps bytes an unchanged file still uses", async () => {
+    const prisma = fakePrisma();
+    write("reel.mp4", Buffer.alloc(64, 1));
+    await saveOutputDirToFiles({ prisma, taskId: "t1", title: "Manatee reels", outputDir: path.join(workspace, "output"), mode: "local", log: noLog, partial: true });
+    const res = await save(prisma);
+    assert.equal(res.replaced, true);
+    assert.deepEqual(versionFolders(prisma).map((f) => f.name), ["v1"]);
+    assert.ok(fs.existsSync(path.join(tmp, "task-files", inVersion(prisma, 1, "reel.mp4").diskPath!)));
+  });
+});
+
 describe("publishTaskOutputs", () => {
   it("publishes a cancelled run's output (partial) to Files", async () => {
     const prisma = fakePrisma();
@@ -150,8 +215,8 @@ describe("publishTaskOutputs", () => {
       { prisma, taskId: "t1", title: "Guide", workspacePath: workspace, output: { mode: "local" }, log: noLog, partial: true },
       realDeps,
     );
-    assert.deepEqual(res, { ok: true, saved: 1, uploaded: 0, folderName: "Guide" });
-    assert.equal(topFolders(prisma)[0].outputPending, true);
+    assert.deepEqual(res, { ok: true, saved: 2, uploaded: 0, folderName: "Guide/v1" });
+    assert.equal(versionFolders(prisma)[0].outputPending, true);
   });
 
   it("on a failed run with a remote destination, a failed upload is reported but local sidecars are still saved", async () => {
@@ -229,13 +294,13 @@ describe("publishTaskOutputs", () => {
       { prisma, taskId: "t1", title: "House hunt", workspacePath: workspace, output: { mode: "local" }, log: async (m) => { logs.push(m); }, incidental: true },
       realDeps,
     );
-    assert.deepEqual(res, { ok: true, saved: 2, uploaded: 0, folderName: "House hunt" });
+    assert.deepEqual(res, { ok: true, saved: 3, uploaded: 0, folderName: "House hunt/v1" });
     const folders = topFolders(prisma);
     assert.equal(folders.length, 1);
     assert.equal(folders[0].outputPending, false);
     assert.equal(folders[0].taskOutput, true);
-    assert.deepEqual(filesIn(prisma, folders[0].id), ["Calgary-Rockies-Rental-Guide.html", "Calgary-Rockies-Rental-Guide.pdf"]);
-    assert.ok(logs.includes('Published output files: 2 to Files → Task outputs → "House hunt".'), logs.join("\n"));
+    assert.deepEqual(filesIn(prisma, folders[0].id), ["Calgary-Rockies-Rental-Guide.html", "Calgary-Rockies-Rental-Guide.pdf", "manifest.json"]);
+    assert.ok(logs.includes('Published output files: 3 to Files → Task outputs → "House hunt/v1".'), logs.join("\n"));
   });
 
   it("an incidental publish with an empty or missing output/ does nothing and logs nothing", async () => {
@@ -270,12 +335,12 @@ describe("publishTaskOutputs", () => {
     const logs: { m: string; level?: string }[] = [];
     const res = await publishTaskOutputs(
       { prisma: {}, taskId: "t1", title: "T", workspacePath: workspace, output: { mode: "local" }, log: async (m, level) => { logs.push({ m, level }); }, incidental: true },
-      { upload: realDeps.upload, save: async () => ({ saved: 1, errors: 2, folderName: "T (v2)" }) },
+      { upload: realDeps.upload, save: async () => ({ saved: 1, errors: 2, folderName: "T/v2" }) },
     );
     assert.equal(res.ok, false);
     const last = logs[logs.length - 1];
     assert.equal(last.level, "error");
-    assert.equal(last.m, 'Published output files: 1 to Files → Task outputs → "T (v2)". Errors: 2 files couldn\'t be saved to Files');
+    assert.equal(last.m, 'Published output files: 1 to Files → Task outputs → "T/v2". Errors: 2 files couldn\'t be saved to Files');
   });
 });
 
