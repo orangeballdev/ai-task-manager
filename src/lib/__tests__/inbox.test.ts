@@ -5,6 +5,9 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
   agentApprovals,
+  agentUpdateItem,
+  needsDecision,
+  needsYouTotal,
   INBOX_SPLIT_MIN_WIDTH,
   INBOX_VIEW_KEY,
   actionFor,
@@ -102,7 +105,7 @@ describe("items from rows", () => {
     const fenced = ruleApprovalItem({ id: "rq2", action: "external_tool", actionLabel: "x", phase: "during_run", title: "t", details: "a\n````\nb", reason: "r", onReject: "n", requestedAt: new Date() }, null, null);
     assert.ok(fenced.body?.includes("`````\na\n````\nb\n`````"), "the fence is longer than any in the text");
     assert.equal(it.href, "/tasks/t1#approvals");
-    assert.deepEqual([it.actions.primary.label, it.actions.secondary.label, it.actions.secondary.feedback], ["Approve", "Reject", "required"]);
+    assert.deepEqual([it.actions.primary?.label, it.actions.secondary.label, it.actions.secondary.feedback], ["Approve", "Reject", "required"]);
     assert.equal(parseInboxId(it.id)?.kind, "rule_approval");
   });
 
@@ -150,7 +153,7 @@ describe("items from rows", () => {
     assert.equal(it.type, "review");
     assert.equal(it.summary, "Added docs for 4 endpoints.");
     assert.ok(it.body?.includes("GET /invoices"));
-    assert.deepEqual([it.actions.primary.label, it.actions.secondary.label, it.actions.secondary.feedback, it.actions.reply?.decision], ["Mark done", "Request changes", "required", "reply"]);
+    assert.deepEqual([it.actions.primary?.label, it.actions.secondary.label, it.actions.secondary.feedback, it.actions.reply?.decision], ["Mark done", "Request changes", "required", "reply"]);
     assert.equal(it.agent?.name, "Docs bot");
     assert.equal(it.task?.context, "api");
     assert.deepEqual(it.preview, { kind: "links", items: [{ label: "Pull request", href: "https://github.com/a/b/pull/1" }] });
@@ -172,13 +175,13 @@ describe("items from rows", () => {
     assert.match(it.title, /^Install whisperx==3\.3\.1/);
     assert.equal(it.actions.secondary.label, "Decline");
     const [failed] = itemsForTask(task({ status: "awaiting_approval", toolRequest: toolRequest("failed") }), AGENT);
-    assert.deepEqual([failed.actions.primary.label, failed.tone], ["Retry", "bad"]);
+    assert.deepEqual([failed.actions.primary?.label, failed.tone], ["Retry", "bad"]);
     assert.deepEqual(itemsForTask(task({ status: "awaiting_approval", toolRequest: toolRequest("installing") }), AGENT), []);
   });
 
   it("an agent proposal becomes a proposal item with Approve & start / Dismiss and no reply", () => {
     const it = proposalItem({ id: "p1", title: "Add tests", description: "Write tests for X.", rationale: "X is untested.", size: "s", category: "tests", repoAlias: "api", repoUrl: "u", agentId: "ag1", createdAt: NOW }, AGENT);
-    assert.deepEqual([it.id, it.type, it.summary, it.actions.primary.label, it.actions.secondary.label, it.actions.reply?.label], ["proposal:p1", "proposal", "X is untested.", "Approve & start", "Dismiss", "Request changes"]);
+    assert.deepEqual([it.id, it.type, it.summary, it.actions.primary?.label, it.actions.secondary.label, it.actions.reply?.label], ["proposal:p1", "proposal", "X is untested.", "Approve & start", "Dismiss", "Request changes"]);
     assert.equal(it.href, "/agents/ag1#approvals");
   });
 
@@ -195,7 +198,7 @@ describe("memory note items", () => {
     assert.equal(it.id, "memory_note:mn1");
     assert.equal(it.type, "approval");
     assert.equal(it.href, "/agents/ag1#memory");
-    assert.equal(it.actions.primary.label, "Remember");
+    assert.equal(it.actions.primary?.label, "Remember");
     assert.equal(it.actions.secondary.label, "Discard");
     assert.equal(it.actions.reply, null);
     assert.match(it.title, /Staging deploys need the VPN/);
@@ -231,7 +234,7 @@ describe("ids, filters and counts", () => {
   });
 
   it("counts by type and by source, agents first, and per agent", () => {
-    assert.deepEqual(inboxCounts(items), { all: 2, approval: 1, flagged: 0, proposal: 0, review: 1, question: 0 });
+    assert.deepEqual(inboxCounts(items), { all: 2, approval: 1, flagged: 0, proposal: 0, review: 1, question: 0, update: 0 });
     assert.deepEqual(inboxSources(items).map((s) => [s.key, s.count]), [["ag1", 1], ["tasks", 1]]);
     assert.equal((openItemsByAgent(items, "waiting").get("ag1") ?? 0) + (openItemsByAgent(items, "review").get("ag1") ?? 0), 1);
     const review = itemsForTask(task(), AGENT);
@@ -251,7 +254,56 @@ describe("ids, filters and counts", () => {
     assert.equal(actionFor(review, "approve")?.label, "Mark done");
     assert.equal(feedbackProblem(review.actions.secondary, "  "), "Say what to change before “Request changes”.");
     assert.equal(feedbackProblem(review.actions.secondary, "fix it"), null);
-    assert.equal(feedbackProblem(review.actions.primary, ""), null);
+    assert.equal(feedbackProblem(review.actions.primary!, ""), null);
+  });
+});
+
+describe("agents' updates", () => {
+  const update = (p: Partial<Parameters<typeof agentUpdateItem>[0]> = {}) => agentUpdateItem(
+    { id: "c1", update: "Traffic is up 12% this week.", updateKind: "report", finishedAt: new Date("2026-12-21T14:00:00Z"), hasProposals: false, hasNotes: false, ...p },
+    AGENT,
+  );
+  const review = itemsForTask(task(), AGENT)[0]; // older than the update
+
+  it("carries the agent, the text, the time and a link to the full cycle, with Dismiss as the only action", () => {
+    const u = update();
+    assert.deepEqual([u.id, u.type, u.title, u.summary], ["agent_update:c1", "update", "Update from Docs bot", "Traffic is up 12% this week."]);
+    assert.equal(u.agent?.name, "Docs bot");
+    assert.equal(u.createdAt, "2026-12-21T14:00:00.000Z");
+    assert.equal(u.href, "/agents/ag1#cycle-c1");
+    assert.equal(u.tone, "info");
+    assert.equal(u.preview, null);
+    assert.equal(actionFor(u, "approve"), null);
+    assert.equal(actionFor(u, "reply"), null);
+    assert.equal(actionFor(u, "reject")?.label, "Dismiss");
+  });
+
+  it("links to the agent's tabs when the cycle created proposals or notes", () => {
+    const u = update({ hasProposals: true, hasNotes: true });
+    assert.deepEqual(u.preview?.kind === "links" && u.preview.items.map((l) => l.href), ["/agents/ag1#approvals", "/agents/ag1#memory"]);
+  });
+
+  it("says so in the title when a cycle failed or the agent is blocked", () => {
+    assert.deepEqual([update({ updateKind: "failed" }).title, update({ updateKind: "failed" }).tone], ["Docs bot ran into a problem", "bad"]);
+    assert.deepEqual([update({ updateKind: "blocked" }).title, update({ updateKind: "blocked" }).tag], ["Docs bot is blocked", "Blocked"]);
+  });
+
+  it("stays below the items that need a decision, in its own group, even when newer", () => {
+    const items = sortInbox([update(), review]);
+    assert.deepEqual(items.map((i) => i.id), ["review:t1", "agent_update:c1"]);
+    assert.deepEqual(groupByDay(items, NOW).map((g) => g.label), ["Today", "Updates"]);
+  });
+
+  it("counts as an item and as unread, never as needing the user", () => {
+    const items = [update(), review];
+    const counts = inboxCounts(items);
+    assert.deepEqual([counts.all, counts.update, needsYouTotal(counts)], [2, 1, 1]);
+    assert.equal(unreadCount(applyReadState(items, new Map())), 2);
+    assert.equal(needsDecision(items[0]), false);
+    assert.equal(openItemsByAgent([update()], "waiting").size, 0);
+    assert.equal(waitingByAgent([update()]).size, 0);
+    assert.equal(inboxSummary(counts, { unread: 2 }), "2 unread · 1 needs you · 1 to review · 1 update");
+    assert.equal(inboxSummary(inboxCounts([update()]), { unread: 1 }), "1 unread · nothing needs you · 1 update");
   });
 });
 
@@ -305,7 +357,7 @@ describe("voiceRuleItem", () => {
     assert.equal(it1.id, "voice_rule:vs1");
     assert.equal(it1.type, "approval");
     assert.equal(it1.tone, "needs");
-    assert.equal(it1.actions.primary.feedback, "optional");
+    assert.equal(it1.actions.primary?.feedback, "optional");
     assert.equal(it1.href, "/tasks/t1");
     assert.match(it1.body ?? "", /\+ Shorter sentences/);
     assert.deepEqual(parseInboxId(it1.id), { kind: "voice_rule", ref: "vs1" });
@@ -343,8 +395,8 @@ describe("chat_action items (pending assistant-chat actions)", () => {
     assert.deepEqual(it0.conversation, { id: "conv 1", title: "Clean up the backlog", href: "/chat?c=conv%201", source: "app" });
     assert.equal(it0.href, "/chat?c=conv%201");
     assert.equal(it0.createdAt, "2026-12-21T14:00:00.000Z");
-    assert.equal(it0.actions.primary.label, "Approve");
-    assert.equal(it0.actions.primary.decision, "approve");
+    assert.equal(it0.actions.primary?.label, "Approve");
+    assert.equal(it0.actions.primary?.decision, "approve");
     assert.equal(it0.actions.secondary.label, "Reject");
     assert.equal(it0.actions.secondary.feedback, "none");
     assert.equal(it0.actions.reply, null);
@@ -358,7 +410,7 @@ describe("chat_action items (pending assistant-chat actions)", () => {
       toolName: "create_tasks",
       summary: { title: "Create 3 tasks in the backlog", lines: ["A — api", "B — web", "C — api", "D"], destructive: false, count: 3 },
     }));
-    assert.equal(it0.actions.primary.label, "Approve 3");
+    assert.equal(it0.actions.primary?.label, "Approve 3");
     assert.equal(it0.destructive, false);
     assert.equal(it0.tone, "needs");
     assert.match(it0.summary, /A — api · B — web · C — api · \+1 more/);

@@ -71,6 +71,7 @@ before(async () => {
 });
 
 beforeEach(async () => {
+  await prisma.runFlag.deleteMany({});
   await prisma.agentMemoryNote.deleteMany({});
   await prisma.agentCycle.deleteMany({});
   await prisma.taskProposal.deleteMany({});
@@ -408,6 +409,118 @@ describe("hard budgets", () => {
     assert.match(done.summary, /^Not carried out: the 1 planned/);
     assert.equal(await prisma.task.count({ where: { agentId: a.id, id: { not: cycle.taskId } } }), 0);
     assert.equal((await prisma.agent.findUnique({ where: { id: a.id } })).status, "blocked");
+  });
+});
+
+describe("Inbox updates", () => {
+  type Updates = { items: { id: string; summary: string; href: string; title: string }[]; needsYou: number; unread: number };
+  const updates = async (): Promise<Updates> => (await call("list_inbox", { type: "update" })).data;
+
+  /** One whole cycle: wake, plan, and finalize with what the planning run wrote (null = it failed). */
+  async function runCycle(agentId: string, actions: Record<string, unknown> | null) {
+    const woke = await store.wakeAgent(agentId);
+    assert.ok(woke.ok, JSON.stringify(woke));
+    await store.processQueuedCycle(woke.value.id, deps());
+    const { taskId } = await prisma.agentCycle.findUnique({ where: { id: woke.value.id } });
+    await finishTask(taskId, actions ? "completed" : "failed");
+    await store.finalizeCycle(woke.value.id, deps({ readActions: () => (actions ? JSON.stringify(actions) : null) }));
+    return prisma.agentCycle.findUnique({ where: { id: woke.value.id } });
+  }
+
+  it("a cycle with an update creates one item, and its full summary is kept as it was", async () => {
+    const a = await newAgent();
+    const summary = "Read every endpoint. ".repeat(30).trim();
+    const cycle = await runCycle(a.id, { summary, update: "31 of 40 endpoints are documented now." });
+    assert.deepEqual([cycle.summary, cycle.updateKind], [summary, "report"]);
+    const { items } = await updates();
+    assert.deepEqual(items.map((i) => [i.id, i.summary, i.href]), [[`agent_update:${cycle.id}`, "31 of 40 endpoints are documented now.", `/agents/${a.id}#cycle-${cycle.id}`]]);
+    const listed = await call("list_agent_cycles", { id: a.id });
+    assert.equal(listed.data.cycles[0].update, "31 of 40 endpoints are documented now.");
+  });
+
+  it("a cycle without one, an idle one and one repeating the last update create none", async () => {
+    const a = await newAgent();
+    await runCycle(a.id, { summary: "Routine checks, all fine." });
+    assert.equal((await updates()).items.length, 0);
+    await store.wakeAgent(a.id);
+    await store.runAgentCycleTick(new Date(), deps({ triage: triage(false) }));
+    assert.equal((await updates()).items.length, 0);
+
+    const first = await runCycle(a.id, { summary: "s", update: "The metric is at 40." });
+    const repeat = await runCycle(a.id, { summary: "s", update: "The metric is at 40" });
+    assert.equal(repeat.update, null);
+    assert.deepEqual((await updates()).items.map((i) => i.id), [`agent_update:${first.id}`]);
+  });
+
+  it("a newer update replaces the older one, per agent, and dismissing it doesn't bring that back", async () => {
+    const a = await newAgent();
+    const b = await newAgent({ name: "Growth" });
+    await runCycle(a.id, { summary: "s", update: "First." });
+    const newer = await runCycle(a.id, { summary: "s", update: "Second." });
+    const other = await runCycle(b.id, { summary: "s", update: "Another agent's." });
+    assert.deepEqual((await updates()).items.map((i) => i.id).sort(), [`agent_update:${newer.id}`, `agent_update:${other.id}`].sort());
+    const done = await call("decide_inbox_item", { id: `agent_update:${newer.id}`, decision: "reject" });
+    assert.equal(done.isError, false, done.text);
+    assert.deepEqual((await updates()).items.map((i) => i.id), [`agent_update:${other.id}`]);
+  });
+
+  it("the prompt for the next cycle shows the last update", async () => {
+    const a = await newAgent();
+    await runCycle(a.id, { summary: "s", update: "31 of 40 endpoints are documented." });
+    const next = await runCycle(a.id, { summary: "s" });
+    assert.match(next.inputSummary, /31 of 40 endpoints are documented\./);
+  });
+
+  it("a failure is reported once while it lasts, and taken down by the next completed cycle", async () => {
+    const a = await newAgent();
+    const first = await runCycle(a.id, null);
+    assert.equal(first.status, "failed");
+    const again = await runCycle(a.id, null);
+    assert.equal(again.status, "failed");
+    const { items, needsYou } = await updates();
+    assert.deepEqual(items.map((i) => [i.id, i.title]), [[`agent_update:${first.id}`, "Docs keeper ran into a problem"]]);
+    assert.equal(needsYou, 0);
+
+    // Dismissed: the same problem going on doesn't come back.
+    await call("decide_inbox_item", { id: items[0].id, decision: "reject" });
+    await runCycle(a.id, null);
+    assert.equal((await updates()).items.length, 0);
+
+    // It works again, then fails again: that's a new problem, until the next good cycle.
+    await runCycle(a.id, { summary: "Fine." });
+    const later = await runCycle(a.id, null);
+    assert.deepEqual((await updates()).items.map((i) => i.id), [`agent_update:${later.id}`]);
+    await runCycle(a.id, { summary: "Fine." });
+    assert.equal((await updates()).items.length, 0);
+  });
+
+  it("a failure the Inbox already shows as a flagged run gets no second item", async () => {
+    const a = await newAgent();
+    const woke = await store.wakeAgent(a.id);
+    assert.ok(woke.ok);
+    await store.processQueuedCycle(woke.value.id, deps());
+    const { taskId } = await prisma.agentCycle.findUnique({ where: { id: woke.value.id } });
+    await prisma.runFlag.create({ data: { taskId, level: "urgent", reason: "The site is down.", key: "site-down", status: "open" } });
+    await finishTask(taskId, "failed");
+    await store.finalizeCycle(woke.value.id, deps());
+    assert.equal((await updates()).items.length, 0);
+  });
+
+  it("a used-up budget is reported once, shows in the cycle history, and goes once the agent works again", async () => {
+    const a = await newAgent({ budgets: { perWeekTokens: 1000 } });
+    await prisma.task.create({ data: { title: "old", description: "old", agentId: a.id, status: "completed", inputTokens: 1500 } });
+    await store.runAgentCycleTick(new Date(), deps());
+    await store.runAgentCycleTick(new Date(), deps());
+    assert.equal((await store.wakeAgent(a.id)).ok, false);
+    const { items } = await updates();
+    assert.equal(items.length, 1);
+    assert.equal(items[0].title, "Docs keeper is blocked");
+    assert.match(items[0].summary, /^Stopped working\. Weekly budget reached/);
+    const cycle = await prisma.agentCycle.findUnique({ where: { id: items[0].id.split(":")[1] } });
+    assert.deepEqual([cycle.status, cycle.trigger], ["blocked", "budget"]);
+
+    await store.updateAgent(a.id, { budgets: { perWeekTokens: 50000 }, status: "active" });
+    assert.equal((await updates()).items.length, 0);
   });
 });
 

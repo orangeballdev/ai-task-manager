@@ -88,6 +88,64 @@ after(async () => {
   tmp.cleanup();
 });
 
+describe("agents' updates", () => {
+  const newUpdate = (agentId: string, data: Record<string, unknown> = {}) =>
+    prisma.agentCycle.create({ data: { agentId, trigger: "schedule", status: "completed", update: "Signups doubled this week.", updateKind: "report", finishedAt: new Date(), ...data } });
+
+  it("are listed after what needs a decision, count as unread but not in needsYou, and filter by type", async () => {
+    const agent = await newAgent();
+    const stage = await stageTask();
+    const cycle = await newUpdate(agent.id, { actions: JSON.stringify([{ type: "proposal", id: "p1", title: "Write a post" }]) });
+    const r = await call("list_inbox", {});
+    assert.deepEqual(r.data.items.map((i: { id: string }) => i.id), [`team_stage:${stage.id}`, `agent_update:${cycle.id}`]);
+    assert.deepEqual([r.data.needsYou, r.data.unread, r.data.counts.all, r.data.counts.update], [1, 2, 2, 1]);
+    const only = await call("list_inbox", { type: "update" });
+    assert.deepEqual(only.data.items.map((i: { id: string }) => i.id), [`agent_update:${cycle.id}`]);
+    assert.deepEqual(only.data.items[0].preview.items.map((l: { href: string }) => l.href), [`/agents/${agent.id}#approvals`]);
+    const details = await call("get_agent", { id: agent.id });
+    assert.deepEqual([details.data.inboxCount, details.data.waiting.total, details.data.liveStatus.state], [0, 0, "idle"]);
+
+    // The nav badge is the unread count; "needs you" leaves the update out.
+    const { loadShellData } = await import("../shell-store");
+    const shell = await loadShellData();
+    assert.deepEqual([shell.inboxUnread, shell.needsYouCount], [2, 1]);
+  });
+
+  it("can be marked read, which leaves it in the Inbox", async () => {
+    const cycle = await newUpdate((await newAgent()).id);
+    const { markInboxRead } = await import("../inbox-store");
+    const marked = await markInboxRead({ ids: [`agent_update:${cycle.id}`], read: true }, { userId: null });
+    assert.ok(marked.ok);
+    const r = await call("list_inbox", {});
+    assert.deepEqual([r.data.unread, r.data.items.length, r.data.items[0].read], [0, 1, true]);
+  });
+
+  it("get_inbox_item reads one, and it can only be dismissed", async () => {
+    const cycle = await newUpdate((await newAgent()).id);
+    const id = `agent_update:${cycle.id}`;
+    const got = await call("get_inbox_item", { id });
+    assert.equal(got.data.item.summary, "Signups doubled this week.");
+    assert.deepEqual([got.data.feedback, got.data.decisions, got.data.feedbackRequired], [{ approve: null, reject: "none", reply: null }, ["reject"], false]);
+    assert.equal((await call("decide_inbox_item", { id, decision: "approve" })).isError, true);
+    assert.equal((await call("decide_inbox_item", { id, decision: "reply", feedback: "Thanks" })).isError, true);
+
+    const gone = await call("decide_inbox_item", { id, decision: "reject" });
+    assert.equal(gone.isError, false, gone.text);
+    assert.equal((await call("list_inbox", {})).data.total, 0);
+    assert.equal((await call("get_inbox_item", { id })).isError, true);
+    assert.equal((await prisma.agentCycle.findUnique({ where: { id: cycle.id } })).update, "Signups doubled this week.", "it stays in the cycle history");
+  });
+
+  it("no task run can dismiss one", async () => {
+    const cycle = await newUpdate((await newAgent()).id);
+    const run = await newTask({ status: "running" });
+    const r = await call("decide_inbox_item", { id: `agent_update:${cycle.id}`, decision: "reject" }, { callerTaskId: run.id });
+    assert.equal(r.isError, true);
+    assert.match(r.text, /refused/);
+    assert.equal((await call("list_inbox", {})).data.total, 1);
+  });
+});
+
 describe("list_inbox and get_inbox_item", () => {
   it("lists every kind with needsYou, counts by type and filters by type, agent and task", async () => {
     const agent = await newAgent();
@@ -111,7 +169,7 @@ describe("list_inbox and get_inbox_item", () => {
       `team_stage:${stage.id}`, `tool_request:${tool.id}`, `voice_rule:${voice.id}`,
     ].sort());
     assert.equal(r.data.needsYou, 5);
-    assert.deepEqual(r.data.counts, { all: 5, approval: 4, flagged: 0, proposal: 1, review: 0, question: 0 });
+    assert.deepEqual(r.data.counts, { all: 5, approval: 4, flagged: 0, proposal: 1, review: 0, question: 0, update: 0 });
     // Finished work waits in In Review, not in the Inbox; it is only listed when asked for.
     const reviews = await call("list_inbox", { type: "review" });
     assert.deepEqual(reviews.data.items.map((i: { id: string }) => i.id), [`review:${review.id}`]);

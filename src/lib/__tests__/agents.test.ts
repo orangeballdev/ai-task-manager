@@ -290,6 +290,24 @@ describe("parseAgentActions", () => {
   });
 });
 
+describe("the Inbox update", () => {
+  const o = { maxActions: 2, repoAliases: ["api"] } as Parameters<typeof parseAgentActions>[1];
+
+  it("is its own optional field: never taken from the summary, empty when there's nothing to report", () => {
+    const r = parseAgentActions(JSON.stringify({ summary: "A long account of the cycle.", update: "Signups doubled this week." }), o)!;
+    assert.deepEqual([r.summary, r.update], ["A long account of the cycle.", "Signups doubled this week."]);
+    assert.equal(parseAgentActions(JSON.stringify({ summary: "Checked everything." }), o)!.update, "");
+    assert.equal(parseAgentActions(JSON.stringify({ summary: "x", update: "Nothing to report." }), o)!.update, "");
+  });
+
+  it("the cycle prompt asks for it, with the length and when to leave it empty", () => {
+    const d = buildCycleDescription({ name: "Docs bot", maxActions: 2, repoAliases: ["api"], hasTeam: false });
+    assert.match(d, /"update": ""/);
+    assert.match(d, /280 characters/);
+    assert.match(d, /empty/i);
+  });
+});
+
 describe("buildCycleDescription / serializeAgent", () => {
   it("tells the planning run where to write and how many actions it may take", () => {
     const d = buildCycleDescription({ name: "Docs bot", maxActions: 2, repoAliases: ["api"], hasTeam: true });

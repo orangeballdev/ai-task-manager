@@ -156,7 +156,7 @@ describe("runFlagItem", () => {
     assert.equal(it0.task?.href, "/tasks/t1");
     assert.equal(it0.href, "/tasks/t1");
     assert.deepEqual(it0.repos, ["api"]);
-    assert.equal(it0.actions.primary.label, "Mark as dealt with");
+    assert.equal(it0.actions.primary?.label, "Mark as dealt with");
     assert.equal(it0.actions.secondary.label, "Dismiss");
     assert.equal(it0.actions.reply?.decision, "reply");
     assert.equal(it0.createdAt, "2026-12-21T06:00:00.000Z");
