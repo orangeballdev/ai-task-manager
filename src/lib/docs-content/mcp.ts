@@ -231,8 +231,8 @@ export const MCP_USE_CASES: { id: string; title: string; intro: string; prompts:
       "have no scans of their own. Each proposal has a title, agent-ready instructions, why it's worth doing, a size " +
       "(XS–L), a category and the agent that proposed it. list_task_proposals reads them (filter by status, repoUrl or " +
       "agentId); accept_task_proposal turns one into a task for that agent and queues it at once (start: false leaves it in the backlog, " +
-      "title/description edit it first); dismiss_task_proposal declines it with an optional reason. To have one changed first, use Request changes in the Inbox " +
-      "(decide_inbox_item with reply): it's rewritten with your feedback and comes back for you to check before anything runs. Proposals left by " +
+      "title/description edit it first); dismiss_task_proposal declines it with an optional reason. In the app they wait on the agent's page, under Approvals, not in the Inbox. To have one changed first, use Request changes there " +
+      "(decide_inbox_item with id proposal:<id> and reply): it's rewritten with your feedback and comes back for you to check before anything runs. Proposals left by " +
       "the old per-repository scans can still be accepted or dismissed.",
     prompts: [
       "Create an agent that keeps acme/api's dependencies up to date and proposes the upgrades weekly.",
@@ -253,7 +253,7 @@ export const MCP_USE_CASES: { id: string; title: string; intro: string; prompts:
       "cycle, per week and per goal (agents have no money limits), and how many tasks one cycle may create (3 by default). It never runs " +
       "continuously: each wake is one short cycle. A cheap triage call on the fast model reads a compact summary — goal, memory, " +
       "open to-dos, recent outcomes — and only when there is work does a read-only planning run on the strong model decide the " +
-      "next actions: tasks it queues itself, or proposals for you in the Inbox. The planning run starts straight away: it doesn't wait for, or use up, a repository's concurrency limit or the global concurrent tasks setting (the tasks it creates do). With requireTaskApproval (\"Ask me before creating tasks\" on the agent's page) every task it plans waits in the Inbox and is only created, and started, once you approve it. Token limits are hard: once one is " +
+      "next actions: tasks it queues itself, or proposals for you to approve. The planning run starts straight away: it doesn't wait for, or use up, a repository's concurrency limit or the global concurrent tasks setting (the tasks it creates do). With requireTaskApproval (\"Ask me before creating tasks\" on the agent's page) every task it plans waits for you too. Proposals and planned tasks are on the agent's page, under Approvals, and only become tasks, and start, once you approve them; list_task_proposals lists them. Token limits are hard: once one is " +
       "reached the agent stops, its queued tasks are parked and it shows as blocked until you raise the limit and set it active. " +
       "give_agent_task hands an agent one specific task that starts right away, without a cycle, using its instructions, memory, " +
       "repositories and team (also on the agent's page, under Give it a task); wake_agent runs a cycle now; pause_agent stops its wakes and resume_agent starts them again (a blocked agent only once its " +
@@ -268,7 +268,7 @@ export const MCP_USE_CASES: { id: string; title: string; intro: string; prompts:
       "or decide approvals, and no agent run can attach MCP servers or grant or revoke secrets for any agent — those calls are " +
       "refused. Memory is kept small: " +
       "pinned facts you write (update_agent_memory) and learned notes the agent proposes (propose_memory_note) that only count " +
-      "once you approve them in the Inbox, capped in total size and forgotten after a number of days unused (60 by default). get_agent_memory " +
+      "once you approve them on the agent's Memory tab, capped in total size and forgotten after a number of days unused (60 by default). get_agent_memory " +
       "shows both, the size against the cap and the exact block each cycle starts with. " +
       "Each cycle also sees your feedback on its recent work: whether you approved a task yourself (or it was only marked done " +
       "automatically), how many times you asked for changes, your latest review comments, merged PRs and why you dismissed its " +
@@ -296,13 +296,15 @@ export const MCP_USE_CASES: { id: string; title: string; intro: string; prompts:
     title: "Work through your Inbox",
     intro:
       "list_inbox returns everything waiting for you, urgent items first, then newest first — runs that flagged their result for you, team stages to approve, tool requests, actions approval rules stopped, " +
-      "proposals from agents, notes agents want to remember and your assistant-chat actions waiting for Approve / Reject — each with the agent, task " +
+      "edits agents suggest to their own instructions and your assistant-chat actions waiting for Approve / Reject — each with the agent, task " +
       "or conversation it comes from, its workload and repos, a summary, the full content, whether you've read it and the actions it offers, plus needsYou " +
       "(the total waiting), unread and counts by type. Filter by type (approval, flagged, proposal, review, question), agent, task, workload, repo or unread. " +
       "Finished tasks stay in the In Review column rather than the Inbox; type review lists them. " +
+      "What an agent asks for on its own page isn't in the Inbox either: tasks it proposes or plans are under Approvals (list_task_proposals) " +
+      "and notes it wants to remember under Memory (get_agent_memory, update_agent_memory). Their ids, proposal:<id> and memory_note:<id>, still work with get_inbox_item and decide_inbox_item. " +
       "get_inbox_item reads one item in full — the complete draft or stage output, its agent and task, and which decisions need feedback — without " +
       "marking it read. " +
-      "list_agents and get_agent show each agent's live status (Working, Idle, Needs you, Blocked) and how many Inbox items it has. decide_inbox_item carries out one " +
+      "list_agents and get_agent show each agent's live status (Working, Idle, Needs you, Blocked) and what waits for your decision (waiting: approvals, memoryNotes, other), each item counted once; inboxCount is how many of those are in the Inbox. decide_inbox_item carries out one " +
       "decision exactly like the Inbox's buttons: approve (Approve, Retry, Mark done, Accept, Mark as dealt with), reject (Request changes, Decline, " +
       "Dismiss) or reply (a message to the task's agent, or changes you want to a proposal), with optional feedback — required for change requests and replies. A chat action " +
       "is approved or rejected exactly like its card in the chat (it runs and the result goes back into that conversation); the assistant can't " +

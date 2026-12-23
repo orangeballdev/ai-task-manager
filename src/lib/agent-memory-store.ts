@@ -1,7 +1,7 @@
 /**
  * Agent memory — the DB half (pure rules in src/lib/agent-memory.ts). Shared by the Memory tab
  * (/api/agents/[id]/memory*), /api/v1/agents/{id}/memory*, the MCP tools get_agent_memory /
- * update_agent_memory / propose_memory_note, the Inbox (`memory_note` items) and the cycle runner
+ * update_agent_memory / propose_memory_note, decisions by `memory_note:<id>` (inbox-store.ts) and the cycle runner
  * (loadMemoryBlock at cycle start, applyCycleMemory at finalize).
  */
 import { prisma } from "./db";
@@ -136,7 +136,7 @@ export async function updateAgentMemory(agentId: unknown, body: unknown, now: Da
 
 /**
  * Queue a learned note for approval (the agent's `memoryNotes`, `propose_memory_note`, or a
- * user's POST). It shows up in the Inbox; it isn't memory until approved. 409 when it duplicates a
+ * user's POST). It shows up on the Memory tab; it isn't memory until approved. 409 when it duplicates a
  * note, is bigger than the whole cap, or too many proposals are already waiting.
  */
 export async function proposeMemoryNote(
@@ -165,7 +165,7 @@ async function createPending(a: any, p: NoteProposal, cycleId: string | null, db
   });
 }
 
-/** Approve one pending note (the Inbox's Approve). */
+/** Approve one pending note (decideInboxItem's approve). */
 export async function approveMemoryNote(noteId: string, db: Db = prisma): Promise<MemoryServiceResult<PublicAgentMemory>> {
   const note = await db.agentMemoryNote.findUnique({ where: { id: noteId } });
   if (!note) return fail(404, "not_found", "That memory note no longer exists.");
@@ -173,7 +173,7 @@ export async function approveMemoryNote(noteId: string, db: Db = prisma): Promis
   return updateAgentMemory(note.agentId, { approve: [noteId] }, new Date(), db);
 }
 
-/** Discard one pending note (the Inbox's Discard). */
+/** Discard one pending note (decideInboxItem's reject). */
 export async function discardMemoryNote(noteId: string, db: Db = prisma): Promise<MemoryServiceResult<{ id: string }>> {
   const note = await db.agentMemoryNote.findUnique({ where: { id: noteId } });
   if (!note) return fail(404, "not_found", "That memory note no longer exists.");
@@ -182,7 +182,7 @@ export async function discardMemoryNote(noteId: string, db: Db = prisma): Promis
   return { ok: true, value: { id: noteId } };
 }
 
-/** Pending notes of every agent (the Inbox's memory_note items), with each agent's usage. */
+/** Pending notes of every agent (the memory_note items, counted for the agent status), with each agent's usage. */
 export async function loadPendingMemoryNotes(db: Db = prisma) {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const rows: any[] = await db.agentMemoryNote.findMany({ where: { status: "pending" }, orderBy: { createdAt: "desc" }, take: 200 });
@@ -248,7 +248,7 @@ export async function applyCycleMemory(
     }
     const row = await createPending({ ...a, memoryCycle: nextCycle }, p, cycle.id, db);
     remaining = [...remaining, toMemoryNote(row)];
-    out.push({ detail: `Proposed a memory note (waiting in the Inbox): “${p.text.length > 80 ? `${p.text.slice(0, 79)}…` : p.text}”` });
+    out.push({ detail: `Proposed a memory note (waiting for approval): “${p.text.length > 80 ? `${p.text.slice(0, 79)}…` : p.text}”` });
   }
   return out;
 }

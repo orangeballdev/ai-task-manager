@@ -98,35 +98,85 @@ describe("list_inbox and get_inbox_item", () => {
     const request = await prisma.approvalRequest.create({
       data: { taskId: ruled.id, action: "external_message", phase: "during_run", title: "Send email to bob@x.com", details: "Hi Bob, here's your refund.", reason: "Global rule" },
     });
-    const proposal = await newProposal(agent.id);
-    const note = await prisma.agentMemoryNote.create({ data: { agentId: agent.id, kind: "learned", status: "pending", text: "The API lives in api/." } });
+    const oldProposal = await newProposal(null);
+    await newProposal(agent.id);
+    await prisma.agentMemoryNote.create({ data: { agentId: agent.id, kind: "learned", status: "pending", text: "The API lives in api/." } });
     const voice = await prisma.voiceSuggestion.create({ data: { rule: "Use British spelling.", origin: "feedback", feedback: "colour, not color" } });
 
     const r = await call("list_inbox", {});
     assert.equal(r.isError, false, r.text);
     const ids = r.data.items.map((i: { id: string }) => i.id).sort();
     assert.deepEqual(ids, [
-      `memory_note:${note.id}`, `proposal:${proposal.id}`, `rule_approval:${request.id}`,
+      `proposal:${oldProposal.id}`, `rule_approval:${request.id}`,
       `team_stage:${stage.id}`, `tool_request:${tool.id}`, `voice_rule:${voice.id}`,
     ].sort());
-    assert.equal(r.data.needsYou, 6);
-    assert.deepEqual(r.data.counts, { all: 6, approval: 5, flagged: 0, proposal: 1, review: 0, question: 0 });
+    assert.equal(r.data.needsYou, 5);
+    assert.deepEqual(r.data.counts, { all: 5, approval: 4, flagged: 0, proposal: 1, review: 0, question: 0 });
     // Finished work waits in In Review, not in the Inbox; it is only listed when asked for.
     const reviews = await call("list_inbox", { type: "review" });
     assert.deepEqual(reviews.data.items.map((i: { id: string }) => i.id), [`review:${review.id}`]);
     const details = await call("get_agent", { id: agent.id });
-    assert.deepEqual([details.data.inboxCount, details.data.reviewCount, details.data.liveStatus.state], [2, 1, "needs_you"]);
+    assert.deepEqual([details.data.inboxCount, details.data.reviewCount, details.data.liveStatus.state], [0, 1, "needs_you"]);
 
     const approvals = await call("list_inbox", { type: "approval" });
-    assert.equal(approvals.data.items.length, 5);
-    assert.equal(approvals.data.needsYou, 6, "needsYou counts every open item, whatever the filter");
+    assert.equal(approvals.data.items.length, 4);
+    assert.equal(approvals.data.needsYou, 5, "needsYou counts every open item, whatever the filter");
     const mine = await call("list_inbox", { agent: agent.id });
-    assert.deepEqual(mine.data.items.map((i: { kind: string }) => i.kind).sort(), ["memory_note", "proposal"]);
+    assert.deepEqual(mine.data.items, [], "what waits on the agent's page isn't in the Inbox");
     const forTask = await call("list_inbox", { task: stage.id });
     assert.deepEqual(forTask.data.items.map((i: { id: string }) => i.id), [`team_stage:${stage.id}`]);
-    assert.equal((await call("list_inbox", { status: "open" })).data.total, 6);
+    assert.equal((await call("list_inbox", { status: "open" })).data.total, 5);
     assert.equal((await call("list_inbox", { status: "done" })).isError, true);
     assert.equal((await call("list_inbox", { type: "nope" })).isError, true);
+  });
+
+  it("keeps an agent's proposals and memory notes out of the Inbox and counts each once on its page", async () => {
+    const { countInbox, listAgentApprovals, markInboxRead } = await import("../inbox-store");
+    const { loadShellData } = await import("../shell-store");
+    const agent = await newAgent();
+    const proposal = await newProposal(null);
+    const planned = await prisma.taskProposal.create({
+      data: { repoUrl: "", repoKey: "", title: "Planned", description: "Do it.", rationale: "Next step.", agentId: agent.id, taskPlan: "{}" },
+    });
+    const note = await prisma.agentMemoryNote.create({ data: { agentId: agent.id, kind: "learned", status: "pending", text: "The API lives in api/." } });
+    const proposalIds = [`proposal:${proposal.id}`, `proposal:${planned.id}`].sort();
+
+    // Not in the Inbox: list, total, badge.
+    const listed = await call("list_inbox", {});
+    assert.deepEqual([listed.data.items, listed.data.needsYou, listed.data.unread, listed.data.counts.all, listed.data.sources], [[], 0, 0, 0, []]);
+    assert.equal(await countInbox(), 0);
+    const shell = await loadShellData(null);
+    assert.deepEqual([shell.needsYouCount, shell.inboxUnread], [0, 0]);
+    assert.equal(shell.agents.find((a: { id: string }) => a.id === agent.id)?.needsYou, true, "the Agents badge still says so");
+
+    // The proposals are the Approvals tab, the note is counted for the Memory tab only.
+    const approvals = await listAgentApprovals(agent.id, undefined, { userId: null });
+    assert.deepEqual(approvals.map((i) => i.id).sort(), proposalIds);
+    const details = (await call("get_agent", { id: agent.id })).data;
+    assert.deepEqual(details.waiting, { total: 3, approvals: 2, memoryNotes: 1, other: 0 });
+    assert.deepEqual([details.memory.pending, details.inboxCount, details.liveStatus.state, details.liveStatus.detail], [1, 0, "needs_you", "3 waiting for you"]);
+
+    // They're listed by their own tools, and their ids still open.
+    const own = await call("list_task_proposals", { agentId: agent.id });
+    assert.deepEqual(own.data.proposals.map((p: { id: string }) => `proposal:${p.id}`).sort(), proposalIds);
+    const memory = await call("get_agent_memory", { id: agent.id });
+    assert.deepEqual(memory.data.pending.map((n: { id: string }) => n.id), [note.id]);
+    for (const id of [...proposalIds, `memory_note:${note.id}`]) {
+      const one = await call("get_inbox_item", { id });
+      assert.equal(one.isError, false, one.text);
+      assert.equal(one.data.item.id, id);
+    }
+
+    // A read mark on the Approvals tab sticks, and leaves the Inbox badge alone.
+    const stage = await stageTask({ agentId: agent.id });
+    const marked = await markInboxRead({ ids: [`proposal:${proposal.id}`] }, { userId: null });
+    assert.deepEqual(marked.ok && [marked.value.updated, marked.value.unread], [1, 1], "only the team stage is unread in the Inbox");
+    const after = await listAgentApprovals(agent.id, undefined, { userId: null });
+    assert.equal(after.find((i) => i.id === `proposal:${proposal.id}`)?.read, true);
+    // Another kind of approval from the agent is in the Inbox and on the tab, counted once for the agent.
+    assert.deepEqual((await call("list_inbox", { agent: agent.id })).data.items.map((i: { id: string }) => i.id), [`team_stage:${stage.id}`]);
+    const both = (await call("get_agent", { id: agent.id })).data;
+    assert.deepEqual([both.waiting, both.inboxCount], [{ total: 4, approvals: 3, memoryNotes: 1, other: 0 }, 1]);
   });
 
   it("returns one item in full: body, preview, agent/task context, actions and feedback rules", async () => {
@@ -270,7 +320,7 @@ describe("decide_inbox_item", () => {
     assert.deepEqual([task.isEnabled, task.status, task.agentId], [true, "pending", agent.id]);
   });
 
-  it("a reply on a proposal asks for changes: it leaves the Inbox until it's rewritten, and an agent's run can't ask", async () => {
+  it("a reply on a proposal asks for changes: it leaves the list until it's rewritten, and an agent's run can't ask", async () => {
     const agent = await prisma.agent.create({ data: { name: "Reviser", goal: "g" } });
     const p = await newProposal(agent.id);
     const id = `proposal:${p.id}`;

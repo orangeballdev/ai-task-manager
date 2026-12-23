@@ -9,6 +9,16 @@ user-noticeable fixes. Each entry is a `## YYYY-MM-DD · Title` heading, a one-p
 summary (shown on the homepage and in the feed), then optional detail. Link docs pages
 as root paths, e.g. `/docs/teams`.
 
+## 2026-12-23 · Agent requests show up in one place
+
+Tasks an agent suggests and notes it wants to remember no longer fill up your Inbox. Each request now waits in one place, on the agent's own page, and is counted once.
+
+- Suggested and planned tasks are on the agent's Approvals tab.
+- Notes it wants to remember are on its Memory tab.
+- The Agents page and its badge still show which agents need you, with a link to each request.
+- Everything else stays in the Inbox, including risky actions waiting for approval and edits agents suggest to their own instructions.
+- Assistants connected to the [MCP server](/docs/mcp) can still list and decide all of them.
+
 ## 2026-12-22 · Attach files to a skill
 
 Skills can now carry files as well as text: reference pictures, templates, scripts, PDFs or anything else. Every agent that uses the skill gets them, so you can show it what you want instead of describing it.

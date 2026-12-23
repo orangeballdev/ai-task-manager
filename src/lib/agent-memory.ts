@@ -6,7 +6,7 @@
  * - **Pinned facts** — written by the user ("use the Stripe connector", "brand colours are …").
  *   Permanent until the user edits or deletes them; never expire.
  * - **Learned notes** — proposed by the agent at the end of a cycle (`memoryNotes` in
- *   `.agent-actions.json`, or the `propose_memory_note` MCP tool). They wait as an Inbox item
+ *   `.agent-actions.json`, or the `propose_memory_note` MCP tool). They wait on the Memory tab
  *   (`memory_note`) until the user approves them; only then are they loaded into cycles. Their
  *   total size has a hard cap (`Agent.memoryCapTokens`, default 2,000 tokens), and each one tracks
  *   when it was last used: a note no cycle cites (`usedNotes`) for `Agent.memoryExpiryDays` days
@@ -24,7 +24,7 @@
 
 export const MEMORY_KINDS = ["pinned", "learned"] as const;
 export type MemoryKind = (typeof MEMORY_KINDS)[number];
-/** pending = proposed, waiting in the Inbox · active = loaded into every cycle. */
+/** pending = proposed, waiting on the Memory tab · active = loaded into every cycle. */
 export type MemoryNoteStatus = "pending" | "active";
 
 export const DEFAULT_MEMORY_CAP_TOKENS = 2000;

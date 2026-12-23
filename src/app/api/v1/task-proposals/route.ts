@@ -3,7 +3,7 @@ import { authenticateApiRequest, apiError } from "@/lib/api-auth";
 import { listProposals } from "@/lib/task-suggestions-store";
 
 // Public API — suggested tasks proposed by agents. Same service layer as the
-// Inbox and the MCP proposal tools. Documented in src/lib/api-endpoints.ts; keep in sync.
+// agent page's Approvals tab and the MCP proposal tools. Documented in src/lib/api-endpoints.ts; keep in sync.
 export async function GET(req: NextRequest) {
   const auth = await authenticateApiRequest(req);
   if (!auth.ok) return auth.response;

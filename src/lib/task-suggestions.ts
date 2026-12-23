@@ -1,8 +1,8 @@
 // Suggested tasks — pure rules for task proposals: the to-dos an agent's cycle proposes
-// (src/lib/agents-store.ts) for the Inbox. Sizes and categories, the
+// (src/lib/agents-store.ts) for the agent's Approvals tab. Sizes and categories, the
 // dismiss reason and what an accepted proposal becomes. Unit-tested in
 // src/lib/__tests__/task-suggestions.test.ts. The DB side and the service layer shared by the
-// Inbox, /api/v1/task-proposals and the MCP tools live in task-suggestions-store.ts.
+// tab, /api/v1/task-proposals and the MCP tools live in task-suggestions-store.ts.
 //
 // Saved repositories used to be scanned on a schedule for proposals; that per-repo scan is gone
 // (proposing work is an agent's job). Proposals those scans left behind (TaskProposal.scanId set)
@@ -91,7 +91,7 @@ export function normalizeDismissReason(v: unknown): string | null {
 }
 
 /**
- * Quick reasons offered when dismissing a proposal (Inbox). Stored as plain
+ * Quick reasons offered when dismissing a proposal (Approvals tab). Stored as plain
  * text in `dismissReason` — "Wrong topic", or "Wrong topic — <free text>" — so the REST API and
  * MCP (which take a free-text `reason`) keep working, and the agent reads them like any reason.
  */

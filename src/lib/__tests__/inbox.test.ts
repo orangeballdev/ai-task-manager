@@ -24,7 +24,9 @@ import {
   moveInboxSelection,
   openItemsByAgent,
   parseInboxId,
+  placeOf,
   proposalItem,
+  waitingByAgent,
   readInboxView,
   ruleApprovalItem,
   reconcileSelection,
@@ -124,6 +126,24 @@ describe("items from rows", () => {
     assert.deepEqual(agentApprovals(items, AGENT.id).map((i) => i.id), [mine.id, "proposal:p"]);
   });
 
+  it("an agent's proposals wait on its Approvals tab and its notes on its Memory tab; the rest is the Inbox", () => {
+    const proposal = (agent: typeof AGENT | null) => proposalItem({ id: "p1", title: "Add tests", description: "d", rationale: "r", size: "s", category: "tests", repoAlias: null, repoUrl: "u", agentId: agent?.id ?? null, createdAt: NOW }, agent);
+    const note = memoryNoteItem({ id: "mn1", agentId: "ag1", text: "Use pnpm.", reason: null, createdAt: NOW, usedTokens: 0, capTokens: 2000 }, AGENT, 3);
+    const rule = ruleApprovalItem({ id: "rq", action: "public_post", actionLabel: "x", phase: "during_run", title: "t", details: null, reason: "r", onReject: "n", requestedAt: NOW }, null, AGENT);
+    const [stage] = itemsForTask(task({ id: "t2", status: "awaiting_approval", reviewStatus: null, teamProgress: progress }), AGENT);
+    const flagged = { ...rule, id: "run_flag:f", kind: "run_flag" as const, type: "flagged" as const };
+    const [review] = itemsForTask(task(), AGENT);
+
+    assert.deepEqual([proposal(AGENT), note, rule, stage, flagged, review].map(placeOf), ["approvals", "memory", "inbox", "inbox", "inbox", "inbox"]);
+    assert.equal(placeOf(proposal(null)), "inbox", "no agent, so no page to put it on");
+
+    const items = [proposal(AGENT), note, rule, stage, flagged, review];
+    assert.deepEqual(agentApprovals(items, AGENT.id).map((i) => i.kind), ["proposal", "rule_approval", "team_stage"], "a note isn't on the Approvals tab");
+    // Each waiting item is counted once, where it's shown; finished work isn't waiting.
+    assert.deepEqual(waitingByAgent(items).get(AGENT.id), { total: 5, approvals: 3, memoryNotes: 1, other: 1 });
+    assert.equal(waitingByAgent([proposal(null), review]).size, 0);
+  });
+
   it("a finished task In Review becomes a review item with Mark done / Request changes / Reply", () => {
     const [it] = itemsForTask(task(), AGENT);
     assert.equal(it.id, "review:t1");
@@ -159,7 +179,7 @@ describe("items from rows", () => {
   it("an agent proposal becomes a proposal item with Approve & start / Dismiss and no reply", () => {
     const it = proposalItem({ id: "p1", title: "Add tests", description: "Write tests for X.", rationale: "X is untested.", size: "s", category: "tests", repoAlias: "api", repoUrl: "u", agentId: "ag1", createdAt: NOW }, AGENT);
     assert.deepEqual([it.id, it.type, it.summary, it.actions.primary.label, it.actions.secondary.label, it.actions.reply?.label], ["proposal:p1", "proposal", "X is untested.", "Approve & start", "Dismiss", "Request changes"]);
-    assert.equal(it.href, "/agents/ag1");
+    assert.equal(it.href, "/agents/ag1#approvals");
   });
 
   it("firstParagraph skips headings and flattens markdown", () => {

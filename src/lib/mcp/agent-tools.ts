@@ -169,7 +169,7 @@ const AGENT_FIELDS = {
   },
   maxNewTasksPerCycle: { type: "number", minimum: 1, maximum: MAX_NEW_TASKS_PER_CYCLE_LIMIT, description: "Tasks + proposals one cycle may create (default 3)." },
   triageEnabled: { type: "boolean", description: "Cheap triage call on the fast model first; the strong-tier planning run only starts when it finds work (default true)." },
-  requireTaskApproval: { type: "boolean", description: "Ask before creating tasks: every task a cycle plans waits in the Inbox and is only created once the user approves it (default false: tasks are created and start right away). Tasks the user gives it (give_agent_task) are not affected." },
+  requireTaskApproval: { type: "boolean", description: "Ask before creating tasks: every task a cycle plans waits on the agent's Approvals tab (list_task_proposals, plannedTask: true) and is only created once the user approves it (default false: tasks are created and start right away). Tasks the user gives it (give_agent_task) are not affected." },
   memoryCapTokens: {
     type: "number", minimum: MIN_MEMORY_CAP_TOKENS, maximum: MAX_MEMORY_CAP_TOKENS,
     description: `Hard cap on the total size of its approved learned notes, in tokens (default ${DEFAULT_MEMORY_CAP_TOKENS}).`,
@@ -196,10 +196,10 @@ const listAgentsTool: Tool = {
   description:
     "Agents are long-lived, goal-driven team members that own tasks. Each wake (cron schedule, an event trigger or wake_agent) is " +
     "ONE short cycle: a cheap triage call on the fast model, then — only if there's work — a read-only planning run on the strong " +
-    "tier that creates up to maxNewTasksPerCycle tasks (owned by the agent) or proposals (in the Inbox). Returns every " +
+    "tier that creates up to maxNewTasksPerCycle tasks (owned by the agent) or proposals (list_task_proposals). Returns every " +
     "agent with its status, budgets, spend this week and toward the goal, open task count, next scheduled wake and last cycle, plus " +
     "liveStatus (the derived live status — state working, idle, needs_you or blocked, its label and detail, e.g. \"Weekly budget " +
-    "reached\" or \"next run in 3h\"), inboxCount (its open Inbox items — list_inbox with agent: <id> lists them; reviewCount: its finished tasks in In Review, which aren't in the Inbox), connectors " +
+    "reached\" or \"next run in 3h\"), waiting (what needs the user's decision, each item once: approvals — its Approvals tab, proposals and planned tasks included —, memoryNotes, other — flagged runs, only in the Inbox — and total), inboxCount (its open Inbox items — list_inbox with agent: <id> lists them; proposals and memory notes aren't in the Inbox), reviewCount (its finished tasks in In Review, which aren't either), connectors " +
     "(the MCP servers attached to it: id, name, transport, url, enabled, authStatus) and secrets (the Vault secrets granted to it: " +
     "names and env vars, never values).",
   inputSchema: {
@@ -221,7 +221,7 @@ const getAgentTool: Tool = {
     "One agent in full (goal, metric, instructions, memory counts, budgets, spend) with its open tasks and last 5 cycles. With " +
     "cycles: true, returns its cycle history instead — each with the trigger, the inputs summary it was given, the triage verdict, " +
     "the actions it took (tasks/proposals created, memory/metric updates) and its cost. Like list_agents, the agent carries its " +
-    "derived liveStatus, inboxCount (open Inbox items), connectors (attached MCP servers) and secrets (granted Vault secret names).",
+    "derived liveStatus, waiting (what needs the user's decision), inboxCount (open Inbox items), connectors (attached MCP servers) and secrets (granted Vault secret names).",
   inputSchema: {
     type: "object",
     properties: {
@@ -451,7 +451,7 @@ const listAgentCyclesTool: Tool = {
 
 const MEMORY_INTRO =
   "An agent's memory is small on purpose: pinned facts (written by the user, permanent until edited) and learned notes " +
-  "(proposed by the agent, kept only once the user approves them in the Inbox, capped in total size, and forgotten after " +
+  "(proposed by the agent, kept only once the user approves them on its Memory tab, capped in total size, and forgotten after " +
   "a number of days in which no cycle used them — 60 by default). Both are injected into every cycle as one compact block. " +
   "Task history and logs are NOT memory — they stay searchable with list_tasks / get_task.";
 
@@ -515,7 +515,7 @@ const proposeMemoryNoteTool: Tool = {
   access: "write",
   annotations: { destructiveHint: false, idempotentHint: false },
   description:
-    `${MEMORY_INTRO} Proposes one learned note: it waits in the Inbox and is only remembered once the user approves it. ` +
+    `${MEMORY_INTRO} Proposes one learned note: it waits on the agent's Memory tab and is only remembered once the user approves it. ` +
     `Keep it to one durable lesson that will change future cycles (at most ${MAX_NOTE_CHARS} characters) — never task ` +
     "status or history. Refused for a duplicate, a note bigger than the cap, or when too many notes are already waiting.",
   inputSchema: {

@@ -30,7 +30,7 @@ const listInboxTool: Tool = {
     "Everything waiting for a human, urgent items first, then newest first: team stage approvals and tool requests (tasks awaiting_approval), " +
     "runs that flagged their result for you (kind run_flag, type flagged: the reason as the title, level \"attention\" or \"urgent\", " +
     "the run's result and its task — open until you mark it dealt with, even when the run changed no code), " +
-    "pending proposals from agents, agents' learned notes and self-review suggestions (kind agent_suggestion: an edit to the " +
+    "agents' self-review suggestions (kind agent_suggestion: an edit to the " +
     "agent's own instructions or learned notes, with the diff, the evidence and a warning when it loosens a restriction), and your assistant-chat actions waiting " +
     "for Approve / Reject (kind chat_action: summary title and lines, destructive, the conversation it came from). Each item " +
     "has an id (\"<kind>:<task, proposal or action id>\"), kind, type, the source agent and task, workload and repos, a " +
@@ -41,7 +41,10 @@ const listInboxTool: Tool = {
     "Filter by type, agent, task, workload, repo (alias) and unread. needsYou, unread, counts and sources cover every open " +
     "item whatever the filters; workloads and repos list the filter options with counts. Read one in full with " +
     "get_inbox_item; decide one with decide_inbox_item. " +
-    "Finished tasks waiting in In Review aren't part of the Inbox: type \"review\" lists them.",
+    "Finished tasks waiting in In Review aren't part of the Inbox: type \"review\" lists them. Neither is what waits on an agent's " +
+    "own page: the tasks it proposes or plans (list_task_proposals) and the notes it wants to remember (get_agent_memory). " +
+    "list_agents' waiting counts them; get_inbox_item and decide_inbox_item take their ids too (\"proposal:<id>\", \"memory_note:<id>\"). " +
+    "type \"proposal\" only finds old proposals that belong to no agent.",
   inputSchema: {
     type: "object",
     properties: {
@@ -67,7 +70,7 @@ const getInboxItemTool: Tool = {
   access: "read",
   annotations: { readOnlyHint: true },
   description:
-    "One open item from list_inbox in full: the complete body (a stage's output, a long draft reply, a proposal's instructions), " +
+    "One open item from list_inbox (or an agent's proposal or memory note, by its id) in full: the complete body (a stage's output, a long draft reply, a proposal's instructions), " +
     "its preview (stage progress, requested packages, PR links), the source agent and task (with its repo/workload context and " +
     "status), its task's result in full (result: the latest run's last agent message, else the changes / PR summary; null = none " +
     "yet), createdAt, read, and its actions with their labels. feedback says, per decision (approve / reject / reply), whether " +
@@ -75,7 +78,7 @@ const getInboxItemTool: Tool = {
     "decision requires it. Read-only — it doesn't mark the item read; decide it with decide_inbox_item.",
   inputSchema: {
     type: "object",
-    properties: { id: { type: "string", description: "Inbox item id from list_inbox, e.g. \"review:<taskId>\"." } },
+    properties: { id: { type: "string", description: "Inbox item id from list_inbox, e.g. \"review:<taskId>\"; \"proposal:<id>\" (list_task_proposals) and \"memory_note:<id>\" (get_agent_memory) work too." } },
     required: ["id"],
     additionalProperties: false,
   },
@@ -91,12 +94,12 @@ const decideInboxItemTool: Tool = {
   annotations: { destructiveHint: false, idempotentHint: false },
   description:
     "Carries out one decision on an item from list_inbox, exactly like its buttons in the app. \"approve\" is its primary " +
-    "action (approve a team stage, approve/retry a tool request, mark a review done, accept a proposal, mark a flagged run dealt " +
-    "with); \"reject\" the secondary one (dismiss a flagged run, revise a stage, decline a tool request, request changes, dismiss a proposal, reject an agent's self-review " +
+    "action (approve a team stage, approve/retry a tool request, mark a review done, accept a proposal, keep a memory note, mark a flagged run dealt " +
+    "with); \"reject\" the secondary one (dismiss a flagged run, revise a stage, decline a tool request, request changes, dismiss a proposal, discard a memory note, reject an agent's self-review " +
     "suggestion — feedback is the reason; to approve one with edited text use decide_agent_suggestion —, reject a chat action); a chat " +
     "action is approved or rejected exactly like its card in the chat — it runs and its result is posted back into that " +
     "conversation (you can't decide one from a task run or from inside the assistant chat itself); \"reply\" sends feedback " +
-    "to the task's agent as a message — on a proposal it asks for changes: the proposal leaves the Inbox, is rewritten with your " +
+    "to the task's agent as a message — on a proposal it asks for changes: the proposal leaves the agent's Approvals tab, is rewritten with your " +
     "feedback within a minute or so and comes back to be decided (no task is created). feedback is notes, a reason or the reply text — required for revisions, change " +
     "requests and replies (get_inbox_item says which). Check the item with get_inbox_item first and confirm with the user " +
     "before deciding. Refused from a task run's own MCP session (per-run token) when that run is the task the item is about, " +
@@ -105,7 +108,7 @@ const decideInboxItemTool: Tool = {
   inputSchema: {
     type: "object",
     properties: {
-      id: { type: "string", description: "Inbox item id from list_inbox, e.g. \"review:<taskId>\"." },
+      id: { type: "string", description: "Inbox item id from list_inbox, e.g. \"review:<taskId>\"; \"proposal:<id>\" (list_task_proposals) and \"memory_note:<id>\" (get_agent_memory) work too." },
       decision: { type: "string", enum: [...INBOX_DECISIONS] },
       feedback: { type: "string", description: "Notes, a reason, or the reply text." },
     },

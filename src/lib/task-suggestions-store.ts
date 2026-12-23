@@ -1,6 +1,7 @@
 /**
  * Suggested tasks — the DB side and the service layer shared by the public /api/v1/task-proposals*, the MCP proposal tools
- * (src/lib/mcp/task-proposal-tools.ts) and the Inbox. Pure rules live in task-suggestions.ts.
+ * (src/lib/mcp/task-proposal-tools.ts) and the agent page's
+ * Approvals tab. Pure rules live in task-suggestions.ts.
  *
  * Proposals are created by agents' cycles (src/lib/agents-store.ts, `agentId` set). Rows with a
  * `scanId` came from the per-repo scheduled scans that used to exist; they stay listable and can
@@ -140,7 +141,7 @@ async function loadPending(id: unknown, db: Db) {
   if (typeof id !== "string" || !id.trim()) return fail(400, "invalid_request", "'id' is required.");
   const row = await db.taskProposal.findUnique({ where: { id: id.trim() } });
   if (!row) return fail(404, "not_found", `No suggested task with id '${id}'.`);
-  if (row.status === "revising") return fail(409, "conflict", "That suggestion is being rewritten with your changes — decide it when it's back in the Inbox.");
+  if (row.status === "revising") return fail(409, "conflict", "That suggestion is being rewritten with your changes — decide it when it's back for approval.");
   if (row.status !== "pending") return fail(409, "conflict", `That suggestion was already ${row.status}.`);
   return { ok: true as const, value: row };
 }

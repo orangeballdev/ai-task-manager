@@ -107,7 +107,7 @@ export function EditAgentCard({ agent, onClose, onSaved }: { agent: AgentDetails
           <div className="grid gap-1.5"><Label htmlFor="ea-max">Max new tasks per cycle</Label><Input id="ea-max" type="number" min={1} max={MAX_NEW_TASKS_PER_CYCLE_LIMIT} value={draft.maxNewTasksPerCycle} onChange={(e) => set("maxNewTasksPerCycle", e.target.value)} /></div>
           <label className="flex items-start gap-2 text-sm md:col-span-2">
             <input type="checkbox" className="mt-1" checked={draft.requireTaskApproval} onChange={(e) => set("requireTaskApproval", e.target.checked)} />
-            <span>Ask me before creating tasks<span className="block text-xs text-muted-foreground">Each task it plans waits in your Inbox and only runs once you approve it. When off, its tasks start right away.</span></span>
+            <span>Ask me before creating tasks<span className="block text-xs text-muted-foreground">Each task it plans waits on its Approvals tab and only runs once you approve it. When off, its tasks start right away.</span></span>
           </label>
           <label className="flex items-start gap-2 text-sm md:col-span-2">
             <input type="checkbox" className="mt-1" checked={draft.triageEnabled} onChange={(e) => set("triageEnabled", e.target.checked)} />

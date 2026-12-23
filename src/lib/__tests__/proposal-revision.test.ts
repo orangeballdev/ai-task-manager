@@ -1,5 +1,5 @@
 // "Request changes" on a suggested task: the pure rules, and the whole round trip against a
-// throwaway database (requested → rewritten by the worker → back in the Inbox to decide).
+// throwaway database (requested → rewritten by the worker → back for approval).
 import { after, before, beforeEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { createTempDatabase } from "./helpers/temp-db";
@@ -32,7 +32,7 @@ async function seed(agent: Record<string, unknown> = {}, proposal: Record<string
   const a = await prisma.agent.create({ data: { name: "Docs bot", goal: "Good docs", ...agent } });
   return prisma.taskProposal.create({ data: { ...current, agentId: a.id, repoUrl: "https://github.com/acme/api.git", repoKey: "github.com/acme/api", repoAlias: "api", createdAt: new Date("2026-01-01"), ...proposal } });
 }
-const item = async (id: string) => (await inbox.loadInboxItems(prisma)).find((i) => i.id === `proposal:${id}`);
+const item = async (id: string) => (await inbox.loadInboxItems(prisma, null, { agentItems: true })).find((i) => i.id === `proposal:${id}`);
 
 describe("rules", () => {
   it("needs feedback, within the limit", () => {

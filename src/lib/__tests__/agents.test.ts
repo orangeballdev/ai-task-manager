@@ -318,15 +318,15 @@ describe("buildCycleDescription / serializeAgent", () => {
 });
 
 describe("agentShellRow / deriveAgentStatus", () => {
-  const row = (p: Record<string, unknown> = {}) => agentShellRow({ id: "a1", name: "Docs bot", status: "active", working: false, openInboxItems: 0, nextWakeAt: null, ...p }, T0);
+  const row = (p: Record<string, unknown> = {}) => agentShellRow({ id: "a1", name: "Docs bot", status: "active", working: false, waitingItems: 0, nextWakeAt: null, ...p }, T0);
   it("shows blocked first, then working, needs you and idle with the next run", () => {
     assert.equal(row().initials, "DB");
     assert.equal(row().href, "/agents/a1");
     const blocked = row({ status: "blocked", statusReason: "Weekly budget reached: 5,000 of 5,000 tokens used." });
     assert.deepEqual([blocked.statusLabel, blocked.detail, blocked.needsYou, blocked.state], ["Blocked", "Weekly budget reached", true, "blocked"]);
     assert.equal(row({ working: true }).statusLabel, "Working");
-    assert.deepEqual([row({ working: true, openInboxItems: 1 }).statusLabel, row({ working: true, openInboxItems: 1 }).needsYou], ["Working", true]);
-    assert.deepEqual([row({ openInboxItems: 2 }).statusLabel, row({ openInboxItems: 2 }).detail, row({ openInboxItems: 2 }).tone], ["Needs you", "2 in your inbox", "needs"]);
+    assert.deepEqual([row({ working: true, waitingItems: 1 }).statusLabel, row({ working: true, waitingItems: 1 }).needsYou], ["Working", true]);
+    assert.deepEqual([row({ waitingItems: 2 }).statusLabel, row({ waitingItems: 2 }).detail, row({ waitingItems: 2 }).tone], ["Needs you", "2 waiting for you", "needs"]);
     assert.deepEqual([row({ nextWakeAt: new Date(T0.getTime() + 3 * 3_600_000) }).detail, row({ nextWakeAt: new Date(T0.getTime() + 3_600_000) }).tone], ["next run in 3h", "scheduled"]);
     assert.deepEqual([row({ status: "paused" }).statusLabel, row({ status: "paused" }).detail], ["Idle", "paused"]);
     assert.equal(row().needsYou, false);
@@ -334,11 +334,11 @@ describe("agentShellRow / deriveAgentStatus", () => {
 
   it("is blocked by a missing connector or a failed last cycle", () => {
     assert.deepEqual([row({ missingConnectors: ["Gmail"] }).statusLabel, row({ missingConnectors: ["Gmail"] }).detail], ["Blocked", "Gmail not connected"]);
-    const failed = deriveAgentStatus({ status: "active", working: false, openInboxItems: 0, nextWakeAt: null, lastCycleStatus: "failed", lastCycleError: "Planning run failed: timeout" }, T0);
+    const failed = deriveAgentStatus({ status: "active", working: false, waitingItems: 0, nextWakeAt: null, lastCycleStatus: "failed", lastCycleError: "Planning run failed: timeout" }, T0);
     assert.deepEqual([failed.state, failed.detail], ["blocked", "last cycle failed: Planning run failed"]);
     // A cycle running again isn't blocked by the earlier failure.
-    assert.equal(deriveAgentStatus({ status: "active", working: true, openInboxItems: 0, nextWakeAt: null, lastCycleStatus: "failed" }, T0).state, "working");
-    assert.equal(deriveAgentStatus({ status: "active", working: false, openInboxItems: 0, nextWakeAt: null, lastCycleStatus: "completed" }, T0).state, "idle");
+    assert.equal(deriveAgentStatus({ status: "active", working: true, waitingItems: 0, nextWakeAt: null, lastCycleStatus: "failed" }, T0).state, "working");
+    assert.equal(deriveAgentStatus({ status: "active", working: false, waitingItems: 0, nextWakeAt: null, lastCycleStatus: "completed" }, T0).state, "idle");
   });
 });
 

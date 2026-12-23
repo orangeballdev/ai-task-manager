@@ -221,7 +221,7 @@ describe("wake and the cycle runner", () => {
     const [note] = await prisma.agentMemoryNote.findMany({ where: { agentId: a.id } });
     assert.equal(note.status, "pending");
     assert.equal(note.cycleId, cycle.id);
-    assert.ok(recorded.some((x: { type: string; detail?: string }) => x.type === "memory" && /waiting in the Inbox/.test(x.detail ?? "")));
+    assert.ok(recorded.some((x: { type: string; detail?: string }) => x.type === "memory" && /waiting for approval/.test(x.detail ?? "")));
   });
 
   it("without repositories set, picks them from the saved ones", async () => {
@@ -489,7 +489,7 @@ describe("memory", () => {
     return prisma.agentCycle.findUnique({ where: { id: cycle.id } });
   }
 
-  it("pinned facts via update_agent_memory, proposals via propose_memory_note, approval in the Inbox, and the cap", async () => {
+  it("pinned facts via update_agent_memory, proposals via propose_memory_note, approval on the Memory tab, and the cap", async () => {
     const a = await newAgent();
     const pinned = await call("update_agent_memory", { id: a.id, addPinned: ["Use the Stripe connector for payments."] });
     assert.equal(pinned.isError, false, pinned.text);
@@ -503,10 +503,10 @@ describe("memory", () => {
     const { listInbox, decideInboxItem } = await import("../inbox-store");
     const inbox = await listInbox();
     assert.ok(inbox.ok);
-    const item = inbox.ok && inbox.value.items.find((i) => i.kind === "memory_note");
-    assert.ok(item, "the proposal is an Inbox item");
-    assert.equal(item.agent?.id, a.id);
-    assert.equal(item.type, "approval");
+    assert.equal(inbox.value.items.some((i) => i.kind === "memory_note"), false, "it waits on the Memory tab, not in the Inbox");
+    const item = { id: `memory_note:${proposed.data.note.id}` };
+    const details = await call("get_agent", { id: a.id });
+    assert.deepEqual([details.data.memory.pending, details.data.waiting], [1, { total: 1, approvals: 0, memoryNotes: 1, other: 0 }]);
 
     const decided = await decideInboxItem({ id: item.id, decision: "approve" });
     assert.ok(decided.ok, JSON.stringify(decided));
@@ -529,7 +529,7 @@ describe("memory", () => {
     assert.equal(!lowered.ok && lowered.code, "memory_full", "can't drop below what's stored");
     await prisma.agentMemoryNote.deleteMany({ where: { agentId: a.id, text: "y".repeat(400) } });
 
-    // Discarding from the Inbox drops it.
+    // Discarding it by its item id drops it.
     const discarded = await decideInboxItem({ id: `memory_note:${big.data.note.id}`, decision: "reject" });
     assert.ok(discarded.ok, JSON.stringify(discarded));
     assert.equal(await prisma.agentMemoryNote.count({ where: { status: "pending" } }), 0);

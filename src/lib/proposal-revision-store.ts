@@ -1,8 +1,8 @@
 /**
  * "Request changes" on a suggested task — the DB side and the model call (pure rules in
- * proposal-revision.ts). requestProposalChanges() (the Inbox, /api/v1, MCP) moves the proposal from
+ * proposal-revision.ts). requestProposalChanges() (the Approvals tab, /api/v1, MCP) moves the proposal from
  * `pending` to `revising` and queues a ProposalRevision; the worker's proposalRevisionTick() rewrites
- * it with one strong-tier call and puts it back to `pending`, so it waits in the Inbox again. When the
+ * it with one strong-tier call and puts it back to `pending`, so it waits for approval again. When the
  * rewrite fails, the proposal comes back unchanged with the reason. No task is ever created here.
  */
 import { context } from "@opentelemetry/api";
@@ -57,7 +57,7 @@ export async function requestProposalChanges(id: unknown, body: { feedback?: unk
   });
 }
 
-/** Ends a revision and puts its proposal back in the Inbox, together. False = it had already ended. */
+/** Ends a revision and puts its proposal back to pending, together. False = it had already ended. */
 async function finishRevision(id: string, proposalId: string, data: Record<string, unknown>, proposal: Record<string, unknown>, db: Db): Promise<boolean> {
   return db.$transaction(async (tx: Db) => {
     const ended = await tx.proposalRevision.updateMany({ where: { id, status: "running" }, data: { finishedAt: new Date(), ...data } });
@@ -130,7 +130,7 @@ export async function proposalRevisionTick(now: Date = new Date(), deps: { call?
   return done;
 }
 
-/** Each pending proposal's latest finished rewrite, as its Inbox item shows it. */
+/** Each pending proposal's latest finished rewrite, as its item shows it. */
 export async function latestRevisions(proposals: { id: string; title: string; description: string }[], db: Db = prisma): Promise<Map<string, InboxProposalRevision>> {
   const out = new Map<string, InboxProposalRevision>();
   if (!proposals.length) return out;

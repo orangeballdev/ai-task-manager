@@ -1,5 +1,5 @@
 // "Request changes" on a suggested task — pure rules: the feedback check, the rewrite's prompt, its
-// reply, and what the Inbox shows of the result. Unit-tested in proposal-revision.test.ts. The DB
+// reply, and what the Approvals tab shows of the result. Unit-tested in proposal-revision.test.ts. The DB
 // side and the model call live in proposal-revision-store.ts.
 import { estimateTokens } from "./agent-memory";
 import { lineDiff, type DiffLine } from "./agent-self-review";
@@ -7,7 +7,7 @@ import { isProposalSize, type ProposalSize } from "./task-suggestions";
 
 export const MAX_REVISION_FEEDBACK_CHARS = 4000;
 export const REVISION_MAX_OUTPUT_TOKENS = 8000;
-/** A rewrite still "running" after this was interrupted (worker restart): the proposal goes back to the Inbox. */
+/** A rewrite still "running" after this was interrupted (worker restart): the proposal goes back to pending. */
 export const STALE_REVISION_MS = 15 * 60 * 1000;
 const MAX_TITLE = 200;
 const MAX_DESCRIPTION = 20_000;

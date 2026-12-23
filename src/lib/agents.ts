@@ -814,7 +814,7 @@ Write your decisions as JSON to \`${ACTIONS_FILE}\` at the workspace root (not i
 \`\`\`
 
 ${a.requireTaskApproval
-    ? '- Your user approves every task before it is created. Write "tasks" as usual: each one waits in their Inbox and runs once approved. Pending proposals count as open work, so don\'t plan them again. Use "proposals" for ideas that still need a decision.'
+    ? '- Your user approves every task before it is created. Write "tasks" as usual: each one waits on your page for them to approve and runs once they do. Pending proposals count as open work, so don\'t plan them again. Use "proposals" for ideas that still need a decision.'
     : '- "tasks" are queued and run right away; use "proposals" for anything risky, expensive, or that a human should decide.'}
 - At most ${a.maxActions} tasks and proposals in total; extra ones are dropped. Empty lists are fine.
 - Set "metricCurrent" only when you measured the success metric; set "goalReached" only when the goal is clearly met.

@@ -171,7 +171,7 @@ const CYCLE_EXAMPLE = {
   actions: [
     { type: "task", id: "clt9task0101", title: "Document GET /items" },
     { type: "proposal", id: "cmprop0007", title: "Split docs/api.md per resource" },
-    { type: "memory", detail: "Proposed a memory note (waiting in the Inbox): “/billing docs need the finance team's sign-off”" },
+    { type: "memory", detail: "Proposed a memory note (waiting for approval): “/billing docs need the finance team's sign-off”" },
   ],
   summary: "Queued the next endpoint and proposed splitting the docs file.",
   inputTokens: 96000,
@@ -224,7 +224,7 @@ const AGENT_FIELD_PARAMS: ApiParam[] = [
   { name: "budgets", type: "object | null", description: "Hard token limits, null = none (agents have no money limits; cost is reported, never capped): `perCycleTokens` (one wake's triage + planning run), `perWeekTokens` (rolling 7 days), `perGoalTokens` (all-time). Usage counts every task the agent owns plus triage calls: input, output and cache writes, not cache reads. When one is reached the agent stops, its queued tasks are parked and its status becomes `blocked`. On PATCH only the keys given change; `null` clears them all." },
   { name: "maxNewTasksPerCycle", type: "number", description: "Tasks + proposals one cycle may create, 1–25 (default 3)." },
   { name: "triageEnabled", type: "boolean", description: "Cheap triage call on the fast model first; the strong-tier planning run only starts when it finds work. Default true." },
-  { name: "requireTaskApproval", type: "boolean", description: "Ask before creating tasks: every task a cycle plans waits in the Inbox and is only created once approved. Default false (tasks are created and start right away). Tasks you give the agent yourself are not affected." },
+  { name: "requireTaskApproval", type: "boolean", description: "Ask before creating tasks: every task a cycle plans waits on the agent's Approvals tab (`GET /api/v1/task-proposals`) and is only created once approved. Default false (tasks are created and start right away). Tasks you give the agent yourself are not affected." },
   { name: "memoryCapTokens", type: "number", description: "Hard cap on the total size of its approved learned notes, in tokens (100–20000, default 2000). Pinned facts and notes themselves are edited through `/agents/{id}/memory`." },
   { name: "memoryExpiryDays", type: "number", description: "A learned note no planning cycle uses for this many days is forgotten (1–365, default 60)." },
   { name: "memoryExpiryCycles", type: "number", description: "Deprecated (input only): the old cycle-based setting, still accepted and converted to `memoryExpiryDays` using the agent's schedule (one day per cycle without one). `memoryExpiryDays` wins when both are given." },
@@ -261,8 +261,8 @@ const MEMORY_EXAMPLE_AGENT = {
 
 const MEMORY_DESCRIPTION =
   "An agent's memory is small on purpose. **Pinned facts** are written by you and stay until you edit or delete them. " +
-  "**Learned notes** are proposed by the agent at the end of a cycle (or with `POST …/memory/notes`), wait in the Inbox " +
-  "(`memory_note` items) and are only kept once approved; their total size is capped (`capTokens`), and a note no " +
+  "**Learned notes** are proposed by the agent at the end of a cycle (or with `POST …/memory/notes`), wait on its Memory tab " +
+  "(`pending` here, not in the Inbox) and are only kept once approved; their total size is capped (`capTokens`), and a note no " +
   "planning cycle uses for `expiryDays` days is forgotten. Both are injected into every cycle as one compact block " +
   "(`block`). Task history and logs are not memory — they stay searchable through the task endpoints.";
 
@@ -1246,10 +1246,10 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     path: "/api/v1/task-proposals/{id}/request-changes",
     summary: "Request changes to a suggested task",
     description:
-      "Has the proposal rewritten with your `feedback`. It becomes `revising` and leaves the Inbox; the worker rewrites its " +
+      "Has the proposal rewritten with your `feedback`. It becomes `revising` and leaves the agent's Approvals tab; the worker rewrites its " +
       "title, description, rationale and size with one model call (counted toward the agent's token budgets), then it's " +
       "`pending` again for you to accept, dismiss or change once more. No task is created. If the rewrite fails, the proposal " +
-      "comes back unchanged and its Inbox item says why. 409 if it was already decided or is being rewritten.",
+      "comes back unchanged and says why. 409 if it was already decided or is being rewritten.",
     pathParams: [{ name: "id", type: "string", required: true, description: "Proposal id." }],
     bodyParams: [{ name: "feedback", type: "string", required: true, description: "What to change (≤ 4,000 chars)." }],
     bodyExample: JSON.stringify({ feedback: "Only do the HTTP client, and leave the retry logic for later." }, null, 2),
@@ -1281,7 +1281,7 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
       "Everything waiting for a human, urgent items first, then newest first: runs that flagged their result for you " +
       "(`kind: \"run_flag\"`, `type: \"flagged\"`, `level` `attention` or `urgent`, the reason as the `title`, the run's " +
       "`result` and `task`; open until marked dealt with, even when the run changed no code), team stage approvals and tool " +
-      "requests (tasks `awaiting_approval`), pending proposals from agents, and the key owner's assistant-chat " +
+      "requests (tasks `awaiting_approval`), agents' self-review suggestions, and the key owner's assistant-chat " +
       "actions waiting for Approve / Reject (`kind: \"chat_action\"`, with the `conversation` it came from and `destructive`). " +
       "Each item has an `id` (`<kind>:<task, proposal or action id>`), its `kind` and filter `type`, the source `agent` and " +
       "`task`, its `workload` and `repos` (aliases), a `summary`, the full `body`, `createdAt`, `read` (whether the key owner " +
@@ -1290,7 +1290,10 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
       "are unread (the Inbox badge); `counts` has them by type. `needsYou`, `unread`, `counts` and `sources` cover every open " +
       "item whatever the filter; `workloads` and `repos` list the filter options with counts. Read one in full with " +
       "`GET /api/v1/inbox/{id}`; decide it with `POST /api/v1/inbox/decide`; mark items read with `POST /api/v1/inbox/read`. " +
-      "Finished tasks waiting in In Review aren't part of the Inbox: `type=review` lists them.",
+      "Finished tasks waiting in In Review aren't part of the Inbox: `type=review` lists them. Neither is what " +
+      "waits on an agent's own page: the tasks it proposes or plans (`GET /api/v1/task-proposals`) and the notes it wants to " +
+      "remember (`GET /api/v1/agents/{id}/memory`). Their ids (`proposal:<id>`, `memory_note:<id>`) still work with the two " +
+      "item endpoints below; `type=proposal` only finds old proposals that belong to no agent.",
     queryParams: [
       { name: "type", type: "string", description: "approval, flagged, proposal, review or question." },
       { name: "agent", type: "string", description: "Only this agent's items (an agent id), or `tasks` for items no agent owns." },
@@ -1326,7 +1329,7 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
       "`POST /api/v1/inbox/decide` accepts. `read` says whether the key owner has opened it; reading it here doesn't mark it " +
       "read. URL-encode the id (`review%3Aclt9task0001`). Errors: 400 `invalid_request`, 404 `not_found` when there's no such " +
       "open item (it may have been decided).",
-    pathParams: [{ name: "id", type: "string", required: true, description: "Inbox item id from `GET /api/v1/inbox`, e.g. `review:clt9task0001`." }],
+    pathParams: [{ name: "id", type: "string", required: true, description: "Inbox item id from `GET /api/v1/inbox`, e.g. `review:clt9task0001`, or `proposal:<id>` / `memory_note:<id>` for an agent's proposal or memory note." }],
     successStatus: 200,
     responseExample: JSON.stringify({
       data: {
@@ -1356,7 +1359,7 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
       "tool additionally refuses a task run's own session for its own items — an agent never approves its own requests — " +
       "never lets a task run close a flagged run, and never lets a task run or the assistant itself decide a chat action.)",
     bodyParams: [
-      { name: "id", type: "string", required: true, description: "Inbox item id, e.g. `review:clt9task0001`." },
+      { name: "id", type: "string", required: true, description: "Inbox item id, e.g. `review:clt9task0001`, `proposal:<id>` or `memory_note:<id>`." },
       { name: "decision", type: "string", required: true, description: "approve, reject or reply." },
       { name: "feedback", type: "string", description: "Notes, a reason, or the reply text." },
     ],
@@ -1552,9 +1555,10 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
       "Agents are long-lived, goal-driven team members that own tasks. Each wake — the cron `schedule`, an event trigger or " +
       "`POST …/wake` — is one short cycle, never a loop: a cheap triage call on the fast model reads a compact summary (goal, " +
       "memory, open to-dos, recent outcomes) and only when there's work does one read-only planning run on the strong tier " +
-      "(a task labelled `agent-cycle`) decide the next actions — tasks the agent owns (`agentId`), or proposals in the " +
-      "Inbox. Each agent comes with its spend (this week and toward the goal), open task count, next scheduled " +
-      "wake and last cycle.",
+      "(a task labelled `agent-cycle`) decide the next actions — tasks the agent owns (`agentId`), or proposals for you " +
+      "to approve. Each agent comes with its spend (this week and toward the goal), open task count, next scheduled " +
+      "wake and last cycle, plus `waiting` — what needs your decision, each item once: `approvals` (its Approvals tab), " +
+      "`memoryNotes`, `other` (flagged runs, only in the Inbox) and `total` — and `inboxCount`, how many of its items are in the Inbox.",
     queryParams: [{ name: "status", type: "string", description: "active, paused, blocked or completed." }],
     successStatus: 200,
     responseExample: JSON.stringify({ data: [{ ...AGENT_EXAMPLE, lastCycle: { ...CYCLE_EXAMPLE, inputSummary: null } }] }, null, 2),
@@ -1742,7 +1746,7 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     path: "/api/v1/agents/{id}/memory/notes",
     summary: "Propose a memory note",
     description:
-      "Queues one learned note for approval: it appears in the Inbox and becomes memory only once approved. Keep it to one " +
+      "Queues one learned note for approval: it waits on the agent's Memory tab and becomes memory only once approved. Keep it to one " +
       "durable lesson (≤ 500 characters). 409 `invalid_state` for a duplicate, a note bigger than the whole cap, or when 10 " +
       "notes are already waiting.",
     pathParams: [AGENT_ID_PARAM],
