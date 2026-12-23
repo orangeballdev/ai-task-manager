@@ -2,9 +2,11 @@
 import { copyToClipboard } from "@/lib/clipboard";
 import { useState, useEffect, useCallback, useSyncExternalStore, type Dispatch, type SetStateAction } from "react";
 import { fetchJson } from "@/lib/fetch-json";
+import { cn } from "@/lib/utils";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { CardGrid } from "@/components/ui/card-grid";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
@@ -226,7 +228,7 @@ function AssistantEventDetails({ event }: { event: WebhookEvent }) {
   const log = event.log ?? [];
   return (
     <div className="flex flex-col gap-1 min-w-0">
-      <div className="flex items-center gap-2 min-w-0">
+      <div className="flex items-center gap-2 min-w-0 max-sm:flex-wrap">
         {event.eventType && <span className="font-mono text-muted-foreground truncate">{event.eventType}</span>}
         {event.conversationId && (
           <Link href={`/chat?c=${event.conversationId}`} className="text-blue-400 hover:underline shrink-0">conversation</Link>
@@ -263,7 +265,7 @@ function TriggerUrl({ id, legacy = false }: { id: string; legacy?: boolean }) {
       <button
         type="button"
         onClick={() => copyToClipboard(url).then(() => toast.success("URL copied"), () => toast.error("Failed to copy to clipboard"))}
-        className="shrink-0 text-muted-foreground hover:text-foreground transition-colors"
+        className="shrink-0 text-muted-foreground hover:text-foreground transition-colors touch:-my-3 touch:p-3.5"
         title="Copy URL"
       >
         <Copy className="size-3.5" />
@@ -324,8 +326,8 @@ function WebhookRow({
   return (
     <Card>
       <CardContent className="py-3 px-4">
-        <div className="flex items-start justify-between gap-3">
-          <div className="flex flex-col gap-1 min-w-0 flex-1">
+        <div className="flex items-start justify-between gap-3 max-sm:flex-col max-sm:gap-1">
+          <div className="flex flex-col gap-1 min-w-0 flex-1 max-sm:w-full max-sm:flex-none">
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-sm font-medium break-words min-w-0">{webhook.name}</span>
               <Badge variant={webhook.isEnabled ? "default" : "secondary"} className="text-xs">
@@ -366,11 +368,11 @@ function WebhookRow({
                   : webhook.taskTitle}
             </p>
           </div>
-          <div className="flex items-center gap-1 shrink-0">
+          <div className="flex items-center gap-1 shrink-0 max-sm:-ml-2">
             <button
               type="button"
               onClick={toggleEvents}
-              className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground transition-colors px-2 py-1 rounded hover:bg-muted"
+              className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground transition-colors px-2 py-1 touch:min-h-11 touch:min-w-11 touch:justify-center rounded hover:bg-muted"
               title="View event log"
             >
               <Activity className="size-3.5" />
@@ -402,7 +404,7 @@ function WebhookRow({
                 type="button"
                 onClick={loadEvents}
                 disabled={eventsLoading}
-                className="text-xs text-muted-foreground hover:text-foreground transition-colors disabled:opacity-50"
+                className="text-xs text-muted-foreground hover:text-foreground transition-colors disabled:opacity-50 touch:min-h-11 touch:px-2"
               >
                 {eventsLoading ? "Loading..." : "Refresh"}
               </button>
@@ -412,7 +414,7 @@ function WebhookRow({
             ) : (
               <div className="flex flex-col gap-1">
                 {events.map((event) => (
-                  <div key={event.id} className="flex items-start gap-3 text-xs">
+                  <div key={event.id} className="flex items-start gap-3 text-xs max-sm:flex-wrap max-sm:gap-y-0.5 max-sm:py-1.5">
                     <span className="text-muted-foreground shrink-0 w-36 tabular-nums">
                       {new Date(event.createdAt).toLocaleString()}
                     </span>
@@ -552,7 +554,6 @@ export default function WebhooksPage() {
   const [form, setForm] = useState<FormState>(emptyForm());
   const [saving, setSaving] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
-  const [templateOpen, setTemplateOpen] = useState(false);
   const [actionOptions, setActionOptions] = useState<ActionOptions>(FALLBACK_ACTION_OPTIONS);
   const [users, setUsers] = useState<AppUser[]>([]);
   // Read from the list so a regenerated URL shows up after the reload.
@@ -584,7 +585,6 @@ export default function WebhooksPage() {
     setEditingId(null);
     setForm({ ...emptyForm(), allowedActions: [...actionOptions.defaults], maxTasksPerEvent: actionOptions.defaultMaxTasksPerEvent, rateLimitPerHour: actionOptions.defaultRateLimitPerHour });
     setShowForm(true);
-    setTemplateOpen(false);
   }
 
   function openEdit(webhook: Webhook) {
@@ -608,13 +608,11 @@ export default function WebhooksPage() {
       isEnabled: webhook.isEnabled,
     });
     setShowForm(true);
-    setTemplateOpen(false);
   }
 
   function closeForm() {
     setShowForm(false);
     setEditingId(null);
-    setTemplateOpen(false);
   }
 
   function applyTemplate(template: Template) {
@@ -623,7 +621,6 @@ export default function WebhooksPage() {
       ...template.fields,
       ...(template.secretHeader ? { secretHeader: template.secretHeader } : {}),
     }));
-    setTemplateOpen(false);
     toast.success(`Template "${template.label}" applied`);
   }
 
@@ -739,7 +736,7 @@ export default function WebhooksPage() {
 
   return (
     <div className="w-full flex flex-col gap-4">
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between gap-3 max-sm:flex-wrap">
         <div>
           <h1 className="text-2xl font-bold">Webhooks</h1>
           <p className="text-sm text-muted-foreground mt-0.5">
@@ -757,41 +754,26 @@ export default function WebhooksPage() {
       {showForm && (
         <Card>
           <CardHeader className="pb-3">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2 max-sm:flex-wrap">
               <CardTitle className="text-base">{editingId ? "Edit Webhook" : "New Webhook"}</CardTitle>
               <div className="flex items-center gap-2">
-                <div className="relative">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => setTemplateOpen((o) => !o)}
-                    className="text-xs"
-                  >
+                <DropdownMenu>
+                  <DropdownMenuTrigger className={cn(buttonVariants({ variant: "outline", size: "sm" }), "text-xs")}>
                     Load template
-                    <ChevronDown className={`size-3.5 ml-1 transition-transform ${templateOpen ? "rotate-180" : ""}`} />
-                  </Button>
-                  {templateOpen && (
-                    <div className="absolute right-0 top-full mt-1 z-10 w-72 rounded-md border border-border bg-background shadow-md">
-                      {TEMPLATES.map((t) => (
-                        <button
-                          key={t.label}
-                          type="button"
-                          onClick={() => applyTemplate(t)}
-                          className="w-full text-left px-3 py-2 text-sm hover:bg-muted transition-colors first:rounded-t-md last:rounded-b-md"
-                        >
-                          {t.label}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-                <Button variant="ghost" size="icon" onClick={closeForm}><X className="size-4" /></Button>
+                    <ChevronDown className="size-3.5 ml-1" />
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end" className="w-72">
+                    {TEMPLATES.map((t) => (
+                      <DropdownMenuItem key={t.label} onClick={() => applyTemplate(t)}>{t.label}</DropdownMenuItem>
+                    ))}
+                  </DropdownMenuContent>
+                </DropdownMenu>
+                <Button variant="ghost" size="icon" onClick={closeForm} aria-label="Close"><X className="size-4" /></Button>
               </div>
             </div>
           </CardHeader>
           <CardContent className="flex flex-col gap-4">
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div>
                 <Label htmlFor="wh-name">Name</Label>
                 <Input id="wh-name" value={form.name} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} placeholder="My Webhook" className="mt-1" />
@@ -877,13 +859,13 @@ export default function WebhooksPage() {
               </div>
             )}
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               {form.mode === "assistant" ? (
                 <div className="text-xs text-muted-foreground">
                   <Label>Signature</Label>
                   <p className="mt-1">
                     Deliveries must be signed: HMAC-SHA256 of the raw body with this secret, sent as{" "}
-                    <code className="bg-muted px-1 rounded">X-Webhook-Signature: sha256=&lt;hex&gt;</code>. GitHub&apos;s{" "}
+                    <code className="bg-muted px-1 rounded [overflow-wrap:anywhere]">X-Webhook-Signature: sha256=&lt;hex&gt;</code>. GitHub&apos;s{" "}
                     <code className="bg-muted px-1 rounded">X-Hub-Signature-256</code> and Sentry&apos;s signature work as is.
                   </p>
                 </div>
@@ -982,7 +964,7 @@ export default function WebhooksPage() {
             </div>
             </>)}
 
-            <div className="flex items-center justify-between pt-1">
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
               <label className="flex items-center gap-2 cursor-pointer">
                 <input
                   type="checkbox"

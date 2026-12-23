@@ -29,6 +29,7 @@ import {
   Settings2,
   Library,
   FolderDown,
+  MoreHorizontal,
 } from "lucide-react";
 import { LibraryManager } from "@/components/LibraryManager";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -55,6 +56,10 @@ import { FileEntriesView, ViewModeToggle, fileListGrid } from "@/components/File
 import { nextFileSort, parseFileSort, sortFileEntries, type FileSortKey } from "@/lib/file-sort";
 import { setFilesSort, useFilesSortRaw, useFilesViewMode } from "@/lib/use-layout-preferences";
 import { useIsMobile } from "@/hooks/useIsMobile";
+import { useIsTouch } from "@/hooks/useIsTouch";
+import { useMediaQuery } from "@/hooks/useMediaQuery";
+import { BodyPortal } from "@/components/ui/body-portal";
+import { PointMenu } from "@/components/ui/point-menu";
 import { AGENT_TOOL_STATUS_LABELS, agentToolIcon } from "@/components/agent-tool-icon";
 import { AGENT_TOOLS_FOLDER_ID, AGENT_TOOL_BUSY_STATUSES, TASK_OUTPUTS_FOLDER_ID, VIRTUAL_FOLDER_REFUSAL, isVirtualFolderId, type AgentToolInfo } from "@/lib/file-tree";
 import { confirm } from "@/components/ui/confirm-dialog";
@@ -163,7 +168,7 @@ function FolderTreeItem({
     <div>
       <div
         className={cn(
-          "flex items-center gap-1.5 px-2 py-1 rounded-md cursor-pointer text-sm transition-colors group select-none",
+          "flex items-center gap-1.5 px-2 py-1 touch:py-3 rounded-md cursor-pointer text-sm transition-colors group select-none",
           isActive
             ? "bg-primary/10 text-primary"
             : "text-muted-foreground hover:text-foreground hover:bg-muted",
@@ -253,6 +258,11 @@ async function fetchFolderTree(folderId: string | null = null): Promise<FolderNo
 
 export function FolderBrowser({ initialFolderId = null, initialShowLibrary = false }: { initialFolderId?: string | null; initialShowLibrary?: boolean }) {
   const isMobile = useIsMobile();
+  // Phones and tablets: a tap opens, and what a mouse gets on hover or right-click is always there.
+  const isTouch = useIsTouch();
+  // The list's date and kind columns take 35rem: on a tablet, next to the folders, that leaves
+  // nothing for the name.
+  const compactList = useMediaQuery("(max-width: 1099px)");
   // Icons or list (toolbar toggle, shared with Settings → Layout); Finder opens in icons.
   const viewMode = useFilesViewMode("icons");
   // Sort order, picked from the list view's column headers (null = the server's order).
@@ -838,7 +848,7 @@ export function FolderBrowser({ initialFolderId = null, initialShowLibrary = fal
 
   // Rubber-band selection: mouse down on empty space in the grid, drag to draw a box.
   const handleGridMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (e.button !== 0 || isMobile) return;
+    if (e.button !== 0 || isTouch) return;
     if ((e.target as HTMLElement).closest("[data-file-tile], button, a, input")) return;
     const container = gridRef.current;
     if (!container) return;
@@ -933,6 +943,12 @@ export function FolderBrowser({ initialFolderId = null, initialShowLibrary = fal
   const zipHref = (entry: FileEntry) => `/api/files/${encodeURIComponent(entry.id)}/zip`;
   const createTaskWith = (entry: FileEntry) => router.push(`/tasks/new?attachFile=${encodeURIComponent(entry.id)}`);
   const selectedSingleAttachable = selectedEntries.length === 1 && canAttachToTask(selectedEntries[0]!) ? selectedEntries[0]! : null;
+  // Right-click, or an item's "⋯" on touch.
+  const openItemMenu = (entry: FileEntry, x: number, y: number) => {
+    setContextMenu({ x, y, entry });
+    // Fetch the path now so "Copy relative path" can copy it within the click.
+    if (!entry.agentTool || entry.agentTool.path) void fetchRelativePath(entry).catch(() => {});
+  };
   const openMoveDialog = () => {
     setMoveDestination(null);
     setShowMoveDialog(true);
@@ -949,7 +965,7 @@ export function FolderBrowser({ initialFolderId = null, initialShowLibrary = fal
             type="button"
             onClick={() => setSidebarOpen(false)}
             aria-label="Close folders"
-            className="text-muted-foreground hover:text-foreground p-0.5"
+            className="text-muted-foreground hover:text-foreground p-0.5 touch:-m-2 touch:p-3.5"
           >
             <X className="size-4" />
           </button>
@@ -959,7 +975,7 @@ export function FolderBrowser({ initialFolderId = null, initialShowLibrary = fal
         {/* Root */}
         <div
           className={cn(
-            "flex items-center gap-1.5 px-3 py-1 rounded-md cursor-pointer text-sm transition-colors mx-1 select-none",
+            "flex items-center gap-1.5 px-3 py-1 touch:py-3 rounded-md cursor-pointer text-sm transition-colors mx-1 select-none",
             currentFolder === null
               ? "bg-primary/10 text-primary"
               : "text-muted-foreground hover:text-foreground hover:bg-muted",
@@ -999,19 +1015,19 @@ export function FolderBrowser({ initialFolderId = null, initialShowLibrary = fal
   );
 
   return (
-    <div className="flex h-[calc(100vh-10rem)] min-h-96 rounded-xl border border-border bg-card overflow-hidden">
+    <div className="flex h-[calc(100dvh-10rem)] min-h-96 max-md:h-[calc(100dvh-5rem)] rounded-xl border border-border bg-card overflow-hidden">
       {/* Sidebar — an overlay drawer on mobile, a collapsible column on desktop */}
       {isMobile ? (
         sidebarOpen && (
-          <>
+          <BodyPortal>
             <div
               className="fixed inset-0 z-40 bg-black/50"
               onClick={() => setSidebarOpen(false)}
             />
-            <div className="fixed top-0 left-0 z-50 h-full w-64 bg-card border-r border-border flex flex-col">
+            <div className="fixed inset-y-0 left-0 z-50 w-72 max-w-[85vw] bg-card border-r border-border flex flex-col pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)]">
               {sidebarBody}
             </div>
-          </>
+          </BodyPortal>
         )
       ) : (
         sidebarOpen && (
@@ -1039,7 +1055,7 @@ export function FolderBrowser({ initialFolderId = null, initialShowLibrary = fal
 
           {/* Breadcrumbs */}
           {!isSearchMode && (
-            <div className="flex items-center gap-1 text-sm flex-1 min-w-0 overflow-x-auto">
+            <div className="flex items-center gap-1 text-sm flex-1 min-w-0 overflow-x-auto max-sm:basis-[calc(100%-4rem)] touch:[&_button]:min-h-11">
               <button
                 className={cn(
                   "text-muted-foreground hover:text-foreground transition-colors flex items-center gap-1 shrink-0",
@@ -1080,7 +1096,7 @@ export function FolderBrowser({ initialFolderId = null, initialShowLibrary = fal
               <button
                 type="button"
                 onClick={() => setQuery("")}
-                className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors"
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors touch:right-0 touch:p-3.5"
                 aria-label="Clear search"
               >
                 <X className="size-3.5" />
@@ -1360,7 +1376,7 @@ export function FolderBrowser({ initialFolderId = null, initialShowLibrary = fal
               view={viewMode}
               sort={sort}
               onSort={toggleSort}
-              compact={isMobile}
+              compact={compactList}
             >
               {displayedEntries.map((entry) => {
                 const isImage = !entry.isFolder && isImageFile(entry);
@@ -1370,9 +1386,9 @@ export function FolderBrowser({ initialFolderId = null, initialShowLibrary = fal
                 // The context menu opens at the pointer, on the tile's edge: hold one highlight
                 // while it's open so hovering on and off the tile doesn't make it pulse.
                 const hasContextMenu = contextMenu?.entry.id === entry.id;
-                // On touch, a tap opens (selection is via the checkbox); with a mouse, a click
+                // On touch, a tap opens (selection is via the checkbox, the item's menu via "⋯"); with a mouse, a click
                 // selects and a double-click opens, like Finder.
-                const href = !isMobile || !isOpenableFile(entry) ? undefined : `/files/${encodeURIComponent(entry.id)}`;
+                const href = !isTouch || !isOpenableFile(entry) ? undefined : `/files/${encodeURIComponent(entry.id)}`;
                 const tool = entry.agentTool;
                 const toolStatusLabel = tool && tool.status !== "installed" ? AGENT_TOOL_STATUS_LABELS[tool.status] ?? null : null;
                 const isList = viewMode === "list";
@@ -1447,12 +1463,12 @@ export function FolderBrowser({ initialFolderId = null, initialShowLibrary = fal
                         )}
                       </span>
                     </span>
-                    {!isMobile && (
+                    {!compactList && (
                       <span className={cn("text-xs whitespace-nowrap tabular-nums truncate", tool?.status === "failed" ? "text-destructive" : "text-muted-foreground")}>
                         {entry.virtual ? "--" : toolStatusLabel ?? (formatModified(entry.updatedAt) || "--")}
                       </span>
                     )}
-                    {!isMobile && (
+                    {!compactList && (
                       <span
                         className="text-xs whitespace-nowrap tabular-nums truncate text-muted-foreground"
                         title={entry.lastAccessedAt ? `Last accessed by ${entry.lastAccessedBy === "agent" ? "an agent" : "a user"}` : "Not accessed since tracking started"}
@@ -1468,7 +1484,7 @@ export function FolderBrowser({ initialFolderId = null, initialShowLibrary = fal
                     <span className="text-xs text-muted-foreground text-right whitespace-nowrap tabular-nums">
                       {entry.isFolder ? "--" : formatSize(entry.size) || "--"}
                     </span>
-                    {!isMobile && (
+                    {!compactList && (
                       <span className="text-xs text-muted-foreground truncate">
                         {tool?.kindLabel ?? getFileKindLabel({ name: entry.name, isFolder: entry.isFolder, mimeType: entry.mimeType })}
                       </span>
@@ -1562,14 +1578,14 @@ export function FolderBrowser({ initialFolderId = null, initialShowLibrary = fal
                     data-file-tile
                     onClick={(e) => {
                       if ((e.target as HTMLElement).closest("button, a")) return;
-                      if (isMobile) {
+                      if (isTouch) {
                         if (entry.isFolder) navigate(entry.id);
                         return;
                       }
                       handleTileClick(e, entry);
                     }}
                     onDoubleClick={(e) => {
-                      if (isMobile || entry.virtual) return;
+                      if (isTouch || entry.virtual) return;
                       if ((e.target as HTMLElement).closest("button, a")) return;
                       openEntry(entry);
                     }}
@@ -1580,18 +1596,16 @@ export function FolderBrowser({ initialFolderId = null, initialShowLibrary = fal
                         setSelected(new Set([entry.id]));
                         anchorRef.current = entry.id;
                       }
-                      setContextMenu({ x: e.clientX, y: e.clientY, entry });
-                      // Fetch the path now so "Copy relative path" can copy it within the click.
-                      if (!entry.agentTool || entry.agentTool.path) void fetchRelativePath(entry).catch(() => {});
+                      openItemMenu(entry, e.clientX, e.clientY);
                     }}
                     className={cn(
                       "group relative select-none transition-colors",
                       isList
                         ? cn(
-                            fileListGrid(isMobile),
+                            fileListGrid(compactList),
                             "items-center gap-3 rounded-md pl-7 py-1.5 border border-transparent",
-                            // Room for the always-visible actions on touch devices.
-                            isMobile ? "pr-[5.5rem]" : "pr-2",
+                            // Room for the checkbox and the always-visible "⋯" on touch devices.
+                            "pr-2 touch:pl-10 touch:pr-12 touch:py-3",
                             isSelected || hasContextMenu ? "bg-blue-500/20" : "hover:bg-muted/50 even:bg-muted/20",
                           )
                         : cn(
@@ -1609,7 +1623,7 @@ export function FolderBrowser({ initialFolderId = null, initialShowLibrary = fal
                     {href ? (
                       <Link
                         href={href}
-                        className={isList ? cn(fileListGrid(isMobile), "col-span-full items-center gap-3 min-w-0") : "flex flex-col items-center gap-2 w-full"}
+                        className={isList ? cn(fileListGrid(compactList), "col-span-full items-center gap-3 min-w-0") : "flex flex-col items-center gap-2 w-full"}
                       >
                         {inner}
                       </Link>
@@ -1630,28 +1644,49 @@ export function FolderBrowser({ initialFolderId = null, initialShowLibrary = fal
                           toggleChecked(entry);
                         }}
                         className={cn(
-                          "absolute size-4 rounded border items-center justify-center transition-colors",
-                          isList ? "left-1.5 top-1/2 -translate-y-1/2" : "top-1.5 left-1.5",
+                          "absolute size-4 touch:size-5 rounded border items-center justify-center transition-colors touch:before:absolute touch:before:-inset-3 touch:before:content-['']",
+                          isList ? "left-1.5 touch:left-2.5 top-1/2 -translate-y-1/2" : "top-1.5 left-1.5",
                           isSelected
                             ? "flex bg-blue-500 border-blue-500 text-white"
                             : "border-muted-foreground/50 bg-card/80 hover:border-foreground",
-                          !isSelected && (isMobile || selectedEntries.length > 0 ? "flex" : "hidden group-hover:flex"),
+                          !isSelected && (isTouch || selectedEntries.length > 0 ? "flex" : "hidden group-hover:flex"),
                         )}
                       >
                         {isSelected && <Check className="size-3" strokeWidth={3} />}
                       </button>
                     )}
 
-                    {/* Item actions — always visible on touch devices (where
-                        hover doesn't fire) and on hover for desktop. */}
+                    {/* Item actions: icons on hover with a mouse. On touch, one "⋯" that opens the
+                        same menu as a right-click: four icons don't fit a tile at a size a
+                        finger can hit, and iOS has no right-click. */}
+                    {isTouch ? !entry.virtual && selectedEntries.length <= 1 && (
+                      <button
+                        type="button"
+                        data-point-menu-trigger
+                        aria-haspopup="menu"
+                        aria-expanded={hasContextMenu}
+                        aria-label={`Actions for ${entry.name}`}
+                        className={cn(
+                          "absolute flex size-11 items-center justify-center text-muted-foreground",
+                          isList ? "right-0.5 top-1/2 -translate-y-1/2" : "right-0 top-0",
+                        )}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          if (hasContextMenu) { setContextMenu(null); return; }
+                          const box = e.currentTarget.getBoundingClientRect();
+                          openItemMenu(entry, box.left, box.bottom);
+                        }}
+                      >
+                        <MoreHorizontal className="size-4" />
+                      </button>
+                    ) : (
                     <div
                       className={cn(
                         "absolute items-center gap-0.5",
                         isList
                           ? "right-1.5 top-1/2 -translate-y-1/2 rounded-md bg-card/90 backdrop-blur-sm px-0.5"
                           : "top-1 right-1 sm:top-1.5 sm:right-1.5",
-                        // On mobile (no hover) always render; on sm+ rely on hover.
-                        isMobile ? "flex" : "hidden group-hover:flex",
+                        "hidden group-hover:flex",
                         (entry.virtual || selectedEntries.length > 1) && "!hidden",
                       )}
                     >
@@ -1723,6 +1758,7 @@ export function FolderBrowser({ initialFolderId = null, initialShowLibrary = fal
                         </button>
                       )}
                     </div>
+                    )}
                   </div>
                 );
               })}
@@ -1754,11 +1790,7 @@ export function FolderBrowser({ initialFolderId = null, initialShowLibrary = fal
 
       {/* Context menu — for a multi-item selection it acts on all of it */}
       {contextMenu && selectedEntries.length > 1 && selected.has(contextMenu.entry.id) && (
-        <div
-          className="fixed z-50 bg-card border border-border rounded-lg shadow-lg py-1 min-w-36 text-sm"
-          style={{ top: contextMenu.y, left: contextMenu.x }}
-          onClick={(e) => e.stopPropagation()}
-        >
+        <PointMenu x={contextMenu.x} y={contextMenu.y} onClose={() => setContextMenu(null)}>
           <div className="px-3 py-1.5 text-xs text-muted-foreground">{selectedEntries.length} items</div>
           {!selectionHasAgentTools && (
             <>
@@ -1798,14 +1830,10 @@ export function FolderBrowser({ initialFolderId = null, initialShowLibrary = fal
               {selectionHasAgentTools ? "Remove" : "Delete"} {selectedEntries.length} items
             </button>
           )}
-        </div>
+        </PointMenu>
       )}
       {contextMenu && !(selectedEntries.length > 1 && selected.has(contextMenu.entry.id)) && (
-        <div
-          className="fixed z-50 bg-card border border-border rounded-lg shadow-lg py-1 min-w-36 text-sm"
-          style={{ top: contextMenu.y, left: contextMenu.x }}
-          onClick={(e) => e.stopPropagation()}
-        >
+        <PointMenu x={contextMenu.x} y={contextMenu.y} onClose={() => setContextMenu(null)}>
           {isOpenableFile(contextMenu.entry) && (
             <button
               type="button"
@@ -1939,12 +1967,12 @@ export function FolderBrowser({ initialFolderId = null, initialShowLibrary = fal
             {contextMenu.entry.agentTool ? "Remove" : "Delete"}
           </button>
           )}
-        </div>
+        </PointMenu>
       )}
 
       {/* Library manager (Files → Agent tools) */}
       <Dialog open={showLibrary} onOpenChange={setShowLibrary}>
-        <DialogContent className="sm:max-w-3xl max-h-[85vh] overflow-y-auto">
+        <DialogContent className="sm:max-w-3xl max-h-[85dvh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle className="sr-only">Library</DialogTitle>
           </DialogHeader>
@@ -2093,7 +2121,7 @@ export function FolderBrowser({ initialFolderId = null, initialShowLibrary = fal
               Move {selectedEntries.length === 1 ? `"${selectedEntries[0]?.name}"` : `${selectedEntries.length} items`} to…
             </DialogTitle>
           </DialogHeader>
-          <div className="max-h-80 overflow-y-auto rounded-md border border-border py-1">
+          <div className="max-h-80 max-sm:max-h-[45dvh] overflow-y-auto rounded-md border border-border py-1">
             <MoveTargetRow
               label="Files"
               icon={<Home className="size-3.5" />}
@@ -2145,7 +2173,7 @@ function MoveTargetRow({ label, icon, depth, active, disabled, onPick }: {
       onClick={onPick}
       style={{ paddingLeft: 12 + depth * 16 }}
       className={cn(
-        "w-full flex items-center gap-2 pr-3 py-1.5 text-sm text-left transition-colors",
+        "w-full flex items-center gap-2 pr-3 py-1.5 touch:py-3 text-sm text-left transition-colors",
         active ? "bg-blue-500/15 text-foreground" : "hover:bg-muted",
         disabled && "opacity-40 cursor-not-allowed hover:bg-transparent",
       )}

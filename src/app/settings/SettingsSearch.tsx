@@ -23,13 +23,14 @@ export default function SettingsSearch() {
 
   // Close the dropdown when clicking outside.
   useEffect(() => {
-    function onClick(e: MouseEvent) {
+    // pointerdown: iOS sends no mouse events for a tap on plain content.
+    function onPress(e: PointerEvent) {
       if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
         setOpen(false);
       }
     }
-    document.addEventListener("mousedown", onClick);
-    return () => document.removeEventListener("mousedown", onClick);
+    document.addEventListener("pointerdown", onPress);
+    return () => document.removeEventListener("pointerdown", onPress);
   }, []);
 
   // "/" focuses the search box from anywhere on the settings pages.
@@ -89,7 +90,7 @@ export default function SettingsSearch() {
           onKeyDown={onKeyDown}
           placeholder="Search settings…"
           aria-label="Search settings"
-          className="w-full rounded-md border border-border bg-background py-2 pl-9 pr-9 text-sm outline-none focus:ring-2 focus:ring-ring"
+          className="w-full rounded-md border border-border bg-background py-2 touch:h-11 pl-9 pr-9 touch:pr-11 text-sm outline-none focus:ring-2 focus:ring-ring"
         />
         {query && (
           <button
@@ -99,7 +100,7 @@ export default function SettingsSearch() {
               updateQuery("");
               inputRef.current?.focus();
             }}
-            className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-muted-foreground hover:text-foreground"
+            className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 touch:right-0 touch:p-3.5 text-muted-foreground hover:text-foreground"
           >
             <X className="size-4" />
           </button>
@@ -107,7 +108,7 @@ export default function SettingsSearch() {
       </div>
 
       {showDropdown && (
-        <div className="absolute z-50 mt-1 max-h-80 w-full overflow-y-auto rounded-md border border-border bg-popover shadow-lg">
+        <div className="absolute z-50 mt-1 max-h-[min(20rem,50dvh)] w-full overflow-y-auto rounded-md border border-border bg-popover shadow-lg">
           {results.length === 0 ? (
             <div className="px-3 py-4 text-sm text-muted-foreground">
               No settings match &ldquo;{query}&rdquo;.
@@ -120,7 +121,7 @@ export default function SettingsSearch() {
                     type="button"
                     onMouseEnter={() => setActive(i)}
                     onClick={() => go(entry)}
-                    className={`flex w-full flex-col gap-0.5 px-3 py-2 text-left transition-colors ${
+                    className={`flex w-full flex-col gap-0.5 px-3 py-2 touch:py-2.5 text-left transition-colors ${
                       i === active ? "bg-accent" : "hover:bg-accent/50"
                     }`}
                   >

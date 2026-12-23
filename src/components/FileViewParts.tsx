@@ -24,7 +24,7 @@ export function ViewModeToggle({ view }: { view: FilesViewMode }) {
       title={label}
       aria-label={label}
       className={cn(
-        "flex items-center justify-center h-7 w-8 transition-colors",
+        "flex items-center justify-center h-7 w-8 touch:size-11 transition-colors",
         view === mode ? "bg-muted text-foreground" : "text-muted-foreground hover:text-foreground hover:bg-muted/50",
       )}
     >
@@ -63,7 +63,7 @@ export function FileListHeader({
     <div
       className={cn(
         fileListGrid(compact),
-        compact ? "pr-[5.5rem]" : "pr-2",
+        "pr-2 touch:pl-10 touch:pr-12",
         // The list sits in a scroll container with 1rem of padding (FolderBrowser's `p-4`, which
         // FileEntriesView cancels with `-mt-4`). Sticking at `-top-4` pins the header to the
         // scroller's very top edge — at `top-0` it stuck 1rem lower and rows showed through the
@@ -87,7 +87,7 @@ export function FileListHeader({
             title={`Sort by ${label.toLowerCase()}`}
             onClick={() => onSort(c.key)}
             className={cn(
-              "flex items-center gap-1 min-w-0 hover:text-foreground transition-colors",
+              "flex items-center gap-1 min-w-0 hover:text-foreground transition-colors touch:min-h-9",
               c.align === "right" && "justify-end",
               active && "text-foreground",
             )}
