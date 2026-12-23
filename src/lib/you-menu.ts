@@ -53,9 +53,12 @@ export type YouMenuEntry =
       href?: string;
       external?: boolean;
       action?: "help" | "sign-out";
-      /** Provider health only: the status tone and its description. */
+      /** Provider health only: the status tone (the icon's colour). */
       tone?: HealthTone;
+      /** Second line under the label. Left out when all is well: the green icon already says so. */
       detail?: string;
+      /** Accessible name, when the label alone doesn't say what the icon's colour does. */
+      ariaLabel?: string;
     };
 
 export interface YouMenuOptions {
@@ -82,7 +85,8 @@ export function youMenuEntries({ authEnabled, user, health, docsUrl }: YouMenuOp
     icon: "health",
     href: YOU_MENU_HEALTH_HREF,
     tone: health?.tone ?? "unknown",
-    detail: health?.title,
+    detail: health?.tone === "ok" ? undefined : health?.title,
+    ariaLabel: health ? `Provider health: ${health.title}` : undefined,
   });
   out.push({ kind: "item", id: "docs", label: "Docs", icon: "docs", href: docsUrl, external: true });
   out.push({ kind: "item", id: "help", label: "Help", icon: "help", action: "help" });

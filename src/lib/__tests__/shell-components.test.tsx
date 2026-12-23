@@ -200,7 +200,27 @@ test("an unhealthy or rate-limited provider shows on the You item and the menu i
   const item = items(youMenuEntries({ authEnabled: false, user: null, health: { tone: "bad", title: "2 providers unhealthy" }, docsUrl: "d" })).find((e) => e.id === "provider-health");
   assert.equal(item?.tone, "bad");
   assert.equal(item?.detail, "2 providers unhealthy");
+  assert.equal(item?.ariaLabel, "Provider health: 2 providers unhealthy");
+});
 
+test("a healthy Provider health item has no subtitle, but still names its status for screen readers", () => {
+  const healthItem = (health: Parameters<typeof youMenuEntries>[0]["health"]) =>
+    items(youMenuEntries({ authEnabled: false, user: null, health, docsUrl: "d" })).find((e) => e.id === "provider-health");
+
+  const ok = healthItem({ tone: "ok", title: "All providers healthy" });
+  assert.equal(ok?.tone, "ok");
+  assert.equal(ok?.detail, undefined);
+  assert.equal(ok?.ariaLabel, "Provider health: All providers healthy");
+
+  // Anything the icon alone doesn't explain keeps its subtitle.
+  assert.equal(healthItem({ tone: "warn", title: "Usage limit reached" })?.detail, "Usage limit reached");
+  assert.equal(healthItem({ tone: "unknown", title: "Provider health unknown" })?.detail, "Provider health unknown");
+
+  // Health checks off: nothing to report either way.
+  assert.equal(healthItem(null)?.detail, undefined);
+  assert.equal(healthItem(null)?.ariaLabel, undefined);
+
+  assert.match(read("src/components/shell/YouMenu.tsx"), /render=\{link\(e\.href!\)\} aria-label=\{e\.ariaLabel\}/);
 });
 
 test("the You menu opens inside the viewport", () => {

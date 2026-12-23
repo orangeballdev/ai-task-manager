@@ -115,17 +115,16 @@ export function YouMenu({ authEnabled, user, health, docsUrl, onHelp, onNavigate
               {(e.tone === "warn" || e.tone === "bad") && <span className={`ml-auto size-2 shrink-0 rounded-full ${TONE_DOT[e.tone]}`} aria-hidden="true" />}
             </>
           );
-          const aria = e.detail ? `${e.label}: ${e.detail}` : undefined;
           if (e.action === "help") return <DropdownMenuItem key={e.id} onClick={onHelp}>{content}</DropdownMenuItem>;
           if (e.action === "sign-out") return <DropdownMenuItem key={e.id} onClick={signOut}>{content}</DropdownMenuItem>;
           if (e.external) {
             return (
-              <DropdownMenuItem key={e.id} render={<a href={e.href} target="_blank" rel="noopener noreferrer" />} aria-label={aria}>
+              <DropdownMenuItem key={e.id} render={<a href={e.href} target="_blank" rel="noopener noreferrer" />} aria-label={e.ariaLabel}>
                 {content}
               </DropdownMenuItem>
             );
           }
-          return <DropdownMenuItem key={e.id} render={link(e.href!)} aria-label={aria}>{content}</DropdownMenuItem>;
+          return <DropdownMenuItem key={e.id} render={link(e.href!)} aria-label={e.ariaLabel}>{content}</DropdownMenuItem>;
         })}
       </DropdownMenuContent>
     </DropdownMenu>
