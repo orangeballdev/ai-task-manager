@@ -81,7 +81,7 @@ export function ProviderHealthView({
 
       {state === "loading" && (
         <div className="flex flex-col gap-3" aria-busy="true" aria-label="Loading provider health">
-          {[0, 1].map((i) => <div key={i} className="h-40 animate-pulse rounded-xl bg-muted" />)}
+          {[0, 1].map((i) => <div key={i} className="h-32 animate-pulse rounded-xl bg-muted" />)}
         </div>
       )}
 
@@ -101,7 +101,7 @@ export function ProviderHealthView({
       )}
 
       {state === "ready" && rows.length > 0 && (
-        <div className="grid min-w-0 gap-4 xl:grid-cols-2">
+        <div className="grid min-w-0 items-start gap-4 xl:grid-cols-2">
           {rows.map((row) => <ProviderHealthCard key={row.id} row={row} now={now} />)}
         </div>
       )}

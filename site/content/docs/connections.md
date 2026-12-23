@@ -30,7 +30,7 @@ To run several Claude accounts, give each connection its own config directory. E
 
 ## Plan usage at a glance
 
-**Settings → Provider Health** (or **Provider health** in the **You** menu at the bottom of the navigation bar, whose avatar shows an amber or red dot when something needs attention) shows every connection's status: whether it's enabled and the default, whether it's rate-limited and until when, recent errors, its models and fast / balanced / strong tier mapping and, for subscriptions, how much of the 5-hour and weekly windows you've used and when they reset.
+**Settings → Provider Health** (or **Provider health** in the **You** menu at the bottom of the navigation bar, whose avatar shows an amber or red dot when something needs attention) shows every connection's status, a short note if something is wrong (rate-limited, signed out, out-of-date usage figures) and, for subscriptions, how much of the 5-hour and 7-day windows you've used and when they reset. Select a connection to see the rest: whether it's enabled and the default, recent errors, when its usage figures were last updated, and its models and fast / balanced / strong tier mapping.
 
 ![Plan usage per subscription](/screenshots/plan-usage.png)
 

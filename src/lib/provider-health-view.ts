@@ -4,9 +4,10 @@
  * into one row per connection, and how the summary icon is coloured. Pure and client-safe, so
  * it's unit-tested (__tests__/provider-health-page.test.tsx).
  */
-import type { HealthCheckCache, ProviderHealthStatus } from "./health-check";
+import type { HealthCheckCache, OAuthUsageWindow, ProviderHealthStatus } from "./health-check";
 import type { LocalProviderUsage } from "./local-provider-usage";
 import { effectiveTierModels, MODEL_TIERS, type StageModelTier, type TierMapSource } from "./model-tiers";
+import { describeUsageFreshness, formatAgo, type UsageFreshness } from "./usage-freshness";
 
 /** Where the provider health page lives. Every entry point links here. */
 export const PROVIDER_HEALTH_HREF = "/settings/ai/health";
@@ -62,6 +63,8 @@ export interface ProviderHealthRow {
   localUsage?: LocalProviderUsage;
   /** Set while the connection is rate-limited (provider throttle in the future). */
   rateLimitedUntil: string | null;
+  /** Set while the connection's sign-in is known to be failing (a run or credential check couldn't log in). */
+  authFailedAt: string | null;
   errors: ProviderErrorEntry[];
   defaultModel: string | null;
   tiers: { tier: StageModelTier; model: string | null }[];
@@ -126,6 +129,7 @@ export function buildHealthRows(
       status: status ? { ...status, isEnabled: p.isEnabled } : null,
       localUsage: payload?.localUsage?.[p.id],
       rateLimitedUntil: isFuture(p.throttledUntil, now) ? p.throttledUntil! : null,
+      authFailedAt: p.authFailedAt ?? null,
       errors: errorsFor(status, p, p.id),
       defaultModel: p.model?.trim() || null,
       tiers: MODEL_TIERS.map((tier) => ({ tier, model: tierMap.map[tier] ?? null })),
@@ -144,6 +148,7 @@ export function buildHealthRows(
       status: r,
       localUsage: payload?.localUsage?.[r.providerId],
       rateLimitedUntil: null,
+      authFailedAt: null,
       errors: errorsFor(r, null, r.providerId),
       defaultModel: null,
       tiers: MODEL_TIERS.map((tier) => ({ tier, model: null })),
@@ -163,6 +168,73 @@ export function rowHealth(row: ProviderHealthRow): { tone: HealthTone; label: st
   if (s.healthy) return { tone: "ok", label: "Healthy" };
   if (s.usageExhausted) return { tone: "warn", label: "Out of tokens" };
   return { tone: "bad", label: "Unhealthy" };
+}
+
+/**
+ * The plan windows a row has figures for. Empty for API keys and unchecked connections. The
+ * figures come straight from the provider, so a missing or null window is possible.
+ */
+export function usageWindows(row: ProviderHealthRow): { label: string; window: OAuthUsageWindow }[] {
+  const m = row.status?.usageMetrics;
+  return [
+    { label: "5-hour window", window: m?.five_hour },
+    { label: "7-day window", window: m?.seven_day },
+  ].filter((w): w is { label: string; window: OAuthUsageWindow } => typeof w.window?.utilization === "number");
+}
+
+/** When the row's usage figures were fetched and will be again (Claude subscriptions only). */
+export function rowFreshness(row: ProviderHealthRow, now: Date = new Date()): UsageFreshness | null {
+  const s = row.status;
+  if (s?.providerType !== "cli") return null;
+  return describeUsageFreshness({
+    hasMetrics: !!s.usageMetrics,
+    usageMetricsAt: s.usageMetricsAt ?? (s.usageMetrics ? s.checkedAt : null),
+    usageRateLimited: s.usageRateLimited,
+    usageNextRefreshAt: s.usageNextRefreshAt,
+  }, now.getTime());
+}
+
+export interface RowProblem {
+  tone: "warn" | "bad";
+  text: string;
+}
+
+/**
+ * What's wrong with a connection, in a few words each: shown on its card even while the
+ * details are collapsed. Empty when there's nothing to act on. Failed tasks don't count: they
+ * are listed under "Recent errors" and usually aren't the connection's fault.
+ */
+export function rowProblems(row: ProviderHealthRow, now: Date = new Date()): RowProblem[] {
+  const s = row.status;
+  const problems: RowProblem[] = [];
+  const authBroken = !!row.authFailedAt || (!!s && s.authStatus !== "ok");
+
+  if (s?.authStatus === "missing") problems.push({ tone: "bad", text: "Not signed in." });
+  else if (s?.authStatus === "error") problems.push({ tone: "bad", text: "Authentication failed." });
+  else if (row.authFailedAt) problems.push({ tone: "bad", text: "Sign-in failed." });
+
+  if (row.rateLimitedUntil) {
+    problems.push({ tone: "warn", text: `Rate-limited right now — ${formatReset(row.rateLimitedUntil, now, "lifts")}.` });
+  } else if (s?.usageExhausted) {
+    // The earliest window that's full: when the subscription comes back.
+    const reset = usageWindows(row).filter((w) => w.window.utilization >= 100).map((w) => w.window.resets_at).sort()[0];
+    problems.push({ tone: "warn", text: `Usage limit reached${reset ? ` — ${formatReset(reset, now)}` : ""}.` });
+  }
+
+  // A rejected login fails the liveness check too: that's the sign-in problem, not a second one.
+  if (s?.livenessStatus === "error" && s.authStatus === "ok") problems.push({ tone: "bad", text: "Liveness check failed." });
+  else if (s && !s.healthy && problems.length === 0) problems.push({ tone: "bad", text: "Health check failed." });
+
+  if (s?.providerType === "cli") {
+    if (usageWindows(row).length === 0) {
+      // Without a working login there are no figures to load; the sign-in problem says enough.
+      if (!authBroken) problems.push({ tone: "warn", text: "Usage figures couldn't be loaded." });
+    } else if (rowFreshness(row, now)?.tone === "warn") {
+      const age = now.getTime() - Date.parse(s.usageMetricsAt ?? s.checkedAt);
+      problems.push({ tone: "warn", text: `Usage figures may be out of date (from ${formatAgo(age)}).` });
+    }
+  }
+  return problems;
 }
 
 /**

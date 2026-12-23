@@ -1,20 +1,24 @@
 "use client";
-// One AI provider connection on the provider health page (/settings/ai/health): name, type,
-// enabled / default chips, health, rate limit, auth + liveness, usage windows, the app's own
-// usage figures, models and tier mapping, and recent errors. Presentational: data comes in as
-// a ProviderHealthRow (src/lib/provider-health-view.ts).
+// One AI provider connection on the provider health page (/settings/ai/health). Always visible:
+// its name and health, any problem in a few words, and the 5-hour / 7-day usage windows. Behind
+// the expand button: type and enabled / default chips, how fresh the usage figures are, credits
+// and the app's own usage figures, auth + liveness, models and tier mapping, recent errors and
+// the settings link. Presentational: data comes in as a ProviderHealthRow
+// (src/lib/provider-health-view.ts).
 import { useState } from "react";
 import Link from "next/link";
-import { AlertTriangle, ChevronRight, Settings2 } from "lucide-react";
+import { AlertTriangle, ChevronDown, Settings2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { OAuthUsageWindow, OAuthExtraUsage } from "@/lib/health-check";
 import type { LocalProviderUsage, TokenTotals } from "@/lib/local-provider-usage";
-import { describeUsageFreshness } from "@/lib/usage-freshness";
 import { MODEL_TIER_LABELS } from "@/lib/model-tiers";
 import {
   PROVIDER_TYPE_LABELS,
   formatReset,
+  rowFreshness,
   rowHealth,
+  rowProblems,
+  usageWindows,
   type HealthTone,
   type ProviderHealthRow,
 } from "@/lib/provider-health-view";
@@ -87,7 +91,6 @@ function LocalUsageLines({ usage }: { usage: LocalProviderUsage }) {
 // Usage credits ("extra usage") keep a subscription working past 100% of its plan windows,
 // so a spent window with credits left isn't "out of tokens".
 function ExtraUsageLine({ extra }: { extra: OAuthExtraUsage }) {
-  if (extra.is_enabled !== true) return null;
   const exponent = extra.decimal_places ?? 2;
   const money = (minor?: number | null) =>
     typeof minor === "number"
@@ -111,21 +114,11 @@ function usageLevel(w: OAuthUsageWindow): { pct: number; tone: HealthTone } {
   return { pct, tone: pct >= 90 ? "bad" : pct >= 60 ? "warn" : "ok" };
 }
 
-// The window's figure on the collapsed Usage header, so a nearly full window shows without opening it.
-function UsageGlance({ label, window: w }: { label: string; window: OAuthUsageWindow }) {
+function UsageBar({ label, window: w, now }: { label: string; window: OAuthUsageWindow; now: Date }) {
   const { pct, tone } = usageLevel(w);
   return (
-    <span className="text-muted-foreground">
-      {label} <span className={`font-semibold tabular-nums ${TONE_TEXT[tone]}`}>{Math.round(pct)}%</span>
-    </span>
-  );
-}
-
-function UsageBar({ label, window: w }: { label: string; window: OAuthUsageWindow }) {
-  const { pct, tone } = usageLevel(w);
-  return (
-    <div className="flex flex-col gap-1">
-      <div className="flex items-center justify-between text-xs">
+    <div className="flex min-w-0 flex-col gap-1">
+      <div className="flex items-center justify-between gap-2 text-xs">
         <span className="font-medium text-muted-foreground">{label}</span>
         <span className={`font-semibold tabular-nums ${TONE_TEXT[tone]}`}>{pct.toFixed(1)}%</span>
       </div>
@@ -139,7 +132,7 @@ function UsageBar({ label, window: w }: { label: string; window: OAuthUsageWindo
       >
         <div className={`h-full rounded-full ${TONE_BG[tone]}`} style={{ width: `${pct}%` }} />
       </div>
-      <p className="text-xs text-muted-foreground">{formatReset(w.resets_at)}</p>
+      <p className="text-xs text-muted-foreground">{formatReset(w.resets_at, now)}</p>
     </div>
   );
 }
@@ -187,171 +180,163 @@ function ModelsList({ providerId }: { providerId: string }) {
   );
 }
 
-export function ProviderHealthCard({ row, now = new Date() }: { row: ProviderHealthRow; now?: Date }) {
+export function ProviderHealthCard({ row, now = new Date(), defaultExpanded = false }: { row: ProviderHealthRow; now?: Date; defaultExpanded?: boolean }) {
+  const [expanded, setExpanded] = useState(defaultExpanded);
   const s = row.status;
   const health = rowHealth(row);
   const typeLabel = PROVIDER_TYPE_LABELS[row.type] ?? row.type;
-  const exhaustedSkip = !!s && !s.healthy && s.usageExhausted === true && s.livenessStatus === "skipped";
-  const freshness = s && s.providerType === "cli"
-    ? describeUsageFreshness({
-        hasMetrics: !!s.usageMetrics,
-        usageMetricsAt: s.usageMetricsAt ?? (s.usageMetrics ? s.checkedAt : null),
-        usageRateLimited: s.usageRateLimited,
-        usageNextRefreshAt: s.usageNextRefreshAt,
-      })
-    : null;
-  // The earliest window that's full, if the subscription is out of tokens: when it comes back.
-  const exhaustedReset = s?.usageExhausted && s.usageMetrics
-    ? [s.usageMetrics.five_hour, s.usageMetrics.seven_day].filter((w) => w.utilization >= 100).map((w) => w.resets_at).sort()[0]
-    : undefined;
-  const hasUsage = !!(s?.usageMetrics || s?.usageRateLimited || row.localUsage);
+  const problems = rowProblems(row, now);
+  const windows = usageWindows(row);
+  const freshness = rowFreshness(row, now);
+  const extraUsage = s?.usageMetrics?.extra_usage?.is_enabled === true ? s.usageMetrics.extra_usage : null;
   const hasTiers = row.tiers.some((t) => t.model);
+  const detailsId = `ph-${row.id}-details`;
 
   return (
     <article
-      className={`flex min-w-0 flex-col gap-4 rounded-xl border border-border bg-card p-4 text-card-foreground ${row.isEnabled ? "" : "opacity-80"}`}
+      className={`flex min-w-0 flex-col gap-3 rounded-xl border border-border bg-card p-4 text-card-foreground ${row.isEnabled ? "" : "opacity-80"}`}
       data-testid="provider-health-card"
       aria-labelledby={`ph-${row.id}`}
     >
-      <header className="flex flex-wrap items-start justify-between gap-2">
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <h2 id={`ph-${row.id}`} className="min-w-0 break-words text-base font-semibold">{row.name}</h2>
+      {/* The negative margins keep the text on the card's padding while the button (and its hover) is bigger. */}
+      <h2 className="-mx-2 -my-1.5">
+        <button
+          type="button"
+          onClick={() => setExpanded((v) => !v)}
+          aria-expanded={expanded}
+          aria-controls={detailsId}
+          className="flex min-h-10 w-full items-center gap-3 rounded-lg px-2 py-1.5 text-left outline-none transition-colors hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring touch:min-h-11"
+        >
+          <span id={`ph-${row.id}`} className="min-w-0 flex-1 break-words text-base font-semibold">{row.name}</span>
+          <span className={`inline-flex shrink-0 items-center gap-1.5 text-sm font-semibold ${TONE_TEXT[health.tone]}`} data-testid="provider-health-status">
+            <span className={`size-2 rounded-full ${TONE_BG[health.tone]}`} aria-hidden="true" />
+            {health.label}
+          </span>
+          <ChevronDown className={`size-4 shrink-0 text-muted-foreground transition-transform ${expanded ? "rotate-180" : ""}`} aria-hidden="true" />
+        </button>
+      </h2>
+
+      {problems.length > 0 && (
+        <div className="flex flex-col gap-1" role="status" data-testid="provider-problems">
+          {problems.map((p) => (
+            <p key={p.text} className={`flex items-start gap-1.5 text-sm ${TONE_TEXT[p.tone]}`}>
+              <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+              <span className="min-w-0 break-words">{p.text}</span>
+            </p>
+          ))}
+        </div>
+      )}
+
+      {/* Side by side when the card has room for both, stacked when it doesn't (phones). */}
+      {windows.length > 0 && (
+        <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,13rem),1fr))] gap-3" data-testid="provider-usage">
+          {windows.map((w) => <UsageBar key={w.label} label={w.label} window={w.window} now={now} />)}
+        </div>
+      )}
+
+      {/* Stays mounted while collapsed, so a loaded model list survives closing it. */}
+      <div id={detailsId} hidden={!expanded} className="flex min-w-0 flex-col gap-4 border-t border-border pt-3" data-testid="provider-details">
+        <div className="flex flex-wrap items-center gap-2">
           <Chip>{typeLabel}</Chip>
           {row.isDefault && <Chip className="bg-primary/10 text-primary">Default</Chip>}
           <Chip className={row.isEnabled ? "bg-status-ok/10 text-status-ok" : "bg-muted text-muted-foreground"}>
             {row.isEnabled ? "Enabled" : "Disabled"}
           </Chip>
         </div>
-        <span className={`inline-flex items-center gap-1.5 text-sm font-semibold ${TONE_TEXT[health.tone]}`} data-testid="provider-health-status">
-          <span className={`size-2 rounded-full ${TONE_BG[health.tone]}`} aria-hidden="true" />
-          {health.label}
-        </span>
-      </header>
 
-      {row.rateLimitedUntil && (
-        <div className="flex items-start gap-2 rounded-lg border border-status-needs/30 bg-status-needs/10 px-3 py-2 text-sm" role="status">
-          <AlertTriangle className="mt-0.5 size-4 shrink-0 text-status-needs" aria-hidden="true" />
-          <span>
-            Rate-limited right now — tasks won&apos;t use this connection until {when(row.rateLimitedUntil)} ({formatReset(row.rateLimitedUntil, now, "lifts")}).
-          </span>
-        </div>
-      )}
-      {!row.rateLimitedUntil && exhaustedReset && (
-        <div className="flex items-start gap-2 rounded-lg border border-status-needs/30 bg-status-needs/10 px-3 py-2 text-sm" role="status">
-          <AlertTriangle className="mt-0.5 size-4 shrink-0 text-status-needs" aria-hidden="true" />
-          <span>Usage limit reached — {formatReset(exhaustedReset, now)}.</span>
-        </div>
-      )}
+        {(freshness || extraUsage || row.localUsage) && (
+          <Section title="Usage">
+            {freshness && <p className={`text-xs ${freshness.tone === "warn" ? "text-status-needs" : "text-muted-foreground"}`}>{freshness.text}</p>}
+            {extraUsage && <ExtraUsageLine extra={extraUsage} />}
+            {row.localUsage && <LocalUsageLines usage={row.localUsage} />}
+          </Section>
+        )}
 
-      <div className="grid min-w-0 gap-4 md:grid-cols-2">
-        <Section title="Status">
-          {!s ? (
-            <p className="text-sm text-muted-foreground">
-              {row.isEnabled ? "Not covered by a health check yet — run a check." : "Disabled connections of this type aren't health-checked."}
-            </p>
-          ) : (
-            <div className="flex flex-col gap-2">
-              <div className="flex flex-col gap-0.5">
-                <StatusDot tone={s.authStatus === "ok" ? "ok" : "bad"} label={s.authStatus === "ok" ? "Auth OK" : s.authStatus === "missing" ? "Not signed in" : "Auth failed"} />
-              </div>
-              {s.livenessStatus === "skipped" ? (
-                <p className={`text-xs ${s.usageExhausted || exhaustedSkip ? "text-status-needs" : "text-muted-foreground"}`}>
-                  Liveness: {s.livenessSkipReason ?? "check skipped"}
-                </p>
-              ) : (
+        <div className="grid min-w-0 gap-4 md:grid-cols-2">
+          <Section title="Status">
+            {row.rateLimitedUntil && (
+              <p className="text-xs text-status-needs">Tasks won&apos;t use this connection until {when(row.rateLimitedUntil)}.</p>
+            )}
+            {!s ? (
+              <p className="text-sm text-muted-foreground">
+                {row.isEnabled ? "Not covered by a health check yet — run a check." : "Disabled connections of this type aren't health-checked."}
+              </p>
+            ) : (
+              <div className="flex flex-col gap-2">
                 <div className="flex flex-col gap-0.5">
-                  <StatusDot tone={s.livenessStatus === "ok" ? "ok" : "bad"} label={s.livenessStatus === "ok" ? "Liveness OK" : "Liveness failed"} />
-                  {s.livenessWarning && <p className="text-xs text-status-needs">{s.livenessWarning}</p>}
+                  <StatusDot tone={s.authStatus === "ok" ? "ok" : "bad"} label={s.authStatus === "ok" ? "Auth OK" : s.authStatus === "missing" ? "Not signed in" : "Auth failed"} />
                 </div>
+                {s.livenessStatus === "skipped" ? (
+                  <p className={`text-xs ${s.usageExhausted ? "text-status-needs" : "text-muted-foreground"}`}>
+                    Liveness: {s.livenessSkipReason ?? "check skipped"}
+                  </p>
+                ) : (
+                  <div className="flex flex-col gap-0.5">
+                    <StatusDot tone={s.livenessStatus === "ok" ? "ok" : "bad"} label={s.livenessStatus === "ok" ? "Liveness OK" : "Liveness failed"} />
+                    {s.livenessWarning && <p className="text-xs text-status-needs">{s.livenessWarning}</p>}
+                  </div>
+                )}
+                <p className="text-xs text-muted-foreground">Checked {when(s.checkedAt)}</p>
+              </div>
+            )}
+          </Section>
+
+          <Section title="Models">
+            <div className="flex flex-col gap-2 text-sm">
+              <div className="flex flex-wrap items-baseline justify-between gap-x-2">
+                <span className="text-xs text-muted-foreground">Default model</span>
+                <code className="break-all text-xs">{row.defaultModel ?? "provider default"}</code>
+              </div>
+              {hasTiers ? (
+                <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-xs" aria-label="Tier mapping">
+                  {row.tiers.map((t) => (
+                    <div key={t.tier} className="contents">
+                      <dt className="text-muted-foreground">{MODEL_TIER_LABELS[t.tier]}</dt>
+                      <dd className="break-all text-right font-mono">{t.model ?? "—"}</dd>
+                    </div>
+                  ))}
+                </dl>
+              ) : (
+                <p className="text-xs text-muted-foreground">No tier mapping — team stages use the default model.</p>
               )}
-              <p className="text-xs text-muted-foreground">Checked {when(s.checkedAt)}</p>
+              {row.tierSource === "built-in" && <p className="text-xs text-muted-foreground">Built-in tier suggestion.</p>}
+              <ModelsList providerId={row.id} />
             </div>
+          </Section>
+        </div>
+
+        <Section title="Recent errors">
+          {row.errors.length === 0 ? (
+            <p className="text-xs text-muted-foreground">No recent errors.</p>
+          ) : (
+            <ul className="flex flex-col gap-2" data-testid="provider-errors">
+              {row.errors.map((e, i) => (
+                <li key={`${e.at}-${i}`} className="flex min-w-0 flex-col gap-0.5 border-l-2 border-status-bad/60 pl-2 text-xs">
+                  <span className="flex flex-wrap gap-x-2">
+                    <span className="font-medium text-status-bad">{e.label}</span>
+                    <time dateTime={e.at} className="text-muted-foreground">{when(e.at)}</time>
+                  </span>
+                  {e.href ? (
+                    <Link href={e.href} className="break-words underline-offset-2 hover:underline">{e.message}</Link>
+                  ) : (
+                    <span className="break-words">{e.message}</span>
+                  )}
+                </li>
+              ))}
+            </ul>
           )}
         </Section>
 
-        <Section title="Models">
-          <div className="flex flex-col gap-2 text-sm">
-            <div className="flex flex-wrap items-baseline justify-between gap-x-2">
-              <span className="text-xs text-muted-foreground">Default model</span>
-              <code className="break-all text-xs">{row.defaultModel ?? "provider default"}</code>
-            </div>
-            {hasTiers ? (
-              <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-xs" aria-label="Tier mapping">
-                {row.tiers.map((t) => (
-                  <div key={t.tier} className="contents">
-                    <dt className="text-muted-foreground">{MODEL_TIER_LABELS[t.tier]}</dt>
-                    <dd className="break-all text-right font-mono">{t.model ?? "—"}</dd>
-                  </div>
-                ))}
-              </dl>
-            ) : (
-              <p className="text-xs text-muted-foreground">No tier mapping — team stages use the default model.</p>
-            )}
-            {row.tierSource === "built-in" && <p className="text-xs text-muted-foreground">Built-in tier suggestion.</p>}
-            <ModelsList providerId={row.id} />
-          </div>
-        </Section>
+        <footer className="flex flex-wrap gap-2 border-t border-border pt-3">
+          <Link
+            href={`/settings/ai#provider-${row.id}`}
+            className="inline-flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground touch:min-h-10"
+          >
+            <Settings2 className="size-3.5" aria-hidden="true" />
+            Provider settings
+          </Link>
+        </footer>
       </div>
-
-      {hasUsage && (
-        <details className="group min-w-0" data-testid="provider-usage">
-          <summary className="flex cursor-pointer list-none flex-wrap items-center gap-x-3 gap-y-1 rounded text-xs [&::-webkit-details-marker]:hidden">
-            <span className="inline-flex items-center gap-1">
-              <ChevronRight className="size-3.5 text-muted-foreground transition-transform group-open:rotate-90" aria-hidden="true" />
-              <h3 className="font-semibold uppercase tracking-wide text-muted-foreground">Usage</h3>
-            </span>
-            {s?.usageMetrics && (
-              <span className="ml-auto inline-flex gap-3 group-open:hidden">
-                <UsageGlance label="5-hour" window={s.usageMetrics.five_hour} />
-                <UsageGlance label="7-day" window={s.usageMetrics.seven_day} />
-              </span>
-            )}
-          </summary>
-          <div className="mt-2 flex flex-col gap-3">
-            {freshness && <p className={`text-xs ${freshness.tone === "warn" ? "text-status-needs" : "text-muted-foreground"}`}>{freshness.text}</p>}
-            {s?.usageMetrics && (
-              <div className="grid gap-3 sm:grid-cols-2">
-                <UsageBar label="5-hour window" window={s.usageMetrics.five_hour} />
-                <UsageBar label="7-day window" window={s.usageMetrics.seven_day} />
-              </div>
-            )}
-            {s?.usageMetrics?.extra_usage && <ExtraUsageLine extra={s.usageMetrics.extra_usage} />}
-            {row.localUsage && <LocalUsageLines usage={row.localUsage} />}
-          </div>
-        </details>
-      )}
-
-      <Section title="Recent errors">
-        {row.errors.length === 0 ? (
-          <p className="text-xs text-muted-foreground">No recent errors.</p>
-        ) : (
-          <ul className="flex flex-col gap-2" data-testid="provider-errors">
-            {row.errors.map((e, i) => (
-              <li key={`${e.at}-${i}`} className="flex min-w-0 flex-col gap-0.5 border-l-2 border-status-bad/60 pl-2 text-xs">
-                <span className="flex flex-wrap gap-x-2">
-                  <span className="font-medium text-status-bad">{e.label}</span>
-                  <time dateTime={e.at} className="text-muted-foreground">{when(e.at)}</time>
-                </span>
-                {e.href ? (
-                  <Link href={e.href} className="break-words underline-offset-2 hover:underline">{e.message}</Link>
-                ) : (
-                  <span className="break-words">{e.message}</span>
-                )}
-              </li>
-            ))}
-          </ul>
-        )}
-      </Section>
-
-      <footer className="flex flex-wrap gap-2 border-t border-border pt-3">
-        <Link
-          href={`/settings/ai#provider-${row.id}`}
-          className="inline-flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground touch:min-h-10"
-        >
-          <Settings2 className="size-3.5" aria-hidden="true" />
-          Provider settings
-        </Link>
-      </footer>
     </article>
   );
 }

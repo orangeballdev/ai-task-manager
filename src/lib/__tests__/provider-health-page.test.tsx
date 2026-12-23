@@ -13,9 +13,13 @@ import {
   buildHealthRows,
   healthSummary,
   rowHealth,
+  rowProblems,
+  usageWindows,
   type ProviderHealthPayload,
+  type ProviderHealthRow,
   type ProviderListEntry,
 } from "@/lib/provider-health-view";
+import { ProviderHealthCard } from "@/components/provider-health/ProviderHealthCard";
 import { ProviderHealthView } from "@/components/provider-health/ProviderHealthView";
 import { YOU_MENU_HEALTH_HREF, youMenuEntries } from "@/lib/you-menu";
 import ProviderHealthPage from "@/app/settings/ai/health/page";
@@ -167,7 +171,6 @@ test("the page renders each connection's health, usage, models, errors and actio
     assert.ok(html.includes(text), `shows ${text}`);
   }
   assert.match(html, /aria-valuenow="42"/);
-  assert.match(html, /<details(?![^>]*\bopen\b)[^>]*data-testid="provider-usage"/, "usage starts collapsed");
   assert.match(html, /href="\/tasks\/t9"/);
   assert.match(html, /href="\/settings\/ai#provider-p1"/, "links to the provider's settings");
   assert.match(html, /<time datetime="/i);
@@ -205,6 +208,119 @@ test("rate-limited and out-of-tokens connections say so, with when it lifts", ()
   assert.match(html, /1 rate-limited/);
   assert.match(html, /Out of tokens/);
   assert.match(html, /Usage limit reached — resets in 1.5h/);
+});
+
+// --- Collapsed and expanded cards --------------------------------------------------------
+
+/** A card's HTML, split at its details panel: what's always visible, and what the button opens. */
+function card(row: ProviderHealthRow, expanded = false) {
+  const html = renderToStaticMarkup(<ProviderHealthCard row={row} now={NOW} defaultExpanded={expanded} />);
+  const at = html.search(/<div [^>]*data-testid="provider-details"/);
+  assert.ok(at > 0, "has a details panel");
+  return { html, visible: html.slice(0, at), details: html.slice(at), panelTag: html.slice(at, html.indexOf(">", at) + 1) };
+}
+const oneRow = (p: Partial<ProviderListEntry> = {}, s: Partial<ProviderHealthStatus> | null = {}, over: Partial<ProviderHealthPayload> = {}) =>
+  buildHealthRows([provider(p)], payload({ cache: { checkedAt: iso(0), results: s ? [status(s)] : [] }, ...over }), NOW)[0];
+
+test("a collapsed card shows the name, health and both usage windows with their reset times", () => {
+  const { visible, panelTag } = card(oneRow({}, {
+    usageMetrics: { five_hour: { utilization: 28, resets_at: iso(3.9 * 3600_000) }, seven_day: { utilization: 80, resets_at: iso(5 * 3600_000) } },
+  }));
+  assert.match(panelTag, / hidden=""/);
+  for (const text of ["Claude Max (Joe)", "Healthy", "5-hour window", "28.0%", "resets in 3.9h", "7-day window", "80.0%", "resets in 5h"]) {
+    assert.ok(visible.includes(text), `shows ${text}`);
+  }
+  // Same colour thresholds as before: green below 60%, amber from 60%, red from 90%.
+  const bars = [...visible.matchAll(/class="h-full rounded-full ([\w-]+)"/g)].map((m) => m[1]);
+  assert.deepEqual(bars, ["bg-status-ok", "bg-status-needs"]);
+  assert.doesNotMatch(visible, /provider-problems/, "no problem, no message");
+});
+
+test("everything else is hidden until the card is expanded", () => {
+  const row = oneRow(
+    { model: "claude-sonnet-x", tierModels: { balanced: "claude-sonnet-x" } },
+    { usageNextRefreshAt: iso(2 * 60_000), usageMetrics: { ...status().usageMetrics!, extra_usage: { is_enabled: true } } },
+    {
+      localUsage: { p1: { fiveHour: null, sevenDay: null } },
+      recentFailures: { p1: [{ taskId: "t9", title: "Broken build", status: "failed", at: iso(-3600_000) }] },
+    },
+  );
+  const moved = ["Claude subscription", "Default", "Enabled", "Updated 1 min ago · next update in 2 min", "Usage credits", "Used by tasks here", "Auth OK", "Liveness OK", "Checked ", "claude-sonnet-x", "Balanced", "Show available models", "Broken build", "Provider settings"];
+  const closed = card(row);
+  assert.match(closed.panelTag, / hidden=""/);
+  const open = card(row, true);
+  assert.doesNotMatch(open.panelTag, /hidden/);
+  for (const text of moved) {
+    assert.ok(!closed.visible.includes(text), `${text} is not shown while collapsed`);
+    assert.ok(open.details.includes(text), `${text} is in the details`);
+  }
+  // The windows are always visible, not repeated in the details.
+  assert.match(open.visible, /5-hour window[\s\S]*7-day window/);
+  assert.doesNotMatch(open.details, /role="meter"/);
+});
+
+test("the expand control is a button that names the connection and its panel", () => {
+  const closed = card(oneRow());
+  const button = closed.visible.match(/<button type="button"[^>]*>[\s\S]*?<\/button>/)?.[0] ?? "";
+  assert.match(button, /aria-expanded="false"/);
+  assert.match(button, /Claude Max \(Joe\)/);
+  assert.match(button, /touch:min-h-11/);
+  const panelId = button.match(/aria-controls="([^"]+)"/)?.[1];
+  assert.ok(panelId && closed.panelTag.includes(`id="${panelId}"`));
+  assert.match(card(oneRow(), true).visible, /aria-expanded="true"/);
+});
+
+test("a problem stays visible while collapsed", () => {
+  const cases: [string, ProviderHealthRow, RegExp][] = [
+    ["rate-limited", oneRow({ throttledUntil: iso(30 * 60_000) }), /Rate-limited right now — lifts in 30m\./],
+    ["signed out", oneRow({}, { authStatus: "missing", livenessStatus: "skipped", healthy: false }), /Not signed in\./],
+    ["login rejected", oneRow({}, { authStatus: "error", authError: "expired", healthy: false }), /Authentication failed\./],
+    ["a run couldn't sign in", oneRow({ authFailedAt: iso(-60_000) }), /Sign-in failed\./],
+    ["failing", oneRow({}, { livenessStatus: "error", livenessError: "boom", healthy: false }), /Liveness check failed\./],
+    ["stale usage", oneRow({}, { usageMetricsAt: iso(-2 * 3600_000) }), /Usage figures may be out of date \(from 2 h ago\)\./],
+    ["no usage loaded", oneRow({}, { usageMetrics: undefined, usageMetricsAt: undefined, usageRateLimited: true }), /Usage figures couldn&#x27;t be loaded\./],
+  ];
+  for (const [name, row, message] of cases) {
+    const { visible, panelTag } = card(row);
+    assert.match(panelTag, / hidden=""/, name);
+    assert.match(visible, message, name);
+  }
+});
+
+test("problems are only named once, and a healthy connection has none", () => {
+  assert.deepEqual(rowProblems(oneRow(), NOW), []);
+  assert.deepEqual(rowProblems(oneRow({}, null), NOW), [], "not checked yet");
+  // Failed tasks belong under Recent errors; they don't mark the connection.
+  assert.deepEqual(rowProblems(oneRow({}, {}, { recentFailures: { p1: [{ taskId: "t", title: "x", status: "failed", at: iso(-1) }] } }), NOW), []);
+  // Signed out: missing usage figures are a consequence, not a second problem.
+  assert.deepEqual(
+    rowProblems(oneRow({ authFailedAt: iso(-1) }, { authStatus: "missing", livenessStatus: "skipped", healthy: false, usageMetrics: undefined }), NOW),
+    [{ tone: "bad", text: "Not signed in." }],
+  );
+  // A rejected login fails the liveness check as well.
+  assert.deepEqual(
+    rowProblems(oneRow({}, { authStatus: "error", authError: "expired", livenessStatus: "error", healthy: false }), NOW),
+    [{ tone: "bad", text: "Authentication failed." }],
+  );
+  // Out of quota with no figures (an API key): still named, without a reset time.
+  assert.deepEqual(
+    rowProblems(oneRow({ type: "api" }, { providerType: "api", healthy: false, usageExhausted: true, livenessStatus: "skipped", usageMetrics: undefined }), NOW),
+    [{ tone: "warn", text: "Usage limit reached." }],
+  );
+});
+
+test("a connection without usage windows shows just its name and status, no empty meters", () => {
+  const row = oneRow({ name: "Team API key", type: "api" }, { providerType: "api", usageMetrics: undefined, usageMetricsAt: undefined });
+  const { html, visible, details } = card(row);
+  assert.match(visible, /Team API key/);
+  assert.match(visible, /Healthy/);
+  assert.doesNotMatch(html, /role="meter"|5-hour window|7-day window/);
+  assert.doesNotMatch(visible, /provider-problems|provider-usage/);
+  assert.match(details, /Anthropic API/);
+
+  // The figures are the provider's own JSON: a null window is left out rather than drawn empty.
+  const partial = oneRow({}, { usageMetrics: { five_hour: null as never, seven_day: { utilization: 10, resets_at: iso(3600_000) } } });
+  assert.deepEqual(usageWindows(partial).map((w) => w.label), ["7-day window"]);
 });
 
 test("empty, error, loading and checks-off states", () => {
