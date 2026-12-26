@@ -72,8 +72,8 @@ describe("docs topics", () => {
 
   it("mcp docs are generated from the tool and prompt definitions passed in", () => {
     const md = renderDocsTopic("mcp", ORIGIN, defs)!.markdown;
-    assert.ok(md.includes("`read_thing` — Title of read_thing (read)"));
-    assert.ok(md.includes("`write_thing` — Title of write_thing (write)"));
+    assert.ok(md.includes("`read_thing`: Title of read_thing (read)"));
+    assert.ok(md.includes("`write_thing`: Title of write_thing (write)"));
     assert.ok(md.includes('| `topic` | "a" \\| "b" | yes | Which one \\| pipes escaped. |'));
     assert.ok(md.includes('| `maybe` | number \\| null |  | Nullable. |'));
     assert.ok(md.includes("`a_prompt`"));

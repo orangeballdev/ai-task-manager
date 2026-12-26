@@ -186,7 +186,7 @@ test("summaries list every affected item", () => {
     { description: "y", repos: [{ url: SAVED[1].url }], autoStart: true },
   ]);
   assert.equal(s.title, "Create 2 tasks and queue them to run");
-  assert.deepEqual(s.lines, ["Rename (api) — api", "y — web"]);
+  assert.deepEqual(s.lines, ["Rename (api): api", "y: web"]);
   assert.equal(s.count, 2);
   assert.equal(s.destructive, false);
 

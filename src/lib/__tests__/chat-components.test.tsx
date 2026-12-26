@@ -29,7 +29,7 @@ const pendingAction = (over: Partial<ChatAction> = {}): ChatAction => ({
   id: "act1",
   toolName: "create_tasks",
   status: "pending",
-  summary: { title: "Create 3 tasks in the backlog", lines: ["Rename CLAUDE.md (api) — api", "Rename CLAUDE.md (web) — web", "Rename CLAUDE.md (infra) — infra"], destructive: false, count: 3 },
+  summary: { title: "Create 3 tasks in the backlog", lines: ["Rename CLAUDE.md (api): api", "Rename CLAUDE.md (web): web", "Rename CLAUDE.md (infra): infra"], destructive: false, count: 3 },
   input: {},
   result: null,
   // Relative to now, so a pending card never reads as expired (assistant-approvals.ts) whenever the suite runs.
@@ -117,7 +117,7 @@ test("a pending bulk action shows its confirmation card after the turn's text", 
   assert.equal(count(html, 'data-testid="confirmation-card"'), 1);
   assert.match(html, /data-status="pending"/);
   assert.match(html, /Create 3 tasks in the backlog/);
-  assert.match(html, /Rename CLAUDE\.md \(infra\) — infra/);
+  assert.match(html, /Rename CLAUDE\.md \(infra\): infra/);
   assert.match(html, /Approve 3/);
   assert.match(html, />Reject</);
   assert.match(html, /Prepared tasks for your approval/);
@@ -131,7 +131,7 @@ test("the card comes after the assistant's reply text, not above it", () => {
   let s = startTurn({ messages: [], actions: [] }, { text: "delete the old ones" });
   s = applyEvent(s, { type: "tool_call", id: "tu1", name: "delete_task", input: { id: "t1" } });
   s = applyEvent(s, { type: "tool_result", id: "tu1", name: "delete_task", isError: false, result: { status: "awaiting_confirmation", actionId: "act1" } });
-  s = applyEvent(s, { type: "confirmation_required", action: pendingAction({ toolName: "delete_task", summary: { title: "Delete task: Old", lines: ["Task t1 — Old"], destructive: true, count: 1 } }) });
+  s = applyEvent(s, { type: "confirmation_required", action: pendingAction({ toolName: "delete_task", summary: { title: "Delete task: Old", lines: ["Task t1: Old"], destructive: true, count: 1 } }) });
   s = applyEvent(s, { type: "text", text: "I've prepared the deletion — a long explanation follows here." });
   s = applyEvent(s, { type: "done", conversationId: "c", stopReason: "end_turn" });
   const html = renderToStaticMarkup(<ChatMessageList messages={s.messages} actions={s.actions} conversationId="c" onDecide={noop} />);
@@ -191,7 +191,7 @@ test("confirmation card states: destructive, executed with links, failed, reject
   );
   assert.match(destructive, /can&#x27;t be undone/);
   assert.match(destructive, /border-status-bad/);
-  assert.match(destructive, /Will delete \/ change — can&#x27;t be undone/);
+  assert.match(destructive, /Will delete \/ change \(can&#x27;t be undone\)/);
   assert.match(destructive, /Task t1/);
 
   const executed = renderToStaticMarkup(

@@ -291,7 +291,7 @@ describe("scope enforcement in the connectors MCP server", () => {
     const call = () => server.handle(rpc("tools/call", { name: "gmail_create_draft", arguments: { to: "a@b.c", subject: "Hi", body: "Body" } })) as Promise<{ result: { isError?: boolean } }>;
     assert.notEqual((await call()).result.isError, true);
     assert.equal(calls.length, 1);
-    assert.match(formatAuditLine(audits[0]), /^Connector write · Gmail · create_draft — draft d1/);
+    assert.match(formatAuditLine(audits[0]), /^Connector write · Gmail · create_draft: draft d1/);
     current = { ...enabled, capabilities: [] };
     assert.equal((await call()).result.isError, true);
     assert.equal(calls.length, 1, "blocked call never reached the API");

@@ -207,7 +207,7 @@ test("rate-limited and out-of-tokens connections say so, with when it lifts", ()
   assert.match(html, /lifts in 30m/);
   assert.match(html, /1 rate-limited/);
   assert.match(html, /Out of tokens/);
-  assert.match(html, /Usage limit reached — resets in 1.5h/);
+  assert.match(html, /Usage limit reached, resets in 1.5h/);
 });
 
 // --- Collapsed and expanded cards --------------------------------------------------------
@@ -272,7 +272,7 @@ test("the expand control is a button that names the connection and its panel", (
 
 test("a problem stays visible while collapsed", () => {
   const cases: [string, ProviderHealthRow, RegExp][] = [
-    ["rate-limited", oneRow({ throttledUntil: iso(30 * 60_000) }), /Rate-limited right now — lifts in 30m\./],
+    ["rate-limited", oneRow({ throttledUntil: iso(30 * 60_000) }), /Rate-limited right now, lifts in 30m\./],
     ["signed out", oneRow({}, { authStatus: "missing", livenessStatus: "skipped", healthy: false }), /Not signed in\./],
     ["login rejected", oneRow({}, { authStatus: "error", authError: "expired", healthy: false }), /Authentication failed\./],
     ["a run couldn't sign in", oneRow({ authFailedAt: iso(-60_000) }), /Sign-in failed\./],

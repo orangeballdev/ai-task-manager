@@ -77,7 +77,7 @@ describe("deleting an agent's tasks", () => {
         triage: async (text) => { summary = text; return { text: '{"work":false,"reason":"none"}', model: "m", inputTokens: 0, outputTokens: 0, cost: 0 }; },
         readActions: () => null,
       });
-      assert.match(summary, /Document \/users \(completed, approved by the user, changes requested 1×, task since deleted, .*\) — Wrote the users page\./);
+      assert.match(summary, /Document \/users \(completed, approved by the user, changes requested 1×, task since deleted, .*\) · Wrote the users page\./);
       assert.match(summary, /Nice table/);
       assert.doesNotMatch(summary, /Agent cycle: a/);
     });

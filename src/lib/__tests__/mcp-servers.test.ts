@@ -257,7 +257,7 @@ describe("connection test helpers", () => {
 
   it("summarises success and detects connection changes", () => {
     assert.equal(describeTestSuccess({ serverName: "social", serverVersion: "1.2", tools: ["a"] }),
-      "Connected and authenticated — social 1.2 offers 1 tool.");
+      "Connected and authenticated. social 1.2 offers 1 tool.");
     assert.equal(isMcpTestStatus("connected"), true);
     assert.equal(isMcpTestStatus("nope"), false);
     const conn = { transport: "http", command: null, args: "[]", env: "{}", url: "https://a", headers: "{}", authType: "none" as const, oauthClientId: null };

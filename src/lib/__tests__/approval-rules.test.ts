@@ -160,7 +160,7 @@ describe("evaluateRules", () => {
 describe("describeRule", () => {
   it("names the scope and what it does", () => {
     assert.equal(describeRule(rule({ action: "cost_over", config: { usd: 5 } })), "Global rule: tasks estimated over $5.00 need approval");
-    assert.match(describeRule(rule({ action: "public_post", scope: "agent", agentId: "a1", note: "brand" }), "Social bot"), /^Agent rule \(Social bot\): posting publicly needs approval — brand$/);
+    assert.match(describeRule(rule({ action: "public_post", scope: "agent", agentId: "a1", note: "brand" }), "Social bot"), /^Agent rule \(Social bot\): posting publicly needs approval · brand$/);
   });
 });
 

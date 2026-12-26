@@ -90,8 +90,8 @@ describe("cycle summary: feedback on recent outcomes", () => {
   });
 
   it("shows dismiss reasons on recent decisions", () => {
-    const s = buildCycleSummary(summaryInput({ recentDecisions: [{ title: "Rewrite the README", status: "dismissed", reason: "Wrong topic — we only document the API" }] }));
-    assert.match(s, /Rewrite the README: dismissed — "Wrong topic — we only document the API"/);
+    const s = buildCycleSummary(summaryInput({ recentDecisions: [{ title: "Rewrite the README", status: "dismissed", reason: "Wrong topic: we only document the API" }] }));
+    assert.match(s, /Rewrite the README: dismissed · "Wrong topic: we only document the API"/);
   });
 
   it("knows a PR is merged only when every stored PR says so", () => {
@@ -107,12 +107,13 @@ describe("quick dismiss reasons", () => {
     assert.deepEqual([...DISMISS_QUICK_REASONS], ["Wrong topic", "Not worth it", "Already done", "Wrong timing"]);
     assert.equal(composeDismissReason(null, ""), null, "no reason at all stays possible (one click)");
     assert.equal(composeDismissReason("Wrong topic", ""), "Wrong topic");
-    assert.equal(composeDismissReason("Wrong timing", "  after the release "), "Wrong timing — after the release");
+    assert.equal(composeDismissReason("Wrong timing", "  after the release "), "Wrong timing: after the release");
     assert.equal(composeDismissReason(null, "We pin it on purpose"), "We pin it on purpose");
     assert.equal(composeDismissReason("Made up", "x"), "x", "unknown quick reasons are ignored");
     assert.equal(composeDismissReason("Already done", "already done in #12"), "already done in #12");
     assert.ok((composeDismissReason("Not worth it", "y".repeat(500)) ?? "").length <= 300);
-    assert.deepEqual(splitDismissReason("Wrong timing — after the release"), { quick: "Wrong timing", text: "after the release" });
+    assert.deepEqual(splitDismissReason("Wrong timing: after the release"), { quick: "Wrong timing", text: "after the release" });
+    assert.deepEqual(splitDismissReason("Wrong timing — after the release"), { quick: "Wrong timing", text: "after the release" }, "reasons stored with the old separator still split");
     assert.deepEqual(splitDismissReason("Not worth it"), { quick: "Not worth it", text: "" });
     assert.deepEqual(splitDismissReason("Other words"), { quick: null, text: "Other words" });
   });

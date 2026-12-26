@@ -287,9 +287,9 @@ describe("platform assistant", () => {
     assert.equal(confirm.action.status, "pending");
     assert.equal(confirm.action.summary?.count, 3);
     assert.deepEqual(confirm.action.summary?.lines, [
-      "Rename CLAUDE.md to AGENTS.md (api) — api",
-      "Rename CLAUDE.md to AGENTS.md (web) — web",
-      "Rename CLAUDE.md to AGENTS.md (infra) — infra",
+      "Rename CLAUDE.md to AGENTS.md (api): api",
+      "Rename CLAUDE.md to AGENTS.md (web): web",
+      "Rename CLAUDE.md to AGENTS.md (infra): infra",
     ]);
     assert.equal(await prisma.task.count(), 0, "nothing is created before the user approves");
 

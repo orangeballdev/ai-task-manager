@@ -372,7 +372,7 @@ function chatRow(p: Partial<InboxChatActionRow> = {}): InboxChatActionRow {
     id: "act1",
     toolName: "delete_task",
     input: { id: "t1" },
-    summary: { title: "Delete task: Document billing", lines: ["Task t1 — Document billing"], destructive: true, count: 1 },
+    summary: { title: "Delete task: Document billing", lines: ["Task t1: Document billing"], destructive: true, count: 1 },
     createdAt: new Date("2026-12-21T14:00:00Z"),
     conversation: { id: "conv 1", title: "Clean up the backlog", source: "app" },
     ...p,
@@ -387,8 +387,8 @@ describe("chat_action items (pending assistant-chat actions)", () => {
     assert.equal(it0.type, "approval");
     assert.equal(KIND_TYPE.chat_action, "approval");
     assert.equal(it0.title, "Delete task: Document billing");
-    assert.match(it0.summary, /Task t1 — Document billing\. From “Clean up the backlog”/);
-    assert.match(it0.body ?? "", /can't be undone[\s\S]*- Task t1 — Document billing/);
+    assert.match(it0.summary, /Task t1: Document billing\. From “Clean up the backlog”/);
+    assert.match(it0.body ?? "", /can't be undone[\s\S]*- Task t1: Document billing/);
     assert.equal(it0.destructive, true);
     assert.equal(it0.tone, "bad");
     assert.equal(it0.tag, "Chat action · can't be undone");
@@ -408,12 +408,12 @@ describe("chat_action items (pending assistant-chat actions)", () => {
   it("a bulk create says how many, and isn't destructive", () => {
     const it0 = chatActionItem(chatRow({
       toolName: "create_tasks",
-      summary: { title: "Create 3 tasks in the backlog", lines: ["A — api", "B — web", "C — api", "D"], destructive: false, count: 3 },
+      summary: { title: "Create 3 tasks in the backlog", lines: ["A: api", "B: web", "C: api", "D"], destructive: false, count: 3 },
     }));
     assert.equal(it0.actions.primary?.label, "Approve 3");
     assert.equal(it0.destructive, false);
     assert.equal(it0.tone, "needs");
-    assert.match(it0.summary, /A — api · B — web · C — api · \+1 more/);
+    assert.match(it0.summary, /A: api · B: web · C: api · \+1 more/);
     // No summary stored: the tool name stands in.
     assert.equal(chatActionItem(chatRow({ summary: null })).title, "delete_task");
   });

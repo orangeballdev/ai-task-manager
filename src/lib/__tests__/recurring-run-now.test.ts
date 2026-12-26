@@ -228,7 +228,7 @@ describe("startTask on ordinary tasks", () => {
     const mcp = await call("start_task", { id: task.id });
     assert.equal(mcp.data.createdRun, undefined);
     assert.equal(mcp.data.fromRecurringTemplate, undefined);
-    assert.equal(mcp.data.message, "Task queued — the worker will pick it up shortly.");
+    assert.equal(mcp.data.message, "Task queued. The worker will pick it up shortly.");
   });
 
   it("keeps refusing running, review-only and unknown tasks", async () => {

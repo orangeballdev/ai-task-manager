@@ -21,7 +21,7 @@ const SOURCE = {
     "Run the cURL snippet.",
     "## Tools reference",
     "### Read tools",
-    "#### `get_task` — Get a task (read)",
+    "#### `get_task`: Get a task (read)",
     "| Argument | Type |",
     "| --- | --- |",
     "| `id` | string \\| null |",
@@ -39,7 +39,7 @@ describe("buildDocsSearchIndex", () => {
   const index = buildDocsSearchIndex([SOURCE]);
 
   it("splits at headings, ignoring ones inside code fences", () => {
-    assert.deepEqual(index.map((e) => e.title), ["MCP server", "Setup", "Check it works", "Tools reference", "Read tools", "get_task — Get a task (read)"]);
+    assert.deepEqual(index.map((e) => e.title), ["MCP server", "Setup", "Check it works", "Tools reference", "Read tools", "get_task: Get a task (read)"]);
     assert.ok(index[1].text.includes("# not a heading"));
   });
 
@@ -50,7 +50,7 @@ describe("buildDocsSearchIndex", () => {
   });
 
   it("uses a sub-section's own anchor when it has one, falling back to its parent's", () => {
-    const sub = buildDocsSearchIndex([{ ...SOURCE, subAnchors: { "Read tools": "tools-read", "`get_task` — Get a task (read)": "tool-get_task" } }]);
+    const sub = buildDocsSearchIndex([{ ...SOURCE, subAnchors: { "Read tools": "tools-read", "`get_task`: Get a task (read)": "tool-get_task" } }]);
     assert.deepEqual(sub.map((e) => e.anchor), ["overview", "setup", "setup", "tools", "tools-read", "tool-get_task"]);
     const resets = buildDocsSearchIndex([{ ...SOURCE, markdown: `${SOURCE.markdown}\n## Setup\n### Other`, subAnchors: { "Read tools": "tools-read" } }]);
     assert.deepEqual(resets.slice(-2).map((e) => e.anchor), ["setup", "setup"]);
@@ -73,7 +73,7 @@ describe("searchDocs", () => {
     const results = searchDocs(index, "token");
     assert.equal(results[0].entry.title, "Setup");
     const titleHit = searchDocs(index, "get_task");
-    assert.equal(titleHit[0].entry.title, "get_task — Get a task (read)");
+    assert.equal(titleHit[0].entry.title, "get_task: Get a task (read)");
   });
 
   it("requires every term to match, case-insensitively", () => {

@@ -172,7 +172,7 @@ test("chat rows name the server and the tool", () => {
   assert.equal(toolCallLabel({ name: CALL_CONNECTED_TOOL, status: "error", input }), "Using get_stats on analytics failed");
   assert.equal(
     toolCallLabel({ name: CALL_CONNECTED_TOOL, status: "done", input, result: { isError: false, tasks: [], awaitingActionId: "a1" } as never }),
-    "Using get_stats on analytics — waiting for your approval",
+    "Using get_stats on analytics, waiting for your approval",
   );
   assert.equal(toolCallLabel({ name: LIST_CONNECTED_TOOLS, status: "done", input: { server: "analytics" } }), "Looked up tools on analytics");
   assert.equal(toolCallLabel({ name: LIST_CONNECTED_TOOLS, status: "done", input: {} }), "Looked up connected servers");

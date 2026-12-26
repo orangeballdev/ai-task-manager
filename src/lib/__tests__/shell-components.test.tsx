@@ -53,7 +53,7 @@ const rail = (over: Partial<IconRailProps> = {}) =>
 
 test("the icon rail labels every item and gives it a tooltip", () => {
   const html = rail({ active: "tasks" });
-  for (const label of ["Search", "Inbox — 7 need you", "Assistant", "Task board, 38 tasks", "Agents", "Files", "Skills", "Repositories", "Vault", "Analytics", "Teams", "Webhooks", "New task"]) {
+  for (const label of ["Search", "Inbox, 7 need you", "Assistant", "Task board, 38 tasks", "Agents", "Files", "Skills", "Repositories", "Vault", "Analytics", "Teams", "Webhooks", "New task"]) {
     assert.ok(html.includes(`aria-label="${label}"`), label);
   }
   assert.match(html, /data-tip="Search  ⌘K"/);
@@ -84,13 +84,13 @@ test("the rail is the only nav bar", () => {
 
 test("pending suggestions get their own item only while there are some", () => {
   const html = rail({ pendingSuggestions: 2 });
-  assert.match(html, /aria-label="Suggested rules — 2 suggested"/);
+  assert.match(html, /aria-label="Suggested rules, 2 suggested"/);
   assert.doesNotMatch(html, /href="\/suggested-tasks"/);
 });
 
 test("the Agents item counts the agents that need the user", () => {
   const agent = { id: "a1", name: "Obi Developer", href: "/agents/a1", initials: "OD", avatarBg: "#d9e6ff", avatarFg: "#2c4f9e", statusLabel: "Blocked", tone: "blocked" as const, needsYou: true };
-  assert.match(rail({ data: data({ agents: [agent, { ...agent, id: "a2", needsYou: false }] }) }), /aria-label="Agents — 1 needs you"/);
+  assert.match(rail({ data: data({ agents: [agent, { ...agent, id: "a2", needsYou: false }] }) }), /aria-label="Agents, 1 needs you"/);
 });
 
 test("the page header shows the title and a drawer button wired to the drawer", () => {
@@ -112,16 +112,16 @@ test("pending chat approvals: a count on Assistant, linking to the chat — not 
   const withApprovals = data({ chatApprovals: { count: 2, href: "/chat?c=c1" } });
   const html = rail({ data: withApprovals });
   assert.match(html, /href="\/chat\?c=c1"/);
-  assert.match(html, /aria-label="Assistant — 2 actions waiting for approval"/);
+  assert.match(html, /aria-label="Assistant, 2 actions waiting for approval"/);
   assert.doesNotMatch(rail({ data: withApprovals, active: "chat" }), /waiting for approval/);
   assert.doesNotMatch(rail({ data: data({ chatApprovals: { count: 0, href: "/chat" } }) }), /waiting for approval/);
 });
 
 test("the Inbox badge shows the unread count (opened items stay in the Inbox without nagging)", () => {
-  assert.match(rail({ data: data({ inboxUnread: 3 }) }), /aria-label="Inbox — 3 unread"/);
+  assert.match(rail({ data: data({ inboxUnread: 3 }) }), /aria-label="Inbox, 3 unread"/);
   assert.match(rail({ data: data({ inboxUnread: 0 }) }), /aria-label="Inbox"/);
   // An older server without the field: the total.
-  assert.match(rail(), /aria-label="Inbox — 7 need you"/);
+  assert.match(rail(), /aria-label="Inbox, 7 need you"/);
 });
 
 // --- The "You" menu --------------------------------------------------------------------
@@ -154,7 +154,7 @@ test("the You menu contains Provider health, Docs, Help and Settings", () => {
   assert.equal(byId.help.action, "help");
   assert.equal(byId.settings.href, "/settings");
   // The trigger is labelled for screen readers.
-  assert.match(railWith({}), /data-testid="you-menu-trigger"[^>]*aria-label="You — account and help menu"|aria-label="You — account and help menu"[^>]*data-testid="you-menu-trigger"/);
+  assert.match(railWith({}), /data-testid="you-menu-trigger"[^>]*aria-label="You: account and help menu"|aria-label="You: account and help menu"[^>]*data-testid="you-menu-trigger"/);
 });
 
 test("Sign in / Sign out and account items appear only when sign-in is on", () => {
@@ -192,7 +192,7 @@ test("an unhealthy or rate-limited provider shows on the You item and the menu i
 
   const bad = railWith({ health: { tone: "bad", title: "2 providers unhealthy" } });
   assert.match(bad, /data-testid="you-alert" data-tone="bad"/);
-  assert.match(bad, /aria-label="You — account and help menu\. 2 providers unhealthy"/);
+  assert.match(bad, /aria-label="You: account and help menu\. 2 providers unhealthy"/);
   assert.doesNotMatch(railWith({ health: { tone: "ok", title: "All providers healthy" } }), /you-alert/);
   assert.doesNotMatch(railWith({}), /you-alert/);
   assert.match(railWith({ health: { tone: "warn", title: "Usage limit reached" } }), /data-tone="warn"/);

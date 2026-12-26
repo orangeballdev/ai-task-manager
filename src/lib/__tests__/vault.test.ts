@@ -281,8 +281,8 @@ describe("injection plan", () => {
     assert.equal(by.empty.kind === "skip" && by.empty.outcome, "no_value");
     assert.equal(by["zz-dupe"].kind === "skip" && by["zz-dupe"].outcome, "env_conflict");
     const line = describeInjection(plan);
-    assert.match(line, /^Vault — stripe-live as \$STRIPE_API_KEY \(task\)/);
-    assert.match(line, /rejected — access was rejected/);
+    assert.match(line, /^Vault: stripe-live as \$STRIPE_API_KEY \(task\)/);
+    assert.match(line, /rejected \(access was rejected/);
   });
 });
 
