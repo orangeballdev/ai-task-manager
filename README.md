@@ -1,4 +1,4 @@
-# Claude Task Manager
+# AI Task Manager
 
 **Website & docs: [aitaskmanager.orangeball.dev](https://aitaskmanager.orangeball.dev/)**
 

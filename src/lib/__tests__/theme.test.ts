@@ -80,14 +80,20 @@ test("the light-theme contrast fixes don't apply in dark mode", () => {
   for (const r of rules) assert.match(r, /^html:not\(\.dark\) /, r);
 });
 
+test("the chat's brand buttons are readable in both themes", () => {
+  // The send button and the New chat badge: text-primary-foreground on bg-brand.
+  assert.ok(contrast(light["--primary-foreground"], light["--duet-brand"]) >= 4.5);
+  assert.equal(dark["--primary-foreground"], "var(--duet-main)");
+  assert.ok(contrast(dark["--duet-main"], dark["--duet-brand"]) >= 4.5);
+});
+
 test("the chat uses theme tokens, not hard-coded colours", () => {
   // Allowed: overlays drawn on top of media (a play button on a video frame, the HTML preview's
   // own white page) and the decorative video card in the hero illustration.
   const allowed = [/bg-white\/90 text-\[#222\]/, /overflow-hidden bg-white">/, /#8fd0e6|#3d8fb3|#1d5f80/, /text-white \[text-shadow/];
-  for (const file of ["src/components/chat/ChatApp.tsx", "src/components/chat/ChatComposer.tsx", "src/components/chat/ChatSidebar.tsx"]) {
+  for (const file of ["src/components/chat/ChatApp.tsx", "src/components/chat/ChatComposer.tsx", "src/components/chat/ChatSidebar.tsx", "src/components/chat/ChatMessages.tsx", "src/components/chat/AssistantMark.tsx"]) {
     for (const line of read(file).split("\n")) {
-      // The chat's Claude-orange accents (#c96442, #b85a3b, #d97757) work on both themes.
-      if (!/bg-white|text-\[#(?!d97757)|bg-\[#(?!c96442|b85a3b|d97757)|bg-black\/\[/.test(line)) continue;
+      if (!/bg-white|(?:text|bg|border)-\[#|bg-black\/\[/.test(line)) continue;
       assert.ok(allowed.some((a) => a.test(line)), `${file}: ${line.trim().slice(0, 120)}`);
     }
   }

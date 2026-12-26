@@ -1,6 +1,6 @@
 // The platform assistant — pure half.
 //
-// A Claude tool-calling chat that drives the app for the signed-in user with the MCP
+// A tool-calling chat that drives the app for the signed-in user with the MCP
 // server's own tools (tasks, logs, output files, Files, saved repositories, teams, skills,
 // docs), plus create_tasks for one task per repository on requests like "rename CLAUDE.md
 // to AGENTS.md on all my repos". src/lib/assistant-tools.ts builds the tool list from

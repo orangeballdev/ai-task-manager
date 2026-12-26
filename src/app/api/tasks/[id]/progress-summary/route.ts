@@ -15,7 +15,7 @@ import {
 import { traceLlmCall } from "@/lib/gen-ai-otel";
 import { claudeEntrypointEnv } from "@/lib/claude-entrypoint";
 
-const PROGRESS_SYSTEM = `You are a progress-reporting assistant for an AI agent execution system. A Claude AI agent is currently running a task. Analyze the task description and execution logs so far, then produce a concise progress update.
+const PROGRESS_SYSTEM = `You are a progress-reporting assistant for an AI agent execution system. An AI agent is currently running a task. Analyze the task description and execution logs so far, then produce a concise progress update.
 
 Format your response with these exact headings (use **bold** markdown):
 

@@ -1,5 +1,5 @@
 "use client";
-// The Chat page (/chat): a Claude-style chat with the platform assistant
+// The Chat page (/chat): a chat with the platform assistant
 // (/api/assistant, src/lib/assistant.ts). Conversation list on the left; the selected
 // conversation streams in the middle, with tool activity, created-task links and
 // Approve / Reject cards for bulk or destructive actions; files can be attached to a
@@ -68,7 +68,7 @@ import { ChatQueue } from "./ChatQueue";
 import { ChatSidebar } from "./ChatSidebar";
 import { ChatMessageList, attachmentUrl } from "./ChatMessages";
 import { ChatComposer, type ComposerAttachment } from "./ChatComposer";
-import { ClaudeSpark } from "./ClaudeSpark";
+import { AssistantMark } from "./AssistantMark";
 import { ChatModelPicker, useChatModelChoice } from "./ChatModelPicker";
 import { PendingApprovalsBar, PendingSendHint } from "./PendingApprovalsBanner";
 
@@ -98,7 +98,7 @@ const CHAT_COLUMN_CLASS = "w-full";
 
 const SUGGESTIONS = [
   "What failed in the last day, and why?",
-  "Rename CLAUDE.md to AGENTS.md on all my repositories",
+  "Update outdated dependencies on all my repositories",
   "Summarize the tasks waiting for review",
 ];
 
@@ -1119,7 +1119,7 @@ export function ChatApp() {
         {empty ? (
           <div className="flex flex-1 flex-col items-center justify-center overflow-y-auto px-4 py-8">
             <h2 className="mb-8 flex items-center gap-3 text-center text-2xl sm:text-3xl font-medium tracking-tight text-foreground">
-              <ClaudeSpark className="size-7 sm:size-8" />
+              <AssistantMark className="size-7 sm:size-8" />
               What should we get done?
             </h2>
             <div className="w-full">{composer}</div>

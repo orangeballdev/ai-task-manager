@@ -114,7 +114,7 @@ function ConversationRow({
       )}
       {c.pendingActions > 0 && (
         <span
-          className="mr-1 shrink-0 rounded-full bg-[#d97757]/20 px-1.5 text-[10px] font-medium text-[#d97757]"
+          className="mr-1 shrink-0 rounded-full bg-status-needs-bg px-1.5 text-[10px] font-medium text-status-needs"
           title={`${c.pendingActions} action(s) waiting for your approval`}
         >
           {c.pendingActions}
@@ -257,7 +257,7 @@ export function ChatSidebar({
             onClick={onNew}
             className="flex touch:min-h-11 flex-1 items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium text-foreground hover:bg-muted transition-colors"
           >
-            <span className="flex size-6 items-center justify-center rounded-full bg-[#c96442] text-white">
+            <span className="flex size-6 items-center justify-center rounded-full bg-brand text-primary-foreground">
               <MessageSquarePlus className="size-3.5" />
             </span>
             New chat

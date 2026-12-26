@@ -3,6 +3,8 @@
 // the composer and the sidebar show for a given state. No browser needed.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ChatMessageList, AttachmentChip, ToolCallRow } from "@/components/chat/ChatMessages";
 import { ConfirmationCard, ConfirmationGroup } from "@/components/chat/ConfirmationCard";
@@ -10,6 +12,7 @@ import { ChatComposer, canSend, composerFiles, type ComposerAttachment } from "@
 import { ChatModelPicker, chatPickerLabels, type ChatModelOptions } from "@/components/chat/ChatModelPicker";
 import { ChatSidebar } from "@/components/chat/ChatSidebar";
 import { TaskLinks } from "@/components/chat/TaskLinks";
+import { AssistantMark } from "@/components/chat/AssistantMark";
 import { ChatQueue } from "@/components/chat/ChatQueue";
 import { PendingApprovalsBar, PendingSendHint } from "@/components/chat/PendingApprovalsBanner";
 import { pendingBanner, pendingSendHint } from "@/lib/assistant-approvals";
@@ -74,6 +77,26 @@ test("a streaming turn shows the thinking indicator until text arrives", () => {
   const s = startTurn({ messages: [], actions: [] }, { text: "hi" });
   const html = renderToStaticMarkup(<ChatMessageList messages={s.messages} actions={[]} conversationId="c" />);
   assert.match(html, /Thinking…/);
+  // The indicator is the app's own mark.
+  assert.match(html, /data-testid="assistant-mark"/);
+});
+
+test("the assistant's mark is the app logo's glyph in the theme's brand colour", () => {
+  const html = renderToStaticMarkup(<AssistantMark className="size-7" />);
+  assert.match(html, /lucide-bot/);
+  assert.match(html, /size-7[^"]*text-brand/);
+  assert.match(html, /aria-hidden="true"/);
+});
+
+test("the chat's own UI names no provider", () => {
+  // Sources, minus comments and imports. ChatModelPicker is left out: it names real providers.
+  for (const file of ["ChatApp", "ChatComposer", "ChatMessages", "ChatSidebar", "ChatQueue", "ConfirmationCard", "PendingApprovalsBanner", "TaskLinks", "AssistantMark"]) {
+    const lines = readFileSync(join(process.cwd(), "src/components/chat", `${file}.tsx`), "utf8").split("\n");
+    for (const line of lines) {
+      if (/^\s*(\/\/|\/?\*|import )/.test(line)) continue;
+      assert.doesNotMatch(line, /claude|anthropic|chatgpt|openai|gemini|#d97757|#c96442|#b85a3b/i, `${file}: ${line.trim()}`);
+    }
+  }
 });
 
 test("a turn error is shown as an alert", () => {

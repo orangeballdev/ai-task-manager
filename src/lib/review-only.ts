@@ -1,7 +1,7 @@
 // Review-only tickets — the pure half (unit-tested in __tests__/review-only.test.ts).
 //
 // A review-only task is a reminder to review work that was done somewhere else: a
-// commit pushed by hand, or by another Claude session. It is created straight into
+// commit pushed by hand, or by another agent session. It is created straight into
 // the In Review column (status "completed" + reviewStatus "in_review") and never
 // runs: the worker's pick-up query excludes `reviewOnly` tasks (see
 // runnableTaskWhere() below) and every path that would re-queue a task refuses one

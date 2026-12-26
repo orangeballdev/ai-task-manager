@@ -94,7 +94,7 @@ export type MessageOutcome =
 export type DecisionOutcome = "invalid" | "not_found" | "not_allowed" | "stale" | "already_decided" | "decided" | "failed";
 
 const HELP_TEXT =
-  "Hi! Ask me anything about your tasks, or tell me what you'd like done — e.g. _\"fix the flaky login test in api\"_ or _\"rename CLAUDE.md to AGENTS.md on all my repos\"_. Reply in this thread to follow up.";
+  "Hi! Ask me anything about your tasks, or tell me what you'd like done — e.g. _\"fix the flaky login test in api\"_ or _\"update outdated dependencies on all my repos\"_. Reply in this thread to follow up.";
 
 async function quietly(fn: () => Promise<unknown>, log?: BridgeDeps["log"], what = "slack call") {
   try {

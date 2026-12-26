@@ -106,7 +106,7 @@ export const MCP_USE_CASES: { id: string; title: string; intro: string; prompts:
     title: "Review work done elsewhere",
     intro:
       "create_task with reviewOnly: true makes a review-only ticket: a reminder to review work that was already done " +
-      "somewhere else, such as a commit pushed by hand or from another Claude session. It goes straight to In Review, " +
+      "somewhere else, such as a commit pushed by hand or from another agent session. It goes straight to In Review, " +
       "never runs an agent and spends no tokens. The description says what to review and why (e.g. the commit message); " +
       "reviewMetadata holds the repo (a saved repo or any Git URL), branch, commit SHAs (7–40 hex chars, stored as given) " +
       "and an optional PR link, all optional and editable later with update_task. list_tasks finds it by commit SHA or PR URL. " +

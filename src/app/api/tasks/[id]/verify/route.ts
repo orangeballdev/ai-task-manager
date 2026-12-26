@@ -15,7 +15,7 @@ import {
 import { traceLlmCall } from "@/lib/gen-ai-otel";
 import { claudeEntrypointEnv } from "@/lib/claude-entrypoint";
 
-const VERIFY_SYSTEM = `You are a task-completion verifier for an AI agent execution system. A Claude AI agent ran a task and marked it as completed. Your job is to assess whether the task objectives were actually fulfilled based on the task description and execution logs.
+const VERIFY_SYSTEM = `You are a task-completion verifier for an AI agent execution system. An AI agent ran a task and marked it as completed. Your job is to assess whether the task objectives were actually fulfilled based on the task description and execution logs.
 
 Format your response with these exact headings (use **bold** markdown):
 

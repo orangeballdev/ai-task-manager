@@ -71,7 +71,7 @@ export default function SetupPage() {
     <div className="w-full">
       <div className="mb-8">
         <h1 className="text-2xl font-bold">Setup Guide</h1>
-        <p className="text-zinc-400 mt-1">Follow these steps to configure Claude Task Manager.</p>
+        <p className="text-zinc-400 mt-1">Follow these steps to configure AI Task Manager.</p>
         {allDone && (
           <div className="mt-3 bg-green-900/30 border border-green-700 rounded-lg px-4 py-2 text-green-400 text-sm">
             Core setup complete! You&apos;re ready to run tasks.

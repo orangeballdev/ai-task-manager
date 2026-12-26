@@ -473,7 +473,7 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
       "model, labels, budgets, allowSubtasks, the push/PR choice and the clone branch) takes that repo's default; " +
       "a field you send always wins.\n\n" +
       "Review-only tickets: pass `reviewOnly: true` to create a reminder to review work done somewhere else " +
-      "(a commit pushed by hand, another Claude session) instead of an agent task. It goes straight to In Review " +
+      "(a commit pushed by hand, another agent session) instead of an agent task. It goes straight to In Review " +
       "(`status: 'completed'`, `reviewStatus: 'in_review'`), the worker never picks it up and it spends no tokens. " +
       "The description says what to review and why (e.g. the commit message); attach what to look at in " +
       "`reviewMetadata`. Run options (`repos`, `autoStart: false`, schedules, teams, dependencies, subtasks) are " +

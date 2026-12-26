@@ -611,7 +611,7 @@ export async function testOtelExport(config: OtelConfig, dest: OtelDestination, 
       provider.getLogger(SCOPE).emit({
         severityNumber: SeverityNumber.INFO,
         severityText: "INFO",
-        body: "OpenTelemetry test log from Claude Task Manager",
+        body: "OpenTelemetry test log from AI Task Manager",
         attributes: attrs,
       });
       await provider.forceFlush();

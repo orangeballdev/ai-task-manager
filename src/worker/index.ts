@@ -2414,7 +2414,7 @@ async function runTaskOnce(taskId: string) {
               // A task the GitHub integration created from an issue closes it when merged.
               const issue = await issueForTask(taskId).catch(() => null);
               const prBody = [
-                `This PR was created automatically by Claude Task Manager.\n\nTask: ${task.title}\n\n${task.description}`,
+                `This PR was created automatically by AI Task Manager.\n\nTask: ${task.title}\n\n${task.description}`,
                 resultForPR ? `## Result\n\n${resultForPR}` : "",
                 prTestPlan ? `## Test Plan\n\n${prTestPlan}` : "",
                 issue && issue.repoUrl === repo.url ? closingLine(issue.issueNumber) : "",

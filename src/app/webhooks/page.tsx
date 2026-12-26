@@ -936,11 +936,11 @@ export default function WebhooksPage() {
                 </div>
                 <div>
                   <Label htmlFor="wh-desc">Task Description {form.mode === "pr_review" && <span className="text-muted-foreground font-normal">(optional)</span>}</Label>
-                  <Textarea id="wh-desc" rows={5} value={form.taskDescription} onChange={(e) => setForm((f) => ({ ...f, taskDescription: e.target.value }))} placeholder="Describe what Claude should do. Use {{body.field}} to include payload values." className="mt-1 text-sm" />
+                  <Textarea id="wh-desc" rows={5} value={form.taskDescription} onChange={(e) => setForm((f) => ({ ...f, taskDescription: e.target.value }))} placeholder="Describe what the agent should do. Use {{body.field}} to include payload values." className="mt-1 text-sm" />
                 </div>
                 <div>
                   <Label htmlFor="wh-ctx">Task Context <span className="text-muted-foreground font-normal">(optional)</span></Label>
-                  <Textarea id="wh-ctx" rows={3} value={form.taskContext} onChange={(e) => setForm((f) => ({ ...f, taskContext: e.target.value }))} placeholder="Additional context or API endpoints Claude may need." className="mt-1 text-sm" />
+                  <Textarea id="wh-ctx" rows={3} value={form.taskContext} onChange={(e) => setForm((f) => ({ ...f, taskContext: e.target.value }))} placeholder="Additional context or API endpoints the agent may need." className="mt-1 text-sm" />
                 </div>
               </div>
             </div>

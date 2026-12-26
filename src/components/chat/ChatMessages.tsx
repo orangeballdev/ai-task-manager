@@ -13,7 +13,7 @@ import { formatBytes } from "@/lib/assistant-attachments";
 import { ConfirmationCard, ConfirmationGroup } from "./ConfirmationCard";
 import { actionsForTurn } from "@/lib/assistant-approvals";
 import { TaskLinks } from "./TaskLinks";
-import { ClaudeSpark } from "./ClaudeSpark";
+import { AssistantMark } from "./AssistantMark";
 
 export function attachmentUrl(conversationId: string, attachmentId: string): string {
   return `/api/assistant/conversations/${encodeURIComponent(conversationId)}/attachments/${encodeURIComponent(attachmentId)}`;
@@ -43,7 +43,7 @@ export function AttachmentChip({
     <>
       <span
         className={`flex size-9 shrink-0 items-center justify-center rounded-lg ${
-          status === "error" ? "bg-red-500/15 text-red-400" : isImage ? "bg-sky-500/15 text-sky-400" : "bg-[#d97757]/15 text-[#d97757]"
+          status === "error" ? "bg-red-500/15 text-red-400" : isImage ? "bg-sky-500/15 text-sky-400" : "bg-brand/15 text-brand"
         }`}
       >
         {status === "uploading" ? (
@@ -254,7 +254,7 @@ function AssistantMessage({
       <TurnApprovals actions={turnActions} onDecide={onDecide} onDecideAll={onDecideAll} decidingIds={decidingIds} busy={busy} highlightedId={highlightedId} />
       {message.streaming && (
         <div className="mt-2 flex items-center gap-2 text-sm text-muted-foreground" aria-live="polite">
-          <ClaudeSpark className="size-5 animate-pulse" />
+          <AssistantMark className="size-5 animate-pulse" />
           {empty && <span>Thinking…</span>}
         </div>
       )}

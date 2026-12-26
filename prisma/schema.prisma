@@ -303,7 +303,7 @@ model Task {
   // worker can't fan out recursively. See src/lib/subtasks.ts.
   allowSubtasks         Boolean   @default(false)
   // Review-only ticket: created straight into In Review as a reminder to review work
-  // done elsewhere (a hand-pushed commit, another Claude session). It never runs —
+  // done elsewhere (a hand-pushed commit, another agent session). It never runs —
   // the worker's pick-up query excludes it and every re-queue path refuses it — and
   // is created as status "completed" + reviewStatus "in_review". See src/lib/review-only.ts.
   reviewOnly            Boolean   @default(false)

@@ -20,6 +20,21 @@ test("legacy PR summaries are reworded when the task has no PR", () => {
   assert.doesNotMatch(shown, /\bPR\b/);
 });
 
+test("summaries name the app, not a provider, including ones stored under the old name", () => {
+  for (const isPR of [true, false]) {
+    const current = buildChangesSummary("Fix bug", "agent/x", isPR);
+    assert.match(current, /by AI Task Manager\./);
+    const legacy = current.replace("AI Task Manager", "Claude Task Manager");
+    assert.equal(displayChangesSummary(legacy, isPR), current);
+    assert.doesNotMatch(displayChangesSummary(legacy, false)!, /Claude/);
+  }
+});
+
+test("a task title that mentions the old name is left alone", () => {
+  const s = buildChangesSummary("Rename Claude Task Manager", "agent/x", true);
+  assert.match(displayChangesSummary(s, true)!, /^# PR: Rename Claude Task Manager\n/);
+});
+
 test("summaries are left alone when the task has a PR", () => {
   const legacy = buildChangesSummary("Fix bug", "agent/x", true);
   assert.equal(displayChangesSummary(legacy, true), legacy);

@@ -1,4 +1,4 @@
-// The platform assistant's agent loop: streams Claude's reply, runs the tools it calls
+// The platform assistant's agent loop: streams the model's reply, runs the tools it calls
 // (src/lib/assistant-tools.ts), turns bulk/destructive writes into pending actions, and
 // persists the conversation after every step. See src/lib/assistant.ts for the design.
 import Anthropic from "@anthropic-ai/sdk";

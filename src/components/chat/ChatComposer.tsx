@@ -123,7 +123,7 @@ export function ChatComposer({
         if (!disabled) addFiles(files);
       }}
       className={`relative rounded-2xl border bg-card shadow-[0_0.25rem_1.25rem_rgba(0,0,0,0.25)] transition-colors focus-within:border-foreground/25 ${
-        dragging ? "border-[#d97757] border-dashed" : "border-border"
+        dragging ? "border-brand border-dashed" : "border-border"
       }`}
     >
       {dragging && (
@@ -218,7 +218,7 @@ export function ChatComposer({
             onClick={submit}
             disabled={!sendable}
             aria-label="Send message"
-            className="flex size-8 touch:size-11 shrink-0 items-center justify-center rounded-lg bg-[#c96442] text-white hover:bg-[#b85a3b] disabled:bg-[#c96442]/40 disabled:text-white/60 transition-colors"
+            className="flex size-8 touch:size-11 shrink-0 items-center justify-center rounded-lg bg-brand text-primary-foreground hover:bg-brand/90 disabled:pointer-events-none disabled:opacity-40 transition-colors"
           >
             <ArrowUp className="size-4" />
           </button>
