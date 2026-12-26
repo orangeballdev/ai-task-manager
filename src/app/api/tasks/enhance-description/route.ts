@@ -12,6 +12,7 @@ import {
 } from "@/lib/llm-usage-context";
 import { traceLlmCall } from "@/lib/gen-ai-otel";
 import { claudeEntrypointEnv } from "@/lib/claude-entrypoint";
+import { NO_EM_DASHES } from "@/lib/writing-style";
 
 const SYSTEM_PROMPT = `You are a task-definition assistant for an AI coding and automation agent. Your job is to rewrite vague or incomplete task descriptions into clear, detailed, actionable instructions that an autonomous agent can follow without ambiguity.
 
@@ -27,6 +28,7 @@ Rules:
 - Be specific and concrete — avoid vague language like "handle errors" or "improve code"
 - Write in imperative mood ("Add…", "Refactor…", "Ensure…")
 - Keep the rewritten description under 300 words
+- ${NO_EM_DASHES}
 - Output only the improved description — no commentary, no headers, no "Here is the improved version:"`;
 
 function writeCliCredentials(configDir: string, credentialsJson: string): void {

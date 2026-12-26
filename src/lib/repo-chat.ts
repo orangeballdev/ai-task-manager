@@ -23,6 +23,7 @@ import {
   claudeCliText, reportAnthropicUsage, reportOpenAIUsage, reportAnthropicPrompt, reportOpenAIPrompt, reportTextPrompt,
 } from "./llm-usage-context";
 import { claudeEntrypointEnv } from "@/lib/claude-entrypoint";
+import { NO_EM_DASHES } from "@/lib/writing-style";
 
 export type { ChatMessage };
 
@@ -35,6 +36,7 @@ How to answer:
 - Reference file paths in backticks (e.g. \`src/lib/db.ts\`) so the user can jump straight to them.
 - Use short paragraphs, bullet lists and fenced code blocks. Markdown is rendered.
 - Keep it tight. A few sentences is usually the right length; go long only when the user asks for a walkthrough.
+- ${NO_EM_DASHES}
 
 Grounding rules — these matter most:
 - You have been given a SNAPSHOT of the repository, not the whole thing. It contains the directory tree, README, config/manifest files, and a handful of the most relevant source files (each possibly truncated).

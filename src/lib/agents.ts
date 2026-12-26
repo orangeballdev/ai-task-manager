@@ -34,6 +34,7 @@ import {
   parseCycleMemory,
   type NoteProposal,
 } from "./agent-memory";
+import { NO_EM_DASHES } from "./writing-style";
 
 // ---------------------------------------------------------------------------------------
 // Vocabulary
@@ -824,7 +825,7 @@ ${a.requireTaskApproval
     : '- "tasks" are queued and run right away; use "proposals" for anything risky, expensive, or that a human should decide.'}
 - At most ${a.maxActions} tasks and proposals in total; extra ones are dropped. Empty lists are fine.
 - Set "metricCurrent" only when you measured the success metric; set "goalReached" only when the goal is clearly met.
-- "update" is the message your user reads in their Inbox: one or two plain sentences, at most ${UPDATE_MAX_CHARS} characters, separate from "summary" (which is kept in your cycle history). Write one only when there is something worth their time: a notable result or finding, a meaningful change in the metric, the goal reached, a problem, or something only they can do. Leave it "" when there was nothing to do, nothing changed since your last update, or you only did routine checks. Most cycles leave it empty. Say what happened and why it matters, with no task ids, file names or jargon. You may mention in a few words that tasks or notes are waiting for their approval, but don't list them.
+- "update" is the message your user reads in their Inbox: one or two plain sentences, at most ${UPDATE_MAX_CHARS} characters, separate from "summary" (which is kept in your cycle history). Write one only when there is something worth their time: a notable result or finding, a meaningful change in the metric, the goal reached, a problem, or something only they can do. Leave it "" when there was nothing to do, nothing changed since your last update, or you only did routine checks. Most cycles leave it empty. Say what happened and why it matters, with no task ids, file names or jargon. ${NO_EM_DASHES} You may mention in a few words that tasks or notes are waiting for their approval, but don't list them.
 - Memory: list in "usedNotes" the ids of the learned notes you actually relied on — notes nobody uses are forgotten. Propose a "memoryNotes" entry (at most ${MAX_NOTES_PER_CYCLE}, each under ${MAX_NOTE_CHARS} characters) only for a durable lesson that will change what you do in future cycles (e.g. "the staging deploy needs X first"). Never note task status, results or history — that stays searchable with the task tools. Your user approves each note before it is kept, and memory has a hard size cap, so most cycles propose none.`;
 }
 

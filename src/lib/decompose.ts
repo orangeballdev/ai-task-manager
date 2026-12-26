@@ -15,6 +15,8 @@
  * ceiling against a runaway reply and is not mentioned to the model.
  */
 
+import { NO_EM_DASHES } from "./writing-style";
+
 export const MIN_SUBTASKS = 2;
 export const MAX_SUBTASKS = 30;
 
@@ -49,7 +51,7 @@ Return ONLY a valid JSON array. Each element must have exactly these fields:
   "context": "2–3 bullet points of constraints, success criteria, or important notes"
 }
 
-Do not include any text outside the JSON array. Do not add markdown fences.`;
+Do not include any text outside the JSON array. Do not add markdown fences. ${NO_EM_DASHES}`;
 
 export function buildDecomposeUserMessage(title: string, description: string, context?: string): string {
   return `Task to decompose:

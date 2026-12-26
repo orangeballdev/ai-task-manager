@@ -14,6 +14,7 @@ import {
 } from "@/lib/llm-usage-context";
 import { traceLlmCall } from "@/lib/gen-ai-otel";
 import { claudeEntrypointEnv } from "@/lib/claude-entrypoint";
+import { NO_EM_DASHES } from "@/lib/writing-style";
 
 const VERIFY_SYSTEM = `You are a task-completion verifier for an AI agent execution system. An AI agent ran a task and marked it as completed. Your job is to assess whether the task objectives were actually fulfilled based on the task description and execution logs.
 
@@ -23,7 +24,7 @@ Format your response with these exact headings (use **bold** markdown):
 **Evidence**: 2-3 sentences citing specific log entries or actions that support the verdict.
 **Gaps** (optional): If the verdict is not "Complete", list any objectives that appear unaddressed or incomplete.
 
-Be objective and evidence-based. Do not assume work was done that isn't reflected in the logs.`;
+Be objective and evidence-based. Do not assume work was done that isn't reflected in the logs. ${NO_EM_DASHES}`;
 
 function writeCliCredentials(configDir: string, credentialsJson: string): void {
   try {

@@ -13,6 +13,7 @@ import {
 } from "@/lib/llm-usage-context";
 import { traceLlmCall } from "@/lib/gen-ai-otel";
 import { claudeEntrypointEnv } from "@/lib/claude-entrypoint";
+import { NO_EM_DASHES } from "@/lib/writing-style";
 
 const SYSTEM_PROMPT = `You are a task-naming assistant. Given a task description (and optionally existing context), write a concise, descriptive title for an AI coding or automation task.
 
@@ -21,6 +22,7 @@ Rules:
 - Use imperative mood ("Add…", "Fix…", "Refactor…", "Implement…", "Create…")
 - Be specific — name the actual feature, bug, or component
 - No punctuation at the end
+- ${NO_EM_DASHES}
 - No generic titles like "Complete task" or "Fix bug"
 - Output only the title text — no commentary, quotes, or explanation`;
 

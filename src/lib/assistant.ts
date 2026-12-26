@@ -16,6 +16,7 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import { normalizeScope } from "./git-urls";
 import { parseAttachmentMarker } from "./assistant-attachments";
+import { NO_EM_DASHES } from "./writing-style";
 
 /** Same rule as deriveAlias() in src/lib/repos.ts (which loads the DB, so isn't imported here). */
 export function deriveAlias(url: string): string {
@@ -218,7 +219,7 @@ Confirmation:
 - Tool descriptions sometimes say "confirm with the user first": in this chat the Approve / Reject card does that for the actions above — you don't need to ask in text beforehand.
 - If a tool returns an error, read it: fix the arguments and retry when the fix is clear, otherwise explain the problem to the user.
 
-Style: concise, plain markdown. Lead with the outcome.`;
+Style: concise, plain markdown. Lead with the outcome. ${NO_EM_DASHES}`;
 
 // ---------------------------------------------------------------------------
 // create_tasks fan-out

@@ -10,6 +10,7 @@ import { runCodexText } from "@/lib/providers/codex-exec";
 import { reportAnthropicPrompt, reportOpenAIPrompt, reportTextPrompt } from "@/lib/llm-usage-context";
 import { traceLlmCall } from "@/lib/gen-ai-otel";
 import { claudeEntrypointEnv } from "@/lib/claude-entrypoint";
+import { NO_EM_DASHES } from "@/lib/writing-style";
 
 const BASE_SYSTEM_PROMPT = `You are a Prompt Builder assistant. Your job is to help users write clear, detailed, actionable task descriptions for an AI coding agent.
 
@@ -36,7 +37,7 @@ When you have a polished description ready to suggest, output it in this format:
 
 You can include a refined_prompt block in any message — the user can keep chatting to refine further, or click "Use Prompt" to accept it.
 
-Keep your messages concise and focused. Don't pad with generic advice — ask specific questions or make specific suggestions about the user's actual task.`;
+Keep your messages concise and focused. Don't pad with generic advice — ask specific questions or make specific suggestions about the user's actual task. ${NO_EM_DASHES}`;
 
 const CLI_TOOL_INSTRUCTIONS = `
 When you have a polished task description to suggest, include it like this:

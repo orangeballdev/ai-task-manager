@@ -13,6 +13,7 @@ import {
 } from "@/lib/llm-usage-context";
 import { traceLlmCall } from "@/lib/gen-ai-otel";
 import { claudeEntrypointEnv } from "@/lib/claude-entrypoint";
+import { NO_EM_DASHES } from "@/lib/writing-style";
 
 const SYSTEM_PROMPT = `You are a task-cost estimator for an AI coding/automation agent. Given a task title and description, estimate an appropriate USD cost budget.
 
@@ -29,7 +30,9 @@ Consider:
 - The inherent complexity of the described work
 
 Respond ONLY with a JSON object — no prose, no markdown, no code fences:
-{"costBudget": <number with 2 decimal places>, "reasoning": "<one sentence explaining the estimate>"}`;
+{"costBudget": <number with 2 decimal places>, "reasoning": "<one sentence explaining the estimate>"}
+
+${NO_EM_DASHES}`;
 
 function writeCliCredentials(configDir: string, credentialsJson: string): void {
   try {

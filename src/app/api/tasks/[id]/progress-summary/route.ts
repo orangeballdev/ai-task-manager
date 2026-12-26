@@ -14,6 +14,7 @@ import {
 } from "@/lib/llm-usage-context";
 import { traceLlmCall } from "@/lib/gen-ai-otel";
 import { claudeEntrypointEnv } from "@/lib/claude-entrypoint";
+import { NO_EM_DASHES } from "@/lib/writing-style";
 
 const PROGRESS_SYSTEM = `You are a progress-reporting assistant for an AI agent execution system. An AI agent is currently running a task. Analyze the task description and execution logs so far, then produce a concise progress update.
 
@@ -23,7 +24,7 @@ Format your response with these exact headings (use **bold** markdown):
 **Current activity**: One sentence describing what the agent appears to be working on right now (based on the most recent log entries).
 **Remaining work**: 1-2 sentences estimating what likely still needs to happen to complete the task.
 
-Be specific and use information from the logs. Keep the total response under 150 words.`;
+Be specific and use information from the logs. Keep the total response under 150 words. ${NO_EM_DASHES}`;
 
 function writeCliCredentials(configDir: string, credentialsJson: string): void {
   try {

@@ -14,6 +14,7 @@ import {
 } from "@/lib/llm-usage-context";
 import { traceLlmCall } from "@/lib/gen-ai-otel";
 import { claudeEntrypointEnv } from "@/lib/claude-entrypoint";
+import { NO_EM_DASHES } from "@/lib/writing-style";
 
 const SYSTEM_PROMPT = `You are a duplicate-detection assistant for a task management system. Given a new task and a list of existing tasks, identify any that are semantically similar or likely to produce duplicate or conflicting work.
 
@@ -23,7 +24,7 @@ For each potential duplicate found, respond with a JSON array of objects with th
 - "reason": a single sentence explaining why it might be a duplicate
 
 Return ONLY a valid JSON array. If no duplicates are found, return an empty array [].
-Keep your analysis brief — do not explain your reasoning outside of the "reason" field.`;
+Keep your analysis brief — do not explain your reasoning outside of the "reason" field. ${NO_EM_DASHES}`;
 
 function writeCliCredentials(configDir: string, credentialsJson: string): void {
   try {

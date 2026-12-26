@@ -13,6 +13,7 @@ import {
 } from "@/lib/llm-usage-context";
 import { traceLlmCall } from "@/lib/gen-ai-otel";
 import { claudeEntrypointEnv } from "@/lib/claude-entrypoint";
+import { NO_EM_DASHES } from "@/lib/writing-style";
 
 const SYSTEM_PROMPT = `You are a task-definition assistant. Given a task title and description for an AI coding or automation agent, generate a concise but useful "Context" section that will help the agent succeed.
 
@@ -23,7 +24,7 @@ The Context section should include 2-5 bullet points covering things like:
 - Coding style or approach preferences if relevant
 - Any assumptions the agent should make
 
-Write the bullets in plain text (no markdown headers). Start each line with "- ". Be specific to the task — do not add generic advice. Keep the total response under 150 words.`;
+Write the bullets in plain text (no markdown headers). Start each line with "- ". Be specific to the task — do not add generic advice. Keep the total response under 150 words. ${NO_EM_DASHES}`;
 
 function writeCliCredentials(configDir: string, credentialsJson: string): void {
   try {

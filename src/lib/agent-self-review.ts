@@ -14,6 +14,7 @@
  */
 import { INSTRUCTIONS_MAX } from "./agents";
 import { MAX_NOTE_CHARS, estimateTokens, normalizeNoteText } from "./agent-memory";
+import { NO_EM_DASHES } from "./writing-style";
 
 const DAY_MS = 86_400_000;
 
@@ -134,6 +135,7 @@ export const SELF_REVIEW_SYSTEM_PROMPT = [
   "  approval rules, connectors, secrets, repositories or pinned facts. Don't remove or weaken a restriction (never/only/ask",
   "  first/…) unless the user's feedback clearly asks for it.",
   "- Do not repeat a suggestion the user rejected unless there is new evidence (new ids) for it.",
+  `- ${NO_EM_DASHES}`,
   "- Every suggestion cites its evidence by the ids shown in brackets, e.g. \"task:abc\", \"proposal:def\", \"note:ghi\".",
   "",
   "Reply with ONLY a JSON object:",

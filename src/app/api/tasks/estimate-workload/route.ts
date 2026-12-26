@@ -13,6 +13,7 @@ import {
 } from "@/lib/llm-usage-context";
 import { traceLlmCall } from "@/lib/gen-ai-otel";
 import { claudeEntrypointEnv } from "@/lib/claude-entrypoint";
+import { NO_EM_DASHES } from "@/lib/writing-style";
 
 const SYSTEM_PROMPT = `You are a workload estimator for an AI coding/automation agent. Given a task title and description, classify complexity and estimate how long it will take an AI agent to complete.
 
@@ -24,7 +25,7 @@ Complexity levels:
 Respond ONLY with a JSON object — no prose, no markdown, no code fences:
 {"complexity": "quick"|"medium"|"complex", "minMinutes": <integer>, "maxMinutes": <integer>, "reasoning": "<one sentence>"}
 
-The minMinutes/maxMinutes should reflect realistic AI-agent execution time (not human time).`;
+The minMinutes/maxMinutes should reflect realistic AI-agent execution time (not human time). ${NO_EM_DASHES}`;
 
 function writeCliCredentials(configDir: string, credentialsJson: string): void {
   try {
