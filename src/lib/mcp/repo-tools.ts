@@ -46,8 +46,8 @@ const listRepositoriesTool: Tool = {
     "after-completion mode, priority, labels, team, …) and concurrency cap. Every setting is present, null when " +
     "unset, so you can change one and pass it to update_repository. Also lists `recentRepositories`: repos used by " +
     `tasks in the last ${RECENT_REPO_DAYS} days that were never saved (saved: false; the ${RECENT_REPO_LIMIT} most ` +
-    "recently used, newest first, with lastUsedAt, lastBranch — the branch the newest task used, null for the " +
-    "default — and recentTaskCount). Unsaved repos have no per-repo defaults: tasks on them get only what you pass " +
+    "recently used, newest first, with lastUsedAt, lastBranch (the branch the newest task used, null for the " +
+    "default) and recentTaskCount). Unsaved repos have no per-repo defaults: tasks on them get only what you pass " +
     "(and update_repository doesn't apply until they're saved with add_repository). Use the URL from either list " +
     "when creating a task. Pass includeRecent: false to list only saved repositories.",
   inputSchema: {
@@ -76,7 +76,7 @@ const addRepositoryTool: Tool = {
   description:
     "Saves a Git repository on the Repositories page so tasks can use it, optionally with task defaults that tasks " +
     "created against it inherit (a value set on the task itself always wins). The alias defaults to the repo name " +
-    "from the URL. Fails if the repo is already saved — also as the same repo in SSH vs HTTPS form; use " +
+    "from the URL. Fails if the repo is already saved, also as the same repo in SSH vs HTTPS form; use " +
     "update_repository to change one.",
   inputSchema: {
     type: "object",

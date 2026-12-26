@@ -40,7 +40,7 @@ const listUserPreferencesTool: Tool = {
   annotations: { readOnlyHint: true },
   description:
     "The user's style profile: how they like commit messages, PR titles/bodies, final summaries and tone written, and " +
-    "things to always/never include (style only — code facts are repo memory). Learned in the background from review " +
+    "things to always/never include (style only; code facts are repo memory). Learned in the background from review " +
     "feedback about style, task messages stating a standing preference and PR titles/descriptions they edited, plus any " +
     "added by hand. At most maxPreferences; the relevant ones are added to each task's prompt within tokenBudget. " +
     "Follow these in your own replies too. enabled=false means nothing is learned or injected.",
@@ -58,7 +58,7 @@ const addUserPreferenceTool: Tool = {
   description:
     "Saves a standing style preference the user stated (\"always keep summaries short\", \"use conventional commits\"). " +
     "A re-statement merges into the existing one; an older conflicting preference is replaced (returned in `replaced`). " +
-    "Only for style/format/tone that applies to all future tasks — not one-off instructions or facts about code.",
+    "Only for style/format/tone that applies to all future tasks, not one-off instructions or facts about code.",
   inputSchema: { type: "object", properties: FIELD_PROPS, required: ["text"], additionalProperties: false },
   async handler(args, ctx) {
     return { saved: true, ...unwrap(await addUserPreference(userOf(ctx), args)) };
@@ -71,7 +71,7 @@ const updateUserPreferenceTool: Tool = {
   access: "write",
   annotations: { destructiveHint: false, idempotentHint: true },
   description:
-    "With `id`: edits that preference's text or category. Without `id`: changes the profile settings — `enabled` " +
+    "With `id`: edits that preference's text or category. Without `id`: changes the profile settings: `enabled` " +
     `(off = nothing learned or injected) and/or \`tokenBudget\` (0–${MAX_PREFERENCE_TOKEN_BUDGET} tokens per task, global).`,
   inputSchema: {
     type: "object",

@@ -36,7 +36,7 @@ const getVoiceTool: Tool = {
   annotations: { readOnlyHint: true },
   description:
     "The user's built-in Voice skill: a short guide to how they write (tone, structure, sign-offs, phrases to use/avoid). It is " +
-    "added automatically to tasks that write external communication — tasks labelled `external-comms`, or detected and then " +
+    "added automatically to tasks that write external communication: tasks labelled `external-comms`, or detected and then " +
     "labelled; `no-voice` opts a task out. Returns the text, its size against the ~1 page limit (with a warning past it), the " +
     "version history (changelog) and how many learned rules wait in the Inbox. Use it whenever you write as the user.",
   inputSchema: {
@@ -135,7 +135,7 @@ const learnTool: Tool = {
   description:
     "When the user edits text written for them (or says how it should change), pass the text as written (`before`) and as " +
     "they changed it (`after`), and/or their `feedback`. The changes are diffed and turned into ONE concise rule (e.g. " +
-    "\"Shorter sentences; never open with 'I hope this finds you well'\"), which is proposed in the Inbox — nothing is saved " +
+    "\"Shorter sentences; never open with 'I hope this finds you well'\"), which is proposed in the Inbox; nothing is saved " +
     "until the user approves it (decide_inbox_item on the returned inbox id).",
   inputSchema: {
     type: "object",

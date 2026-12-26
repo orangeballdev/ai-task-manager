@@ -77,7 +77,7 @@ const acceptTaskProposalTool: Tool = {
       ids: { type: "array", items: { type: "string" }, description: "Several proposal ids (no edits)." },
       start: { type: "boolean", description: "Queue the task at once (default true); false = leave it in the backlog." },
       title: { type: "string", description: "Edited title (single id only)." },
-      description: { type: "string", description: "Edited description — the agent's instructions (single id only)." },
+      description: { type: "string", description: "Edited description, the agent's instructions (single id only)." },
     },
     additionalProperties: false,
   },

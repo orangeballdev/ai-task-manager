@@ -38,10 +38,10 @@ function unwrap<T>(result: ApprovalResult<T>): T {
 const ACTIONS_DOC =
   "Actions: push_protected_branch (the worker pushing straight to a branch matching config.branches, default main/master), " +
   "public_post (posting/scheduling/replying publicly, e.g. social media), external_message (email, support replies; Gmail's send " +
-  "tool is blocked until approved), cost_over (a task estimated over config.usd dollars before it starts — from its cost budget or " +
+  "tool is blocked until approved), cost_over (a task estimated over config.usd dollars before it starts, from its cost budget or " +
   "the median of similar tasks; config.requireWhenUnknown also asks when there's no estimate), use_secret (a run being handed stored " +
   "credentials: " + (CONNECTORS_ENABLED ? "connector:<type>, " : "") + "mcp:<server>, tool:<id>, globs allowed; config.secrets empty = any), external_tool (an agent calling an MCP server's tool that " +
-  "can change something — blocked by the app until that exact call is approved; config.tools: <server>/<tool>, globs allowed, empty = any; " +
+  "can change something; blocked by the app until that exact call is approved; config.tools: <server>/<tool>, globs allowed, empty = any; " +
   "read-only tools only when named exactly).";
 
 const CONFIG_SCHEMA = {
@@ -115,7 +115,7 @@ const updateRule: Tool = {
   title: "Update an approval rule",
   access: "write",
   annotations: { destructiveHint: false, idempotentHint: true },
-  description: "Changes a rule's effect, config, note or enabled flag (omitted = unchanged). Its scope can't change — delete it and create a new one.",
+  description: "Changes a rule's effect, config, note or enabled flag (omitted = unchanged). Its scope can't change; delete it and create a new one.",
   inputSchema: {
     type: "object",
     properties: {
@@ -157,7 +157,7 @@ const listDecisions: Tool = {
   access: "read",
   annotations: { readOnlyHint: true },
   description:
-    "The audit log of approval rules, newest first: every request a rule raised for a task — the action, what would happen (title, " +
+    "The audit log of approval rules, newest first: every request a rule raised for a task, with the action, what would happen (title, " +
     "details), why (reason, ruleIds), its status (pending | approved | rejected | cancelled), the decision note, who/where it was " +
     "decided (decidedVia) and when, and whether an approved grant was used (consumedAt). Pending ones can be decided with " +
     "decide_approval_request (or decide_inbox_item with id \"rule_approval:<id>\"). History includes requests raised by the " +
@@ -207,7 +207,7 @@ const decideRequest: Tool = {
     await assertNotAgentRun(ctx, "decide_approval_request");
     if (typeof a.id !== "string") throw new McpToolError("'id' is required.");
     const note = typeof a.note === "string" ? a.note : null;
-    if (a.decision === "reject" && !note?.trim()) throw new McpToolError("A rejection needs a 'note' — the agent gets your reason.");
+    if (a.decision === "reject" && !note?.trim()) throw new McpToolError("A rejection needs a 'note': the agent gets your reason.");
     const c = (ctx ?? {}) as Ctx;
     const result = await decideApprovalRequest(a.id, a.decision as "approve" | "reject", note, {
       userId: c.createdByUserId ?? null,

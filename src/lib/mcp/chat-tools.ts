@@ -54,7 +54,7 @@ const listChats: Tool = {
   annotations: { readOnlyHint: true },
   description:
     "Your recent conversations with the app's built-in assistant (the Chat page), most recently active first: id, title, " +
-    "source (\"app\", \"slack\" or \"webhook\" — where it was started), createdAt, updatedAt, running (a reply is being " +
+    "source (\"app\", \"slack\" or \"webhook\", where it was started), createdAt, updatedAt, running (a reply is being " +
     "written right now) and pendingActions (actions waiting for your Approve / Reject). Use an id with get_chat to read a " +
     "chat or send_chat_message to add to it. Only the chats of the account that created this MCP token (or approved the " +
     "OAuth sign-in) are listed; not available to task runs.",
@@ -92,8 +92,8 @@ const getChat: Tool = {
   annotations: { readOnlyHint: true },
   description:
     "One assistant chat by id (e.g. the id of a chat the user gave you, or from list_chats): title, source, timestamps, " +
-    "turn (state \"running\" while a reply is being written, else how the last reply ended — \"completed\", \"failed\" or " +
-    "\"interrupted\" with its error, \"cancelled\" when stopped — or \"idle\"), a readable transcript (user and assistant text; " +
+    "turn (state \"running\" while a reply is being written, else how the last reply ended: \"completed\", \"failed\" or " +
+    "\"interrupted\" with its error, \"cancelled\" when stopped, or \"idle\"), a readable transcript (user and assistant text; " +
     "each tool the assistant called as a one-line summary: name, short input, outcome ok / error / awaiting_approval, tasks " +
     "it touched), pendingActions (bulk or destructive actions the assistant prepared that wait for the user's Approve / " +
     `Reject on the Chat page or in the Inbox) and attachments (file names only). The transcript is paged: the newest ${DEFAULT_TRANSCRIPT_LIMIT} ` +
@@ -140,7 +140,7 @@ const sendChatMessage: Tool = {
     "Adds a user message to an existing assistant chat (by id) and starts the assistant's reply, exactly like sending it " +
     "on the Chat page: it uses the chat's last-used AI connection, model and effort, and the message and reply appear in " +
     `the chat. content is plain text (at most ${MAX_SENT_MESSAGE_CHARS.toLocaleString("en-US")} characters). Returns at once with the chat id and ` +
-    "turn id; the reply is written in the background — read it with get_chat (poll until turn.state isn't \"running\"). " +
+    "turn id; the reply is written in the background; read it with get_chat (poll until turn.state isn't \"running\"). " +
     "Refused while a reply is already running in that chat (nothing is stored; try again once it finishes). Sending a " +
     "message never approves anything: bulk or destructive actions the assistant prepares still wait for the user's " +
     "Approve / Reject in the app (get_chat lists them as pendingActions). Refused for task runs and from inside the assistant chat.",

@@ -29,7 +29,7 @@ const listInboxTool: Tool = {
   description:
     "Everything waiting for a human, urgent items first, then newest first, then what agents report: team stage approvals and tool requests (tasks awaiting_approval), " +
     "runs that flagged their result for you (kind run_flag, type flagged: the reason as the title, level \"attention\" or \"urgent\", " +
-    "the run's result and its task — open until you mark it dealt with, even when the run changed no code), " +
+    "the run's result and its task; open until you mark it dealt with, even when the run changed no code), " +
     "agents' self-review suggestions (kind agent_suggestion: an edit to the " +
     "agent's own instructions or learned notes, with the diff, the evidence and a warning when it loosens a restriction), and your assistant-chat actions waiting " +
     "for Approve / Reject (kind chat_action: summary title and lines, destructive, the conversation it came from), and agents' " +
@@ -38,7 +38,7 @@ const listInboxTool: Tool = {
     "actions.primary is null and actions.secondary dismisses it. Each item " +
     "has an id (\"<kind>:<task, proposal or action id>\"), kind, type, the source agent and task, workload and repos, a " +
     "summary, the full body, createdAt, read (whether you've opened it since it last changed), result (for items about a task: " +
-    "its latest run's last agent message, else its changes / PR summary, as markdown — a preview of at most 1,500 characters " +
+    "its latest run's last agent message, else its changes / PR summary, as markdown, a preview of at most 1,500 characters " +
     "with truncated: true when clipped, null when the task has no result yet) and its actions: primary " +
     "(decision \"approve\"), secondary (\"reject\") and reply, each with its label and whether feedback is required. " +
     "Filter by type, agent, task, workload, repo (alias) and unread. needsYou (the open items that need a decision, so without updates), unread, counts and sources cover every open " +
@@ -57,7 +57,7 @@ const listInboxTool: Tool = {
       workload: { type: "string", enum: WORKLOAD_PLUGINS.map((w) => w.id), description: "Only items of this workload (from their task, or what a chat action touches)." },
       repo: { type: "string", description: "Only items about this repository (alias, e.g. \"api\"); items with no repo are left out." },
       unread: { type: "boolean", description: "true: only items you haven't opened since they last changed." },
-      status: { type: "string", enum: ["open"], description: "Only \"open\" is supported — decided items leave the Inbox." },
+      status: { type: "string", enum: ["open"], description: "Only \"open\" is supported; decided items leave the Inbox." },
       limit: { type: "number", minimum: 1, maximum: 500, description: "At most this many (default 200)." },
     },
     additionalProperties: false,
@@ -78,7 +78,7 @@ const getInboxItemTool: Tool = {
     "status), its task's result in full (result: the latest run's last agent message, else the changes / PR summary; null = none " +
     "yet), createdAt, read, and its actions with their labels. feedback says, per decision (approve / reject / reply), whether " +
     "feedback is \"required\", \"optional\" or \"none\" (null = not available for this item); feedbackRequired is true when any " +
-    "decision requires it. An agent's update (agent_update) only takes reject, which dismisses it; list_agent_cycles has the cycle's full summary. Read-only — it doesn't mark the item read; decide it with decide_inbox_item.",
+    "decision requires it. An agent's update (agent_update) only takes reject, which dismisses it; list_agent_cycles has the cycle's full summary. Read-only: it doesn't mark the item read; decide it with decide_inbox_item.",
   inputSchema: {
     type: "object",
     properties: { id: { type: "string", description: "Inbox item id from list_inbox, e.g. \"review:<taskId>\"; \"proposal:<id>\" (list_task_proposals) and \"memory_note:<id>\" (get_agent_memory) work too." } },
@@ -98,15 +98,15 @@ const decideInboxItemTool: Tool = {
   description:
     "Carries out one decision on an item from list_inbox, exactly like its buttons in the app. \"approve\" is its primary " +
     "action (approve a team stage, approve/retry a tool request, mark a review done, accept a proposal, keep a memory note, mark a flagged run dealt " +
-    "with); \"reject\" the secondary one (dismiss a flagged run, dismiss an agent's update — its only decision: an update has nothing to approve or reply to —, revise a stage, decline a tool request, request changes, dismiss a proposal, discard a memory note, reject an agent's self-review " +
-    "suggestion — feedback is the reason; to approve one with edited text use decide_agent_suggestion —, reject a chat action); a chat " +
-    "action is approved or rejected exactly like its card in the chat — it runs and its result is posted back into that " +
+    "with); \"reject\" the secondary one (dismiss a flagged run, dismiss an agent's update (its only decision: an update has nothing to approve or reply to), revise a stage, decline a tool request, request changes, dismiss a proposal, discard a memory note, reject an agent's self-review " +
+    "suggestion (feedback is the reason; to approve one with edited text use decide_agent_suggestion), reject a chat action); a chat " +
+    "action is approved or rejected exactly like its card in the chat: it runs and its result is posted back into that " +
     "conversation (you can't decide one from a task run or from inside the assistant chat itself); \"reply\" sends feedback " +
-    "to the task's agent as a message — on a proposal it asks for changes: the proposal leaves the agent's Approvals tab, is rewritten with your " +
-    "feedback within a minute or so and comes back to be decided (no task is created). feedback is notes, a reason or the reply text — required for revisions, change " +
+    "to the task's agent as a message; on a proposal it asks for changes: the proposal leaves the agent's Approvals tab, is rewritten with your " +
+    "feedback within a minute or so and comes back to be decided (no task is created). feedback is notes, a reason or the reply text, required for revisions, change " +
     "requests and replies (get_inbox_item says which). Check the item with get_inbox_item first and confirm with the user " +
     "before deciding. Refused from a task run's own MCP session (per-run token) when that run is the task the item is about, " +
-    "part of it, or owned by / a cycle of the agent that produced it — an agent never approves its own requests — and from " +
+    "part of it, or owned by / a cycle of the agent that produced it (an agent never approves its own requests) and from " +
     "every agent run. Self-review suggestions (agent_suggestion), flagged runs (run_flag), agents' updates (agent_update) and chat actions are refused from every task run.",
   inputSchema: {
     type: "object",
@@ -129,19 +129,19 @@ const decideInboxItemTool: Tool = {
     // A chat action is the user's own confirmation of what the assistant prepared: never from a
     // task run, and never from inside the assistant chat (it would approve its own proposal).
     if (parseInboxId((args as { id?: unknown }).id)?.kind === "chat_action") {
-      if (callerTaskId) throw new McpToolError("Chat actions are approved by the user only — a task run can't approve or reject one.");
-      if (c.via === "the assistant") throw new McpToolError("The assistant can't approve its own prepared actions — the user approves or rejects them on the card in the chat (or in the Inbox).");
+      if (callerTaskId) throw new McpToolError("Chat actions are approved by the user only. A task run can't approve or reject one.");
+      if (c.via === "the assistant") throw new McpToolError("The assistant can't approve its own prepared actions. The user approves or rejects them on the card in the chat (or in the Inbox).");
     }
     // A flagged run is there for the user to see: no run may close one for them.
     if (parseInboxId((args as { id?: unknown }).id)?.kind === "run_flag" && callerTaskId) {
-      throw new McpToolError("decide_inbox_item refused: a flagged run is dealt with by the user only — a task run can't close one.");
+      throw new McpToolError("decide_inbox_item refused: a flagged run is dealt with by the user only. A task run can't close one.");
     }
     if (parseInboxId((args as { id?: unknown }).id)?.kind === "agent_update" && callerTaskId) {
-      throw new McpToolError("decide_inbox_item refused: an agent's update is there for the user to read — a task run can't dismiss one.");
+      throw new McpToolError("decide_inbox_item refused: an agent's update is there for the user to read. A task run can't dismiss one.");
     }
     // An agent's self-review suggestion changes how an agent behaves: the user's call only.
     if (parseInboxId((args as { id?: unknown }).id)?.kind === "agent_suggestion" && callerTaskId) {
-      throw new McpToolError("decide_inbox_item refused: self-review suggestions are approved or rejected by the user only — a task run can't decide one.");
+      throw new McpToolError("decide_inbox_item refused: self-review suggestions are approved or rejected by the user only. A task run can't decide one.");
     }
     return { ok: true, ...unwrap(await decideInboxItem(args as Record<string, unknown>, { userId: c.createdByUserId ?? null, via: c.via ?? (c.tokenName ? `MCP · ${c.tokenName}` : "MCP") })) };
   },

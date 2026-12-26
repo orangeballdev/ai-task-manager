@@ -5,7 +5,7 @@ import { absoluteLinks, mdDoc, mdList, mdTable } from "./markdown";
 export const STORAGE_DOC = {
   title: "Storage connections",
   intro:
-    "A **storage connection** is a remote bucket a task can read input files from and write its outputs to — " +
+    "A **storage connection** is a remote bucket a task can read input files from and write its outputs to: " +
     "Amazon S3 or an S3-compatible service (Cloudflare R2, MinIO, Backblaze B2, Wasabi, …). It's the way large or " +
     "numerous files (raw footage for a video edit, a batch of documents for a research task) get into and out of a " +
     "task's workspace without attaching them one by one.",
@@ -26,7 +26,7 @@ export const STORAGE_DOC = {
     "output, though tasks that already staged files from it keep running.",
 
   usingIntro:
-    "Whether a workload offers storage at all depends on the workload (Settings → Plugins lists which do — " +
+    "Whether a workload offers storage at all depends on the workload (Settings → Plugins lists which do: " +
     "**Video** and **General** read and write storage; **Coding** and **Design** don't). On the new-task form, " +
     "files from your computer go in the **Files** area under the description (drop or paste them on the description, " +
     "or use **Attach files** → **From computer**; any type and size), and **Attach files** → **From remote storage** " +
@@ -38,12 +38,12 @@ export const STORAGE_DOC = {
     "Before the agent runs, every input is downloaded into `input/` in the task's workspace, named by its key " +
     "relative to the prefix (or just its file name, for individually picked keys). Uploaded files are copied " +
     "there under their own names; uploads are sent in chunks, so large footage works. The agent never sees a bucket " +
-    "name, a credential or a presigned URL — it only ever sees local files.",
+    "name, a credential or a presigned URL; it only ever sees local files.",
   usingOutput:
     "After a successful run, everything in `output/` is uploaded per the output mode. **Local** keeps it only in " +
     "the task's Files section (the default, and the only option for workloads that produce files but declare no " +
     "storage output). **Remote** uploads it and keeps only small sidecar files (transcripts, subtitles, thumbnails, " +
-    "notes — never the large media itself) in Files too, so you always have something to glance at without " +
+    "notes, never the large media itself) in Files too, so you always have something to glance at without " +
     "touching the bucket. The API's `both` mode keeps everything locally as well as uploading it. " +
     "An MCP client can download outputs from either place with `get_download_url`, which returns a one-hour presigned " +
     "URL for remote files and a signed link for local ones.",
@@ -72,9 +72,9 @@ export const STORAGE_DOC = {
     "the app and the worker ever read it in the clear.",
   securityPoints: [
     "The agent's prompt, environment and logs never contain a storage credential, bucket name pattern it could " +
-      "guess at, or presigned URL with write access — it only sees files already staged on disk.",
+      "guess at, or presigned URL with write access; it only sees files already staged on disk.",
     "MCP's `list_storage_connections` tool (and the task-creation tools) only ever return bucket/region/endpoint/" +
-      "writable/enabled and which *kind* of credential is configured — never the key or secret itself.",
+      "writable/enabled and which *kind* of credential is configured, never the key or secret itself.",
     "`\"environment\"` credentials never touch the database at all; they're read by the AWS SDK's own default " +
       "provider chain at request time.",
   ],
@@ -84,7 +84,7 @@ export const STORAGE_DOC = {
       "path-style setting; most S3-compatible services need path-style requests on.",
     "**A task's inputs didn't stage.** The task log says why (missing object, access denied, disk space); storage " +
       "errors are retried automatically for throttling and transient network errors, but not for a wrong key.",
-    "**Outputs never showed up in the bucket.** Confirm the connection is **Writable** and still **Enabled** — a " +
+    "**Outputs never showed up in the bucket.** Confirm the connection is **Writable** and still **Enabled**: a " +
       "connection switched to read-only or disabled after the task started fails the upload rather than silently " +
       "falling back to local-only.",
   ],

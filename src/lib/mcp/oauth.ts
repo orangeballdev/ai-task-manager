@@ -193,7 +193,7 @@ export function validateRedirectUri(uri: string): string | null {
     return `redirect_uri scheme "${scheme}:" is not allowed`;
   }
   if (scheme === "http" && !isLoopbackHost(url.hostname)) {
-    return "http redirect URIs are only allowed on localhost/127.0.0.1 — use https";
+    return "http redirect URIs are only allowed on localhost/127.0.0.1; use https";
   }
   return null;
 }
@@ -371,7 +371,7 @@ export function checkAuthorizeRequest(
   if (!client) {
     return {
       kind: "fatal",
-      message: "Unknown client_id. The app may have been registered against another server — remove and re-add it in your MCP client.",
+      message: "Unknown client_id. The app may have been registered against another server. Remove and re-add it in your MCP client.",
     };
   }
   let redirectUri: string;

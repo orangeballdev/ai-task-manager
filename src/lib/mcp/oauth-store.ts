@@ -184,7 +184,7 @@ export async function refreshGrant(client: StoredClient, refreshToken: string | 
   const row = await prisma.mcpToken.findUnique({ where: { refreshTokenHash: oldHash } });
   if (!row || row.oauthClientId !== client.id) throw new OAuthError("invalid_grant", "Refresh token is invalid or was revoked");
   if (row.refreshExpiresAt && new Date(row.refreshExpiresAt).getTime() < Date.now()) {
-    throw new OAuthError("invalid_grant", "Refresh token has expired — sign in again");
+    throw new OAuthError("invalid_grant", "Refresh token has expired; sign in again");
   }
 
   const access = normalizeMcpAccess(row.access);

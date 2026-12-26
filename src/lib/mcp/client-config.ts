@@ -61,7 +61,7 @@ export function mcpClientSnippets(origin: string, token: string = MCP_TOKEN_PLAC
     {
       id: "vscode",
       label: "VS Code",
-      where: ".vscode/mcp.json — prompts for the token so it isn't committed",
+      where: ".vscode/mcp.json: prompts for the token so it isn't committed",
       code: JSON.stringify(
         {
           servers: {
@@ -82,7 +82,7 @@ export function mcpClientSnippets(origin: string, token: string = MCP_TOKEN_PLAC
     {
       id: "codex",
       label: "Codex",
-      where: "Terminal — Codex reads the token from an env var, so it never lands in config.toml",
+      where: "Terminal: Codex reads the token from an env var, so it never lands in config.toml",
       code:
         `export ${CODEX_TOKEN_ENV}=${token}\n` +
         `codex mcp add ${MCP_SERVER_KEY} --url ${url} --bearer-token-env-var ${CODEX_TOKEN_ENV}`,
@@ -90,7 +90,7 @@ export function mcpClientSnippets(origin: string, token: string = MCP_TOKEN_PLAC
     {
       id: "curl",
       label: "cURL (test)",
-      where: "Terminal — lists the tools your token can use",
+      where: "Terminal: lists the tools your token can use",
       code:
         `curl -s ${url} \\\n` +
         `  -H "Authorization: Bearer ${token}" \\\n` +
@@ -111,7 +111,7 @@ export function mcpOAuthClientSnippets(origin: string): McpClientSnippet[] {
     {
       id: "claude-code",
       label: "Claude Code",
-      where: "Terminal — then run /mcp in Claude Code, pick task-manager and choose Authenticate",
+      where: "Terminal: then run /mcp in Claude Code, pick task-manager and choose Authenticate",
       code: `claude mcp add --transport http ${MCP_SERVER_KEY} ${url}`,
     },
     {
@@ -123,25 +123,25 @@ export function mcpOAuthClientSnippets(origin: string): McpClientSnippet[] {
     {
       id: "claude-desktop-local",
       label: "Claude Desktop (local server)",
-      where: "claude_desktop_config.json — for servers on localhost/your LAN; mcp-remote opens the sign-in page",
+      where: "claude_desktop_config.json: for servers on localhost/your LAN; mcp-remote opens the sign-in page",
       code: JSON.stringify({ mcpServers: { [MCP_SERVER_KEY]: { command: "npx", args: ["-y", "mcp-remote", url] } } }, null, 2),
     },
     {
       id: "codex",
       label: "Codex",
-      where: "Terminal — `codex mcp add` offers to sign in; otherwise run the login command",
+      where: "Terminal: `codex mcp add` offers to sign in; otherwise run the login command",
       code: `codex mcp add ${MCP_SERVER_KEY} --url ${url}\ncodex mcp login ${MCP_SERVER_KEY}`,
     },
     {
       id: "vscode",
       label: "VS Code",
-      where: ".vscode/mcp.json — VS Code prompts you to sign in when the server starts",
+      where: ".vscode/mcp.json: VS Code prompts you to sign in when the server starts",
       code: JSON.stringify({ servers: { [MCP_SERVER_KEY]: { type: "http", url } } }, null, 2),
     },
     {
       id: "cursor",
       label: "Cursor",
-      where: "~/.cursor/mcp.json — Cursor shows a Login button for the server",
+      where: "~/.cursor/mcp.json: Cursor shows a Login button for the server",
       code: JSON.stringify({ mcpServers: { [MCP_SERVER_KEY]: { url } } }, null, 2),
     },
   ];

@@ -128,7 +128,7 @@ export async function assertNotSelfModifying(ctx: unknown, agentId: unknown, too
 /** The editable fields, shared by create_agent and update_agent. */
 const AGENT_FIELDS = {
   name: { type: "string", description: "Short name, e.g. \"Docs keeper\"." },
-  goal: { type: "string", description: "What the agent works toward — long-lived, e.g. \"Every public API endpoint is documented\"." },
+  goal: { type: "string", description: "What the agent works toward: long-lived, e.g. \"Every public API endpoint is documented\"." },
   successMetric: { type: "string", description: "How success is measured, in words." },
   metricTarget: { type: ["number", "null"], description: "Optional numeric target for the metric." },
   metricCurrent: { type: ["number", "null"], description: "Latest measured value (cycles update it too)." },
@@ -152,7 +152,7 @@ const AGENT_FIELDS = {
       "MCP servers (Settings → MCP Servers) attached to the agent, by id or name (list_mcp_servers). A list replaces the " +
       "attached ones (null or [] detaches all); { add: [...], remove: [...] } attaches or detaches some and keeps the rest. " +
       "Every server named must exist. Its runs (cycles and the tasks it owns) get these servers on top of the ones enabled " +
-      "for every task — even a server that is switched off for everyone else. Refused when called from any agent's run.",
+      "for every task, even a server that is switched off for everyone else. Refused when called from any agent's run.",
   },
   ...(CONNECTORS_ENABLED && { connectorTypes: { type: ["array", "null"], items: { type: "string", enum: [...CONNECTOR_TYPE_IDS] }, description: "Account connectors (the Connectors & Vault page) its runs may use." } }),
   teamId: { type: ["string", "null"], description: "Team pipeline the tasks it creates run through (list_teams); null = a single agent." },
@@ -176,11 +176,11 @@ const AGENT_FIELDS = {
   },
   memoryExpiryDays: {
     type: "number", minimum: MIN_MEMORY_EXPIRY_DAYS, maximum: MAX_MEMORY_EXPIRY_DAYS,
-    description: `A learned note no planning cycle uses for this many days is forgotten (default ${DEFAULT_MEMORY_EXPIRY_DAYS} — long enough for monthly work).`,
+    description: `A learned note no planning cycle uses for this many days is forgotten (default ${DEFAULT_MEMORY_EXPIRY_DAYS}, long enough for monthly work).`,
   },
   memoryExpiryCycles: {
     type: "number", minimum: MIN_MEMORY_EXPIRY_CYCLES, maximum: MAX_MEMORY_EXPIRY_CYCLES,
-    description: "Deprecated — use memoryExpiryDays. Still accepted: converted to days using the agent's usual time between scheduled wakes (1 day per cycle without a schedule).",
+    description: "Deprecated: use memoryExpiryDays. Still accepted: converted to days using the agent's usual time between scheduled wakes (1 day per cycle without a schedule).",
   },
   selfReviewEnabled: {
     type: "boolean",
@@ -195,11 +195,11 @@ const listAgentsTool: Tool = {
   annotations: { readOnlyHint: true },
   description:
     "Agents are long-lived, goal-driven team members that own tasks. Each wake (cron schedule, an event trigger or wake_agent) is " +
-    "ONE short cycle: a cheap triage call on the fast model, then — only if there's work — a read-only planning run on the strong " +
+    "ONE short cycle: a cheap triage call on the fast model, then, only if there's work, a read-only planning run on the strong " +
     "tier that creates up to maxNewTasksPerCycle tasks (owned by the agent) or proposals (list_task_proposals). Returns every " +
     "agent with its status, budgets, spend this week and toward the goal, open task count, next scheduled wake and last cycle, plus " +
-    "liveStatus (the derived live status — state working, idle, needs_you or blocked, its label and detail, e.g. \"Weekly budget " +
-    "reached\" or \"next run in 3h\"), waiting (what needs the user's decision, each item once: approvals — its Approvals tab, proposals and planned tasks included —, memoryNotes, other — flagged runs, only in the Inbox — and total), inboxCount (its open Inbox items that need a decision — list_inbox with agent: <id> lists them, along with its latest update; proposals and memory notes aren't in the Inbox), reviewCount (its finished tasks in In Review, which aren't either), connectors " +
+    "liveStatus (the derived live status: state working, idle, needs_you or blocked, its label and detail, e.g. \"Weekly budget " +
+    "reached\" or \"next run in 3h\"), waiting (what needs the user's decision, each item once: approvals (its Approvals tab, proposals and planned tasks included), memoryNotes, other (flagged runs, only in the Inbox) and total), inboxCount (its open Inbox items that need a decision; list_inbox with agent: <id> lists them, along with its latest update; proposals and memory notes aren't in the Inbox), reviewCount (its finished tasks in In Review, which aren't either), connectors " +
     "(the MCP servers attached to it: id, name, transport, url, enabled, authStatus) and secrets (the Vault secrets granted to it: " +
     "names and env vars, never values).",
   inputSchema: {
@@ -219,7 +219,7 @@ const getAgentTool: Tool = {
   annotations: { readOnlyHint: true },
   description:
     "One agent in full (goal, metric, instructions, memory counts, budgets, spend) with its open tasks and last 5 cycles. With " +
-    "cycles: true, returns its cycle history instead — each with the trigger, the inputs summary it was given, the triage verdict, " +
+    "cycles: true, returns its cycle history instead, each with the trigger, the inputs summary it was given, the triage verdict, " +
     "the actions it took (tasks/proposals created, memory/metric updates), its full summary, the short update it sent to the Inbox (update, null when it had nothing to report) and its cost. Like list_agents, the agent carries its " +
     "derived liveStatus, waiting (what needs the user's decision), inboxCount (open Inbox items that need a decision), connectors (attached MCP servers) and secrets (granted Vault secret names).",
   inputSchema: {
@@ -245,7 +245,7 @@ const createAgentTool: Tool = {
   annotations: { destructiveHint: false, idempotentHint: false },
   description:
     "Creates a goal-driven agent. name and goal are required. Give it a schedule (cron) and/or triggers so it wakes on its " +
-    "own, or wake it with wake_agent. Set budgets — they're enforced hard. The tasks it creates use its repos and team, and " +
+    "own, or wake it with wake_agent. Set budgets; they're enforced hard. The tasks it creates use its repos and team, and " +
     "its runs get the MCP servers in connectors. Grant it Vault secrets with grant_agent_secret. Setting connectors is " +
     "refused when called from an agent's run.",
   inputSchema: { type: "object", properties: { ...AGENT_FIELDS }, required: ["name", "goal"], additionalProperties: false },
@@ -261,7 +261,7 @@ const updateAgentTool: Tool = {
   access: "write",
   annotations: { destructiveHint: false, idempotentHint: true },
   description:
-    `Changes any of an agent's fields (only those given). status: ${SETTABLE_AGENT_STATUSES.join(" | ")} — paused stops ` +
+    `Changes any of an agent's fields (only those given). status: ${SETTABLE_AGENT_STATUSES.join(" | ")}; paused stops ` +
     "scheduled and triggered wakes (wake_agent still works); set active to resume a blocked agent after raising its budget. " +
     "Prefer pause_agent / resume_agent / set_agent_metric for those changes. connectors attaches / detaches MCP servers " +
     "(a list replaces them, { add, remove } edits them). Refused when called from a run of this agent; changing connectors " +
@@ -369,7 +369,7 @@ const pauseAgentTool: Tool = {
     type: "object",
     properties: {
       id: { type: "string", description: "Agent id (list_agents)." },
-      reason: { type: "string", description: "Why — shown as the agent's status reason." },
+      reason: { type: "string", description: "Why (shown as the agent's status reason)." },
     },
     required: ["id"],
     additionalProperties: false,
@@ -386,7 +386,7 @@ const resumeAgentTool: Tool = {
   annotations: { destructiveHint: false, idempotentHint: true },
   description:
     "Sets a paused or blocked agent active again so its schedule and triggers wake it. A blocked agent is only resumed when its " +
-    "budgets now allow it — raise the budget with update_agent first (or wait for the weekly window); otherwise it's refused " +
+    "budgets now allow it: raise the budget with update_agent first (or wait for the weekly window); otherwise it's refused " +
     "and stays blocked. A completed agent is refused (set status active with update_agent). Confirm with the user first. " +
     "Refused when called from a run of this agent.",
   inputSchema: ID_ONLY,
@@ -452,8 +452,8 @@ const listAgentCyclesTool: Tool = {
 const MEMORY_INTRO =
   "An agent's memory is small on purpose: pinned facts (written by the user, permanent until edited) and learned notes " +
   "(proposed by the agent, kept only once the user approves them on its Memory tab, capped in total size, and forgotten after " +
-  "a number of days in which no cycle used them — 60 by default). Both are injected into every cycle as one compact block. " +
-  "Task history and logs are NOT memory — they stay searchable with list_tasks / get_task.";
+  "a number of days in which no cycle used them, 60 by default). Both are injected into every cycle as one compact block. " +
+  "Task history and logs are NOT memory; they stay searchable with list_tasks / get_task.";
 
 const getAgentMemoryTool: Tool = {
   name: "get_agent_memory",
@@ -462,7 +462,7 @@ const getAgentMemoryTool: Tool = {
   annotations: { readOnlyHint: true },
   description:
     `${MEMORY_INTRO} Returns the pinned facts, the approved learned notes (each with its size, when it was last used and how ` +
-    "many more unused days it survives — expiresInDays), the notes waiting for approval, usage against the cap, and the exact block the next cycle starts with.",
+    "many more unused days it survives, expiresInDays), the notes waiting for approval, usage against the cap, and the exact block the next cycle starts with.",
   inputSchema: { type: "object", properties: { id: { type: "string", description: "Agent id (list_agents)." } }, required: ["id"], additionalProperties: false },
   async handler(args) {
     return unwrap(await getAgentMemory(args.id));
@@ -476,8 +476,8 @@ const updateAgentMemoryTool: Tool = {
   annotations: { destructiveHint: true, idempotentHint: false },
   description:
     `${MEMORY_INTRO} Applies any of these at once, all-or-nothing: settings (capTokens, expiryDays), new pinned facts ` +
-    "(addPinned), edits to any note (edit), deletes (delete — also discards a pending note) and approvals of pending notes " +
-    "(approve, optionally with edited text). Refused when the approved learned notes would exceed the cap — delete or " +
+    "(addPinned), edits to any note (edit), deletes (delete; also discards a pending note) and approvals of pending notes " +
+    "(approve, optionally with edited text). Refused when the approved learned notes would exceed the cap; delete or " +
     "shorten notes first. Note ids come from get_agent_memory.",
   inputSchema: {
     type: "object",
@@ -485,7 +485,7 @@ const updateAgentMemoryTool: Tool = {
       id: { type: "string", description: "Agent id." },
       capTokens: { type: "number", minimum: MIN_MEMORY_CAP_TOKENS, maximum: MAX_MEMORY_CAP_TOKENS, description: "Hard cap on the approved learned notes, in tokens." },
       expiryDays: { type: "number", minimum: MIN_MEMORY_EXPIRY_DAYS, maximum: MAX_MEMORY_EXPIRY_DAYS, description: "Days without being used before a learned note is forgotten." },
-      expiryCycles: { type: "number", minimum: MIN_MEMORY_EXPIRY_CYCLES, maximum: MAX_MEMORY_EXPIRY_CYCLES, description: "Deprecated — use expiryDays. Converted to days using the agent's usual time between scheduled wakes." },
+      expiryCycles: { type: "number", minimum: MIN_MEMORY_EXPIRY_CYCLES, maximum: MAX_MEMORY_EXPIRY_CYCLES, description: "Deprecated: use expiryDays. Converted to days using the agent's usual time between scheduled wakes." },
       addPinned: { type: "array", items: { type: "string", maxLength: MAX_PINNED_CHARS }, description: "New pinned facts, e.g. \"Use the Stripe connector for billing questions\"." },
       edit: {
         type: "array",
@@ -516,7 +516,7 @@ const proposeMemoryNoteTool: Tool = {
   annotations: { destructiveHint: false, idempotentHint: false },
   description:
     `${MEMORY_INTRO} Proposes one learned note: it waits on the agent's Memory tab and is only remembered once the user approves it. ` +
-    `Keep it to one durable lesson that will change future cycles (at most ${MAX_NOTE_CHARS} characters) — never task ` +
+    `Keep it to one durable lesson that will change future cycles (at most ${MAX_NOTE_CHARS} characters), never task ` +
     "status or history. Refused for a duplicate, a note bigger than the cap, or when too many notes are already waiting.",
   inputSchema: {
     type: "object",
@@ -538,8 +538,8 @@ const proposeMemoryNoteTool: Tool = {
 // ---------------------------------------------------------------------------------------
 
 const SELF_REVIEW_INTRO =
-  "About once a week (when selfReviewEnabled) an agent reviews the feedback its work got from the user — proposals accepted " +
-  "or dismissed and why, review comments, approvals with and without changes, failed tasks — and proposes edits to its own " +
+  "About once a week (when selfReviewEnabled) an agent reviews the feedback its work got from the user (proposals accepted " +
+  "or dismissed and why, review comments, approvals with and without changes, failed tasks) and proposes edits to its own " +
   "instructions or learned notes. Nothing it proposes applies until the user approves it (Inbox items of kind agent_suggestion).";
 
 /** Deciding suggestions and restoring versions is the user's call: refused for every task run (agent or not). */
@@ -549,7 +549,7 @@ async function assertNotAgentRunDecision(ctx: unknown, tool: string): Promise<vo
   const what = "approve or reject an agent's self-review suggestions or restore its instructions";
   // Agent runs get the usual refusal; any other task run is refused too — only the user decides.
   const refusal = agentRunRulesRefusal(await agentRunCaller(taskId), tool, what)
-    ?? `${tool} refused: this MCP session belongs to task ${taskId}. Task runs can't ${what} — ask the user to do it.`;
+    ?? `${tool} refused: this MCP session belongs to task ${taskId}. Task runs can't ${what}. Ask the user to do it.`;
   throw new McpToolError(refusal);
 }
 
@@ -604,7 +604,7 @@ const decideAgentSuggestionTool: Tool = {
   inputSchema: {
     type: "object",
     properties: {
-      id: { type: "string", description: "Suggestion id (list_agent_reviews or list_inbox — the part after agent_suggestion:)." },
+      id: { type: "string", description: "Suggestion id (list_agent_reviews or list_inbox; the part after agent_suggestion:)." },
       decision: { type: "string", enum: ["approve", "reject"] },
       text: { type: "string", description: "approve: the edited text to apply instead of the proposal." },
       reason: { type: "string", description: "reject: why (optional)." },
@@ -671,7 +671,7 @@ const listMcpServersTool: Tool = {
   access: "read",
   annotations: { readOnlyHint: true },
   description:
-    "The MCP servers configured in Settings → MCP Servers — the connectors an agent can be given with create_agent / " +
+    "The MCP servers configured in Settings → MCP Servers: the connectors an agent can be given with create_agent / " +
     "update_agent connectors. Each has its id, name, description, transport, url (remote) or command (local, without its " +
     "arguments), enabled (enabled servers go to every task run), authType, authStatus (none | signed_in | sign_in_required | " +
     "expired | auth_required), the last connection test and attachedAgents (the agents it is attached to). Never returns " +
@@ -705,7 +705,7 @@ const listSecretsTool: Tool = {
   access: "read",
   annotations: { readOnlyHint: true },
   description:
-    "The secrets in the Vault (the Vault page, /vault), by name — never their values or any part of them. Each has its name, " +
+    "The secrets in the Vault (the Vault page, /vault), by name, never their values or any part of them. Each has its name, " +
     "kind (api_key | generic | login), description, envVar (the env var runs get it as), requireApproval, hasValue, and " +
     "grants (who may use it: scope task | agent, the task or agent id and its title / name, an env var override). " +
     "grant_agent_secret and revoke_agent_secret change an agent's grants. With agentId: only the secrets granted to that agent.",
@@ -763,7 +763,7 @@ const grantAgentSecretTool: Tool = {
   description:
     "Lets an agent's runs (its cycles and the tasks it owns) use a Vault secret: it's injected as an env var (envVar " +
     "overrides the secret's default; a login is offered to the browser tools instead). Takes effect from the next run. " +
-    "Granting it again only updates the env var. Returns the secrets now granted to the agent — names only, never values. " +
+    "Granting it again only updates the env var. Returns the secrets now granted to the agent, names only, never values. " +
     "Confirm with the user first. Refused when called from any agent's run.",
   inputSchema: {
     type: "object",
@@ -791,7 +791,7 @@ const revokeAgentSecretTool: Tool = {
   annotations: { destructiveHint: true, idempotentHint: true },
   description:
     "Removes an agent's grant to a Vault secret: from its next run, its runs no longer get it (a task granted the secret " +
-    "directly keeps that grant). Refused when the agent has no grant for it. Returns the secrets still granted — names " +
+    "directly keeps that grant). Refused when the agent has no grant for it. Returns the secrets still granted, names " +
     "only. Refused when called from any agent's run.",
   inputSchema: {
     type: "object",

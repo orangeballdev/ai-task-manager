@@ -28,7 +28,7 @@ const listRecentTool: Tool = {
     "updated tasks. Each item has taskId, title, workload, status (raw) and statusLabel (the coloured word the app shows: " +
     "Running, Needs you, In review, Failed, Queued, Scheduled …) with its tone, needsYou (the blue dot: awaiting a decision, " +
     "or finished In Review with no review yet), context (the repo alias, or the workload when there's no repo) and " +
-    "contextIsRepo, pinned and pinnedAt, updatedAt, and previewType (html, image, video, markdown, pr or placeholder — the " +
+    "contextIsRepo, pinned and pinnedAt, updatedAt, and previewType (html, image, video, markdown, pr or placeholder; the " +
     "card's preview). pinnedCount is the total number of pins. Pin or unpin with pin_item / unpin_item.",
   inputSchema: {
     type: "object",

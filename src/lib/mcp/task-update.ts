@@ -126,7 +126,7 @@ export function validateCron(expr: string, key = "cronExpression"): string {
   } catch (err) {
     throw new McpToolError(
       `'${key}' isn't a valid cron expression (${err instanceof Error ? err.message : String(err)}). ` +
-        "Use five fields — minute hour day-of-month month day-of-week — e.g. \"0 9 * * 1-5\" for 9am on weekdays.",
+        "Use five fields: minute hour day-of-month month day-of-week, e.g. \"0 9 * * 1-5\" for 9am on weekdays.",
     );
   }
   return trimmed;
@@ -259,7 +259,7 @@ export function planTaskEdit(task: EditableTask, args: Record<string, unknown>):
     const blocked = fields.filter((k) => !RUNNING_SAFE_FIELDS.has(k));
     if (blocked.length) {
       throw new McpToolError(
-        `This task is running, so ${blocked.join(", ")} can't be changed — the worker read them when the run started. ` +
+        `This task is running, so ${blocked.join(", ")} can't be changed: the worker read them when the run started. ` +
           "Use send_task_message to steer it, or cancel_task first and edit it before re-running.",
       );
     }
@@ -269,7 +269,7 @@ export function planTaskEdit(task: EditableTask, args: Record<string, unknown>):
     const blocked = fields.filter((k) => !REVIEW_ONLY_EDITABLE_FIELDS.has(k));
     if (blocked.length) {
       throw new McpToolError(
-        `This is a review-only task — it never runs, so ${blocked.join(", ")} can't be set. ` +
+        `This is a review-only task: it never runs, so ${blocked.join(", ")} can't be set. ` +
           "It takes title, description, context, priority, labels, notes and reviewMetadata.",
       );
     }
@@ -453,7 +453,7 @@ export function planTaskEdit(task: EditableTask, args: Record<string, unknown>):
   if (argBoolean(args, "resetRunCount")) data.runCount = 0;
 
   if (Object.keys(data).length === 0 && !plan.repos && !plan.workload) {
-    throw new McpToolError("Nothing to update — pass at least one field to change.");
+    throw new McpToolError("Nothing to update. Pass at least one field to change.");
   }
   return plan;
 }

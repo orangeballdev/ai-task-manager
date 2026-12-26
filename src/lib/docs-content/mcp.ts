@@ -85,7 +85,7 @@ export const MCP_USE_CASES: { id: string; title: string; intro: string; prompts:
       "Rewrite the description of task cmw789… so it also covers the mobile layout.",
       "Tell the running migration task to skip the legacy tables.",
       "Move every pending task labelled \"experiment\" to the backlog.",
-      "Cancel the task that's refactoring the auth module — I've changed my mind.",
+      "Cancel the task that's refactoring the auth module. I've changed my mind.",
       "Re-run all tasks that failed yesterday with a rate-limit error.",
     ],
   },
@@ -96,7 +96,7 @@ export const MCP_USE_CASES: { id: string; title: string; intro: string; prompts:
       "The assistant reads the task's description, logs, PR summary, test plan and CI state, then you decide. 'Approve' moves it to Done; 'request changes' re-runs the agent on the same branch with your feedback.",
     prompts: [
       "Review everything in In Review, oldest first, and tell me which look safe to approve.",
-      "Review task cmw123… — did it fully do what was asked? Check the logs for skipped tests.",
+      "Review task cmw123…: did it fully do what was asked? Check the logs for skipped tests.",
       "Approve task cmw123… with the note \"merged manually\".",
       "Request changes on task cmw123…: add unit tests for the new validator and handle empty input.",
     ],
@@ -113,7 +113,7 @@ export const MCP_USE_CASES: { id: string; title: string; intro: string; prompts:
       "review_task approve moves it to Done; request_changes is refused because there's no agent run to continue, so " +
       "create a normal task on the referenced branch instead.",
     prompts: [
-      "I just pushed 65948886 to develop on git@github.com:acme/web.git — create an In Review ticket so I remember to review it, using the commit message as the description.",
+      "I just pushed 65948886 to develop on git@github.com:acme/web.git. Create an In Review ticket so I remember to review it, using the commit message as the description.",
       "Add commit a1b2c3d4 and PR https://github.com/acme/web/pull/42 to review ticket cmw123….",
       "Which task is about commit 65948886?",
       "Approve the review ticket for the executive summary change.",
@@ -127,14 +127,14 @@ export const MCP_USE_CASES: { id: string; title: string; intro: string; prompts:
       "saves a new one (the alias defaults to the repo name) and refuses a repo that's already saved, even in its " +
       "other SSH/HTTPS form; update_repository changes only the fields you name, and null clears one; " +
       "remove_repository drops the saved entry but never touches tasks or their history. list_repositories also " +
-      "returns recentRepositories — repos used by tasks in the last 90 days that were never saved (saved: false, " +
-      "with lastUsedAt and lastBranch, the 20 most recent) — so a repo you've worked on before can be found by name; " +
+      "returns recentRepositories: repos used by tasks in the last 90 days that were never saved (saved: false, " +
+      "with lastUsedAt and lastBranch, the 20 most recent), so a repo you've worked on before can be found by name; " +
       "they have no task defaults until you save them.",
     prompts: [
       "Save git@github.com:acme/api.git as a repository; tasks on it should open a PR against develop.",
       "Cap acme/web at one task running at a time and give its tasks the label \"frontend\".",
       "Clear the default model on the billing repo so it uses the provider's default again.",
-      "The repo moved to https://github.com/acme-inc/web.git — update the saved one.",
+      "The repo moved to https://github.com/acme-inc/web.git. Update the saved one.",
       "Remove acme/legacy from my saved repositories.",
     ],
   },
@@ -143,7 +143,7 @@ export const MCP_USE_CASES: { id: string; title: string; intro: string; prompts:
     title: "Change AI provider settings",
     intro:
       "list_providers shows every AI provider connection with the models it offers, and update_provider changes one: " +
-      "its default model (defaultModel — one of the connection's models, or null for the provider's own default), " +
+      "its default model (defaultModel: one of the connection's models, or null for the provider's own default), " +
       "name, enabled, isDefault (making one the default unsets the previous default; the only default can't be unset), " +
       "inSmartPicker and usageCapPercent. Only the fields you pass change, with the same rules as Settings → AI. " +
       "Credentials (API keys, sign-ins, certificates) are never returned and can't be changed through MCP.",
@@ -166,7 +166,7 @@ export const MCP_USE_CASES: { id: string; title: string; intro: string; prompts:
     prompts: [
       "What has the agent learned about acme/api so far?",
       "Add a lesson to acme/web: UI uses shadcn/ui, don't add MUI. Pin it.",
-      "Archive the acme/api lesson about yarn — we use pnpm now.",
+      "Archive the acme/api lesson about yarn: we use pnpm now.",
     ],
   },
   {
@@ -191,7 +191,7 @@ export const MCP_USE_CASES: { id: string; title: string; intro: string; prompts:
     title: "Turn repeated feedback into rules",
     intro:
       "When you request the same kind of change on three different tasks (the threshold is configurable), it's suggested " +
-      "as a permanent rule: a drafted one-line rule, your original comments with their tasks, and where it should live — " +
+      "as a permanent rule: a drafted one-line rule, your original comments with their tasks, and where it should live: " +
       "the repo's default context when it's about one repo, a skill when it spans repos or is a how-to, or your output " +
       "preferences when it's about style. Grouping is keyword-based and free; a fast model only drafts the rule once a " +
       "group is big enough. list_rule_suggestions reads them; accept_rule_suggestion applies one (edit the rule or " +
@@ -207,18 +207,18 @@ export const MCP_USE_CASES: { id: string; title: string; intro: string; prompts:
     id: "voice",
     title: "Write in your voice",
     intro:
-      "The built-in Voice skill is a one-page guide to how you write — tone, formality, length, openers, sign-offs, " +
+      "The built-in Voice skill is a one-page guide to how you write: tone, formality, length, openers, sign-offs, " +
       "phrases to use and avoid. It's added automatically to tasks that write external communication (emails, blog posts, " +
       "support replies, social captions): tasks labelled external-comms, or detected from their title and description " +
       "and then labelled, so you can see it; the no-voice label opts a task out. start_voice_onboarding returns about ten " +
       "questions and asks for 3–5 writing samples; draft_voice_skill turns the answers into a draft (save: true stores " +
       "it). When you edit text written for you, learn_voice_from_edit diffs the before and after and proposes one concise " +
-      "rule, which waits in the Inbox until you approve it — request-changes feedback on a labelled task is learned from " +
+      "rule, which waits in the Inbox until you approve it. Request-changes feedback on a labelled task is learned from " +
       "the same way. get_voice shows the text, its size against the one-page limit and the changelog; update_voice edits " +
       "it and rollback_voice restores an earlier version. It's built in, so it can't be deleted.",
     prompts: [
-      "Set up my voice — ask me the onboarding questions.",
-      "I rewrote your draft email like this: … — learn from it.",
+      "Set up my voice. Ask me the onboarding questions.",
+      "I rewrote your draft email like this: … Learn from it.",
       "Show my Voice changelog and roll back the last learned rule.",
     ],
   },
@@ -237,7 +237,7 @@ export const MCP_USE_CASES: { id: string; title: string; intro: string; prompts:
     prompts: [
       "Create an agent that keeps acme/api's dependencies up to date and proposes the upgrades weekly.",
       "What tasks have my agents suggested this week?",
-      "Accept the dependency upgrade suggestion and start it; dismiss the docs one — we're rewriting the README.",
+      "Accept the dependency upgrade suggestion and start it; dismiss the docs one: we're rewriting the README.",
     ],
   },
   {
@@ -247,12 +247,12 @@ export const MCP_USE_CASES: { id: string; title: string; intro: string; prompts:
       "An agent is a long-lived team member with a goal (and an optional numeric success metric) that owns its own tasks. " +
       "You don't have to list repositories: the agent works out which of your saved and recently used ones it needs from its goal, " +
       "or you can limit it to some by name or URL. " +
-      "create_agent sets its goal, instructions, connectors (the MCP servers from Settings → MCP Servers its runs get, by id or name — " +
+      "create_agent sets its goal, instructions, connectors (the MCP servers from Settings → MCP Servers its runs get, by id or name, " +
       "even one switched off for other tasks), an optional team for the tasks it creates, a cron " +
       "schedule and/or triggers (one of its tasks finished or failed, one of its proposals was decided), optional token limits per " +
       "cycle, per week and per goal (agents have no money limits), and how many tasks one cycle may create (3 by default). It never runs " +
-      "continuously: each wake is one short cycle. A cheap triage call on the fast model reads a compact summary — goal, memory, " +
-      "open to-dos, recent outcomes — and only when there is work does a read-only planning run on the strong model decide the " +
+      "continuously: each wake is one short cycle. A cheap triage call on the fast model reads a compact summary (goal, memory, " +
+      "open to-dos, recent outcomes) and only when there is work does a read-only planning run on the strong model decide the " +
       "next actions: tasks it queues itself, or proposals for you to approve. The planning run starts straight away: it doesn't wait for, or use up, a repository's concurrency limit or the global concurrent tasks setting (the tasks it creates do). With requireTaskApproval (\"Ask me before creating tasks\" on the agent's page) every task it plans waits for you too. Proposals and planned tasks are on the agent's page, under Approvals, and only become tasks, and start, once you approve them; list_task_proposals lists them. Token limits are hard: once one is " +
       "reached the agent stops, its queued tasks are parked and it shows as blocked until you raise the limit and set it active. " +
       "give_agent_task hands an agent one specific task that starts right away, without a cycle, using its instructions, memory, " +
@@ -265,7 +265,7 @@ export const MCP_USE_CASES: { id: string; title: string; intro: string; prompts:
       "an agent's runs a Vault secret (as an env var) or take it away; list_secrets and get_agent show secret names only, never " +
       "values. Agent runs connect to this same MCP server with a per-run token " +
       "tied to their task, so a run can't update, resume, wake, give tasks to or delete its own agent, edit its memory, change approval rules " +
-      "or decide approvals, and no agent run can attach MCP servers or grant or revoke secrets for any agent — those calls are " +
+      "or decide approvals, and no agent run can attach MCP servers or grant or revoke secrets for any agent; those calls are " +
       "refused. Memory is kept small: " +
       "pinned facts you write (update_agent_memory) and learned notes the agent proposes (propose_memory_note) that only count " +
       "once you approve them on the agent's Memory tab, capped in total size and forgotten after a number of days unused (60 by default). get_agent_memory " +
@@ -276,7 +276,7 @@ export const MCP_USE_CASES: { id: string; title: string; intro: string; prompts:
       "(selfReviewEnabled, on by default) the agent reviews that feedback and may suggest edits to its own instructions or " +
       "learned notes, each with an explanation and links to the evidence; review_agent_now runs one right away. Suggestions wait " +
       "in the Inbox with a before/after diff and nothing changes until you approve one (decide_agent_suggestion, optionally with " +
-      "edited text) — they never touch the goal, budgets, permissions, approval rules, connectors, secrets, repositories, " +
+      "edited text). They never touch the goal, budgets, permissions, approval rules, connectors, secrets, repositories, " +
       "schedule or pinned facts, and one that would loosen a rule is flagged. list_agent_reviews shows the reviews and " +
       "suggestions; list_agent_instruction_versions and restore_agent_instructions show and bring back earlier versions of the " +
       "instructions. Task runs can't approve suggestions or restore versions.",
@@ -285,7 +285,7 @@ export const MCP_USE_CASES: { id: string; title: string; intro: string; prompts:
       "Wake the docs agent now and tell me what it decided.",
       "Why is the growth agent blocked? Raise its weekly token limit and resume it.",
       "Pause the docs agent until Monday, and tell me what its last five cycles cost.",
-      "The docs agent's metric is now 33 — record it with a note that I counted it by hand.",
+      "The docs agent's metric is now 33. Record it with a note that I counted it by hand.",
       "Pin a fact on the billing agent: use the Stripe connector for anything about payments.",
       "Attach the social-media-manager MCP server to the growth agent and give it the stripe-api-key secret.",
       "What has the docs agent's self-review suggested this week? Show me the diff before I approve anything.",
@@ -295,8 +295,8 @@ export const MCP_USE_CASES: { id: string; title: string; intro: string; prompts:
     id: "inbox",
     title: "Work through your Inbox",
     intro:
-      "list_inbox returns everything waiting for you and what your agents report, urgent items first, then newest first, updates last — runs that flagged their result for you, team stages to approve, tool requests, actions approval rules stopped, " +
-      "edits agents suggest to their own instructions and your assistant-chat actions waiting for Approve / Reject — each with the agent, task " +
+      "list_inbox returns everything waiting for you and what your agents report, urgent items first, then newest first, updates last: runs that flagged their result for you, team stages to approve, tool requests, actions approval rules stopped, " +
+      "edits agents suggest to their own instructions and your assistant-chat actions waiting for Approve / Reject, each with the agent, task " +
       "or conversation it comes from, its workload and repos, a summary, the full content, whether you've read it and the actions it offers, plus needsYou " +
       "(how many need a decision), unread and counts by type. Filter by type (approval, flagged, proposal, review, question, update), agent, task, workload, repo or unread. " +
       "Agents' updates (type update) are one or two sentences an agent sends after a cycle with something to report, or a note that a cycle failed or its budget ran out. " +
@@ -305,11 +305,11 @@ export const MCP_USE_CASES: { id: string; title: string; intro: string; prompts:
       "Finished tasks stay in the In Review column rather than the Inbox; type review lists them. " +
       "What an agent asks for on its own page isn't in the Inbox either: tasks it proposes or plans are under Approvals (list_task_proposals) " +
       "and notes it wants to remember under Memory (get_agent_memory, update_agent_memory). Their ids, proposal:<id> and memory_note:<id>, still work with get_inbox_item and decide_inbox_item. " +
-      "get_inbox_item reads one item in full — the complete draft or stage output, its agent and task, and which decisions need feedback — without " +
+      "get_inbox_item reads one item in full (the complete draft or stage output, its agent and task, and which decisions need feedback) without " +
       "marking it read. " +
       "list_agents and get_agent show each agent's live status (Working, Idle, Needs you, Blocked) and what waits for your decision (waiting: approvals, memoryNotes, other), each item counted once; inboxCount is how many of those are in the Inbox. decide_inbox_item carries out one " +
       "decision exactly like the Inbox's buttons: approve (Approve, Retry, Mark done, Accept, Mark as dealt with), reject (Request changes, Decline, " +
-      "Dismiss) or reply (a message to the task's agent, or changes you want to a proposal), with optional feedback — required for change requests and replies. A chat action " +
+      "Dismiss) or reply (a message to the task's agent, or changes you want to a proposal), with optional feedback (required for change requests and replies). A chat action " +
       "is approved or rejected exactly like its card in the chat (it runs and the result goes back into that conversation); the assistant can't " +
       "approve its own prepared actions, and neither can a task run, nor can one dismiss an agent's update. In the " +
       "assistant chat a decision asks you first. A task's own run can never decide its own items (or any item from its agent): " +
@@ -329,8 +329,8 @@ export const MCP_USE_CASES: { id: string; title: string; intro: string; prompts:
     intro:
       "Give your client a chat id from the Chat page (or ask it to find one with list_chats: your recent chats with their title, where " +
       "they were started, when they were last active and whether a reply is running) and it can carry on that conversation. get_chat " +
-      "reads it: the turn state (a reply running, or how the last one ended, with its error), a readable transcript — your messages, the " +
-      "assistant's replies and a one-line summary of each tool it called — the actions waiting for your Approve / Reject and the names " +
+      "reads it: the turn state (a reply running, or how the last one ended, with its error), a readable transcript (your messages, the " +
+      "assistant's replies and a one-line summary of each tool it called), the actions waiting for your Approve / Reject and the names " +
       "of attached files. Long chats come back a page at a time, newest first, with a clear note about what was left out. " +
       "send_chat_message (Read & write) adds a message and starts the assistant's reply exactly as if you'd typed it on the Chat page, on " +
       "the chat's last-used connection, model and effort; the client then reads the reply with get_chat, and both show up on the Chat page. " +
@@ -364,13 +364,13 @@ export const MCP_USE_CASES: { id: string; title: string; intro: string; prompts:
     title: "Set approval rules",
     intro:
       "Approval rules make risky actions wait for you: pushing straight to a protected branch, posting publicly, sending an " +
-      "external message, a task estimated over a cost, or a run using stored secrets — globally or per agent (an agent rule " +
+      "external message, a task estimated over a cost, or a run using stored secrets, globally or per agent (an agent rule " +
       "covers its tasks in every repository it works in; there are no per-repository rules). list_approval_rules shows them; create_approval_rule, update_approval_rule and delete_approval_rule change them. " +
       "list_approval_decisions is the audit log of every request a rule raised and how it was decided, and " +
       "decide_approval_request approves one or rejects it with a reason the agent gets.",
     prompts: [
       "Require my approval before the release agent pushes anything to main.",
-      "Any task estimated over $5 should wait for me — except the docs agent, which may spend up to $15.",
+      "Any task estimated over $5 should wait for me, except the docs agent, which may spend up to $15.",
       "What did I approve or reject this week, and why?",
     ],
   },
@@ -381,7 +381,7 @@ export const MCP_USE_CASES: { id: string; title: string; intro: string; prompts:
       "Needs a Read & write token for changes. create_team makes a team and, in the same call, its whole pipeline: " +
       "members run in the order you give them, each with its own instructions, and requiresApproval pauses the " +
       "pipeline after that stage until you approve it. Each member can also set its own effort and a model tier " +
-      "(fast, balanced or strong) — never a model id, so the team works on any provider; unset, a stage inherits " +
+      "(fast, balanced or strong), never a model id, so the team works on any provider; unset, a stage inherits " +
       "the task's. list_providers shows which model each tier runs on per connection. A team can be tagged with a workload (e.g. video) so it only " +
       "runs those tasks. list_teams shows every team with its member ids; get_team returns one team's full, " +
       "untruncated instructions, so the assistant reads them before editing with update_team_member. " +
@@ -390,7 +390,7 @@ export const MCP_USE_CASES: { id: string; title: string; intro: string; prompts:
       "unfinished tasks use the team, because they'd run as a single agent instead; the assistant tells you which, " +
       "and only deletes anyway (force) if you say so.",
     prompts: [
-      "Create a video team with three stages — Selects (needs my approval), Editor, Grader — with sensible instructions for each.",
+      "Create a video team with three stages: Selects (needs my approval), Editor, Grader, with sensible instructions for each.",
       "Make the Prep stage of my vlog edit team run on the fast model tier at low effort.",
       "Show me the full instructions of the Editor stage in my video team, then tell it to keep cuts under three minutes.",
       "Move the Tester before the Reviewer in the Coding team.",
@@ -411,8 +411,8 @@ export const MCP_USE_CASES: { id: string; title: string; intro: string; prompts:
       "Any file they return can be downloaded with get_download_url's fileId. With a write token, create_folder makes " +
       "a folder by path (missing parents too) and upload_files sends files from your machine into a folder: it " +
       "returns one curl script that uploads them all in chunks, resumes if re-run, and adds each file to the folder " +
-      "as soon as it arrives. move_file renames or moves a file or folder, and delete_file permanently deletes one — a " +
-      "folder only when empty unless recursive: true; protected items and the system folders (Task outputs, Agent " +
+      "as soon as it arrives. move_file renames or moves a file or folder, and delete_file permanently deletes one (a " +
+      "folder only when empty unless recursive: true); protected items and the system folders (Task outputs, Agent " +
       "tools) are refused. There's no undo, so the assistant should confirm with you first. Protecting stays in the " +
       "Files page.",
     prompts: [
@@ -445,14 +445,14 @@ export const MCP_DOC = {
   intro:
     "The Task Manager speaks the [Model Context Protocol](https://modelcontextprotocol.io), so AI assistants like " +
     "Claude Code, Claude Desktop, Cursor and VS Code can work with your tasks directly: ask questions about them, " +
-    "create and edit them, start or cancel runs, steer running agents, and review the results — all from a chat.",
+    "create and edit them, start or cancel runs, steer running agents, and review the results, all from a chat.",
   transport: "Streamable HTTP, stateless, JSON responses.",
   auth:
     "OAuth 2.1 sign-in (authorization code + PKCE, dynamic client registration), or `Authorization: Bearer tm_mcp_…` " +
     "with a token from [Settings → MCP](/settings/mcp).",
 
   oauthIntro:
-    "Clients that support MCP's OAuth sign-in — Claude Code, Claude Desktop, Codex, VS Code, Cursor and others — need " +
+    "Clients that support MCP's OAuth sign-in (Claude Code, Claude Desktop, Codex, VS Code, Cursor and others) need " +
     "nothing but the server URL. The first time they connect, the server answers `401` and points them at its OAuth " +
     "metadata; the client registers itself, opens your browser on a consent page here, and you choose **Approve** with " +
     "Read only or Read & write access. No token to copy, and the client refreshes its access on its own.",
@@ -460,14 +460,14 @@ export const MCP_DOC = {
     "**Claude Code**: after `claude mcp add`, run `/mcp`, select `task-manager` and choose **Authenticate**. The browser " +
       "opens on this app's consent page.",
     "**Claude Desktop custom connectors** are connected from Anthropic's cloud, so the Task Manager must be reachable " +
-      "over public HTTPS. For a server on localhost or your LAN, use the `mcp-remote` config instead — it runs the sign-in " +
+      "over public HTTPS. For a server on localhost or your LAN, use the `mcp-remote` config instead; it runs the sign-in " +
       "on your machine.",
     "**Codex**: `codex mcp add` with a URL offers to sign in straight away; `codex mcp login task-manager` (re)does it " +
       "any time. Older Codex versions need `experimental_use_rmcp_client = true` in `~/.codex/config.toml` for HTTP servers.",
     "Each approved client shows up in [Settings → MCP](/settings/mcp) with an **OAuth** badge. Change its access or " +
       "disconnect it there, like any token. Access tokens last an hour and are refreshed automatically; a client that " +
       "hasn't connected for 30 days has to sign in again.",
-    "The consent page has no login of its own — like the rest of the app, anyone who can open it can approve. Keep the " +
+    "The consent page has no login of its own: like the rest of the app, anyone who can open it can approve. Keep the " +
       "app on a trusted network or behind your own authentication proxy.",
   ],
   oauthEndpoints: [
@@ -477,7 +477,7 @@ export const MCP_DOC = {
     ["Authorization", "`/oauth/authorize` (code flow, PKCE `S256` required)"],
     ["Token", "`POST /api/oauth/token` (`authorization_code`, `refresh_token`)"],
     ["Revocation", "`POST /api/oauth/revoke` (RFC 7009)"],
-    ["Scopes", "`mcp:read`, `mcp:write` — the consent page has the final say"],
+    ["Scopes", "`mcp:read`, `mcp:write`; the consent page has the final say"],
   ],
   tokenSectionIntro:
     "For clients without OAuth support, scripts, or when you'd rather manage credentials yourself.",
@@ -486,11 +486,11 @@ export const MCP_DOC = {
     "Go to [Settings → MCP](/settings/mcp), name the token after the client that will use it (e.g. \"Claude Code – " +
     "laptop\") and choose its access:",
   tokenAccess: [
-    ["Read only", "Only the read tools are visible: search and inspect tasks, logs, output files, the Files section (including the Library and agent tools), plugin status, repos, teams (with their full member instructions), stats and these docs. Perfect for asking questions — it can't change anything."],
+    ["Read only", "Only the read tools are visible: search and inspect tasks, logs, output files, the Files section (including the Library and agent tools), plugin status, repos, teams (with their full member instructions), stats and these docs. Perfect for asking questions: it can't change anything."],
     ["Read & write", "Adds the tools that create, edit, start, cancel, message, review and delete tasks, and that save, update and remove repositories."],
   ],
   tokenNote:
-    "The token is shown once — copy it straight away. You can change a token's access or revoke it at any time; the " +
+    "The token is shown once. Copy it straight away. You can change a token's access or revoke it at any time; the " +
     "change applies to the client's next request. MCP tokens and REST API keys are separate: one never works in place " +
     "of the other. A token acts for the account that created it (an OAuth client for the account that approved it): " +
     "its chat tools reach that account's assistant chats.",
@@ -500,14 +500,14 @@ export const MCP_DOC = {
     "in Settings shows these snippets with the token filled in.)",
   connectNotes: [
     "**Claude Code**: add `--scope user` to make the server available in every project, or `--scope project` to share " +
-      "it via `.mcp.json` (don't commit the token — use an env var such as `${TASK_MANAGER_TOKEN}` in the header instead).",
+      "it via `.mcp.json` (don't commit the token; use an env var such as `${TASK_MANAGER_TOKEN}` in the header instead).",
     "**Claude Desktop**: uses the `mcp-remote` bridge (needs Node.js). Restart Claude Desktop after editing the config.",
     "Your client must be able to reach this server. If the Task Manager runs on a private network or localhost, run " +
       "the client on the same machine/network (or behind your VPN).",
   ],
 
   checkIntro:
-    "In Claude Code run `/mcp` — the `task-manager` server should show as connected with its tools. Then just ask:",
+    "In Claude Code run `/mcp`. The `task-manager` server should show as connected with its tools. Then just ask:",
   checkExample: "> What tasks are waiting for my review?",
   checkOutro:
     "The token's \"Last used\" time in Settings → MCP updates on every request, which is a quick way to confirm the " +
@@ -545,16 +545,16 @@ export const MCP_DOC = {
     "Use one token per client/device so you can revoke one without disconnecting the rest.",
     "Prefer **Read only** unless you want the assistant to change tasks. Write tools that cancel, delete or re-run work are " +
       "marked destructive, so well-behaved clients ask before calling them.",
-    "Anything an agent run can do, a write token can trigger — tasks run with the Git, provider and tool access " +
+    "Anything an agent run can do, a write token can trigger: tasks run with the Git, provider and tool access " +
       "configured in Settings. Treat write tokens like a password.",
     "Serve the app over HTTPS when clients connect across a network, since the token travels in a header.",
     "OAuth clients get short-lived (1 hour) access tokens plus a rotating refresh token; only hashes of both are " +
-      "stored. Approving is the only way an OAuth client gets access — registering one grants nothing on its own.",
+      "stored. Approving is the only way an OAuth client gets access; registering one grants nothing on its own.",
   ],
 
   troubleshooting: [
     ["401 / “Invalid or revoked MCP token”", "Check the token was copied in full and hasn't been revoked. The header must be exactly `Authorization: Bearer tm_mcp_…`"],
-    ["OAuth sign-in doesn't start", "Make sure no `Authorization` header is configured for the server — a client with a header never tries OAuth. Also check the client can fetch `/.well-known/oauth-protected-resource/api/mcp`; a reverse proxy must forward `/.well-known/*` and the `Host`/`X-Forwarded-Proto` headers."],
+    ["OAuth sign-in doesn't start", "Make sure no `Authorization` header is configured for the server: a client with a header never tries OAuth. Also check the client can fetch `/.well-known/oauth-protected-resource/api/mcp`; a reverse proxy must forward `/.well-known/*` and the `Host`/`X-Forwarded-Proto` headers."],
     ["Consent page says “Unknown client_id”", "The client registered against a different server (or the database was reset). Remove the server from the client and add it again so it re-registers."],
     ["OAuth client keeps asking to sign in again", "It was disconnected in Settings → MCP, or hadn't connected for 30 days. Approve a new sign-in."],
     ["“This MCP token isn't linked to an account”", "Sign-in is required and the token was created before tokens remembered their account (or its account was deleted). Create a new token in Settings → MCP while signed in, or disconnect the OAuth client there and approve a new sign-in."],
@@ -575,7 +575,7 @@ export interface McpDocsDefinitions {
 
 /** Markdown heading text of a tool's block in the tools reference. */
 function mcpToolHeading(t: Pick<McpToolDefinition<unknown>, "name" | "title" | "access">): string {
-  return `\`${t.name}\` — ${t.title} (${t.access})`;
+  return `\`${t.name}\`: ${t.title} (${t.access})`;
 }
 
 /**

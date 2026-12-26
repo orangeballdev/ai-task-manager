@@ -13,7 +13,7 @@ export const API_DOC = {
     "include it on every request:",
   authHeader: "Authorization: Bearer tm_live_...",
   authNote:
-    "Keys aren't scoped yet — anyone with a key can create, start, and read any task, and change repositories and teams. Treat it like a password and " +
+    "Keys aren't scoped yet: anyone with a key can create, start, and read any task, and change repositories and teams. Treat it like a password and " +
     "store it server-side, not in a public client.",
   baseUrl: (origin: string) =>
     `All endpoints are relative to your own deployment's origin, e.g. \`${origin.replace(/\/+$/, "")}${API_BASE_PATH}\`.`,

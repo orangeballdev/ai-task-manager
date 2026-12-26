@@ -199,14 +199,14 @@ export const LLM_GATEWAY_DOC = {
     ["401", "Missing or invalid API key. MCP tokens (`tm_mcp_…`) don't work here."],
     ["429", "The provider is rate-limited or out of plan usage, and no other provider is available. Retry later."],
     ["502", "The provider failed to answer (the CLI crashed, a network error, …)."],
-    ["503", "No provider is configured or enabled, the CLI isn't installed, or its login has expired — or the gateway has been temporarily disabled (the message says until when, and timed pauses send `Retry-After`)."],
+    ["503", "No provider is configured or enabled, the CLI isn't installed, or its login has expired, or the gateway has been temporarily disabled (the message says until when, and timed pauses send `Retry-After`)."],
   ],
 
   notes: [
     "Requests use the same subscription or API account as your tasks. Heavy use here leaves less capacity for task runs, and the reverse.",
     "Requests are not tasks. They don't appear on the board, aren't logged, and never touch a repository.",
     "Each request's token usage (not its content) is recorded per API key. [Analytics → API Proxy](/analytics/gateway) shows when the gateway spends tokens (hourly for the last day, daily, and by hour of day), how many, and the estimated cost by model, API key and request; subscription usage is also priced at API rates there so you can see what it would cost. A custom price set on the provider (Settings → AI → edit the provider → Custom pricing) replaces the built-in price for that model. [Analytics](/analytics) compares it with what task runs and the in-app chat spend, under \"Token Spend by Source\".",
-    "You can disable the gateway temporarily — for 15 minutes up to 7 days, or until you turn it back on — from [Analytics → API Proxy](/analytics/gateway) or [Settings → API](/settings/api). While it's disabled every request with a valid key gets a 503; a timed pause ends on its own.",
+    "You can disable the gateway temporarily (for 15 minutes up to 7 days, or until you turn it back on) from [Analytics → API Proxy](/analytics/gateway) or [Settings → API](/settings/api). While it's disabled every request with a valid key gets a 503; a timed pause ends on its own.",
     "The key's \"Last used\" time in Settings → API updates on every request, which is an easy way to confirm a service is connected. Use one key per service so you can revoke one without breaking the others.",
     "Requests to a subscription CLI start a CLI process, which adds a few seconds before the first token.",
   ],

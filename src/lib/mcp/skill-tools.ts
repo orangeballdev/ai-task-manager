@@ -107,7 +107,7 @@ const updateSkillTool: Tool = {
   annotations: { idempotentHint: true },
   description:
     "Edits a manual skill's name, description and/or content (fields left out are unchanged). " +
-    "Git-sourced skills are read-only — change their SKILL.md in the repository instead.",
+    "Git-sourced skills are read-only; change their SKILL.md in the repository instead.",
   inputSchema: {
     type: "object",
     properties: {
@@ -132,7 +132,7 @@ const deleteSkillTool: Tool = {
   title: "Delete a skill",
   access: "write",
   annotations: { destructiveHint: true, idempotentHint: true },
-  description: "Deletes a manual skill. Git-sourced skills are read-only — they go away when their file is deleted from the repository.",
+  description: "Deletes a manual skill. Git-sourced skills are read-only; they go away when their file is deleted from the repository.",
   inputSchema: { type: "object", properties: { id: ID_ARG }, required: ["id"], additionalProperties: false },
   async handler(args) {
     const id = argString(args, "id", { required: true });

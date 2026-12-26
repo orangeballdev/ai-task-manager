@@ -64,7 +64,7 @@ const listFilesTool: Tool = {
     "Lists a folder in the Files section (default: the top level, which holds 'Agent tools', 'Task outputs' and the " +
     "user's own folders). 'Task outputs' has one folder per task with a subfolder per version of its output (v1, v2, …, each " +
     "complete; the highest is the latest); 'Agent tools' has plugin downloads, " +
-    "approved packages/files and a 'Library' folder (files offered to agents on every task — get_file_info shows each " +
+    "approved packages/files and a 'Library' folder (files offered to agents on every task; get_file_info shows each " +
     "one's description). Each entry has id, name, path, type (file/folder), size, modifiedAt, protected, and the " +
     "taskId it came from where there is one. Paged: pass offset = nextOffset for more. Pass an entry's id as " +
     "fileId to get_download_url to download it.",
@@ -86,7 +86,7 @@ const listFilesTool: Tool = {
     if (!listed.ok) throw new McpToolError(listed.error);
     return {
       path: folder.path,
-      ...(listed.value.truncated && { truncated: true, note: `Stopped after ${MAX_RECURSIVE_ENTRIES} entries — list a subfolder instead.` }),
+      ...(listed.value.truncated && { truncated: true, note: `Stopped after ${MAX_RECURSIVE_ENTRIES} entries. List a subfolder instead.` }),
       ...pageOf(listed.value.entries, paging(args, DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT)),
     };
   },
@@ -99,7 +99,7 @@ const searchFilesTool: Tool = {
   annotations: { readOnlyHint: true },
   description:
     "Finds files anywhere in Files whose name contains the query (or whose text content does, like the search box " +
-    "in Files), newest first, then matching Agent tools items (Library files, downloads, packages — by name or " +
+    "in Files), newest first, then matching Agent tools items (Library files, downloads, packages, by name or " +
     "description). Case-insensitive. Each result has its full path and id (usable with get_file_info, read_file and " +
     "get_download_url's fileId) and matchedIn (name, content or description).",
   inputSchema: {
@@ -118,7 +118,7 @@ const searchFilesTool: Tool = {
     const { entries, capped } = await searchFiles(query);
     return {
       query,
-      ...(capped && { capped: true, note: "Too many matches — only the newest were searched. Narrow the query." }),
+      ...(capped && { capped: true, note: "Too many matches: only the newest were searched. Narrow the query." }),
       ...pageOf(entries, paging(args, DEFAULT_SEARCH_LIMIT, MAX_SEARCH_LIMIT)),
     };
   },
@@ -149,7 +149,7 @@ const readFileTool: Tool = {
   description:
     "Reads a text file from Files (a task output, one of the user's files or a Library file) by id or path. Same " +
     `limits as read_task_file: up to ${MAX_API_FILE_SIZE / 1_000_000} MB, truncated after maxChars. Binary files ` +
-    "(video, images, models) are refused — use get_download_url with the fileId instead.",
+    "(video, images, models) are refused; use get_download_url with the fileId instead.",
   inputSchema: {
     type: "object",
     properties: {
@@ -220,8 +220,8 @@ const getPluginStatusTool: Tool = {
   access: "read",
   annotations: { readOnlyHint: true },
   description:
-    "Whether each workload plugin (coding, general, design, video) is enabled and ready to run tasks — the same as " +
-    "Settings → Plugins: readiness (ready / disabled / no-worker / missing), the capabilities no live worker has " +
+    "Whether each workload plugin (coding, general, design, video) is enabled and ready to run tasks (the same as " +
+    "Settings → Plugins): readiness (ready / disabled / no-worker / missing), the capabilities no live worker has " +
     "yet, the required downloads still missing (missingTools) and every download's status; plus each worker's " +
     "hostname, whether it's live, its capabilities and the tools it reported (Settings → Plugins → Workers).",
   inputSchema: {

@@ -43,7 +43,7 @@ const MEMBER_ID = { type: "string", description: "Member id (see get_team)." };
 const NAME_PROP = { type: "string", description: "Stage/role name, e.g. Planner, Editor, Reviewer." };
 const INSTRUCTIONS_PROP = {
   type: "string",
-  description: "What this stage does — added to its prompt alongside the previous stage's output.",
+  description: "What this stage does. Added to its prompt alongside the previous stage's output.",
 };
 const APPROVAL_PROP = {
   type: "boolean",
@@ -54,7 +54,7 @@ const EFFORT_PROP = {
   type: "string",
   enum: [...STAGE_EFFORT_VALUES, ""],
   description:
-    "Effort for this stage only — the same levels as a task's effort (low, medium, high, xhigh, max, or smart = the " +
+    "Effort for this stage only: the same levels as a task's effort (low, medium, high, xhigh, max, or smart = the " +
     "Smart Model & Effort Picker sizes it for this stage's role). Omit (or \"\" on update) = inherit the task's effort. A provider " +
     "that can't take the level runs at the closest one it supports (logged).",
 };
@@ -62,7 +62,7 @@ const MODEL_TIER_PROP = {
   type: "string",
   enum: [...MODEL_TIERS, ""],
   description:
-    "Model capability for this stage: fast (mechanical work — scripts, transcription, formatting), balanced or strong " +
+    "Model capability for this stage: fast (mechanical work: scripts, transcription, formatting), balanced or strong " +
     "(planning, design, hard debugging). Provider-agnostic: never a model id. The AI provider connection running the " +
     "task maps the tier to one of its models (Settings → AI); a model pinned on the task wins over it. Omit (or \"\" on " +
     "update) = inherit the task's model.",
@@ -77,7 +77,7 @@ const listTeamsTool: Tool = {
     "Agent teams (ordered pipelines like Planner → Coder → Tester) that a task can be assigned to via teamId. A team " +
     "tagged with a workload (e.g. video) only runs tasks of that workload; untagged teams run any. Members come with " +
     "their ids, and effort / modelTier when a stage overrides the task's (absent = inherits); instructions are " +
-    "shortened here — use get_team for one team's full instructions before editing them.",
+    "shortened here; use get_team for one team's full instructions before editing them.",
   inputSchema: {
     type: "object",
     properties: {
@@ -188,7 +188,7 @@ const deleteTeamTool: Tool = {
   description:
     "Deletes a team and its members. Tasks assigned to it fall back to running as a single agent, so while any " +
     "pending, running, paused or awaiting-approval task uses it this refuses and lists them; move them to another team " +
-    "first, or pass force: true to delete anyway. Confirm with the user first — it can't be undone.",
+    "first, or pass force: true to delete anyway. Confirm with the user first: it can't be undone.",
   inputSchema: {
     type: "object",
     properties: {
@@ -238,7 +238,7 @@ const updateTeamMemberTool: Tool = {
   access: "write",
   annotations: { destructiveHint: false, idempotentHint: true },
   description:
-    "Changes a stage's name, instructions (replaced whole — read them with get_team first), requiresApproval, effort " +
+    "Changes a stage's name, instructions (replaced whole; read them with get_team first), requiresApproval, effort " +
     "and/or modelTier. Fields left out are unchanged; effort/modelTier \"\" = back to inheriting the task's.",
   inputSchema: {
     type: "object",

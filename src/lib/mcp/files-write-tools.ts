@@ -45,7 +45,7 @@ const uploadFiles: Tool = {
   annotations: { destructiveHint: false, idempotentHint: false },
   description:
     "Uploads files from your machine (videos, photos, documents; any type, up to 50 GB each) into a folder in the " +
-    `Files section — up to ${MAX_BULK_FILES} per call. Give the folder by path (made if missing, like create_folder) ` +
+    `Files section, up to ${MAX_BULK_FILES} per call. Give the folder by path (made if missing, like create_folder) ` +
     "or id, and each file's local path and exact size in bytes (e.g. from `wc -c < file`, or `stat`). Returns one " +
     "shell script that sends every file in chunks with curl; run it in a shell on the machine that has the files. " +
     "Each file appears in the folder as soon as it has fully arrived (renamed 'name (1).ext' if the name is taken). " +
@@ -111,7 +111,7 @@ const uploadFiles: Tool = {
       script: bulkUploadCurlScript({ items, chunkBytes: SUGGESTED_UPLOAD_CHUNK_BYTES }),
       next:
         "Run the script in a shell (bash or sh) on the machine with the files; for many large files run it in the " +
-        "background and check its output. Files show up in the folder as each one finishes — list_files on the folder " +
+        "background and check its output. Files show up in the folder as each one finishes; list_files on the folder " +
         "shows progress. If it stops or reports failures, re-run the same script to resume.",
     };
   },

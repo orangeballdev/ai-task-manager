@@ -18,7 +18,7 @@ export const FILES_DOC = {
     ["Your own files", "Folders you create and files you upload. Drop files on the page or use **Upload**."],
   ],
   layoutNote:
-    "You can't upload, create or move anything into Task outputs or Agent tools — they're filled by tasks and " +
+    "You can't upload, create or move anything into Task outputs or Agent tools: they're filled by tasks and " +
     "workers. Reference files you want agents to use on *every* task belong in the **Library** (Files → Agent tools → Library) instead " +
     "(see [Workload plugins](/docs/workloads)).",
 

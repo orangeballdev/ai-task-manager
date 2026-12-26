@@ -154,7 +154,7 @@ export const DOCS_TOPICS: DocsTopic[] = [
     id: "approvals",
     title: "Approval rules",
     path: "/docs/approvals",
-    summary: "Approval rules that make risky actions wait for you — pushing to a protected branch, posting publicly, sending external messages, tasks estimated over a cost, using stored secrets: global and per-agent rules and which one wins, deciding in the Inbox, what the agent is told, runs that flag their result for your attention, the audit log, and the REST/MCP equivalents.",
+    summary: "Approval rules that make risky actions wait for you (pushing to a protected branch, posting publicly, sending external messages, tasks estimated over a cost, using stored secrets): global and per-agent rules and which one wins, deciding in the Inbox, what the agent is told, runs that flag their result for your attention, the audit log, and the REST/MCP equivalents.",
     render: (origin) => approvalsDocsMarkdown(origin),
     anchors: {
       "": "overview",
@@ -171,7 +171,7 @@ export const DOCS_TOPICS: DocsTopic[] = [
     id: "files",
     title: "Files",
     path: "/docs/files",
-    summary: "The Files section: the Task outputs and Agent tools folders, one folder per task with a v1, v2, … subfolder per version, selecting/moving/searching, in-browser viewing (video, audio, HTML, CSV, markdown), and cleaning up — deleting a task's outputs, file retention and protecting files.",
+    summary: "The Files section: the Task outputs and Agent tools folders, one folder per task with a v1, v2, … subfolder per version, selecting/moving/searching, in-browser viewing (video, audio, HTML, CSV, markdown), and cleaning up (deleting a task's outputs, file retention and protecting files).",
     render: (origin) => filesDocsMarkdown(origin),
     anchors: {
       "": "overview",

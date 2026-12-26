@@ -184,7 +184,7 @@ const STORAGE_INPUTS_SCHEMA = {
 };
 const STORAGE_OUTPUT_SCHEMA = {
   type: "object",
-  description: "Where output/ is delivered: { mode: \"local\" } (the Files section, default), or { mode: \"remote\" | \"both\", connectionId, prefix? } — prefix supports {taskId}, {date}, {slug} and {version}; without {version}, each version's files go in a v1/, v2/ folder under it.",
+  description: "Where output/ is delivered: { mode: \"local\" } (the Files section, default), or { mode: \"remote\" | \"both\", connectionId, prefix? }; prefix supports {taskId}, {date}, {slug} and {version}; without {version}, each version's files go in a v1/, v2/ folder under it.",
   properties: {
     mode: { type: "string", enum: ["local", "remote", "both"] },
     connectionId: { type: "string" },
@@ -199,7 +199,7 @@ const STORAGE_OUTPUT_SCHEMA = {
 const REVIEW_METADATA_SCHEMA = {
   type: "object",
   description:
-    "Review metadata for a reviewOnly task — what to look at. Every field is optional. repo: a saved repo's URL " +
+    "Review metadata for a reviewOnly task: what to look at. Every field is optional. repo: a saved repo's URL " +
     "(see list_repositories) or any Git URL; branch; commits: one or more commit SHAs (7–40 hex chars, short or full, " +
     "stored as given); prUrl: an http(s) link to the PR. On update_task only the keys you pass change; null, \"\" or [] clears one.",
   properties: {
@@ -305,9 +305,9 @@ const listTasks: Tool = {
   access: "read",
   description:
     "List and search tasks, newest first by default. Combine filters freely: status, board column, free-text query " +
-    "(matches title, description and context, plus commit SHAs and PR URLs — review metadata and agent PRs), label, " +
+    "(matches title, description and context, plus commit SHAs and PR URLs from review metadata and agent PRs), label, " +
     "repository, review status, review-only tickets, date range. Returns compact summaries " +
-    "plus the total match count — use get_task for full details of one task.",
+    "plus the total match count; use get_task for full details of one task.",
   inputSchema: {
     type: "object",
     properties: {
@@ -329,7 +329,7 @@ const listTasks: Tool = {
       repo: { type: "string", description: "Only tasks touching a repo whose URL or alias contains this text." },
       reviewStatus: { type: "string", enum: ["in_review", "done"], description: "Filter by review status." },
       parentTaskId: { type: "string", description: "Only subtasks of this task." },
-      agentId: { type: "string", description: "Only tasks owned by this agent (list_agents) — its cycle runs and the tasks they created." },
+      agentId: { type: "string", description: "Only tasks owned by this agent (list_agents): its cycle runs and the tasks they created." },
       reviewOnly: { type: "boolean", description: "true = only review-only tickets (never run, created In Review); false = only agent tasks." },
       workload: { type: "string", description: "Only tasks of this workload (coding, general, design, video, …)." },
       recurringTemplates: {
@@ -434,7 +434,7 @@ const getTask: Tool = {
   description:
     "Everything about one task: full description and context, status and board column, repos and branches, PR(s) " +
     "and CI/merge state, PR summary and test plan written by the agent, notes, cost and tokens, schedule, " +
-    "dependencies, parent/subtasks, team, provider — plus its most recent log lines. Use this to review a task or " +
+    "dependencies, parent/subtasks, team, provider, plus its most recent log lines. Use this to review a task or " +
     "answer detailed questions about what it did.",
   inputSchema: {
     type: "object",
@@ -549,7 +549,7 @@ const getTaskLogs: Tool = {
   title: "Read task logs",
   access: "read",
   description:
-    "Read a task's run log — agent output, tool calls, system events, errors, and user messages. Defaults to the " +
+    "Read a task's run log: agent output, tool calls, system events, errors, and user messages. Defaults to the " +
     "latest 100 lines. Filter by level or text to find why a task failed or what it changed.",
   inputSchema: {
     type: "object",
@@ -820,7 +820,7 @@ const readTaskFile: Tool = {
     if (!result.ok) {
       const why = {
         not_found: "not found",
-        is_directory: "is a directory — use list_task_files",
+        is_directory: "is a directory; use list_task_files",
         too_large: "is too large to read",
         binary: "looks like a binary file",
       }[result.reason];
@@ -836,12 +836,12 @@ const getDownloadUrl: Tool = {
   title: "Get a download link for an output file",
   access: "read",
   description:
-    "A short-lived (1 hour) URL to download one file — any size or type, including video and images — plus a " +
+    "A short-lived (1 hour) URL to download one file (any size or type, including video and images) plus a " +
     "ready-to-run curl command. Give a task id and a path: an output path from get_task's outputFiles (relative to " +
     "output/), or a workspace path from list_task_files. A path means the newest version of the output; start it with " +
     "v1/, v2/ … ('v1/report.md') for an earlier one saved in Files. It looks in the Files section, then " +
     "remote storage (a presigned S3 URL), then the task's workspace; 'source' picks one. Or give fileId for any " +
-    "file in the Files section — an id from list_files, search_files or get_file_info, including Library files and " +
+    "file in the Files section: an id from list_files, search_files or get_file_info, including Library files and " +
     "downloaded files in Agent tools. MCP can't carry file bytes, so run the curl command in a shell on the user's " +
     "machine. Only do this when the user wants the file: ask first.",
   inputSchema: {
@@ -906,7 +906,7 @@ const listProviders: Tool = {
   description:
     "The AI provider connections tasks can run on (Claude subscriptions, API keys, Codex, …), for the 'provider' " +
     "argument of create_task / update_task. Shows which are enabled, the default, whether one is rate-limited right " +
-    "now, the models each offers, and tierModels — the model a team stage's modelTier (fast / balanced / strong) runs " +
+    "now, the models each offers, and tierModels: the model a team stage's modelTier (fast / balanced / strong) runs " +
     "on with that connection. Disabled connections are listed but can't be chosen. Change a connection's settings " +
     "(e.g. its defaultModel) with update_provider.",
   inputSchema: { type: "object", properties: {}, additionalProperties: false },
@@ -933,7 +933,7 @@ const updateProviderTool: Tool = {
   access: "write",
   annotations: { destructiveHint: false, idempotentHint: true },
   description:
-    "Changes an AI provider connection's settings (Settings → AI) — e.g. its defaultModel, the model its tasks run " +
+    "Changes an AI provider connection's settings (Settings → AI), e.g. its defaultModel, the model its tasks run " +
     "on when they don't pick one. Only the fields you pass change. defaultModel must be one of the connection's " +
     "models (see list_providers); null or \"\" goes back to the provider's own default. isDefault: true makes it the " +
     "default connection and unsets the previous one; the only default can't be unset (make another the default " +
@@ -1033,7 +1033,7 @@ const createUploadTool: Tool = {
   title: "Upload an input file",
   access: "write",
   description:
-    "Starts an upload of a local file (footage, audio, a document) so a task can use it as input — for workloads that " +
+    "Starts an upload of a local file (footage, audio, a document) so a task can use it as input, for workloads that " +
     "read storage (general, video). Returns an upload URL and a token scoped to this one upload (24 hours), plus a " +
     "ready-to-run shell script that sends the file in chunks with curl and resumes if re-run. Run the script, then " +
     "pass storageInputs: [storageInput] to create_task or update_task. MCP can't carry the bytes itself, so this " +
@@ -1095,19 +1095,19 @@ const createTask: Tool = {
     "Create a new task for an AI agent to run against one or more Git repositories (or produce files). By default " +
     "it's created disabled in the backlog and doesn't run until it's started (start_task, or enabled in the UI); pass " +
     "autoStart: true to queue it right away (the worker then picks it up within seconds unless it's scheduled). Repos saved on the Repositories page " +
-    "supply defaults for every argument you leave out — branch per repo, afterCompletion/targetBranch, priority, effort, " +
-    "model, provider, labels, budgets, team, workload, allowSubtasks, createValidationTask — and their default context is " +
+    "supply defaults for every argument you leave out (branch per repo, afterCompletion/targetBranch, priority, effort, " +
+    "model, provider, labels, budgets, team, workload, allowSubtasks, createValidationTask) and their default context is " +
     "added to the prompt at run time; an argument you pass always wins. Call list_repositories to see them; its " +
-    "recentRepositories are recently used repos that aren't saved — their URLs work here too, but they supply no defaults. " +
+    "recentRepositories are recently used repos that aren't saved; their URLs work here too, but they supply no defaults. " +
     "Write the description as instructions to the agent. " +
-    "reviewOnly: true instead creates a review-only ticket — a reminder to review work done elsewhere (a hand-pushed " +
+    "reviewOnly: true instead creates a review-only ticket, a reminder to review work done elsewhere (a hand-pushed " +
     "commit, another session): it goes straight to In Review, never runs an agent and spends no tokens. Its description " +
     "says what to review and why (e.g. the commit message); attach the repo/branch/commits/PR in reviewMetadata. Run " +
     "options (repos, schedule, team, dependency, autoStart, budgets…) don't apply to it.",
   inputSchema: {
     type: "object",
     properties: {
-      description: { type: "string", description: "What the agent should do — or, for reviewOnly, what to review and why. Required." },
+      description: { type: "string", description: "What the agent should do (or, for reviewOnly, what to review and why). Required." },
       title: { type: "string", description: "Short title (defaults to the first 80 chars of the description)." },
       context: { type: "string", description: "Extra background/instructions for the agent. The repo's saved default context is added to the prompt at run time either way." },
       repos: {
@@ -1143,7 +1143,7 @@ const createTask: Tool = {
       effort: { type: "string", enum: [...EFFORT_LEVELS, SMART_CHOICE], description: "Thinking effort for the agent. 'smart' = picked per task by size when it runs. Omit to use the repo's default." },
       model: { type: "string", description: "Model id override, e.g. claude-opus-5-6, or 'smart' to pick one per task by size when it runs. Omit to use the repo's default; \"\" = the provider's default model." },
       labels: { type: "array", items: { type: "string" }, description: "Labels. Omit to use the repo's default labels; a list you pass replaces them." },
-      autoStart: { type: "boolean", description: "true = queue it to run right away (or at scheduledFor / on its cron schedule). Default false: the task is created disabled in the backlog — start it later with start_task." },
+      autoStart: { type: "boolean", description: "true = queue it to run right away (or at scheduledFor / on its cron schedule). Default false: the task is created disabled in the backlog; start it later with start_task." },
       scheduledFor: { type: "string", description: "ISO-8601 time to run it at instead of now." },
       dependsOnTaskId: { type: "string", description: "Don't run until this task has finished." },
       teamId: { type: "string", description: "Run through an agent team (see list_teams) instead of a single agent. Omit to use the repo's default team (defaultTeamId in list_repositories), if it has one; \"\" = run as a single agent anyway." },
@@ -1184,7 +1184,7 @@ const createTask: Tool = {
       const extra = Object.keys(args).filter((k) => args[k] !== undefined && !["description", "title", "context", "priority", "labels", "notes", "reviewOnly", "reviewMetadata"].includes(k));
       if (extra.length) {
         throw new McpToolError(
-          `${extra.join(", ")} can't be used with reviewOnly — a review-only task never runs. ` +
+          `${extra.join(", ")} can't be used with reviewOnly: a review-only task never runs. ` +
             "It takes title, description, context, priority, labels, notes and reviewMetadata (put the repository in reviewMetadata.repo).",
         );
       }
@@ -1283,7 +1283,7 @@ const createTask: Tool = {
     return {
       created: true,
       message: task.isEnabled
-        ? (task.scheduledFor ? `Task scheduled for ${task.scheduledFor.toISOString()}.` : "Task queued — the worker will pick it up shortly.")
+        ? (task.scheduledFor ? `Task scheduled for ${task.scheduledFor.toISOString()}.` : "Task queued. The worker will pick it up shortly.")
         : (task.scheduledFor
           ? `Task created disabled in the backlog; enable it with update_task enabled: true to keep its schedule (${task.scheduledFor.toISOString()}), or start_task to run it now.`
           : "Task created disabled in the backlog; call start_task to run it."),
@@ -1298,10 +1298,10 @@ const updateTask: Tool = {
   access: "write",
   annotations: { destructiveHint: false, idempotentHint: true },
   description:
-    "Edit a task — or several at once with 'ids' (e.g. every subtask from list_tasks parentTaskId) — the same fields " +
+    "Edit a task, or several at once with 'ids' (e.g. every subtask from list_tasks parentTaskId): the same fields " +
     "the UI's edit form can change. Only the fields you pass change. A bulk edit is all-or-nothing: if any task " +
     "rejects the edit, none are changed. While a task is running only title, priority, labels and notes can change " +
-    "(the rest was read when the run started) — use send_task_message to steer it. Editing a finished task does not " +
+    "(the rest was read when the run started); use send_task_message to steer it. Editing a finished task does not " +
     "re-run it; use start_task afterwards (or review_task with request_changes to iterate on its branch). On a " +
     "review-only task only title, description, context, priority, labels, notes and reviewMetadata (its repo, branch, " +
     "commits and PR link) can change.",
@@ -1483,7 +1483,7 @@ const startTaskTool: Tool = {
     "and for review-only tasks, which never run. " +
     "Given a recurring template, it works like the app's \"Run now\" button: it creates and queues one new run of that " +
     "schedule and returns the run (task) with fromRecurringTemplate naming the schedule. The template itself is left " +
-    "alone — a paused schedule stays paused, and its next scheduled run, runCount and maxRuns don't change. Each call " +
+    "alone: a paused schedule stays paused, and its next scheduled run, runCount and maxRuns don't change. Each call " +
     "on a template creates another run, so calling it twice runs the job twice.",
   inputSchema: {
     type: "object",
@@ -1500,12 +1500,12 @@ const startTaskTool: Tool = {
       return {
         started: true,
         createdRun: true,
-        message: `Created a new run of the recurring task "${template.title}" and queued it — the worker will pick it up shortly. The schedule itself is unchanged.`,
+        message: `Created a new run of the recurring task "${template.title}" and queued it. The worker will pick it up shortly. The schedule itself is unchanged.`,
         fromRecurringTemplate: template,
         task: summarizeTask(task),
       };
     }
-    return { started: true, message: "Task queued — the worker will pick it up shortly.", task: summarizeTask(task) };
+    return { started: true, message: "Task queued. The worker will pick it up shortly.", task: summarizeTask(task) };
   },
 };
 
@@ -1542,7 +1542,7 @@ const deleteTaskTool: Tool = {
   description:
     "Permanently delete a task (same as the Delete button): its run log, workspace, and uploads/attachments no other " +
     "task uses. Its output files in Files are kept unless deleteOutputs is true (protected files are always kept). " +
-    "Deleting a recurring template keeps its past runs. A running task is refused — cancel_task it first. " +
+    "Deleting a recurring template keeps its past runs. A running task is refused; cancel_task it first. " +
     "Can't be undone: always confirm with the user before calling this.",
   inputSchema: {
     type: "object",
@@ -1568,9 +1568,9 @@ const approveTeamStage: Tool = {
   access: "write",
   annotations: { destructiveHint: false, idempotentHint: false },
   description:
-    "Decide on a team task that is awaiting_approval — its pipeline stopped after a member marked \"Require approval\" " +
+    "Decide on a team task that is awaiting_approval: its pipeline stopped after a member marked \"Require approval\" " +
     "(e.g. a Planner) and is waiting for a human before the next member runs. Read the stage's output first with " +
-    "get_task (teamProgress — awaitingApproval.files lists the files it wrote, readable with read_task_file) or get_task_logs. decision \"approve\" continues with the next member (feedback = optional " +
+    "get_task (teamProgress: awaitingApproval.files lists the files it wrote, readable with read_task_file) or get_task_logs. decision \"approve\" continues with the next member (feedback = optional " +
     "notes passed to it); \"revise\" re-runs the same member with feedback (required). Only do this when the user asked you to. Refused from a task run's own MCP session for its own task (or a task of its agent).",
   inputSchema: {
     type: "object",
@@ -1666,7 +1666,7 @@ const sendMessage: Tool = {
     const outcome = unwrap(await sendTaskMessage(id, message, { member, settings: Object.keys(settings).length > 0 ? settings : null }));
     const explanation = {
       sent: "Delivered to the running agent.",
-      queued: "The task is paused — the message was added to its context and will be used when it resumes.",
+      queued: "The task is paused. The message was added to its context and will be used when it resumes.",
       requeued: "The task had finished, so it was re-queued with your message as its new instructions.",
     }[outcome.mode];
     return { ok: true, mode: outcome.mode, message: explanation };
@@ -1683,12 +1683,12 @@ const reviewTask: Tool = {
     "(it does not merge any PR). 'request_changes' re-runs the agent with your feedback as new instructions, " +
     "continuing on the task's existing branch/PR so the fix lands as new commits. 'reopen' moves a Done task back " +
     "to In Review. Inspect the task with get_task first. On a review-only task (reviewOnly: true) approve and reopen work " +
-    "the same way, but request_changes is refused — there's no agent run to continue; create a normal task that works " +
+    "the same way, but request_changes is refused: there's no agent run to continue; create a normal task that works " +
     "on the referenced branch instead. For a task whose agent wrote an output/manifest.json (video and other file " +
     "deliverables, see get_task outputManifest), pass 'files' instead of 'decision' to approve or request changes on " +
     "individual deliverables: requesting changes on any file re-runs the task in its workspace with your comments (a team " +
     "task resumes at the stage that produced the file); approving every file moves it to Done. Refused from a task run's own " +
-    "MCP session for its own task (or a task of its agent) — an agent never reviews its own work.",
+    "MCP session for its own task (or a task of its agent): an agent never reviews its own work.",
   inputSchema: {
     type: "object",
     properties: {
@@ -1725,9 +1725,9 @@ const reviewTask: Tool = {
       return {
         ok: true,
         message: r.requeued
-          ? `Changes requested — the task was re-queued${r.resumeStage ? ` and its team resumes at the "${r.resumeStage}" stage` : ""}.`
+          ? `Changes requested. The task was re-queued${r.resumeStage ? ` and its team resumes at the "${r.resumeStage}" stage` : ""}.`
           : r.allApproved
-            ? "Every deliverable approved — the task moved to Done."
+            ? "Every deliverable approved. The task moved to Done."
             : "Decisions recorded.",
         task: summarizeTask(r.task),
       };
@@ -1742,8 +1742,8 @@ const reviewTask: Tool = {
         ok: true,
         decision,
         message: updated.branchName
-          ? `Changes requested — the agent will continue on branch ${updated.branchName}.`
-          : "Changes requested — the task was re-queued with your feedback.",
+          ? `Changes requested. The agent will continue on branch ${updated.branchName}.`
+          : "Changes requested. The task was re-queued with your feedback.",
         task: summarizeTask(updated),
       };
     }
@@ -1782,7 +1782,7 @@ const getDocs: Tool = {
     if (!topic) return { topics: docsTopicIndex(ctx.origin, ctx.enabledPlugins) };
     // MCP_TOOLS is read at call time, so get_docs documents every tool including itself.
     const doc = renderDocsTopic(topic, ctx.origin, { tools: MCP_TOOLS, prompts: MCP_PROMPTS }, ctx.enabledPlugins);
-    if (!doc) throw new McpToolError(`The '${topic}' topic needs its workload plugin enabled — see get_docs with no topic for what's available.`);
+    if (!doc) throw new McpToolError(`The '${topic}' topic needs its workload plugin enabled. See get_docs with no topic for what's available.`);
     return doc;
   },
 };
@@ -1890,7 +1890,7 @@ export const MCP_PROMPTS: McpPromptDefinition[] = [
     title: "Triage failed tasks",
     description: "Find recently failed tasks, explain why each failed and suggest a fix.",
     access: "read",
-    arguments: [{ name: "since", description: "ISO date — only failures created after this (default: last 7 days)." }],
+    arguments: [{ name: "since", description: "ISO date; only failures created after this (default: last 7 days)." }],
     render: ({ since }) =>
       `Triage failed tasks in the AI Task Manager${since ? ` created since ${since}` : " from the last 7 days"}.\n\n` +
       `Use list_tasks with status ["failed", "timedout"]${since ? ` and createdAfter "${since}"` : ""}. For each, read ` +

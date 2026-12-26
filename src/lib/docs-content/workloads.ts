@@ -5,7 +5,7 @@ import { absoluteLinks, mdDoc, mdList, mdTable } from "./markdown";
 export const WORKLOADS_DOC = {
   title: "Workload plugins",
   intro:
-    "Every task belongs to a **workload** — a plugin that decides what the new-task form shows, what the agent is " +
+    "Every task belongs to a **workload**, a plugin that decides what the new-task form shows, what the agent is " +
     "told to do, and how the result comes back. **Coding** (work in Git repos) and **General** (research, writing, " +
     "one-off jobs) are core and always on. **Design** (HTML wireframes, mockups and clickable prototypes) is " +
     "optional but on by default. **Video** (cuts, NLE timelines, subtitles, motion graphics, thumbnails) is " +
@@ -27,13 +27,13 @@ export const WORKLOADS_DOC = {
   enablingIntro:
     "There's one worker image for every plugin. A plugin that needs extra tools (Video) lists them in **Settings → " +
     "Plugins** under **Tools**, each with what it's for, its size and a **Download** button, so you only fetch what " +
-    "your work needs — someone making animated intros doesn't need speech-to-text. Download the required ones, then " +
+    "your work needs: someone making animated intros doesn't need speech-to-text. Download the required ones, then " +
     "flip the plugin's switch; the switch stays off until a worker has them.",
   enablingHead: ["Deployment", "Where downloads go"],
   enabling: [
     ["Docker Compose", "`/data/tools` on the `db_data` volume (`TOOLS_PATH`), so they survive `docker compose pull`."],
     ["Helm", "`/data/tools` on the PVC (`TOOLS_PATH`). The worker needs outbound HTTPS to fetch them."],
-    ["Bare metal (`npm run worker`)", "`./data/tools` (or `TOOLS_PATH`). Downloads work on Linux workers; speech-to-text needs Python 3 with pip. You can install the tools with your package manager instead — the page lists the commands — and the worker finds them on its PATH."],
+    ["Bare metal (`npm run worker`)", "`./data/tools` (or `TOOLS_PATH`). Downloads work on Linux workers; speech-to-text needs Python 3 with pip. You can install the tools with your package manager instead (the page lists the commands) and the worker finds them on its PATH."],
   ],
   enablingInstaller:
     "The worker does the downloading, shows progress on the page, and puts what it installed on the PATH of every " +
@@ -41,12 +41,12 @@ export const WORKLOADS_DOC = {
     "have a choice to make first, such as which Whisper model to download (English-only `small.en` by default; " +
     "multilingual and larger models are offered too).",
   enablingNote:
-    "Agents are told which tools are installed. When a task needs one that isn't — a plugin download, a Python or " +
-    "npm package, or a model file — the agent doesn't install it or work around it: the task pauses as **awaiting " +
+    "Agents are told which tools are installed. When a task needs one that isn't (a plugin download, a Python or " +
+    "npm package, or a model file) the agent doesn't install it or work around it: the task pauses as **awaiting " +
     "approval** and its page lists what it asked for and why. **Approve & install** downloads them and the task " +
     "carries on in the same workspace once they're installed; **Continue without** lets it finish without them. " +
     "If a download fails, the task goes straight back to the agent with the error: it checks its request for a " +
-    "mistake (such as a mistyped URL or version) and asks again, asks for an alternative, or carries on without — " +
+    "mistake (such as a mistyped URL or version) and asks again, asks for an alternative, or carries on without; " +
     "after three failed requests in a row it stops asking and finishes as best it can. " +
     "Approved downloads are kept for every later task and listed in **Files → Agent tools**, where you can remove " +
     "them (system packages such as `apt` are never offered). While they download, the task shows **downloading " +
@@ -73,20 +73,20 @@ export const WORKLOADS_DOC = {
   capabilitiesHead: ["State", "Meaning"],
   capabilitiesStates: [
     ["Ready", "At least one live worker has everything the plugin needs."],
-    ["Enabled — no worker is running", "The plugin needs nothing extra, but no worker has reported in recently."],
-    ["Enabled, but no worker has … yet", "Every live worker is missing at least one required tool — the message names it. Download it under the plugin's Tools."],
+    ["Enabled, but no worker is running", "The plugin needs nothing extra, but no worker has reported in recently."],
+    ["Enabled, but no worker has … yet", "Every live worker is missing at least one required tool; the message names it. Download it under the plugin's Tools."],
   ],
   capabilitiesOutro:
     "A task queued for a workload no live worker can run shows a \"Waiting for a worker\" badge on its card instead " +
-    "of sitting silently — it stays queued and runs as soon as a capable worker reports in, it isn't failed.",
+    "of sitting silently: it stays queued and runs as soon as a capable worker reports in, it isn't failed.",
 
   teamsIntro:
-    "Design and Video each ship a **starter team** (a multi-stage pipeline — e.g. Researcher → Designer → Critic " +
+    "Design and Video each ship a **starter team** (a multi-stage pipeline, e.g. Researcher → Designer → Critic " +
     "for Design) that's created automatically the first time you turn the plugin on, so there's something sensible " +
     "to pick on the new-task form right away. A team can be tagged to one workload (`/teams`); the new-task team " +
     "picker then only offers teams for the task's workload plus untagged ones.",
   teamsNote:
-    "A starter team is only ever created once per plugin — renaming or deleting it afterwards doesn't bring it back, " +
+    "A starter team is only ever created once per plugin: renaming or deleting it afterwards doesn't bring it back, " +
     "and turning the plugin off and on again won't duplicate it.",
 
   troubleshooting: [

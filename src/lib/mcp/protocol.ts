@@ -212,7 +212,7 @@ export async function handleMcpMessage<Ctx>(
         return rpcError(
           id,
           INVALID_PARAMS,
-          `Unknown tool: ${name}. This MCP token is read-only — create a "Read & write" token under Settings → MCP to use write tools.`,
+          `Unknown tool: ${name}. This MCP token is read-only. Create a "Read & write" token under Settings → MCP to use write tools.`,
         );
       }
       const args = isObject(params.arguments) ? params.arguments : {};

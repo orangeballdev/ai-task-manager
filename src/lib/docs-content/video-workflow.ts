@@ -6,7 +6,7 @@ import { absoluteLinks, mdCode, mdDoc, mdList, mdTable } from "./markdown";
 export const VIDEO_WORKFLOW_DOC = {
   title: "Video workflow",
   intro:
-    "The **Video** workload turns raw footage into edited deliverables — or makes a video from scratch when you have none: a rendered cut, an NLE timeline (Premiere " +
+    "The **Video** workload turns raw footage into edited deliverables, or makes a video from scratch when you have none: a rendered cut, an NLE timeline (Premiere " +
     "Pro XML or Final Cut's FCPXML), subtitles and a transcript, motion-graphics overlays, YouTube metadata and " +
     "thumbnails. It's an optional plugin, off by default.",
 
@@ -27,7 +27,7 @@ export const VIDEO_WORKFLOW_DOC = {
   creatingSteps: [
     "**Description**: say what you want made (a rendered cut, subtitles or a transcript, thumbnails, YouTube title/description/chapters, titles and graphics, a Premiere Pro or Final Cut timeline) and how to render it (e.g. vertical for Shorts, 4K, ProRes). The agent produces only what you ask for; with no instructions it delivers an MP4 edit matching the source footage (1080p, 30 fps when there's no footage).",
     "**Creative notes** (optional, under the description): pacing, music, tone, what to keep or cut, brand colours for titles.",
-    "**Input files** (optional): drop or paste footage on the description, or use **Attach files** (any format or size). With a storage connection, **Attach files** offers **From computer** or **From remote storage** (files or a whole folder from a bucket), and you can combine both. Either way they land in `input/` before the agent starts. Leave it empty to have the agent create the video from scratch — animated titles, explainers, intros and other motion graphics built with HyperFrames (the Motion graphics download) and ffmpeg.",
+    "**Input files** (optional): drop or paste footage on the description, or use **Attach files** (any format or size). With a storage connection, **Attach files** offers **From computer** or **From remote storage** (files or a whole folder from a bucket), and you can combine both. Either way they land in `input/` before the agent starts. Leave it empty to have the agent create the video from scratch: animated titles, explainers, intros and other motion graphics built with HyperFrames (the Motion graphics download) and ffmpeg.",
     "**Output destination**: local (the task's Files section) or remote (a writable storage connection); see [Storage connections](/docs/storage).",
   ],
   creatingNote:
@@ -43,7 +43,7 @@ export const VIDEO_WORKFLOW_DOC = {
   manifestFields: [
     ["`file`", "Path relative to `output/`. Anything in `output/` not listed here doesn't show up as a reviewable deliverable."],
     ["`type`", "One of `edit`, `timeline`, `graphics`, `subtitles`, `transcript`, `youtube`, `thumbnail`, `other`."],
-    ["`title` / `notes`", "Optional — shown next to the file in the task's Files section."],
+    ["`title` / `notes`", "Optional. Shown next to the file in the task's Files section."],
     ["`sources`", "Which input files it was made from."],
     ["`producedBy`", "For team tasks: which stage made it, so \"Request changes\" on that file resumes from the right stage rather than redoing the whole pipeline."],
   ],
@@ -56,7 +56,7 @@ export const VIDEO_WORKFLOW_DOC = {
   reviewChanges:
     "Requesting changes on a file re-queues the task with your comment folded into a new run's context. For a team " +
     "task, it resumes at the earliest stage (in roster order) that produced one of the files you asked to change, " +
-    "using the manifest's `producedBy` — not necessarily the whole pipeline from scratch. The new version holds every deliverable, including the ones that didn't change.",
+    "using the manifest's `producedBy`, not necessarily the whole pipeline from scratch. The new version holds every deliverable, including the ones that didn't change.",
 
   teamIntro:
     "Turning the plugin on seeds a **Video editing** starter team (created once, on first enable): Transcriber → " +
@@ -64,7 +64,7 @@ export const VIDEO_WORKFLOW_DOC = {
     "stage handing proxies, transcripts, an EDL and rendered intermediates forward through `work/` and writing final " +
     "deliverables to `output/`.",
   teamNote:
-    "You don't have to use the starter team — a video task can also run as a single agent, which is a better fit " +
+    "You don't have to use the starter team: a video task can also run as a single agent, which is a better fit " +
     "for a quick, well-specified edit.",
 };
 

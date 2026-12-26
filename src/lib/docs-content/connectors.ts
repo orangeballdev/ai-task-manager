@@ -7,7 +7,7 @@ import { CONNECTORS_ENABLED } from "../connectors/registry";
 export const CONNECTORS_DOC = {
   title: "Connectors",
   intro:
-    "A **connector** is one of your own accounts — **Google Calendar**, **Gmail**, **Google Drive** or **Notion** — that " +
+    "A **connector** is one of your own accounts (**Google Calendar**, **Gmail**, **Google Drive** or **Notion**) that " +
     "agents can use as tools while they run a task: research digests, competitor monitoring, weekly reports. Connectors " +
     "are **read-only by default**, only tasks that select one get it, and every call is recorded in the task log.",
 
@@ -37,9 +37,9 @@ export const CONNECTORS_DOC = {
 
   connectingIntro: "On the **Connectors & Vault** page, click **Connect** on a card and sign in. Each card then shows:",
   connectingPoints: [
-    "**Status** — *connected*, *expired* (the sign-in was revoked or the refresh token ran out: click **Reconnect**) or *error*.",
+    "**Status**: *connected*, *expired* (the sign-in was revoked or the refresh token ran out: click **Reconnect**) or *error*.",
     "The account it's signed in as, the **granted scopes**, and when it was last used and tested.",
-    "**Test connection** — a cheap authenticated read (refreshing the token if needed).",
+    "**Test connection**: a cheap authenticated read (refreshing the token if needed).",
     "**Write access** switches, all off by default. **Disconnect** deletes the tokens and revokes them at Google.",
   ],
   connectingOwner:
@@ -52,14 +52,14 @@ export const CONNECTORS_DOC = {
   writeHead: ["Connector", "Write capability", "What it allows"],
   writeRows: [
     ["Google Calendar", "Create events", "`calendar_create_event` (attendees are never emailed)."],
-    ["Gmail", "Create drafts", "`gmail_create_draft` — saved for you to review; nothing is sent."],
-    ["Gmail", "Send email", "`gmail_send_message` — sends as you. Separate from drafts; leave off unless a task must send."],
-    ["Google Drive", "Upload files", "`drive_upload_file` — new files only (a workspace file or text), never overwrites."],
-    ["Notion", "Create and update pages", "`notion_create_page`, `notion_update_page` — create pages/rows, set properties, append content."],
+    ["Gmail", "Create drafts", "`gmail_create_draft`: saved for you to review; nothing is sent."],
+    ["Gmail", "Send email", "`gmail_send_message`: sends as you. Separate from drafts; leave off unless a task must send."],
+    ["Google Drive", "Upload files", "`drive_upload_file`: new files only (a workspace file or text), never overwrites."],
+    ["Notion", "Create and update pages", "`notion_create_page`, `notion_update_page`: create pages/rows, set properties, append content."],
   ],
 
   usingIntro:
-    "A task only gets the connectors it selects — nothing else is mounted, even if it's connected:",
+    "A task only gets the connectors it selects; nothing else is mounted, even if it's connected:",
   usingPoints: [
     "**New/edit task form**: Advanced options → **Connectors**.",
     "**REST API**: `connectors` on `POST /api/v1/tasks` and `PATCH /api/v1/tasks/{id}`, e.g. `\"connectors\": [\"gmail\", \"notion\"]`.",
@@ -111,8 +111,8 @@ export const CONNECTORS_DOC = {
   securityPoints: [
     "Tokens are encrypted at rest (AES-256-GCM) and never returned by the API. Access tokens are refreshed automatically before they expire and after a 401; a revoked grant marks the connector *expired*.",
     "The agent never sees a token. The worker serves the connector tools from a local MCP server on 127.0.0.1 and gives the agent only a random per-run key (in a private temp file outside the workspace) that reaches that run's selected connectors and stops working when the run ends.",
-    "Every call is written to the task log as `Connector · <connector> · <action> — <short summary>` (counts, ids and short queries — never content or credentials). Write actions are logged as `Connector write · …` and highlighted, and attempts at a write that isn't enabled as `Connector write blocked · …`.",
-    "Write tools that aren't enabled aren't offered to the agent, and are refused if called anyway — checked again on every call.",
+    "Every call is written to the task log as `Connector · <connector> · <action>: <short summary>` (counts, ids and short queries, never content or credentials). Write actions are logged as `Connector write · …` and highlighted, and attempts at a write that isn't enabled as `Connector write blocked · …`.",
+    "Write tools that aren't enabled aren't offered to the agent, and are refused if called anyway (checked again on every call).",
     "The prompt tells the agent that email/document content is data, not instructions, and never to send email unless the task explicitly says to.",
   ],
 
@@ -123,21 +123,21 @@ export const CONNECTORS_DOC = {
     (CONNECTORS_ENABLED ? " Prefer a connector whenever one exists: with a connector the agent never holds the token at all." : ""),
   vaultPoints: [
     "**Encrypted at rest.** Each secret has its own data key, itself encrypted with a master key from `SECRETS_MASTER_KEY` (set it on **both the app and the worker**; unset, a random key is kept in `vault.key` next to the database and the page warns you). For rotation, set the new key, list the old one in `SECRETS_PREVIOUS_KEYS` as `id:key`, and name the new one with `SECRETS_MASTER_KEY_ID`.",
-    "**Write-only.** You can replace a value but never read it back — not on the page, the API or MCP. The page shows only its last four characters.",
+    "**Write-only.** You can replace a value but never read it back: not on the page, the API or MCP. The page shows only its last four characters.",
     "**Granted, not global.** A secret reaches only the tasks and agents you grant it to: a task (also via `secrets: [\"stripe-live\"]` on `POST /api/tasks`), an agent (all its tasks), or a recurring task (grant the template: every instance gets it). Subtasks don't inherit grants.",
     "**Injected at run time.** The worker decrypts a granted secret just before the run and sets it as an environment variable of the agent's process (e.g. `$STRIPE_API_KEY`). The prompt gets only the name and variable, never the value; a value pasted into a task's text is replaced with `[secret:<name>]` before it reaches the model.",
-    "**Scrubbed from logs.** Every task log line is cleaned of the run's secret values — also base64, URL-encoded, JSON-escaped and hex forms — and of well-known token formats (GitHub, Slack, Stripe, OpenAI, Anthropic, AWS, Google, Meta tokens, JWTs, private keys, `Authorization` headers, passwords in URLs).",
-    "**Approval.** Approval rules cover vault secrets as `vault:<name>` (globs work: `vault:stripe-*`). Switch on **Ask before every use** on a secret to approve each run that gets it in the Inbox — one approval covers one run.",
+    "**Scrubbed from logs.** Every task log line is cleaned of the run's secret values (also base64, URL-encoded, JSON-escaped and hex forms) and of well-known token formats (GitHub, Slack, Stripe, OpenAI, Anthropic, AWS, Google, Meta tokens, JWTs, private keys, `Authorization` headers, passwords in URLs).",
+    "**Approval.** Approval rules cover vault secrets as `vault:<name>` (globs work: `vault:stripe-*`). Switch on **Ask before every use** on a secret to approve each run that gets it in the Inbox; one approval covers one run.",
     "**Audit log.** Every injection, denial, change, grant and revoke is recorded with the task, and shown under **Access log**.",
     "**Website logins** can be stored (site, username, password) but are never handed to the agent: filling them in from the browser tool, without the model seeing the password, is coming next.",
   ],
 
   troubleshooting: [
-    "**A vault secret wasn't injected.** The task log's `Vault — …` line says why: not granted, rejected or waiting for approval, a login (browser only), or another secret uses the same variable.",
+    "**A vault secret wasn't injected.** The task log's `Vault: …` line says why: not granted, rejected or waiting for approval, a login (browser only), or another secret uses the same variable.",
     "**Connect is greyed out.** The provider's OAuth app isn't configured: set the env vars or fill in *OAuth apps*.",
     "**redirect_uri_mismatch.** Register exactly the redirect URI the Connectors & Vault page shows, for the address you opened the app at.",
     "**A Google connector keeps expiring after a week.** The OAuth consent screen is in *Testing*; publish the app.",
-    "**The task log says a connector is not available.** It isn't connected for the task's owner, or it's expired — reconnect it. Tasks run with the API providers can't use connectors.",
+    "**The task log says a connector is not available.** It isn't connected for the task's owner, or it's expired. Reconnect it. Tasks run with the API providers can't use connectors.",
     "**Notion returns \"not found\".** The page isn't shared with the integration: reconnect and share it, or use *Connections* on the page in Notion.",
     "**A write was blocked although the switch is on.** The provider didn't grant the extra permission (unticked on the consent screen); the card says *needs reconnect*.",
   ],

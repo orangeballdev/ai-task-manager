@@ -29,7 +29,7 @@ export const RUN_REFUSAL =
   "Assistant chats aren't available to task or agent runs: a run can't read the user's chats or post messages to them.";
 
 export const ASSISTANT_SEND_REFUSAL =
-  "The assistant can't send messages to a chat (its own or another one) — the user writes in the chat.";
+  "The assistant can't send messages to a chat (its own or another one): the user writes in the chat.";
 
 export const UNKNOWN_OWNER_REFUSAL =
   "This MCP token isn't linked to an account, and sign-in is required, so it can't reach any assistant chat. " +

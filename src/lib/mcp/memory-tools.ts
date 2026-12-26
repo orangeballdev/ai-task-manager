@@ -36,7 +36,7 @@ const listRepoMemoryTool: Tool = {
   access: "read",
   annotations: { readOnlyHint: true },
   description:
-    "Lessons learned for a saved repository — short rules extracted in the background when a review requests changes, " +
+    "Lessons learned for a saved repository: short rules extracted in the background when a review requests changes, " +
     "when a task is approved after changes, or when a failed task is fixed, plus any written by hand. The most relevant " +
     "are added to each new task on the repo as a \"Repo lessons\" list within the global token budget (tokenBudget). " +
     "Returns the repo's memoryEnabled switch (change it with update_repository) and the lessons, pinned first.",

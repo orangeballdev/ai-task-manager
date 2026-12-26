@@ -36,7 +36,7 @@ const listRuleSuggestionsTool: Tool = {
   annotations: { readOnlyHint: true },
   description:
     "When the same request-changes feedback comes up on `threshold` different tasks (default 3), it is suggested as a " +
-    "permanent rule: a drafted one-line rule, the original comments (with task ids) and a recommended destination — " +
+    "permanent rule: a drafted one-line rule, the original comments (with task ids) and a recommended destination: " +
     "repo_context (one repo's default context), skill (a new or existing Skills Library skill) or preference (the " +
     "user's output-style preferences). Defaults to pending suggestions; status=snoozed/accepted/dismissed/all for others.",
   inputSchema: {
@@ -58,9 +58,9 @@ const acceptRuleSuggestionTool: Tool = {
   access: "write",
   annotations: { destructiveHint: false, idempotentHint: false },
   description:
-    "Applies a suggestion so agents follow it from now on: the rule (optionally edited — keep it one short imperative " +
+    "Applies a suggestion so agents follow it from now on: the rule (optionally edited; keep it one short imperative " +
     "sentence) is merged into the destination without duplicating an existing line. repo_context appends to a saved " +
-    "repo's default context (returns a warning when it grows large — it is sent with every task); skill appends to an " +
+    "repo's default context (returns a warning when it grows large; it is sent with every task); skill appends to an " +
     "existing manual skill or creates a new one (Git-synced skills are read-only); preference saves a user preference. " +
     "Omitted fields use the recommendation. Confirm the wording and destination with the user first.",
   inputSchema: {
@@ -103,7 +103,7 @@ const snoozeRuleSuggestionTool: Tool = {
   annotations: { destructiveHint: false, idempotentHint: true },
   description:
     `With \`id\`: hides that suggestion for \`days\` (default ${DEFAULT_SNOOZE_DAYS}, max ${MAX_SNOOZE_DAYS}). Without \`id\`: ` +
-    `changes the settings — \`enabled\` (off = no feedback recorded, nothing suggested) and/or \`threshold\` (distinct ` +
+    `changes the settings: \`enabled\` (off = no feedback recorded, nothing suggested) and/or \`threshold\` (distinct ` +
     `tasks before a suggestion, ${MIN_SUGGESTION_THRESHOLD}–${MAX_SUGGESTION_THRESHOLD}).`,
   inputSchema: {
     type: "object",
