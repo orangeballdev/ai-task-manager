@@ -141,7 +141,7 @@ async function loadPending(id: unknown, db: Db) {
   if (typeof id !== "string" || !id.trim()) return fail(400, "invalid_request", "'id' is required.");
   const row = await db.taskProposal.findUnique({ where: { id: id.trim() } });
   if (!row) return fail(404, "not_found", `No suggested task with id '${id}'.`);
-  if (row.status === "revising") return fail(409, "conflict", "That suggestion is being rewritten with your changes — decide it when it's back for approval.");
+  if (row.status === "revising") return fail(409, "conflict", "That suggestion is being rewritten with your changes. Decide it when it's back for approval.");
   if (row.status !== "pending") return fail(409, "conflict", `That suggestion was already ${row.status}.`);
   return { ok: true as const, value: row };
 }
@@ -155,7 +155,7 @@ async function plannedTaskFields(
   const fields: Partial<CreateTaskInput> = { allowSubtasks: false };
   if (plan.dependsOnProposalId) {
     const prev = await db.taskProposal.findUnique({ where: { id: plan.dependsOnProposalId } });
-    if (prev?.status === "pending" || prev?.status === "revising") return fail(409, "conflict", `This task builds on "${prev.title}" — decide that one first.`);
+    if (prev?.status === "pending" || prev?.status === "revising") return fail(409, "conflict", `This task builds on "${prev.title}". Decide that one first.`);
     if (prev?.taskId && (await db.task.findUnique({ where: { id: prev.taskId }, select: { id: true } }))) fields.dependsOnTaskId = prev.taskId;
   }
   const agent = agentId ? await db.agent.findUnique({ where: { id: agentId } }) : null;
@@ -283,5 +283,5 @@ export async function runProposalAction(
   if (action === "accept") return acceptProposal(id, body, createdByUserId);
   if (action === "dismiss") return dismissProposal(id, body);
   if (action === "request-changes") return requestProposalChanges(id, body);
-  return fail(404, "not_found", `Unknown action '${action}' — use accept, dismiss or request-changes.`);
+  return fail(404, "not_found", `Unknown action '${action}'. Use accept, dismiss or request-changes.`);
 }

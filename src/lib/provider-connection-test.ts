@@ -149,7 +149,7 @@ export function describeNetworkFailure(err: unknown, url: string): ConnectionTes
   const reasons: Record<string, string> = {
     ENOTFOUND: "The host name could not be resolved.",
     EAI_AGAIN: "The host name could not be resolved (DNS lookup failed).",
-    ECONNREFUSED: "The connection was refused — is the server running on that port?",
+    ECONNREFUSED: "The connection was refused. Is the server running on that port?",
     ECONNRESET: "The connection was reset by the server.",
     EHOSTUNREACH: "The host is unreachable.",
     ETIMEDOUT: "The connection timed out.",
@@ -168,8 +168,8 @@ export function describeModelListing(models: string[], url: string, model?: stri
   const modelFound = wanted && models.length ? models.includes(wanted) : undefined;
   const count = models.length;
   const message = count
-    ? `Connected — the endpoint lists ${count} model${count === 1 ? "" : "s"}.`
-    : "Connected — the endpoint accepted the request.";
+    ? `Connected: the endpoint lists ${count} model${count === 1 ? "" : "s"}.`
+    : "Connected: the endpoint accepted the request.";
   const detail = modelFound === false
     ? `The default model "${wanted}" is not in the endpoint's list; tasks may fail unless the server accepts it anyway.`
     : undefined;

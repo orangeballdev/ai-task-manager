@@ -192,7 +192,7 @@ export async function prepareToolCall(name: string, rawInput: unknown, ctx: Assi
       if (!expansion.ok) return { kind: "result", result: { error: expansion.message }, isError: true };
       const problems = await preflightTasks(expansion.tasks);
       if (problems.length) {
-        return { kind: "result", result: { error: "Nothing was created — fix these and call create_tasks again.", problems }, isError: true };
+        return { kind: "result", result: { error: "Nothing was created. Fix these and call create_tasks again.", problems }, isError: true };
       }
       const normalized = { tasks: expansion.tasks };
       const denied = await ctx.reviewWrite?.({ toolName: name, input: normalized, taskCount: expansion.tasks.length });

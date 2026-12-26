@@ -206,7 +206,7 @@ export async function prepareConnectors(opts: {
     return {
       ...NONE,
       promptSection: buildConnectorsPrompt([], selected.map((t) => ({ type: t, reason: "not supported by this provider" })), { supported: false }),
-      summary: `Connectors not attached — the ${opts.providerType} provider doesn't support MCP. Requested: ${selected.join(", ")}`,
+      summary: `Connectors not attached: the ${opts.providerType} provider doesn't support MCP. Requested: ${selected.join(", ")}`,
     };
   }
 
@@ -262,7 +262,7 @@ export async function prepareConnectors(opts: {
       headers: { Authorization: `Bearer ${reg.token}` },
     },
     promptSection: buildConnectorsPrompt(connectors, unavailable),
-    summary: [`Connectors: ${describe.join(", ")} — ${server.config.tools.length} tools`, unavailableNote].filter(Boolean).join(" | "),
+    summary: [`Connectors: ${describe.join(", ")} (${server.config.tools.length} tools)`, unavailableNote].filter(Boolean).join(" | "),
     cleanup: async () => reg.release(),
   };
 }

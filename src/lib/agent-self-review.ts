@@ -104,7 +104,7 @@ export function selfReviewDue(a: SelfReviewState, now: Date): boolean {
  */
 export function reviewSkipReason(counts: { total: number; explicit: number }, trigger: ReviewTrigger, pendingSuggestions: number): string | null {
   if (pendingSuggestions >= MAX_PENDING_SUGGESTIONS) {
-    return `${pendingSuggestions} suggestions from earlier reviews are still waiting for you — decide them first.`;
+    return `${pendingSuggestions} suggestions from earlier reviews are still waiting for you. Decide them first.`;
   }
   if (counts.total === 0) return "No new feedback since the last review.";
   if (trigger === "schedule" && counts.total < MIN_NEW_FEEDBACK && counts.explicit === 0) {
@@ -375,7 +375,7 @@ export function parseReviewReply(raw: string, ctx: ParseContext): { summary: str
       if (!after) { warnings.push(`“${title}” dropped: it would empty the instructions.`); continue; }
       if (after === before) { warnings.push(`“${title}” dropped: it changes nothing.`); continue; }
       if (after.length > INSTRUCTIONS_MAX) { warnings.push(`“${title}” dropped: too long.`); continue; }
-      if (after.length - before.length > MAX_INSTRUCTIONS_GROWTH_CHARS) { warnings.push(`“${title}” dropped: it adds ${after.length - before.length} characters (at most ${MAX_INSTRUCTIONS_GROWTH_CHARS}) — edit or remove text instead.`); continue; }
+      if (after.length - before.length > MAX_INSTRUCTIONS_GROWTH_CHARS) { warnings.push(`“${title}” dropped: it adds ${after.length - before.length} characters (at most ${MAX_INSTRUCTIONS_GROWTH_CHARS}). Edit or remove text instead.`); continue; }
       if (out.some((x) => x.kind === "instructions")) { warnings.push(`“${title}” dropped: one instructions edit per review.`); continue; }
       s = { kind, title, explanation, evidence: evidence.map(toRef), beforeText: ctx.instructions, afterText: after, noteOps: null, noteSnapshot: null, weakens: weakensRestriction(before, after) };
     } else {

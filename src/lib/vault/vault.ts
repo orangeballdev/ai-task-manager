@@ -88,7 +88,7 @@ function validateEnvVar(raw: unknown): Result<string | null> {
   if (typeof raw !== "string") return { ok: false, error: "envVar must be a string." };
   const v = raw.trim();
   if (!ENV_VAR_RE.test(v)) return { ok: false, error: "The environment variable must be UPPER_SNAKE_CASE (A–Z, 0–9, _), not starting with a digit." };
-  if (isReservedEnvVar(v)) return { ok: false, error: `${v} is reserved — the worker or the agent's shell relies on it. Pick another name.` };
+  if (isReservedEnvVar(v)) return { ok: false, error: `${v} is reserved: the worker or the agent's shell relies on it. Pick another name.` };
   return { ok: true, value: v };
 }
 
@@ -148,7 +148,7 @@ export type SecretPatch = Partial<Pick<SecretInput, "description" | "envVar" | "
 export function parseSecretPatch(body: unknown, current: { kind: string }): Result<SecretPatch> {
   if (!body || typeof body !== "object") return { ok: false, error: "Expected a JSON object." };
   const b = body as Record<string, unknown>;
-  if ("name" in b || "kind" in b) return { ok: false, error: "A secret's name and kind can't be changed — create a new one." };
+  if ("name" in b || "kind" in b) return { ok: false, error: "A secret's name and kind can't be changed. Create a new one." };
   const out: SecretPatch = {};
   if ("description" in b) out.description = str(b.description)?.trim().slice(0, SECRET_DESCRIPTION_MAX) || null;
   if ("envVar" in b) {
@@ -418,9 +418,9 @@ export function describeInjection(plan: InjectionPlanEntry[]): string {
   const injected = plan.filter((p) => p.decision.kind === "inject").map((p) => `${p.resolved.secret.name} as $${(p.decision as { envVar: string }).envVar} (${p.resolved.via})`);
   const skipped = plan
     .filter((p) => p.decision.kind === "skip")
-    .map((p) => `${p.resolved.secret.name} — ${(p.decision as { reason: string }).reason}`);
+    .map((p) => `${p.resolved.secret.name} (${(p.decision as { reason: string }).reason})`);
   const parts: string[] = [];
   if (injected.length) parts.push(injected.join(", "));
   if (skipped.length) parts.push(`not injected: ${skipped.join("; ")}`);
-  return `Vault — ${parts.join(" · ")}`;
+  return `Vault: ${parts.join(" · ")}`;
 }

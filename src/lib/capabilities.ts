@@ -96,7 +96,7 @@ export function readinessLabel(r: PluginReadiness): string {
   switch (r.state) {
     case "disabled": return "Disabled";
     case "ready": return "Ready";
-    case "no-worker": return "Enabled — no worker is running";
+    case "no-worker": return "Enabled, but no worker is running";
     case "missing": return `Enabled, but no worker has ${r.missing.join(", ")} yet`;
   }
 }
@@ -114,7 +114,7 @@ export function explainWhyNotRunnable(
   if (!QUEUED.has(task.status) || task.reviewOnly || task.isRecurringTemplate) return null;
   const id = task.workload || "coding";
   const plugin = getWorkloadPlugin(id);
-  if (!plugin) return `Unknown workload '${id}' — no worker can run it.`;
+  if (!plugin) return `Unknown workload '${id}': no worker can run it.`;
   if (!ctx.enabled[plugin.id]) return workloadDisabledMessage(plugin.id);
   if (plugin.requires.length === 0) return null;
   const live = liveHeartbeats(ctx.heartbeats, ctx.now);

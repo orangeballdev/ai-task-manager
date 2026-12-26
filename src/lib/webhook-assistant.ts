@@ -251,7 +251,7 @@ export const NON_INTERACTIVE_NOTE =
   "conversation as it happens. Nobody will answer clarifying questions, so don't ask any. Make your best decision " +
   "from the instructions, the event and what you can look up with your tools (repositories, tasks, defaults), then act. " +
   "Actions that normally wait for the user's approval are approved automatically when they're within this webhook's " +
-  "guardrails, and you'll get their real results; actions outside the guardrails come back as errors — don't retry " +
+  "guardrails, and you'll get their real results; actions outside the guardrails come back as errors; don't retry " +
   "those. If you genuinely can't act (nothing relevant to do, the event is unclear, or a needed action is denied), " +
   "say why in one short final message and stop, without asking anything.";
 
@@ -260,13 +260,13 @@ export function buildWebhookPrompt(input: WebhookPromptInput): string {
   const { policy } = input;
   const lines: string[] = [`[Webhook "${cleanText(input.webhookName)}"]`, "", NON_INTERACTIVE_NOTE, ""];
   lines.push(
-    `Guardrails: write actions allowed — ${policy.allowedActions.length ? policy.allowedActions.join(", ") : "none (read-only)"}; ` +
+    `Guardrails: write actions allowed: ${policy.allowedActions.length ? policy.allowedActions.join(", ") : "none (read-only)"}; ` +
       `at most ${policy.maxTasksPerEvent} task${policy.maxTasksPerEvent === 1 ? "" : "s"} created for this event. ` +
       "Read tools (list, get, search) are always available.",
     "",
   );
   const instructions = input.instructions?.trim();
-  lines.push("## Instructions from the webhook's owner", "", instructions ? cleanText(instructions) : "(none — use your judgement about what this event calls for)", "");
+  lines.push("## Instructions from the webhook's owner", "", instructions ? cleanText(instructions) : "(none; use your judgement about what this event calls for)", "");
   lines.push("## Event", "");
   lines.push(`Type: ${input.eventType ? cleanText(input.eventType) : "unknown"}`);
   if (input.deliveryId) lines.push(`Delivery: ${cleanText(input.deliveryId)}`);

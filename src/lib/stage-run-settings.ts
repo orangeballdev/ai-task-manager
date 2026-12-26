@@ -81,14 +81,14 @@ export function fitEffortToProvider(
   if (providerType === "codex-cli") {
     const codex = codexReasoningEffort(effort);
     const level = normalizeEffort(codex);
-    if (!level) return { note: `Codex can't take "${effort}" effort — running with its default.` };
-    return level === effort ? { effort } : { effort: level, note: `Codex has no "${effort}" effort — using the closest level it supports, "${level}".` };
+    if (!level) return { note: `Codex can't take "${effort}" effort; running with its default.` };
+    return level === effort ? { effort } : { effort: level, note: `Codex has no "${effort}" effort; using the closest level it supports, "${level}".` };
   }
   if (providerType === "openai") {
-    return { note: `OpenAI connections don't take an effort setting — "${effort}" is ignored and the model's default applies.` };
+    return { note: `OpenAI connections don't take an effort setting; "${effort}" is ignored and the model's default applies.` };
   }
   if (!modelSupportsEffort(model)) {
-    return { note: `Model ${model} doesn't take an effort setting — "${effort}" is ignored and the model's default applies.` };
+    return { note: `Model ${model} doesn't take an effort setting; "${effort}" is ignored and the model's default applies.` };
   }
   return { effort };
 }
@@ -118,7 +118,7 @@ export function resolveStageRun(input: ResolveStageRunInput): StageRunSettings {
   } else if (tier) {
     model = smart?.model ?? fallbackModel;
     modelSource = "tier-fallback";
-    modelReason = `stage tier "${MODEL_TIER_LABELS[tier]}" has no mapping on ${conn} — fell back to ${smart?.model ? "the smart pick" : fallbackLabel}`;
+    modelReason = `stage tier "${MODEL_TIER_LABELS[tier]}" has no mapping on ${conn}, fell back to ${smart?.model ? "the smart pick" : fallbackLabel}`;
     notes.push(`${conn} has no model mapped to the "${MODEL_TIER_LABELS[tier]}" tier; set one in Settings → AI.`);
   } else if (smart?.model) {
     model = smart.model;
@@ -127,7 +127,7 @@ export function resolveStageRun(input: ResolveStageRunInput): StageRunSettings {
   } else {
     model = fallbackModel;
     modelSource = "default";
-    modelReason = `inherited — ${fallbackLabel}`;
+    modelReason = `inherited: ${fallbackLabel}`;
   }
 
   // ---- effort ----
@@ -146,7 +146,7 @@ export function resolveStageRun(input: ResolveStageRunInput): StageRunSettings {
   } else if (smart?.effort) {
     requested = smart.effort;
     effortSource = "smart";
-    effortReason = `inherited — task's smart pick${smart.role ? ` for a ${smart.role} role` : ""}`;
+    effortReason = `inherited: task's smart pick${smart.role ? ` for a ${smart.role} role` : ""}`;
   } else if (input.taskEffort) {
     requested = input.taskEffort;
     effortSource = "inherited";

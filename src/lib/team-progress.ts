@@ -253,7 +253,7 @@ export function approveStage(
       approval: "approved",
       approvedAt: now.toISOString(),
       approvalNote: truncate(trimmed, MAX_NOTE_CHARS),
-      note: trimmed ? `Approved — ${trimmed}`.slice(0, 500) : "Approved",
+      note: trimmed ? `Approved: ${trimmed}`.slice(0, 500) : "Approved",
     }),
   };
 }
@@ -280,7 +280,7 @@ export function requestStageRevision(
       approvalNote: null,
       revisionFeedback: truncate(trimmed, MAX_NOTE_CHARS),
       followUp: null,
-      note: `Changes requested — ${trimmed}`.slice(0, 500),
+      note: `Changes requested: ${trimmed}`.slice(0, 500),
     }),
   };
 }
@@ -329,7 +329,7 @@ export function requestStageRestartByName(p: TeamProgress, memberName: string, f
       approvalNote: null,
       revisionFeedback: truncate(trimmed, MAX_NOTE_CHARS),
       followUp: null,
-      note: `Changes requested on deliverables — ${trimmed}`.slice(0, 500),
+      note: `Changes requested on deliverables: ${trimmed}`.slice(0, 500),
     }),
   };
 }
@@ -377,7 +377,7 @@ export function addressFollowUpToMember(
     status: "pending",
     startedAt: null,
     finishedAt: null,
-    note: `Follow-up — ${trimmed}`.slice(0, 500),
+    note: `Follow-up: ${trimmed}`.slice(0, 500),
     ...(target.requiresApproval ? { requiresApproval: true } : {}),
     output: previous?.output ?? null,
     followUp: truncate(trimmed, MAX_NOTE_CHARS),

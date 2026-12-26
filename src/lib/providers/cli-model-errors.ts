@@ -29,7 +29,7 @@ export function parseUnrecognizedModelWarning(line: string): string | null {
 export function describeUnrecognizedModelWarning(model: string): string {
   const name = model ? `"${model}"` : "the requested model";
   return `Note: this Claude CLI build doesn't list ${name} yet (it's newer than the CLI), so the CLI flags it as unrecognized. ` +
-    `The run continues on ${name} — no other model is substituted. Run \`claude update\` on the worker to clear this warning.`;
+    `The run continues on ${name}; no other model is substituted. Run \`claude update\` on the worker to clear this warning.`;
 }
 
 export interface CliModelRejection {

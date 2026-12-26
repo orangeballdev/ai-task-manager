@@ -49,7 +49,7 @@ export async function testProviderConnection(input: {
       return {
         ok: false,
         url: listUrl,
-        message: "The endpoint answered, but not with JSON — this doesn't look like an API base URL.",
+        message: "The endpoint answered, but not with JSON. This doesn't look like an API base URL.",
         detail: input.type === "openai" ? "OpenAI-compatible servers usually expect the base URL to end in /v1." : undefined,
       };
     }
@@ -77,7 +77,7 @@ export async function testProviderConnection(input: {
       return {
         ok: true,
         url: chatUrl,
-        message: `Connected — "${model}" answered a test request.`,
+        message: `Connected: "${model}" answered a test request.`,
         detail: "The endpoint doesn't list its models, so the model list will show the built-in one.",
       };
     }

@@ -146,7 +146,7 @@ function done<T>(r: { ok: true; value: T } | { ok: false; status: number; code: 
 async function reply(taskId: string, feedback: string | null): Promise<InboxResult<string>> {
   if (!feedback) return fail(400, "invalid_request", "Write a reply first.");
   return done(await sendTaskMessage(taskId, feedback), (v) =>
-    v.mode === "sent" ? "Sent to the running agent." : v.mode === "queued" ? "Added to the task's instructions for when it continues." : "Sent — the task runs again with your message.");
+    v.mode === "sent" ? "Sent to the running agent." : v.mode === "queued" ? "Added to the task's instructions for when it continues." : "Sent. The task runs again with your message.");
 }
 
 const taskProvider: InboxProvider = {
@@ -172,14 +172,14 @@ const taskProvider: InboxProvider = {
     if (decision === "reply") return reply(ref, feedback);
     if (kind === "team_stage") {
       return done(await decideTeamApproval(ref, decision === "approve" ? "approve" : "revise", feedback), (v) =>
-        v.decision === "approve" ? `Approved “${v.stage}” — the team carries on.` : `“${v.stage}” runs again with your feedback.`);
+        v.decision === "approve" ? `Approved “${v.stage}”. The team carries on.` : `“${v.stage}” runs again with your feedback.`);
     }
     if (kind === "tool_request") {
       return done(await decideToolRequest(ref, decision === "approve" ? "approve" : "deny", feedback), (v) =>
-        v.status === "installing" ? "Approved — downloading now; the task carries on once it's installed." : "Declined — the task carries on without it.");
+        v.status === "installing" ? "Approved. Downloading now; the task carries on once it's installed." : "Declined. The task carries on without it.");
     }
     return done(await reviewTask(ref, decision === "approve" ? "approve" : "request_changes", feedback, ctx.via ?? "Inbox"), () =>
-      decision === "approve" ? "Marked done." : "Changes requested — the task runs again.");
+      decision === "approve" ? "Marked done." : "Changes requested. The task runs again.");
   },
 };
 
@@ -194,11 +194,11 @@ const proposalProvider: InboxProvider = {
   },
   async decide(_kind, ref, decision, feedback, ctx) {
     if (decision === "reply") {
-      return done(await requestProposalChanges(ref, { feedback }), "Changes requested — the revised proposal comes back here for you to check.");
+      return done(await requestProposalChanges(ref, { feedback }), "Changes requested. The revised proposal comes back here for you to check.");
     }
     if (decision === "approve") {
       // Approving is the go-ahead: the task is enabled and queued straight away.
-      return done(await acceptProposal(ref, { start: true }, ctx.userId ?? null), "Approved — the task is queued.");
+      return done(await acceptProposal(ref, { start: true }, ctx.userId ?? null), "Approved. The task is queued.");
     }
     return done(await dismissProposal(ref, { reason: feedback ?? undefined }), "Dismissed.");
   },
@@ -220,9 +220,9 @@ const memoryNoteProvider: InboxProvider = {
     });
   },
   async decide(_kind, ref, decision) {
-    if (decision === "reply") return fail(400, "invalid_request", "A memory note can't be replied to — edit it on the agent's Memory tab.");
+    if (decision === "reply") return fail(400, "invalid_request", "A memory note can't be replied to. Edit it on the agent's Memory tab.");
     if (decision === "approve") return done(await approveMemoryNote(ref), "Saved to the agent's memory.");
-    return done(await discardMemoryNote(ref), "Discarded — the agent won't remember it.");
+    return done(await discardMemoryNote(ref), "Discarded. The agent won't remember it.");
   },
 };
 
@@ -248,10 +248,10 @@ const agentSuggestionProvider: InboxProvider = {
     });
   },
   async decide(_kind, ref, decision, feedback, ctx) {
-    if (decision === "reply") return fail(400, "invalid_request", "A suggestion can't be replied to — reject it with a reason, or edit it on the agent's Self-review tab.");
+    if (decision === "reply") return fail(400, "invalid_request", "A suggestion can't be replied to. Reject it with a reason, or edit it on the agent's Self-review tab.");
     const r = await decideSuggestion(ref, decision === "approve" ? { decision: "approve" } : { decision: "reject", reason: feedback ?? undefined }, ctx.userId ?? `inbox${ctx.via ? ` (${ctx.via})` : ""}`);
     if (!r.ok) return fail(r.status, r.code, r.message);
-    return { ok: true, value: decision === "approve" ? (r.value.kind === "instructions" ? "Applied — the agent's instructions are updated (a new version was saved)." : "Applied — the agent's learned notes are updated.") : "Rejected — the agent won't propose it again without new evidence." };
+    return { ok: true, value: decision === "approve" ? (r.value.kind === "instructions" ? "Applied. The agent's instructions are updated (a new version was saved)." : "Applied. The agent's learned notes are updated.") : "Rejected. The agent won't propose it again without new evidence." };
   },
 };
 
@@ -278,11 +278,11 @@ const voiceRuleProvider: InboxProvider = {
     if (decision === "approve") {
       const r = await approveVoiceSuggestion(ref, feedback);
       if (!r.ok) return fail(r.status, r.status === 404 ? "not_found" : r.status === 409 ? "conflict" : "invalid_request", r.error);
-      return { ok: true, value: `Saved to your Voice skill (v${r.value.version}).${r.value.size.warning ? " It's now over the ~1 page limit — tidy it on Skills → Voice." : ""}` };
+      return { ok: true, value: `Saved to your Voice skill (v${r.value.version}).${r.value.size.warning ? " It's now over the ~1 page limit. Tidy it on Skills → Voice." : ""}` };
     }
     const r = await dismissVoiceSuggestion(ref);
     if (!r.ok) return fail(r.status, r.status === 404 ? "not_found" : "conflict", r.error);
-    return { ok: true, value: "Dismissed — your Voice skill is unchanged." };
+    return { ok: true, value: "Dismissed. Your Voice skill is unchanged." };
   },
 };
 
@@ -315,11 +315,11 @@ const ruleApprovalProvider: InboxProvider = {
       if (!req) return fail(404, "not_found", `No approval request found with id '${ref}'.`);
       return reply(req.taskId, feedback);
     }
-    if (decision === "reject" && !feedback) return fail(400, "invalid_request", "Say why you're rejecting it — the agent gets your reason.");
+    if (decision === "reject" && !feedback) return fail(400, "invalid_request", "Say why you're rejecting it. The agent gets your reason.");
     return done(await decideApprovalRequest(ref, decision, feedback, { userId: ctx.userId ?? null, via: ctx.via ?? "Inbox", alwaysAllow: ctx.alwaysAllow }), (v) =>
-      v.outcome === "cancelled" ? "Rejected — the task is cancelled."
-        : v.outcome === "waiting" ? `${decision === "approve" ? "Approved" : "Rejected"} — the task still waits on another approval.`
-        : decision === "approve" ? "Approved — the task carries on." : "Rejected — the task goes back to the agent with your reason.");
+      v.outcome === "cancelled" ? "Rejected. The task is cancelled."
+        : v.outcome === "waiting" ? `${decision === "approve" ? "Approved" : "Rejected"}. The task still waits on another approval.`
+        : decision === "approve" ? "Approved. The task carries on." : "Rejected. The task goes back to the agent with your reason.");
   },
 };
 
@@ -342,7 +342,7 @@ const chatActionProvider: InboxProvider = {
     });
   },
   async decide(_kind, ref, decision, _feedback, ctx) {
-    if (decision === "reply") return fail(400, "invalid_request", "A chat action can't be replied to here — reply in its conversation, or approve / reject it.");
+    if (decision === "reply") return fail(400, "invalid_request", "A chat action can't be replied to here. Reply in its conversation, or approve / reject it.");
     // Loaded lazily: it pulls in the assistant runtime, whose tools (MCP_TOOLS) import this module.
     const { decideChatActionNow } = await import("./chat-action-decisions");
     const r = await decideChatActionNow(ref, decision, { userId: ctx.userId ?? null });
@@ -591,7 +591,7 @@ export async function listInbox(
 ): Promise<InboxResult<InboxListing>> {
   // Only open items are listed — a decided item leaves the Inbox (its record stays on the task / agent).
   if (input.status !== undefined && input.status !== null && input.status !== "" && input.status !== "open") {
-    return fail(400, "invalid_request", "'status' must be \"open\" — decided items leave the Inbox.");
+    return fail(400, "invalid_request", "'status' must be \"open\". Decided items leave the Inbox.");
   }
   const task = typeof input.task === "string" && input.task.trim() ? input.task.trim() : null;
   const type = input.type === undefined || input.type === null || input.type === "" || input.type === "all" ? null : input.type;
@@ -676,9 +676,9 @@ export async function getInboxItem(id: unknown, db: Db = prisma, viewer: InboxVi
       const a = await db.assistantAction.findUnique({ where: { id: parsed.ref }, select: { status: true } }).catch(() => null);
       return fail(404, "not_found", a
         ? `Chat action '${key}' isn't waiting for a decision any more (it's ${a.status === "pending" ? "expired or from before the chat was cleared" : a.status}).`
-        : `No chat action '${key}' — its conversation was deleted or its history cleared.`);
+        : `No chat action '${key}': its conversation was deleted or its history cleared.`);
     }
-    return fail(404, "not_found", `No open Inbox item '${key}' — it may have been decided already${parsed.kind === "agent_update" ? ", dismissed or replaced by a newer update" : ""}.`);
+    return fail(404, "not_found", `No open Inbox item '${key}'. It may have been decided already${parsed.kind === "agent_update" ? ", dismissed or replaced by a newer update" : ""}.`);
   }
   const feedback = feedbackRequirements(item);
   const [full] = await attachResults(db, [item], RESULT_FULL_LIMIT);

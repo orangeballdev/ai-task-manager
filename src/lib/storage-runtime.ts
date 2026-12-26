@@ -303,8 +303,8 @@ export async function stageStorageInputs(opts: {
             const source = uploadPath(file.id);
             let actual = -1;
             try { if (source) actual = (await fsp.stat(source)).size; } catch { /* missing */ }
-            if (!source || actual < 0) return { ok: false, error: `Uploaded file "${file.name}" was not found — upload it again.` };
-            if (actual !== file.size) return { ok: false, error: `Uploaded file "${file.name}" is incomplete (${formatBytes(actual)} of ${formatBytes(file.size)}) — upload it again.` };
+            if (!source || actual < 0) return { ok: false, error: `Uploaded file "${file.name}" was not found. Upload it again.` };
+            if (actual !== file.size) return { ok: false, error: `Uploaded file "${file.name}" is incomplete (${formatBytes(actual)} of ${formatBytes(file.size)}). Upload it again.` };
             planned.push({ source, key: file.name, relPath: file.name, size: file.size, etag: `upload:${file.id}` });
           }
           continue;

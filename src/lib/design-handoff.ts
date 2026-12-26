@@ -68,7 +68,7 @@ export function buildDesignHandoff(source: HandoffSource, files: string[]): Hand
   const description = [
     `Implement the design produced by the design task "${source.title}" in this codebase.`,
     "",
-    `The mockups are in \`${HANDOFF_DIR}/\` in your working directory (outside the repositories — don't commit them). Match their layout, components, copy and styling as closely as the existing code base allows, reusing existing components and design tokens rather than copying the mockup's inline CSS.${source.repos.length === 0 ? " Pick the repository to implement it in before running." : ""}`,
+    `The mockups are in \`${HANDOFF_DIR}/\` in your working directory (outside the repositories; don't commit them). Match their layout, components, copy and styling as closely as the existing code base allows, reusing existing components and design tokens rather than copying the mockup's inline CSS.${source.repos.length === 0 ? " Pick the repository to implement it in before running." : ""}`,
   ].join("\n");
 
   const contextParts = [

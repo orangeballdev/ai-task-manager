@@ -180,7 +180,7 @@ export function parseStageModelTier(v: unknown, field = "modelTier"): Parsed<Sta
   if (v === null || v === "" || v === "inherit") return { ok: true, value: null };
   const tier = typeof v === "string" ? normalizeModelTier(v.trim().toLowerCase()) : null;
   if (!tier) {
-    return { ok: false, message: `${field} must be one of ${MODEL_TIERS.join(", ")} (or null to inherit the task's model). Teams never store a model id — each AI provider connection maps the tier to one of its models (Settings → AI).` };
+    return { ok: false, message: `${field} must be one of ${MODEL_TIERS.join(", ")} (or null to inherit the task's model). Teams never store a model id: each AI provider connection maps the tier to one of its models (Settings → AI).` };
   }
   return { ok: true, value: tier };
 }

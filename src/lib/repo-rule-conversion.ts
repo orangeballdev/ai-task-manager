@@ -157,17 +157,17 @@ export function planRepoRuleConversion(
     const what = describeRule({ ...rule, scope: "repository", agentId: null }).replace(/^Rule:\s*/, "");
     const label = `Repository rule ${rule.id} (${repo}: ${what})`;
     if (!isApprovalAction(rule.action)) {
-      log.push(`${label} — dropped: unknown action '${rule.action}'.`);
+      log.push(`${label}, dropped: unknown action '${rule.action}'.`);
       dropped++;
       continue;
     }
     if (rule.effect === "allow") {
-      log.push(`${label} — dropped: an allow rule only exempted this repository from a broader rule, so without it the broader rule applies.`);
+      log.push(`${label}, dropped: an allow rule only exempted this repository from a broader rule, so without it the broader rule applies.`);
       dropped++;
       continue;
     }
     if (!rule.enabled) {
-      log.push(`${label} — dropped: it was switched off.`);
+      log.push(`${label}, dropped: it was switched off.`);
       dropped++;
       continue;
     }
@@ -183,7 +183,7 @@ export function planRepoRuleConversion(
       agentResults.length ? `agent rule${agentResults.length === 1 ? "" : "s"} on ${list(agentResults)}` : "no agent works in this repository",
       g === "exists" ? "an equivalent global rule already existed" : "a global rule, so tasks no agent owns stay protected",
     ];
-    log.push(`${label} — converted: ${parts.join("; ")}.`);
+    log.push(`${label}, converted: ${parts.join("; ")}.`);
     converted++;
   }
 
@@ -191,7 +191,7 @@ export function planRepoRuleConversion(
   for (const { rule, repos, originalNotes } of planned.values()) {
     const from = `Converted from the repository rule${repos.length === 1 ? "" : "s"} for ${list(repos)} (repository rules were removed).`;
     const scopeNote = rule.scope === "global"
-      ? " It now applies to every task, not only that repository's — narrow it or delete it if that's too broad."
+      ? " It now applies to every task, not only that repository's. Narrow it or delete it if that's too broad."
       : "";
     const orig = originalNotes.length ? ` Original note: ${originalNotes.join(" / ")}` : "";
     creates.push({ ...rule, note: clip(`${from}${scopeNote}${orig}`, MAX_RULE_NOTE_CHARS) });

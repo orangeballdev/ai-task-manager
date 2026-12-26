@@ -156,7 +156,7 @@ export class CodexCliProvider implements Provider {
       }
       onOutput(
         `Codex hit a connection problem (${last.error ?? "stream disconnected"}). ` +
-          `Restarting it in ${Math.round(delay / 1000)}s — attempt ${attempt + 1} of ${CODEX_MAX_ATTEMPTS}. ` +
+          `Restarting it in ${Math.round(delay / 1000)}s (attempt ${attempt + 1} of ${CODEX_MAX_ATTEMPTS}). ` +
           "Work already written to the workspace is kept.",
         "system",
       );

@@ -80,11 +80,11 @@ export const VIDEO_COMPONENTS: PluginComponent[] = [
       default: DEFAULT_WHISPER_MODEL,
       help: "English-only models are a little more accurate on English. Larger models are better on hard audio but slower.",
       choices: [
-        { value: "base.en", label: "base.en — English, fastest", sizeNote: "~145 MB" },
-        { value: "small.en", label: "small.en — English (recommended)", sizeNote: "~480 MB" },
-        { value: "small", label: "small — any language", sizeNote: "~480 MB" },
-        { value: "medium.en", label: "medium.en — English, most accurate", sizeNote: "~1.5 GB" },
-        { value: "medium", label: "medium — any language, most accurate", sizeNote: "~1.5 GB" },
+        { value: "base.en", label: "base.en: English, fastest", sizeNote: "~145 MB" },
+        { value: "small.en", label: "small.en: English (recommended)", sizeNote: "~480 MB" },
+        { value: "small", label: "small: any language", sizeNote: "~480 MB" },
+        { value: "medium.en", label: "medium.en: English, most accurate", sizeNote: "~1.5 GB" },
+        { value: "medium", label: "medium: any language, most accurate", sizeNote: "~1.5 GB" },
       ],
     },
     agentUsage:

@@ -156,7 +156,7 @@ export async function serveFileRequests(prisma: PrismaLike, workspacePath: strin
     parsed = JSON.parse(raw);
   } catch {
     parsed = undefined;
-    outcome.error = `${FILE_REQUESTS_FILE} isn't valid JSON — write an array of paths, e.g. ["Ai reference/take_2.m4a"]`;
+    outcome.error = `${FILE_REQUESTS_FILE} isn't valid JSON. Write an array of paths, e.g. ["Ai reference/take_2.m4a"]`;
   }
   if (!outcome.error) {
     const { requests, error } = parseFileRequests(parsed);

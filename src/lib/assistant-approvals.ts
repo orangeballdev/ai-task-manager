@@ -172,8 +172,8 @@ export function pendingBanner(
 export function pendingSendHint(pendingCount: number, sentWhilePending: boolean): string | null {
   if (!sentWhilePending || pendingCount <= 0) return null;
   return pendingCount === 1
-    ? "An action above is still waiting for your approval — your message didn't approve it."
-    : `${pendingCount} actions above are still waiting for your approval — your message didn't approve them.`;
+    ? "An action above is still waiting for your approval. Your message didn't approve it."
+    : `${pendingCount} actions above are still waiting for your approval. Your message didn't approve them.`;
 }
 
 /** The id a card is rendered with, for "Jump to". */

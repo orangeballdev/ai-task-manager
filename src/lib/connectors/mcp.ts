@@ -98,7 +98,7 @@ export function formatAuditLine(e: AuditEntry): string {
   const kind = e.outcome === "blocked" ? "Connector write blocked" : e.write ? "Connector write" : "Connector";
   const status = e.outcome === "error" ? " failed" : "";
   const summary = e.summary.replace(/\s+/g, " ").trim().slice(0, 300);
-  return `${kind} · ${e.connector} · ${e.action}${status}${summary ? ` — ${summary}` : ""}`;
+  return `${kind} · ${e.connector} · ${e.action}${status}${summary ? `: ${summary}` : ""}`;
 }
 
 /** Strips anything token-shaped from an error message before it reaches the agent or the log. */

@@ -79,7 +79,7 @@ export function voiceSize(content: string): VoiceSize {
     over,
     percent: Math.round((chars / VOICE_SOFT_LIMIT_CHARS) * 100),
     warning: over
-      ? `The Voice skill is ${chars.toLocaleString("en-US")} characters — over the ~1 page limit (${VOICE_SOFT_LIMIT_CHARS.toLocaleString("en-US")}). ` +
+      ? `The Voice skill is ${chars.toLocaleString("en-US")} characters, over the ~1 page limit (${VOICE_SOFT_LIMIT_CHARS.toLocaleString("en-US")}). ` +
         "It's added to every external-communication task, so merge overlapping rules and cut examples to keep it cheap."
       : null,
   };
@@ -181,10 +181,10 @@ export function taskUsesVoice(labels: string | string[] | null | undefined): boo
 export function describeVoiceDecision(d: VoiceDecision): string {
   switch (d.reason) {
     case "label": return `Voice: included (task labelled "${EXTERNAL_COMMS_LABEL}").`;
-    case "detected": return `Voice: included — looks like external communication ("${d.matched}"); labelled "${EXTERNAL_COMMS_LABEL}". Add the "${NO_VOICE_LABEL}" label to opt out.`;
+    case "detected": return `Voice: included, looks like external communication ("${d.matched}"); labelled "${EXTERNAL_COMMS_LABEL}". Add the "${NO_VOICE_LABEL}" label to opt out.`;
     case "opted_out": return `Voice: not included (task labelled "${NO_VOICE_LABEL}").`;
-    case "auto_off": return `Voice: not included — looks like external communication ("${d.matched}") but automatic inclusion is off. Label the task "${EXTERNAL_COMMS_LABEL}" to include it.`;
-    case "empty": return `Voice: this task writes external communication but the Voice skill is empty — set it up on Skills → Voice.`;
+    case "auto_off": return `Voice: not included, looks like external communication ("${d.matched}") but automatic inclusion is off. Label the task "${EXTERNAL_COMMS_LABEL}" to include it.`;
+    case "empty": return `Voice: this task writes external communication but the Voice skill is empty. Set it up on Skills → Voice.`;
     default: return "";
   }
 }
@@ -253,14 +253,14 @@ export function parseOnboardingInput(body: unknown): Result<OnboardingInput & { 
       if (typeof v !== "string") return { ok: false, error: "samples must be an array of strings." };
       const s = v.trim();
       if (!s) continue;
-      if (s.length > MAX_SAMPLE_CHARS) return { ok: false, error: `Each sample must be at most ${MAX_SAMPLE_CHARS} characters — paste an excerpt.` };
+      if (s.length > MAX_SAMPLE_CHARS) return { ok: false, error: `Each sample must be at most ${MAX_SAMPLE_CHARS} characters. Paste an excerpt.` };
       samples.push(s);
     }
   }
   if (samples.length > MAX_SAMPLES) return { ok: false, error: `At most ${MAX_SAMPLES} samples.` };
   if (Object.keys(answers).length === 0 && samples.length === 0) return { ok: false, error: "Answer at least one question or add a writing sample." };
   const warnings: string[] = [];
-  if (samples.length < MIN_SAMPLES) warnings.push(`Only ${samples.length} writing sample${samples.length === 1 ? "" : "s"} — ${MIN_SAMPLES}–${MAX_SAMPLES} give a much better draft.`);
+  if (samples.length < MIN_SAMPLES) warnings.push(`Only ${samples.length} writing sample${samples.length === 1 ? "" : "s"}. ${MIN_SAMPLES}–${MAX_SAMPLES} give a much better draft.`);
   const unanswered = VOICE_QUESTIONS.filter((q) => !answers[q.id]).length;
   if (unanswered > 3) warnings.push(`${unanswered} of ${VOICE_QUESTIONS.length} questions unanswered.`);
   return { ok: true, value: { answers, samples, warnings } };
@@ -372,7 +372,7 @@ export function parseLearnInput(body: unknown): Result<LearnInput & { taskId: st
   const taskId = str("taskId"); if (!taskId.ok) return taskId;
   const hasPair = before.value !== null && after.value !== null;
   if (!hasPair && !feedback.value) return { ok: false, error: "Pass before and after (the text as written and as you edited it), or feedback." };
-  if (hasPair && before.value!.trim() === after.value!.trim() && !feedback.value) return { ok: false, error: "before and after are the same — nothing to learn." };
+  if (hasPair && before.value!.trim() === after.value!.trim() && !feedback.value) return { ok: false, error: "before and after are the same: nothing to learn." };
   return { ok: true, value: { before: before.value, after: after.value, feedback: feedback.value, taskId: taskId.value } };
 }
 
@@ -485,7 +485,7 @@ export function heuristicRule(before: string, after: string): { rule: string; re
     reasons.push(`average sentence went from ${Math.round(avgB)} to ${Math.round(avgA)} words`);
   }
   if (points.length < 2 && after.length > 0 && after.length <= before.length * 0.65 && before.length > 200) {
-    points.push("be brief — cut anything that doesn't move the message forward");
+    points.push("be brief: cut anything that doesn't move the message forward");
     reasons.push(`you cut it from ${before.length} to ${after.length} characters`);
   }
   if (points.length < 2) {

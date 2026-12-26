@@ -100,7 +100,7 @@ export async function collectToolRequest(prisma: PrismaLike, taskId: string, wor
     where: { id: taskId },
     data: { status: AWAITING_APPROVAL_STATUS, nextRetryAt: null, toolRequest: JSON.stringify(state) },
   });
-  const list = items.map((i) => `- ${describeItem(i)}${i.reason ? ` — ${i.reason}` : ""}`).join("\n");
+  const list = items.map((i) => `- ${describeItem(i)}${i.reason ? `: ${i.reason}` : ""}`).join("\n");
   // Settings → Agent Tools → "Approve agent tool requests automatically": approve straight away,
   // exactly as the Approve button would. The task still waits (awaiting_approval) for the
   // download, and advanceToolRequests() re-queues it once everything is installed.
@@ -108,7 +108,7 @@ export async function collectToolRequest(prisma: PrismaLike, taskId: string, wor
   if (autoApprove) {
     const approved = await approveToolRequest(prisma, taskId, state, undefined, new Date());
     if (approved.ok) {
-      await log(`The agent asked to install:\n${list}\n\nApproved automatically (Settings → Plugins) — downloading now; the task carries on once everything is installed.`, "system");
+      await log(`The agent asked to install:\n${list}\n\nApproved automatically (Settings → Plugins). Downloading now; the task carries on once everything is installed.`, "system");
       return true;
     }
     await log(`Couldn't approve the tool request automatically: ${approved.message}`, "error");
@@ -168,7 +168,7 @@ async function handBackFailedRequest(prisma: PrismaLike, taskId: string, state: 
   const outcome = failedAttempts >= MAX_TOOL_REQUEST_FAILURES
     ? `That's ${failedAttempts} failed requests in a row, so the agent will finish without them.`
     : "Handed back to the agent to check its request for a mistake, ask for an alternative, or carry on without it.";
-  await prisma.taskLog.create({ data: { taskId, content: `Couldn't install what the agent asked for — ${error}. ${outcome}`, level: "system" } });
+  await prisma.taskLog.create({ data: { taskId, content: `Couldn't install what the agent asked for: ${error}. ${outcome}`, level: "system" } });
 }
 
 /**
@@ -218,7 +218,7 @@ export async function advanceToolRequests(prisma: PrismaLike, capabilities: Iter
       data: { status: "pending", isEnabled: true, nextRetryAt: null, retryCount: { increment: 1 }, toolRequest: JSON.stringify(next) },
     });
     if (updated.count > 0) {
-      await prisma.taskLog.create({ data: { taskId: t.id, content: "Everything the agent asked for is installed — the task is queued to carry on.", level: "system" } });
+      await prisma.taskLog.create({ data: { taskId: t.id, content: "Everything the agent asked for is installed. The task is queued to carry on.", level: "system" } });
     }
   }
 }

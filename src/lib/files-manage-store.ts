@@ -134,7 +134,7 @@ export async function deleteFilesTarget(target: FilesTarget, opts: { recursive?:
         return {
           ok: false,
           status: 409,
-          error: `'${target.path}' isn't empty (it holds ${children.length} item${children.length === 1 ? "" : "s"} directly). Pass recursive: true to delete it with everything inside — confirm with the user first.`,
+          error: `'${target.path}' isn't empty (it holds ${children.length} item${children.length === 1 ? "" : "s"} directly). Pass recursive: true to delete it with everything inside. Confirm with the user first.`,
         };
       }
       const next = new Map<string, string>();

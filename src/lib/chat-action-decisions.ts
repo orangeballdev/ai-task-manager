@@ -60,13 +60,13 @@ export async function prepareChatDecision(input: {
   for (const id of ids) {
     const a = byId.get(id);
     const problem = !a
-      ? fail(404, "not_found", "This action no longer exists — the conversation's history was cleared.")
+      ? fail(404, "not_found", "This action no longer exists: the conversation's history was cleared.")
       : a.generation !== conversation.generation
         ? fail(409, "stale", "This conversation was cleared, so this action can no longer be approved or rejected.")
         : a.status !== "pending"
           ? fail(409, "already_decided", `This action was already ${STATUS_WORD[a.status] ?? a.status}.`)
           : isActionExpired({ status: a.status, createdAt: a.createdAt.toISOString() })
-            ? fail(409, "expired", "This action expired before it was approved — ask the assistant to prepare it again.")
+            ? fail(409, "expired", "This action expired before it was approved. Ask the assistant to prepare it again.")
             : null;
     if (problem) firstProblem ??= problem;
     else decidable.push(id);
@@ -149,7 +149,7 @@ export async function decideChatActionNow(
   opts: { userId: string | null; origin?: string; waitMs?: number },
 ): Promise<ChatDecisionResult<{ action: DecidedAction | null; conversationId: string; message: string }>> {
   const row = await prisma.assistantAction.findUnique({ where: { id: actionId }, select: { conversationId: true } });
-  if (!row) return fail(404, "not_found", "This chat action no longer exists — its conversation was deleted or its history cleared.");
+  if (!row) return fail(404, "not_found", "This chat action no longer exists: its conversation was deleted or its history cleared.");
   const prepared = await prepareChatDecision({ conversationId: row.conversationId, actionIds: [actionId], userId: opts.userId });
   if (!prepared.ok) return prepared;
   const origin = opts.origin ?? (await appOrigin());
@@ -183,9 +183,9 @@ export async function decideChatActionNow(
   const conversationId = row.conversationId;
   const action = actions?.[0] ?? null;
   if (!action) {
-    return { ok: true, value: { action: null, conversationId, message: "Approved — it's still running; the result will appear in the chat." } };
+    return { ok: true, value: { action: null, conversationId, message: "Approved. It's still running; the result will appear in the chat." } };
   }
   const result = approvalOutcome(action);
   if (action.status === "failed") return fail(422, "action_failed", `${result.label}${result.detail ? `: ${result.detail}` : ""}. The assistant explains in the chat.`);
-  return { ok: true, value: { action, conversationId, message: `${result.label}${result.detail ? ` — ${result.detail}` : ""}. The assistant reports back in the chat.` } };
+  return { ok: true, value: { action, conversationId, message: `${result.label}${result.detail ? `: ${result.detail}` : ""}. The assistant reports back in the chat.` } };
 }

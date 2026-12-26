@@ -191,7 +191,7 @@ function ok(source: DownloadSource, path: string, size: number | null, url: stri
  */
 export async function fileDownloadLink(fileId: string, origin: string): Promise<DownloadLinkResult> {
   if (isVirtualFolderId(fileId) || fileId === LIBRARY_FOLDER_ID) {
-    return { ok: false, error: "That's a folder — download its files one by one (list_files shows them)." };
+    return { ok: false, error: "That's a folder. Download its files one by one (list_files shows them)." };
   }
   if (isAgentToolEntryId(fileId)) {
     const file = await agentToolDiskFile(prisma, fileId);
@@ -204,7 +204,7 @@ export async function fileDownloadLink(fileId: string, origin: string): Promise<
   }
   const file = await prisma.file.findUnique({ where: { id: fileId }, select: { id: true, name: true, isFolder: true, size: true } });
   if (!file) return { ok: false, error: `No file with id '${fileId}'.` };
-  if (file.isFolder) return { ok: false, error: `'${file.name}' is a folder — download its files one by one.` };
+  if (file.isFolder) return { ok: false, error: `'${file.name}' is a folder. Download its files one by one.` };
   const { url, expiresAt } = await localDownloadUrl(origin, { kind: "file", fileId });
   const name = downloadFileName(file.name);
   return { ok: true, link: { source: "files", path: file.name, name, size: file.size, url, expiresAt, curl: curlDownloadCommand(url, name) } };

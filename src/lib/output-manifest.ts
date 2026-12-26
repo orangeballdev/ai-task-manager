@@ -52,11 +52,11 @@ export function parseOutputManifest(text: string, existingFiles?: string[]): Man
   const seen = new Set<string>();
   const deliverables: Deliverable[] = [];
   for (const [i, e] of list.slice(0, MAX_DELIVERABLES).entries()) {
-    if (!e || typeof e !== "object") { warnings.push(`deliverables[${i}] is not an object — skipped.`); continue; }
+    if (!e || typeof e !== "object") { warnings.push(`deliverables[${i}] is not an object; skipped.`); continue; }
     const o = e as Record<string, unknown>;
     const file = typeof o.file === "string" ? cleanPath(o.file) : null;
-    if (!file) { warnings.push(`deliverables[${i}] has no valid "file" — skipped.`); continue; }
-    if (have && !have.has(file)) { warnings.push(`deliverables[${i}]: ${file} doesn't exist in output/ — skipped.`); continue; }
+    if (!file) { warnings.push(`deliverables[${i}] has no valid "file"; skipped.`); continue; }
+    if (have && !have.has(file)) { warnings.push(`deliverables[${i}]: ${file} doesn't exist in output/; skipped.`); continue; }
     if (seen.has(file)) continue;
     seen.add(file);
     const type = (DELIVERABLE_TYPES as readonly string[]).includes(o.type as string) ? (o.type as DeliverableType) : "other";

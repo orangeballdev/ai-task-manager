@@ -183,7 +183,7 @@ export function validateWorkloadTask(input: WorkloadTaskInput, ctx: WorkloadTask
         : `The ${plugin.label.toLowerCase()} workload needs at least one Git repository.`);
     }
     if (repoMode === "hidden" && input.repoCount > 0) {
-      return bad("repos", `The ${plugin.label.toLowerCase()} workload doesn't use Git repositories — remove 'repos'.`);
+      return bad("repos", `The ${plugin.label.toLowerCase()} workload doesn't use Git repositories. Remove 'repos'.`);
     }
   }
 

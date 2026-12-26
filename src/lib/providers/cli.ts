@@ -211,7 +211,7 @@ export class CliProvider implements Provider {
     this.modelRejection = null;
     let result = await this.runOnce(taskId, prompt, onOutput, getNextMessage, cwd, isCancelled, onTokenUpdate);
     if (this.resumeMissing) {
-      onOutput("The previous Claude session couldn't be found — starting a fresh session with the full prompt.", "system");
+      onOutput("The previous Claude session couldn't be found. Starting a fresh session with the full prompt.", "system");
       this.resume = undefined;
       this.resumeMissing = false;
       result = await this.runOnce(taskId, prompt, onOutput, getNextMessage, cwd, isCancelled, onTokenUpdate);
@@ -482,7 +482,7 @@ export class CliProvider implements Provider {
           backgroundExitTimer = setTimeout(() => {
             backgroundExitTimer = null;
             if (resolved) return;
-            onOutput("The Claude CLI didn't exit after its background work was stopped — killing it.", "system");
+            onOutput("The Claude CLI didn't exit after its background work was stopped. Killing it.", "system");
             killTree();
           }, BACKGROUND_EXIT_GRACE_MS);
           backgroundExitTimer.unref?.();
@@ -498,7 +498,7 @@ export class CliProvider implements Provider {
             if (!inputOpen || turnActive || background.hasPending) return;
             const finished = background.takeFinished();
             if (writeInput(backgroundFinishedMessage(finished))) {
-              onOutput("Background work finished — prompting the agent to carry on.", "system");
+              onOutput("Background work finished. Prompting the agent to carry on.", "system");
             } else {
               closeInput();
             }

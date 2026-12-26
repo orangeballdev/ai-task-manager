@@ -249,7 +249,7 @@ export async function updateVaultSecret(id: string, body: unknown, actor: { user
   const { value, ...rest } = parsed.value;
   const data: Record<string, unknown> = { ...rest };
   if (value !== undefined) {
-    if (row.backend !== "builtin") return fail(400, "READ_ONLY_BACKEND", "This secret lives in an external vault — change it there.");
+    if (row.backend !== "builtin") return fail(400, "READ_ONLY_BACKEND", "This secret lives in an external vault. Change it there.");
     const sealed = sealSecretValue(row.id, value, loadVaultKeys());
     Object.assign(data, { ciphertext: sealed.ciphertext, wrappedKey: sealed.wrappedKey, keyId: sealed.keyId, hint: secretHint(value) });
   }

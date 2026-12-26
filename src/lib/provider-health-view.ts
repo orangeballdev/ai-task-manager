@@ -214,11 +214,11 @@ export function rowProblems(row: ProviderHealthRow, now: Date = new Date()): Row
   else if (row.authFailedAt) problems.push({ tone: "bad", text: "Sign-in failed." });
 
   if (row.rateLimitedUntil) {
-    problems.push({ tone: "warn", text: `Rate-limited right now — ${formatReset(row.rateLimitedUntil, now, "lifts")}.` });
+    problems.push({ tone: "warn", text: `Rate-limited right now, ${formatReset(row.rateLimitedUntil, now, "lifts")}.` });
   } else if (s?.usageExhausted) {
     // The earliest window that's full: when the subscription comes back.
     const reset = usageWindows(row).filter((w) => w.window.utilization >= 100).map((w) => w.window.resets_at).sort()[0];
-    problems.push({ tone: "warn", text: `Usage limit reached${reset ? ` — ${formatReset(reset, now)}` : ""}.` });
+    problems.push({ tone: "warn", text: `Usage limit reached${reset ? `, ${formatReset(reset, now)}` : ""}.` });
   }
 
   // A rejected login fails the liveness check too: that's the sign-in problem, not a second one.
@@ -242,7 +242,7 @@ export function rowProblems(row: ProviderHealthRow, now: Date = new Date()): Row
  * but don't turn it red; running out of tokens is amber, not red — it resolves itself.
  */
 export function healthSummary(results: ProviderHealthStatus[]): { tone: HealthTone; title: string; unhealthyCount: number } {
-  if (results.length === 0) return { tone: "unknown", title: "Provider health unknown — open the health page to run a check", unhealthyCount: 0 };
+  if (results.length === 0) return { tone: "unknown", title: "Provider health unknown. Open the health page to run a check", unhealthyCount: 0 };
   const unhealthy = results.filter((r) => r.isEnabled !== false && !r.healthy);
   if (unhealthy.length === 0) return { tone: "ok", title: "All providers healthy", unhealthyCount: 0 };
   if (unhealthy.every((r) => r.usageExhausted)) {

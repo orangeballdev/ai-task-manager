@@ -272,7 +272,7 @@ export async function blockAgent(agentId: string, reason: string, db: Db = prism
   // A planning run parked before it started ends its cycle (it would otherwise wait forever).
   await endCyclesWhere({ agentId, status: "planning", taskId: { in: ids } }, { status: "blocked", error: reason, finishedAt: new Date() }, db);
   for (const t of queued) {
-    await db.taskLog.create({ data: { taskId: t.id, level: "system", content: `Parked: the owning agent is blocked — ${reason} Raise the agent's budget and set it active, then start this task.` } }).catch(() => {});
+    await db.taskLog.create({ data: { taskId: t.id, level: "system", content: `Parked: the owning agent is blocked: ${reason} Raise the agent's budget and set it active, then start this task.` } }).catch(() => {});
   }
   return queued.length;
 }
@@ -523,7 +523,7 @@ async function resolveRepoNames(body: unknown): Promise<AgentServiceResult<unkno
   const catalog = await loadRepoCatalog();
   const { unknown } = matchRepos(list.filter(isName), catalog);
   if (unknown.length) {
-    return fail(400, "invalid_request", `Unknown repositories: ${unknown.join(", ")}. Use the name of a saved or recently used repository, or a Git URL — or leave repos empty and the agent picks them from its goal.`);
+    return fail(400, "invalid_request", `Unknown repositories: ${unknown.join(", ")}. Use the name of a saved or recently used repository, or a Git URL, or leave repos empty and the agent picks them from its goal.`);
   }
   return { ok: true, value: { ...(body as object), repos: list.map((r) => (isName(r) ? matchRepos([r], catalog).repos[0] : r)) } };
 }
@@ -578,7 +578,7 @@ export async function updateAgent(id: unknown, body: unknown, db: Db = prisma, a
   if (parsed.value.memoryCapTokens !== undefined) {
     const used = (await memorySummaryFor(loaded.value, db)).learnedTokens;
     if (parsed.value.memoryCapTokens < used) {
-      return fail(409, "memory_full", `The learned notes use ≈${used} tokens — delete or shorten notes before lowering the cap to ${parsed.value.memoryCapTokens}.`);
+      return fail(409, "memory_full", `The learned notes use ≈${used} tokens. Delete or shorten notes before lowering the cap to ${parsed.value.memoryCapTokens}.`);
     }
   }
   const data: Record<string, unknown> = { ...parsed.value };
@@ -781,7 +781,7 @@ export async function wakeAgent(
   const now = opts.now ?? new Date();
   if (a.status === "completed") return fail(409, "agent_completed", `${a.name} has reached its goal. Set its status to active to wake it again.`);
   if (trigger !== "manual" && a.status !== "active") return fail(409, "agent_inactive", `${a.name} is ${a.status}.`);
-  if (await inFlightCycle(a.id, db)) return fail(409, "cycle_in_flight", `${a.name} is already in a cycle — wait for it to finish.`);
+  if (await inFlightCycle(a.id, db)) return fail(409, "cycle_in_flight", `${a.name} is already in a cycle. Wait for it to finish.`);
 
   const reason = budgetBlockReason(budgetsOf(a), await agentSpend(a.id, now, db));
   if (reason) {
@@ -1205,14 +1205,14 @@ export async function finalizeCycle(cycleId: string, deps: CycleDeps = {}, now: 
       if (parsed.goalReached) {
         agentUpdate.status = "completed";
         agentUpdate.statusReason = parsed.summary || "The agent reported its goal reached.";
-        actions.push({ type: "goal", detail: "Goal reached — the agent stops waking on its schedule." });
+        actions.push({ type: "goal", detail: "Goal reached. The agent stops waking on its schedule." });
       }
     }
     if (Object.keys(agentUpdate).length) await db.agent.update({ where: { id: a.id }, data: agentUpdate });
     const created = actions.filter((x) => x.type === "task").length;
     const proposed = actions.filter((x) => x.type === "proposal").length;
     await db.taskLog.create({
-      data: { taskId: task.id, level: "system", content: `Agent cycle: ${created} task(s) created, ${proposed} proposal(s) added${block ? ` — blocked: ${block}` : ""}.` },
+      data: { taskId: task.id, level: "system", content: `Agent cycle: ${created} task(s) created, ${proposed} proposal(s) added${block ? `; blocked: ${block}` : ""}.` },
     }).catch(() => {});
     if (block) {
       await blockAgent(a.id, block, db);

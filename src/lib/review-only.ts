@@ -53,7 +53,7 @@ const MAX_TEXT = 500;
  * picks one up, so re-queueing it would only look like it did something.
  */
 export const REVIEW_ONLY_RUN_REFUSAL =
-  "This is a review-only task — it never runs an agent. Approve it to move it to Done, or create a normal task " +
+  "This is a review-only task: it never runs an agent. Approve it to move it to Done, or create a normal task " +
   "(on the referenced branch) if the work needs changes.";
 
 /** Message for "request changes" on a review-only task. */
@@ -307,7 +307,7 @@ export function planReviewDecision(
   decision: ReviewDecision,
 ): ReviewDecisionPlan {
   if (!task.reviewOnly && (task.status === "running" || task.status === "pending")) {
-    return { kind: "error", message: `Task is ${task.status} — wait for it to finish before reviewing it.` };
+    return { kind: "error", message: `Task is ${task.status}. Wait for it to finish before reviewing it.` };
   }
   if (decision === "request_changes") {
     return task.reviewOnly ? { kind: "error", message: REVIEW_ONLY_CHANGES_REFUSAL } : { kind: "request_changes" };
@@ -478,7 +478,7 @@ export function planReviewOnlyCreate(
     return {
       ok: false,
       field: incompatible[0],
-      message: `${incompatible.join(", ")} can't be used with reviewOnly — a review-only task never runs.${reposHint}`,
+      message: `${incompatible.join(", ")} can't be used with reviewOnly: a review-only task never runs.${reposHint}`,
     };
   }
 

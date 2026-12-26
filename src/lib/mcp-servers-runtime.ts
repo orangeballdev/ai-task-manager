@@ -122,7 +122,7 @@ export async function prepareMcpServers(taskId: string, providerType: string, ex
     if (names.length === 0) return empty;
     return {
       ...empty,
-      summary: `MCP servers not attached — the ${providerType} provider doesn't support MCP (only the Claude CLI and Codex CLI do). Configured: ${names.join(", ")}`,
+      summary: `MCP servers not attached: the ${providerType} provider doesn't support MCP (only the Claude CLI and Codex CLI do). Configured: ${names.join(", ")}`,
     };
   }
 
@@ -155,7 +155,7 @@ export async function prepareMcpServers(taskId: string, providerType: string, ex
     ...loaded.servers.filter((s) => extraNames.has(s.name)).map((s) => ({ name: s.name, reason: "name is reserved for a built-in server" })),
   ];
   const unavailableNote = unavailable.length > 0
-    ? `not attached: ${unavailable.map((u) => `${u.name} — ${u.reason}`).join("; ")}`
+    ? `not attached: ${unavailable.map((u) => `${u.name} (${u.reason})`).join("; ")}`
     : "";
   const servers = [...userServers, ...extraServers];
   if (servers.length === 0) {

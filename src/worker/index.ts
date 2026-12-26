@@ -349,7 +349,7 @@ async function runTeamPipeline(
   stageProvider: ((member: TeamForRun["members"][number]) => StageProviderPick | null) | null = null,
 ): Promise<ExecutionResult & { awaitingApproval?: boolean }> {
   const members = team.members;
-  await log(taskId, `Running as Team "${team.name}" — ${members.length} stage(s): ${members.map((m) => `${m.name}${stageNeedsApproval(m, members.indexOf(m), members.length) ? " (needs approval)" : ""}`).join(" → ")}`, "system");
+  await log(taskId, `Running as Team "${team.name}", ${members.length} stage(s): ${members.map((m) => `${m.name}${stageNeedsApproval(m, members.indexOf(m), members.length) ? " (needs approval)" : ""}`).join(" → ")}`, "system");
 
   // Picking up after an approval decision? Then the stages before the decision are
   // done and are not re-run. Anything else starts from the first member as before.
@@ -369,9 +369,9 @@ async function runTeamPipeline(
   let progress = resume?.progress ?? startTeamProgress(team, new Date());
   await saveTeamProgress(taskId, progress);
   if (resume?.followUp) {
-    await log(taskId, `Follow-up addressed to ${members[startIndex].name}: the team pipeline picks up at stage ${startIndex + 1}/${members.length}${startIndex > 0 ? " — earlier stages are kept, not re-run" : ""}.`, "system");
+    await log(taskId, `Follow-up addressed to ${members[startIndex].name}: the team pipeline picks up at stage ${startIndex + 1}/${members.length}${startIndex > 0 ? ", earlier stages are kept, not re-run" : ""}.`, "system");
   } else if (resume && startIndex > 0) {
-    await log(taskId, `Continuing the team pipeline at stage ${startIndex + 1}/${members.length} (${members[startIndex].name}) — earlier stages were already approved.`, "system");
+    await log(taskId, `Continuing the team pipeline at stage ${startIndex + 1}/${members.length} (${members[startIndex].name}), earlier stages were already approved.`, "system");
   }
 
   for (let i = startIndex; i < members.length; i++) {
@@ -383,7 +383,7 @@ async function runTeamPipeline(
     const stageLabel = `Stage ${i + 1}/${members.length}: ${member.name}`;
     progress = markStageRunning(progress, i, new Date());
     await saveTeamProgress(taskId, progress);
-    await log(taskId, `——— Team pipeline — ${stageLabel} ———`, "system", member.name);
+    await log(taskId, `=== Team pipeline: ${stageLabel} ===`, "system", member.name);
 
     // Build this stage's context: its own role/instructions, the previous stage's
     // output (so work actually carries forward), and the task's own context/instructions
@@ -470,7 +470,7 @@ async function runTeamPipeline(
         progress = markStageEnded(progress, i, "failed", result.error ?? null, new Date(), stageDetails);
         await saveTeamProgress(taskId, progress);
       }
-      await log(taskId, `Team pipeline stopped: ${stageLabel} failed${result.error ? ` — ${result.error}` : "."} Later stages were not run.`, "error", member.name);
+      await log(taskId, `Team pipeline stopped: ${stageLabel} failed${result.error ? `: ${result.error}` : "."} Later stages were not run.`, "error", member.name);
       return withRunUsage(result);
     }
 
@@ -490,7 +490,7 @@ async function runTeamPipeline(
       const written = await collectStageFiles(cwd, progress.stages[i]?.startedAt ?? null);
       progress = markStageAwaitingApproval(progress, i, new Date(), { ...stageDetails, files: written.files, filesOmitted: written.omitted });
       await saveTeamProgress(taskId, progress);
-      await log(taskId, `——— Team pipeline — ${stageLabel} complete. Waiting for manual approval before "${members[i + 1].name}" starts. Approve it (or request changes) from the task page. ———`, "system", member.name);
+      await log(taskId, `=== Team pipeline: ${stageLabel} complete. Waiting for manual approval before "${members[i + 1].name}" starts. Approve it (or request changes) from the task page. ===`, "system", member.name);
       if (written.files.length > 0) {
         const rest = Math.max(0, written.files.length - 20) + written.omitted;
         await log(taskId, `Files written by ${member.name} (open them from the approval card before approving):\n${written.files.slice(0, 20).map((f) => `- ${f.path}`).join("\n")}${rest > 0 ? `\n…and ${rest} more` : ""}`, "system", member.name);
@@ -500,7 +500,7 @@ async function runTeamPipeline(
 
     progress = markStageCompleted(progress, i, new Date(), stageDetails);
     await saveTeamProgress(taskId, progress);
-    await log(taskId, `——— Team pipeline — ${stageLabel} complete ———`, "system", member.name);
+    await log(taskId, `=== Team pipeline: ${stageLabel} complete ===`, "system", member.name);
   }
 
   return withRunUsage({ success: true, shouldRetry: false });
@@ -618,7 +618,7 @@ async function createRequestedSubtasks(task: any): Promise<void> {
     if (created.length > 0) {
       await log(taskId, `Created ${created.length} subtask(s):\n${created.map((c) => `- ${c.title} (${c.id})`).join("\n")}`, "system");
     } else {
-      await log(taskId, `Subtasks: ${SUBTASKS_FILE} contained no valid subtasks — nothing created.`, "system");
+      await log(taskId, `Subtasks: ${SUBTASKS_FILE} contained no valid subtasks; nothing created.`, "system");
     }
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
@@ -958,7 +958,7 @@ async function runTaskOnce(taskId: string) {
   if (approvedPush) {
     // Not a new run in the history: it finishes the previous one, whose result it reports.
     runStartedAt = (await latestRunStart(prisma, taskId).catch(() => null)) ?? runStartedAt;
-    await log(taskId, `Push approved — pushing the finished work to ${approvedPush.title.replace(/^Push “.*” to /, "")} without running the agent again.`, "system");
+    await log(taskId, `Push approved. Pushing the finished work to ${approvedPush.title.replace(/^Push “.*” to /, "")} without running the agent again.`, "system");
   } else {
     await log(taskId, isResume ? `Resuming task: ${task.title}` : `Starting task: ${task.title}`, "system");
   }
@@ -1440,7 +1440,7 @@ async function runTaskOnce(taskId: string) {
   );
   let taskModel = smartChoices.taskModel;
   if (taskModel && !modelFitsProvider(taskModel, providerMode)) {
-    await log(taskId, `Task model "${taskModel}" isn't a ${providerMode} model — using provider "${providerName}"'s default instead.`, "system");
+    await log(taskId, `Task model "${taskModel}" isn't a ${providerMode} model. Using provider "${providerName}"'s default instead.`, "system");
     taskModel = undefined;
   }
   // An agent's planning run uses the strong model of whichever connection it landed on.
@@ -1523,7 +1523,7 @@ async function runTaskOnce(taskId: string) {
       isReviewPr: !!isReviewPr,
     });
     if (teamForPipeline) {
-      await log(taskId, `Smart model picker: ${COMPLEXITY_LABELS[smartClassification.complexity].toLowerCase()} task${smartClassification.reasons.length ? ` (${smartClassification.reasons.join(", ")})` : ""} — ${smartChoices.smartModel || smartChoices.smartEffort ? "each team member gets a model and effort sized for its role" : "stages set to smart effort get one sized for their role"}.`, "system");
+      await log(taskId, `Smart model picker: ${COMPLEXITY_LABELS[smartClassification.complexity].toLowerCase()} task${smartClassification.reasons.length ? ` (${smartClassification.reasons.join(", ")})` : ""}; ${smartChoices.smartModel || smartChoices.smartEffort ? "each team member gets a model and effort sized for its role" : "stages set to smart effort get one sized for their role"}.`, "system");
     } else {
       smartPick = planSmartRun({
         classification: smartClassification,
@@ -1586,7 +1586,7 @@ async function runTaskOnce(taskId: string) {
   // ended its turn, before those processes are killed (src/lib/providers/cli-background.ts).
   const backgroundGraceSetting = await prisma.setting.findUnique({ where: { key: BACKGROUND_GRACE_SETTING_KEY } }).catch(() => null);
   const backgroundGraceMs = resolveBackgroundGraceMinutes(backgroundGraceSetting?.value, process.env[BACKGROUND_GRACE_ENV]) * 60_000;
-  if (agentTools.summary.length > 0) await log(taskId, `Tool access — ${agentTools.summary.join(" | ")}`, "system");
+  if (agentTools.summary.length > 0) await log(taskId, `Tool access: ${agentTools.summary.join(" | ")}`, "system");
   if (agentTools.promptSection) prompt.system = `${prompt.system}\n\n${agentTools.promptSection}`;
 
   // Secrets vault (docs/design/secrets-vault.md): the secrets granted to this task / its
@@ -1731,7 +1731,7 @@ async function runTaskOnce(taskId: string) {
     : "";
   if (subtasksPrompt) {
     prompt.system = `${prompt.system}\n\n${subtasksPrompt}`;
-    await log(taskId, `Subtask creation enabled — the agent can queue follow-up tasks via ${SUBTASKS_FILE}`, "system");
+    await log(taskId, `Subtask creation enabled: the agent can queue follow-up tasks via ${SUBTASKS_FILE}`, "system");
   }
 
   const makeProvider = (model: string | undefined, effort: string | undefined) => createProvider(providerMode, {
@@ -1759,7 +1759,7 @@ async function runTaskOnce(taskId: string) {
     if (system !== prompt.system || user !== prompt.user) {
       prompt.system = system;
       prompt.user = user;
-      await log(taskId, "Vault — the task text contained a stored secret's value; it was replaced with [secret:<name>] before reaching the model. Use the environment variable instead.", "system");
+      await log(taskId, "Vault: the task text contained a stored secret's value; it was replaced with [secret:<name>] before reaching the model. Use the environment variable instead.", "system");
     }
   }
   const provider = makeProvider(runModel, runEffort);
@@ -1783,7 +1783,7 @@ async function runTaskOnce(taskId: string) {
         }),
       };
     } else {
-      await log(taskId, "The previous run's Claude session isn't available on this worker — starting a fresh session.", "system");
+      await log(taskId, "The previous run's Claude session isn't available on this worker. Starting a fresh session.", "system");
     }
   }
   // Team stages: each runs with its own model/effort — the task's pinned model, else the stage's

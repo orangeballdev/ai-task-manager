@@ -507,7 +507,7 @@ export interface CliCheckOptions {
  * authenticates from.
  */
 export const DISABLED_SKIP_REASON =
-  "Liveness check skipped: this connection is disabled. Usage figures are still shown, but no prompt is sent and its credentials aren't written to disk — enable it to check it live.";
+  "Liveness check skipped: this connection is disabled. Usage figures are still shown, but no prompt is sent and its credentials aren't written to disk. Enable it to check it live.";
 
 async function checkCliProvider(provider: DBProvider, opts?: CliCheckOptions): Promise<ProviderHealthStatus> {
   const checkedAt = new Date().toISOString();
@@ -585,7 +585,7 @@ async function checkCliProvider(provider: DBProvider, opts?: CliCheckOptions): P
       providerType: "cli",
       authStatus: "ok",
       livenessStatus: "skipped",
-      livenessSkipReason: "Liveness check skipped: a task is currently running on this provider. Probing now would race the task's own token refresh and could report a false auth failure — it'll be checked again once the task finishes.",
+      livenessSkipReason: "Liveness check skipped: a task is currently running on this provider. Probing now would race the task's own token refresh and could report a false auth failure. It'll be checked again once the task finishes.",
       healthy: true,
       checkedAt,
       usageMetrics,
@@ -932,7 +932,7 @@ async function checkCodexCliProvider(provider: DBProvider, opts?: CliCheckOption
       authStatus: "ok",
       livenessStatus: "skipped",
       livenessSkipReason:
-        "Liveness check skipped: a task is currently running on this provider. Probing now would race the task's own token refresh and could report a false auth failure — it'll be checked again once the task finishes.",
+        "Liveness check skipped: a task is currently running on this provider. Probing now would race the task's own token refresh and could report a false auth failure. It'll be checked again once the task finishes.",
       healthy: true,
     };
   }
@@ -1039,7 +1039,7 @@ async function checkCodexCliProvider(provider: DBProvider, opts?: CliCheckOption
       ...base,
       authStatus: "ok",
       livenessStatus: "skipped",
-      livenessSkipReason: `Liveness check couldn't reach Codex (${liveness.error}). This looks like a network problem rather than a problem with the connection — it'll be retried on the next check.`,
+      livenessSkipReason: `Liveness check couldn't reach Codex (${liveness.error}). This looks like a network problem rather than a problem with the connection. It'll be retried on the next check.`,
       healthy: true,
     };
   }

@@ -27,7 +27,7 @@ export type RuleScope = (typeof RULE_SCOPES)[number];
 /** The scope repository rules had. Refused on create and filter; old rows are converted on startup. */
 export const REMOVED_REPOSITORY_SCOPE = "repository";
 export const REPOSITORY_SCOPE_REMOVED_MESSAGE =
-  "Repository-scoped rules were removed — use a global rule (scope 'global') or a rule on the agent that works in the repository (scope 'agent' with agentId).";
+  "Repository-scoped rules were removed. Use a global rule (scope 'global') or a rule on the agent that works in the repository (scope 'agent' with agentId).";
 
 export const RULE_EFFECTS = ["require", "allow"] as const;
 export type RuleEffect = (typeof RULE_EFFECTS)[number];
@@ -212,7 +212,7 @@ export function normalizeRuleConfig(action: ApprovalAction, effect: RuleEffect, 
     if (!s.ok) return s;
     for (const id of s.value) {
       if (!/^(connector|mcp|tool|vault):[A-Za-z0-9_*.-]+$|^\*$/.test(id)) {
-        return { ok: false, error: `'${id}' isn't a secret id — use connector:<type>, mcp:<server name>, tool:<tool id> or vault:<secret name> (* matches anything).` };
+        return { ok: false, error: `'${id}' isn't a secret id. Use connector:<type>, mcp:<server name>, tool:<tool id> or vault:<secret name> (* matches anything).` };
       }
     }
     return { ok: true, value: { secrets: s.value } };
@@ -222,7 +222,7 @@ export function normalizeRuleConfig(action: ApprovalAction, effect: RuleEffect, 
     if (!t.ok) return t;
     for (const id of t.value) {
       if (id !== "*" && !/^[A-Za-z0-9_*-]+\/[^\s/][^\s]*$/.test(id)) {
-        return { ok: false, error: `'${id}' isn't a tool — use <server>/<tool>, e.g. support/reply_to_ticket or support/* (* matches anything).` };
+        return { ok: false, error: `'${id}' isn't a tool. Use <server>/<tool>, e.g. support/reply_to_ticket or support/* (* matches anything).` };
       }
     }
     return { ok: true, value: { tools: t.value } };
@@ -406,7 +406,7 @@ export function describeRule(rule: ApprovalRuleLike, scopeName?: string | null):
     default:
       what = `${rule.action} ${allow ? "allowed" : "needs approval"}`;
   }
-  return `${where}: ${what}${rule.note ? ` — ${rule.note}` : ""}`;
+  return `${where}: ${what}${rule.note ? ` · ${rule.note}` : ""}`;
 }
 
 // ---------------------------------------------------------------------------------------
@@ -798,7 +798,7 @@ export type DecisionOutcome =
 export function outcomeAfterDecision(batch: Pick<RequestRowLike, "action" | "phase" | "status" | "decisionNote">[]): DecisionOutcome {
   const rejectedCost = batch.find((r) => r.action === "cost_over" && r.status === "rejected");
   if (rejectedCost) {
-    return { kind: "cancel", reason: `Cancelled: the cost approval was rejected${rejectedCost.decisionNote ? ` — ${rejectedCost.decisionNote}` : ""}.` };
+    return { kind: "cancel", reason: `Cancelled: the cost approval was rejected${rejectedCost.decisionNote ? `: ${rejectedCost.decisionNote}` : ""}.` };
   }
   if (batch.some((r) => r.status === "pending")) return { kind: "wait" };
   return { kind: "requeue", bumpRetry: batch.some((r) => r.phase !== "before_run") };

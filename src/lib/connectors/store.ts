@@ -202,10 +202,10 @@ export function apiErrorMessage(status: number, body: string): string {
   } catch {
     detail = body.slice(0, 200);
   }
-  const hint = status === 401 ? " (the sign-in was rejected — reconnect the account)"
+  const hint = status === 401 ? " (the sign-in was rejected; reconnect the account)"
     : status === 403 ? " (the account or its granted permissions don't allow this)"
       : status === 404 ? " (not found, or not shared with this connection)"
-        : status === 429 ? " (rate limited — wait and retry with fewer requests)" : "";
+        : status === 429 ? " (rate limited; wait and retry with fewer requests)" : "";
   return redactSecrets(`HTTP ${status}${detail ? `: ${detail}` : ""}${hint}`);
 }
 

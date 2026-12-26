@@ -50,7 +50,7 @@ export function describeUsageFreshness(input: UsageFreshnessInput, now: number =
   if (!input.hasMetrics) {
     if (!reason && !next) return null;
     const parts = ["Usage figures aren't available yet"];
-    if (reason) parts.push(` — ${reason}`);
+    if (reason) parts.push(`: ${reason}`);
     parts.push(next ? `. Next attempt ${next}.` : ".");
     return { tone: input.usageRateLimited ? "warn" : "muted", text: parts.join("") };
   }
@@ -66,6 +66,6 @@ export function describeUsageFreshness(input: UsageFreshnessInput, now: number =
   const when = new Date(fetchedAt).toLocaleString();
   return {
     tone: "warn",
-    text: `Figures from ${ago} (${when}) and may be out of date${reason ? ` — ${reason}` : ""}.${next ? ` Next attempt ${next}.` : ""}`,
+    text: `Figures from ${ago} (${when}) and may be out of date${reason ? `: ${reason}` : ""}.${next ? ` Next attempt ${next}.` : ""}`,
   };
 }

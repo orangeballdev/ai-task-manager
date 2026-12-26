@@ -86,11 +86,11 @@ export function findSavedRepo(repos: SavedRepo[], url: string): SavedRepo | unde
  */
 export const REMOVED_REPO_SETTINGS: Record<string, string> = {
   defaultConnectors: CONNECTORS_ENABLED
-    ? "Repositories no longer have default connectors — pick connectors on the task, on its agent, or as the workload's default."
+    ? "Repositories no longer have default connectors. Pick connectors on the task, on its agent, or as the workload's default."
     : "Repositories no longer have default connectors, and connectors are currently switched off.",
-  suggestionsEnabled: "Repositories no longer have suggested-task scans — create an agent (Agents) to propose work for a repo.",
-  suggestionsSchedule: "Repositories no longer have suggested-task scans — an agent's schedule decides when it proposes work.",
-  suggestionsMaxProposals: "Repositories no longer have suggested-task scans — an agent's budgets limit what it proposes.",
+  suggestionsEnabled: "Repositories no longer have suggested-task scans. Create an agent (Agents) to propose work for a repo.",
+  suggestionsSchedule: "Repositories no longer have suggested-task scans. An agent's schedule decides when it proposes work.",
+  suggestionsMaxProposals: "Repositories no longer have suggested-task scans. An agent's budgets limit what it proposes.",
 };
 
 /** The error for the first removed setting the body sends (any value, even null), or null. */

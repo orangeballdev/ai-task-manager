@@ -470,8 +470,8 @@ export function toolCallLabel(call: Pick<ChatToolCall, "name" | "status" | "resu
   const [running, done] = connected ?? TOOL_LABELS[call.name] ?? fallbackLabels(call.name);
   if (call.status === "running") return `${running}…`;
   if (call.status === "error") return `${running} failed`;
-  if (call.result?.awaitingActionId && connected) return `${running} — waiting for your approval`;
-  if (call.result?.awaitingActionId) return call.name === "create_tasks" ? "Prepared tasks for your approval" : `${done} — waiting for your approval`;
+  if (call.result?.awaitingActionId && connected) return `${running}, waiting for your approval`;
+  if (call.result?.awaitingActionId) return call.name === "create_tasks" ? "Prepared tasks for your approval" : `${done}, waiting for your approval`;
   if (call.name === "create_tasks" && call.result) {
     const n = call.result.tasks.length;
     return n ? `Created ${n} task${n === 1 ? "" : "s"}` : done;

@@ -177,7 +177,7 @@ export async function approveMemoryNote(noteId: string, db: Db = prisma): Promis
 export async function discardMemoryNote(noteId: string, db: Db = prisma): Promise<MemoryServiceResult<{ id: string }>> {
   const note = await db.agentMemoryNote.findUnique({ where: { id: noteId } });
   if (!note) return fail(404, "not_found", "That memory note no longer exists.");
-  if (note.status !== "pending") return fail(409, "invalid_state", "That memory note was already approved — delete it on the agent's Memory tab.");
+  if (note.status !== "pending") return fail(409, "invalid_state", "That memory note was already approved. Delete it on the agent's Memory tab.");
   await db.agentMemoryNote.delete({ where: { id: noteId } });
   return { ok: true, value: { id: noteId } };
 }
@@ -227,7 +227,7 @@ export async function applyCycleMemory(
     out.push({ detail: `Used ${used.length} learned note${used.length === 1 ? "" : "s"}.` });
   }
   const unknown = cycle.usedNotes.length - used.length;
-  if (unknown > 0) out.push({ detail: `${unknown} cited note id(s) weren't approved notes of this agent — ignored.`, warning: true });
+  if (unknown > 0) out.push({ detail: `${unknown} cited note id(s) weren't approved notes of this agent (ignored).`, warning: true });
   await db.agent.update({ where: { id: agentId }, data: { memoryCycle: nextCycle } });
 
   const notes: MemoryNote[] = rows.map(toMemoryNote).map((n: MemoryNote) => (used.includes(n.id) ? { ...n, lastUsedCycle: nextCycle, lastUsedAt: now } : n));

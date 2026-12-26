@@ -189,7 +189,7 @@ export async function rollbackVoice(versionArg: unknown, db: Db = prisma): Promi
 export function onboardingGuide() {
   return {
     questions: VOICE_QUESTIONS,
-    samples: { min: MIN_SAMPLES, max: MAX_SAMPLES, ask: `Paste ${MIN_SAMPLES}–${MAX_SAMPLES} things you've written and liked — emails, posts, replies. Remove anything private.` },
+    samples: { min: MIN_SAMPLES, max: MAX_SAMPLES, ask: `Paste ${MIN_SAMPLES}–${MAX_SAMPLES} things you've written and liked: emails, posts, replies. Remove anything private.` },
     instructions:
       "Ask the user the questions one or two at a time (skip any they don't care about), then ask for the writing samples. " +
       "Call draft_voice_skill with { answers: { <question id>: answer }, samples: [...] } to get a draft, show it to the user, " +
@@ -233,7 +233,7 @@ export async function draftVoice(body: unknown, model: VoiceModel | null, db: Db
   }
   if (!content) {
     content = fallbackVoiceDraft(input);
-    if (!model) warnings.push("No AI provider is set up, so the draft is laid out from your answers — edit it before saving.");
+    if (!model) warnings.push("No AI provider is set up, so the draft is laid out from your answers. Edit it before saving.");
   }
   const size = voiceSize(content);
   if (size.warning) warnings.push(size.warning);

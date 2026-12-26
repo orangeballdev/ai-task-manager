@@ -21,7 +21,7 @@ export async function readOutputManifestInto(ctx: WorkloadRunContext): Promise<v
   const outputDir = path.join(ctx.workspacePath, "output");
   const manifestPath = path.join(outputDir, "manifest.json");
   if (!fs.existsSync(manifestPath)) {
-    await ctx.log("No output/manifest.json was written — deliverables can't be reviewed file by file.", "system");
+    await ctx.log("No output/manifest.json was written; deliverables can't be reviewed file by file.", "system");
     return;
   }
   const parsed = parseOutputManifest(fs.readFileSync(manifestPath, "utf8"), listFiles(outputDir));

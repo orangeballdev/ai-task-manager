@@ -20,9 +20,9 @@ export const MODEL_TIER_LABELS: Record<StageModelTier, string> = {
 };
 
 export const MODEL_TIER_HINTS: Record<StageModelTier, string> = {
-  fast: "Cheapest, quickest model — mechanical work (scripts, transcription, formatting)",
-  balanced: "Mid-size model — everyday implementation",
-  strong: "Most capable model — planning, design, hard debugging",
+  fast: "Cheapest, quickest model: mechanical work (scripts, transcription, formatting)",
+  balanced: "Mid-size model: everyday implementation",
+  strong: "Most capable model: planning, design, hard debugging",
 };
 
 export function isModelTier(v: unknown): v is StageModelTier {

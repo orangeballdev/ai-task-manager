@@ -157,7 +157,7 @@ export async function resolveFilesTarget(ref: { id?: string; path?: string }): P
 }
 
 function ambiguous(shown: string, matches: { id: string }[]): Resolved<never> {
-  return { ok: false, error: `${shown} matches ${matches.length} items — pass one of these ids instead: ${matches.map((m) => m.id).join(", ")}.` };
+  return { ok: false, error: `${shown} matches ${matches.length} items. Pass one of these ids instead: ${matches.map((m) => m.id).join(", ")}.` };
 }
 
 function isFolderTarget(t: FilesTarget): boolean {
@@ -202,7 +202,7 @@ async function childrenOf(target: FilesTarget): Promise<FilesEntry[]> {
  * every entry at its level) and stop at MAX_RECURSIVE_ENTRIES.
  */
 export async function listFolder(target: FilesTarget, recursive: boolean): Promise<Resolved<{ entries: FilesEntry[]; truncated: boolean }>> {
-  if (!isFolderTarget(target)) return { ok: false, error: `'${target.path}' is a file, not a folder — use get_file_info or read_file.` };
+  if (!isFolderTarget(target)) return { ok: false, error: `'${target.path}' is a file, not a folder. Use get_file_info or read_file.` };
   const first = await childrenOf(target);
   if (!recursive) return { ok: true, value: { entries: first, truncated: false } };
 
@@ -378,7 +378,7 @@ export type FilesTextResult =
   | { ok: false; reason: string; error: string };
 
 export async function readFilesText(target: FilesTarget, maxBytes: number): Promise<FilesTextResult> {
-  if (isFolderTarget(target)) return { ok: false, reason: "is_directory", error: `'${target.path}' is a folder — use list_files.` };
+  if (isFolderTarget(target)) return { ok: false, reason: "is_directory", error: `'${target.path}' is a folder. Use list_files.` };
   let result: SavedReadResult;
   if (target.kind === "row") {
     const row = await prisma.file.findUnique({
@@ -391,7 +391,7 @@ export async function readFilesText(target: FilesTarget, maxBytes: number): Prom
   } else if (target.kind === "agent-tool") {
     const disk = await agentToolDiskFile(prisma, target.entry.id);
     if (!disk) {
-      return { ok: false, reason: "not_a_file", error: `'${target.path}' is a ${target.entry.agentTool.kindLabel.toLowerCase()}, not a single file — get_file_info describes it.` };
+      return { ok: false, reason: "not_a_file", error: `'${target.path}' is a ${target.entry.agentTool.kindLabel.toLowerCase()}, not a single file; get_file_info describes it.` };
     }
     result = await readDiskText(disk.path, maxBytes);
     const ref = parseAgentToolEntryId(target.entry.id);

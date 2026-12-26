@@ -217,7 +217,7 @@ export async function preRunApprovalGate(prisma: PrismaLike, task: GateTask, opt
       toAsk.push({
         action: "cost_over",
         phase: "before_run",
-        title: estimate.usd !== null ? `Run “${task.title}” — estimated $${estimate.usd.toFixed(2)}` : `Run “${task.title}” — cost unknown`,
+        title: estimate.usd !== null ? `Run “${task.title}” (estimated $${estimate.usd.toFixed(2)})` : `Run “${task.title}” (cost unknown)`,
         details: `Estimate: ${estimate.usd !== null ? `$${estimate.usd.toFixed(2)}` : "unknown"}, from ${estimate.basis}.\n\nApproving lets the task start; rejecting cancels it before it spends anything.`,
         evaluation,
         payload: { estimateUsd: estimate.usd, basis: estimate.basis, costBudget: task.costBudget ?? null },
@@ -264,7 +264,7 @@ export async function preRunApprovalGate(prisma: PrismaLike, task: GateTask, opt
   for (const r of toAsk) await createRequest(prisma, task, r);
   result.parked = await park(prisma, task.id, ["pending", "paused", "throttled"]);
   if (result.parked) {
-    await opts.log(`Waiting for approval before starting:\n${toAsk.map((r) => `- ${r.title} — ${r.evaluation?.reason}`).join("\n")}`, "system");
+    await opts.log(`Waiting for approval before starting:\n${toAsk.map((r) => `- ${r.title}: ${r.evaluation?.reason}`).join("\n")}`, "system");
   }
   return result;
 }
@@ -343,12 +343,12 @@ export function connectorApprovalGate(prisma: PrismaLike, task: GateTask): (tool
     if (!same.some((r) => r.status === "pending")) {
       const { title, details } = describeToolCall(tool, args);
       await createRequest(prisma, task, { action, phase: "during_run", title, details, evaluation, payload: { tool, args }, fingerprint });
-      await prisma.taskLog.create({ data: { taskId: task.id, content: `Needs approval: ${title} — ${evaluation.reason}`, level: "system" } }).catch(() => {});
+      await prisma.taskLog.create({ data: { taskId: task.id, content: `Needs approval: ${title} (${evaluation.reason})`, level: "system" } }).catch(() => {});
     }
     return {
       allowed: false,
       message:
-        `This call needs the user's approval (${APPROVAL_ACTION_META[action].label.toLowerCase()} — ${evaluation.reason}). It has been submitted for approval. ` +
+        `This call needs the user's approval (${APPROVAL_ACTION_META[action].label.toLowerCase()}: ${evaluation.reason}). It has been submitted for approval. ` +
         "Don't retry it or work around it: finish the rest of your work and end your turn. The task continues once the user decides, and you'll be told the outcome.",
     };
   };
@@ -417,7 +417,7 @@ export function mcpToolGate(prisma: PrismaLike, task: GateTask | null, opts: { p
       return { allowed: false, message: `This call needs the user's approval, but ${pending} requests of this task are already waiting, which is the most at a time. End your turn; ask for this one after they're decided.` };
     }
     await createRequest(prisma, task, { action: "external_tool", phase: "during_run", title, details, evaluation, payload: { server: call.server, tool: call.tool, args: call.args }, fingerprint });
-    await prisma.taskLog.create({ data: { taskId: task.id, content: `Needs approval: ${title} — ${evaluation.reason}`, level: "system" } }).catch(() => {});
+    await prisma.taskLog.create({ data: { taskId: task.id, content: `Needs approval: ${title} (${evaluation.reason})`, level: "system" } }).catch(() => {});
     return { allowed: false, message: `This call needs the user's approval (${evaluation.reason}). It has not been made; it was submitted for approval. ${waiting}` };
   };
 }
@@ -460,7 +460,7 @@ export async function collectAgentApprovalRequests(prisma: PrismaLike, task: Gat
   const pending: ApprovalRequestRow[] = await prisma.approvalRequest.findMany({ where: { taskId: task.id, status: "pending" } });
   if (pending.length === 0) return false;
   if (!(await park(prisma, task.id, ["running"]))) return false;
-  await log(`Waiting for your approval:\n${pending.map((r) => `- ${r.title} — ${r.reason}`).join("\n")}`, "system");
+  await log(`Waiting for your approval:\n${pending.map((r) => `- ${r.title}: ${r.reason}`).join("\n")}`, "system");
   return true;
 }
 
@@ -490,7 +490,7 @@ export async function pushApprovalGate(prisma: PrismaLike, task: GateTask, opts:
     fingerprint,
   });
   if (!(await park(prisma, task.id, ["running"]))) return "parked";
-  await opts.log(`Waiting for approval before pushing to ${opts.branch} — ${evaluation.reason}. The work is committed in the workspace; nothing has been pushed.`, "system");
+  await opts.log(`Waiting for approval before pushing to ${opts.branch}: ${evaluation.reason}. The work is committed in the workspace; nothing has been pushed.`, "system");
   return "parked";
 }
 

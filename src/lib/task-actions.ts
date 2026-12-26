@@ -207,7 +207,7 @@ export async function createTaskFromInput(input: CreateTaskInput): Promise<Actio
   if (!meta.ok) return fail(400, "invalid_request", meta.message);
   if (reviewOnly) return createReviewOnlyTask(input);
   if (Object.keys(meta.columns).length) {
-    return fail(400, "invalid_request", "'reviewMetadata' only applies to review-only tasks — pass reviewOnly: true.");
+    return fail(400, "invalid_request", "'reviewMetadata' only applies to review-only tasks. Pass reviewOnly: true.");
   }
 
   const cleanRepos = (Array.isArray(repos) ? repos : []).filter((r) => r?.url);
@@ -818,7 +818,7 @@ export async function reviewTask(
   if (plan.kind === "error") return fail(409, "invalid_state", plan.message);
   const text = feedback?.trim() || null;
   if (plan.kind === "request_changes") {
-    if (!text) return fail(400, "invalid_request", "Feedback is required to request changes — it becomes the agent's instructions.");
+    if (!text) return fail(400, "invalid_request", "Feedback is required to request changes. It becomes the agent's instructions.");
     return requestTaskChanges(id, text);
   }
   const note = text ? `[${decision === "approve" ? "Approved" : "Reopened"} via ${via}] ${text}` : null;
@@ -901,8 +901,8 @@ export async function decideTeamApproval(
   }
   const stage = decided.progress.stages[decided.index].name;
   const logLine = decision === "approve"
-    ? `Approved the "${stage}" stage — the team pipeline will continue.${text ? `\n\nNotes: ${text}` : ""}`
-    : `Requested changes to the "${stage}" stage — it will run again with this feedback:\n\n${text}`;
+    ? `Approved the "${stage}" stage. The team pipeline will continue.${text ? `\n\nNotes: ${text}` : ""}`
+    : `Requested changes to the "${stage}" stage. It will run again with this feedback:\n\n${text}`;
 
   // Only move the task if it is still waiting — guards against two decisions racing.
   const updated = await prisma.task.updateMany({
@@ -953,13 +953,13 @@ export async function decideToolRequest(
       data: { status: "pending", isEnabled: true, nextRetryAt: null, retryCount: { increment: 1 }, toolRequest: JSON.stringify(next) },
     });
     if (updated.count === 0) return fail(409, "invalid_state", "Task is no longer waiting for approval.");
-    await prisma.taskLog.create({ data: { taskId: id, content: `Declined the tool request — the task carries on without it.${text ? `\n\nNote: ${text}` : ""}`, level: "user" } });
+    await prisma.taskLog.create({ data: { taskId: id, content: `Declined the tool request. The task carries on without it.${text ? `\n\nNote: ${text}` : ""}`, level: "user" } });
     return { ok: true, value: { status: "denied" } };
   }
 
   const approved = await approveToolRequest(prisma, id, state, text, now);
   if (!approved.ok) return fail(409, "invalid_state", approved.message);
-  await prisma.taskLog.create({ data: { taskId: id, content: `Approved the tool request — downloading now; the task carries on once everything is installed.${text ? `\n\nNote: ${text}` : ""}`, level: "user" } });
+  await prisma.taskLog.create({ data: { taskId: id, content: `Approved the tool request. Downloading now; the task carries on once everything is installed.${text ? `\n\nNote: ${text}` : ""}`, level: "user" } });
   return { ok: true, value: { status: "installing" } };
 }
 
@@ -1057,7 +1057,7 @@ export async function decideApprovalRequest(
     data: { status: "pending", isEnabled: true, nextRetryAt: null, ...(outcome.bumpRetry ? { retryCount: { increment: 1 } } : {}) },
   });
   if (requeued.count > 0) {
-    await prisma.taskLog.create({ data: { taskId: task.id, content: "Every approval is decided — the task is queued to carry on.", level: "system" } });
+    await prisma.taskLog.create({ data: { taskId: task.id, content: "Every approval is decided. The task is queued to carry on.", level: "system" } });
   }
   return { ok: true, value: { request: toPublicRequest(row), outcome: requeued.count > 0 ? "queued" : "recorded" } };
 }
@@ -1090,7 +1090,7 @@ export async function updateTaskFromInput(id: string, input: UpdateTaskInput): P
     return fail(400, "invalid_request", "'reviewMetadata' only applies to review-only tasks.");
   }
   if (task.status === "running" && (input.description !== undefined || input.context !== undefined)) {
-    return fail(409, "invalid_state", "The task is running, so its description and context can't change — the agent already read them.");
+    return fail(409, "invalid_state", "The task is running, so its description and context can't change. The agent already read them.");
   }
   if (input.description !== undefined && (typeof input.description !== "string" || !input.description.trim())) {
     return fail(400, "invalid_request", "'description' can't be empty.");
@@ -1115,7 +1115,7 @@ export async function updateTaskFromInput(id: string, input: UpdateTaskInput): P
   if (input.priority !== undefined) data.priority = normalizePriority(input.priority);
   if (input.labels !== undefined) data.labels = input.labels && input.labels.length ? JSON.stringify(input.labels) : null;
   if (input.notes !== undefined) data.notes = typeof input.notes === "string" && input.notes.length ? input.notes : null;
-  if (Object.keys(data).length === 0) return fail(400, "invalid_request", "Nothing to update — pass at least one field to change.");
+  if (Object.keys(data).length === 0) return fail(400, "invalid_request", "Nothing to update. Pass at least one field to change.");
 
   const updated = await prisma.task.update({ where: { id }, data, include: { repos: true } });
   return { ok: true, value: updated };

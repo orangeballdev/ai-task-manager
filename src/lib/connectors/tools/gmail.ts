@@ -275,7 +275,7 @@ export const GMAIL_TOOLS: ConnectorToolDef[] = [
     action: "send_message",
     capability: "send",
     title: "Send an email",
-    description: "Send an email as the user — either an existing draft (draftId) or a new plain-text message. Only send when the task explicitly asks you to.",
+    description: "Send an email as the user: either an existing draft (draftId) or a new plain-text message. Only send when the task explicitly asks you to.",
     inputSchema: {
       type: "object",
       properties: { draftId: { type: "string", description: "Send this draft instead of composing a new message." }, ...COMPOSE_PROPS },

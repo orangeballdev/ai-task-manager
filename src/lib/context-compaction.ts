@@ -123,7 +123,7 @@ export function describeCompactionPlan(type: AIProviderType, window: number | nu
   }
   const contextWindow = contextWindowFor(model);
   const known = CONTEXT_WINDOWS.some((r) => model && r.test.test(normalizeModel(model)));
-  const windowNote = `${model || "default model"} has a ${k(contextWindow)} context window${known ? "" : " (assumed — model not recognised)"}`;
+  const windowNote = `${model || "default model"} has a ${k(contextWindow)} context window${known ? "" : " (assumed, model not recognised)"}`;
   if (type === "codex-cli") {
     const args = codexCompactArgs(window, model);
     return args.length

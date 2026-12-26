@@ -605,7 +605,7 @@ export function memoryNoteItem(n: InboxMemoryNoteRow, agent: InboxAgentRef | nul
     tag: "Memory note",
     title: `Remember: “${clip(n.text.replace(/\s+/g, " "), 120)}”`,
     summary: clip(
-      `${n.reason ? `${n.reason} ` : ""}${fits ? size : `Over the cap (${size}) — delete or shorten notes on the Memory tab first.`}`,
+      `${n.reason ? `${n.reason} ` : ""}${fits ? size : `Over the cap (${size}). Delete or shorten notes on the Memory tab first.`}`,
       SUMMARY_LIMIT,
     ),
     body: [n.text, n.reason ? `Why: ${n.reason}` : null, size].filter(Boolean).join("\n\n"),
@@ -658,7 +658,7 @@ function evidenceLinks(r: InboxAgentSuggestionRow): { label: string; href: strin
  */
 export function agentSuggestionItem(r: InboxAgentSuggestionRow, agent: InboxAgentRef | null): InboxItem {
   const what = r.kind === "instructions" ? "Edit its instructions" : "Tidy its learned notes";
-  const warning = r.weakensRestriction ? "⚠ This removes or loosens a restriction in the instructions — check it carefully. " : "";
+  const warning = r.weakensRestriction ? "⚠ This removes or loosens a restriction in the instructions. Check it carefully. " : "";
   const evidence = r.evidence.length ? `Evidence: ${r.evidence.map((e) => `${e.type} “${clip(e.title, 60)}”`).join(", ")}.` : "";
   const diffText = r.diff ? r.diff.map((l) => `${l.op} ${l.text}`).join("\n") : null;
   return {
@@ -720,7 +720,7 @@ export function voiceRuleItem(r: InboxVoiceRuleRow): InboxItem {
     type: "approval",
     tag: "Voice rule",
     title: `Add to your voice: “${clip(r.rule, 120)}”`,
-    summary: clip(`${from}${r.taskTitle ? ` on “${r.taskTitle}”` : ""}. ${r.reason ? `${r.reason} ` : ""}${over ? `Over the ~1 page limit (${size}) — tidy the skill on Skills → Voice.` : size}.`, SUMMARY_LIMIT),
+    summary: clip(`${from}${r.taskTitle ? ` on “${r.taskTitle}”` : ""}. ${r.reason ? `${r.reason} ` : ""}${over ? `Over the ~1 page limit (${size}). Tidy the skill on Skills → Voice.` : size}.`, SUMMARY_LIMIT),
     body: [
       `Proposed change to the Voice skill (under “Learned from edits”):\n+ ${r.rule}`,
       r.reason ? `Why: ${r.reason}` : null,

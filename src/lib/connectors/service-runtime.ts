@@ -198,12 +198,12 @@ export async function testConnector(row: ConnectorRow): Promise<{ ok: boolean; m
     switch (type.id) {
       case "google-calendar": {
         const r = await api.json<{ items?: unknown[] }>("https://www.googleapis.com/calendar/v3/users/me/calendarList", { query: { maxResults: 250 } });
-        message = `Connected — ${r.items?.length ?? 0} calendars visible.`;
+        message = `Connected: ${r.items?.length ?? 0} calendars visible.`;
         break;
       }
       case "gmail": {
         const r = await api.json<{ emailAddress?: string; messagesTotal?: number }>("https://gmail.googleapis.com/gmail/v1/users/me/profile");
-        message = `Connected as ${r.emailAddress ?? "?"} — ${r.messagesTotal ?? 0} messages.`;
+        message = `Connected as ${r.emailAddress ?? "?"}, ${r.messagesTotal ?? 0} messages.`;
         break;
       }
       case "google-drive": {
@@ -214,7 +214,7 @@ export async function testConnector(row: ConnectorRow): Promise<{ ok: boolean; m
       case "notion": {
         const r = await api.json<{ bot?: { workspace_name?: string } }>(`${NOTION_API}/users/me`);
         const shared = await api.json<{ results?: unknown[] }>(`${NOTION_API}/search`, { method: "POST", body: { page_size: 100 } });
-        message = `Connected to ${r.bot?.workspace_name ?? "Notion"} — ${shared.results?.length ?? 0}${(shared.results?.length ?? 0) >= 100 ? "+" : ""} pages/databases shared.`;
+        message = `Connected to ${r.bot?.workspace_name ?? "Notion"}, ${shared.results?.length ?? 0}${(shared.results?.length ?? 0) >= 100 ? "+" : ""} pages/databases shared.`;
         break;
       }
     }

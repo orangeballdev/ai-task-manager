@@ -140,7 +140,7 @@ export function parseStorageSpec(input: { inputs?: unknown; output?: unknown }):
           return { ok: false, field: `${f}.keys`, message: `'${f}.keys' must be a non-empty array of object keys.` };
         }
         if (e.keys.length > MAX_KEYS_PER_ENTRY) {
-          return { ok: false, field: `${f}.keys`, message: `'${f}.keys' can list at most ${MAX_KEYS_PER_ENTRY} keys — pick a prefix instead.` };
+          return { ok: false, field: `${f}.keys`, message: `'${f}.keys' can list at most ${MAX_KEYS_PER_ENTRY} keys. Pick a prefix instead.` };
         }
         const keys = [...new Set((e.keys as string[]).map((k) => k.trim().replace(/^\/+/, "")))];
         if (keys.some(unsafeKey)) return { ok: false, field: `${f}.keys`, message: `'${f}.keys' contains a key with '..' segments.` };

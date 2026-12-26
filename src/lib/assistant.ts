@@ -333,7 +333,7 @@ export function expandCreateTasks(args: Record<string, unknown>, saved: FanOutRe
       tasks = [{ ...template }];
     } else {
       if (template.repos !== undefined) {
-        return { ok: false, message: "Don't set 'template.repos' together with 'repositories' — each fanned-out task gets its own repository." };
+        return { ok: false, message: "Don't set 'template.repos' together with 'repositories': each fanned-out task gets its own repository." };
       }
       const resolved = resolveRepositories(args.repositories, saved, recent);
       if (!resolved.ok) return resolved;
@@ -354,7 +354,7 @@ export function expandCreateTasks(args: Record<string, unknown>, saved: FanOutRe
   }
   for (const [i, t] of tasks.entries()) {
     if (typeof t.description !== "string" || !t.description.trim()) {
-      return { ok: false, message: `Task ${i + 1} has no description — every task needs one.` };
+      return { ok: false, message: `Task ${i + 1} has no description. Every task needs one.` };
     }
   }
   return { ok: true, tasks, fanOut };
@@ -390,7 +390,7 @@ export function needsConfirmation(tool: ChatToolMeta, args: Record<string, unkno
 function repoLabel(task: Record<string, unknown>): string {
   const repos = Array.isArray(task.repos) ? task.repos : [];
   const names = repos.map((r) => (typeof r === "string" ? deriveAlias(r) : isRecord(r) && typeof r.url === "string" ? deriveAlias(r.url) : "?"));
-  return names.length ? ` — ${names.join(", ")}` : "";
+  return names.length ? `: ${names.join(", ")}` : "";
 }
 
 function taskTitle(task: Record<string, unknown>): string {

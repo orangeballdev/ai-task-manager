@@ -180,7 +180,7 @@ export async function updateApprovalRule(id: string, input: RuleInput, db: Db = 
   const existing: ApprovalRuleRow | null = await db.approvalRule.findUnique({ where: { id } });
   if (!existing || !isRuleScope(existing.scope)) return fail(404, "not_found", `No approval rule found with id '${id}'.`);
   if ((input.scope !== undefined && input.scope !== existing.scope) || input.repoUrl !== undefined || input.agentId !== undefined) {
-    return fail(400, "invalid_request", "A rule's scope can't be changed — delete it and create a new one.");
+    return fail(400, "invalid_request", "A rule's scope can't be changed. Delete it and create a new one.");
   }
   const v = validateRuleInput(input, columnsOf(existing));
   if (!v.ok) return fail(400, "invalid_request", v.error);

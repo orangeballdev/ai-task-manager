@@ -238,7 +238,7 @@ export async function decideSuggestion(id: unknown, input: SuggestionDecision, a
   const why = staleReason({ kind: s.kind, beforeText: s.beforeText, noteSnapshot: s.noteSnapshot }, { instructions: agent.instructions ?? "", notes: await activeNotes(agent.id, db) });
   if (why) {
     await db.agentSuggestion.updateMany({ where: { id: row.id, status: "pending" }, data: { status: "stale", rejectReason: why, decidedAt: now, decidedBy: "system" } });
-    return fail(409, "suggestion_stale", `${why} The newer text was kept — run a new review to get an up-to-date suggestion.`);
+    return fail(409, "suggestion_stale", `${why} The newer text was kept. Run a new review to get an up-to-date suggestion.`);
   }
   // Claim first, so two approvals can't both apply it.
   const claim = await db.agentSuggestion.updateMany({ where: { id: row.id, status: "pending" }, data: { status: "approved", decidedAt: now, decidedBy: actor } });

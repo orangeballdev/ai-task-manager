@@ -689,7 +689,7 @@ export function parseSkillUpdateRequests(raw: string): { requests: SkillUpdateRe
     if (!entry || typeof entry !== "object" || Array.isArray(entry)) return void warnings.push(`${label} isn't an object, skipped.`);
     const e = entry as Record<string, unknown>;
     const name = validateSkillName(e.skill);
-    if (!name.ok) return void warnings.push(`${label}: 'skill' — ${name.error}. Skipped.`);
+    if (!name.ok) return void warnings.push(`${label}: 'skill': ${name.error}. Skipped.`);
     const p = typeof e.path === "string" ? e.path.trim().replace(/^\.\//, "") : "";
     if (!isSafeRelativePath(p)) return void warnings.push(`${label} (${name.value}): 'path' must be a file inside the workspace, skipped.`);
     if (seen.has(name.value)) return void warnings.push(`${label}: ${name.value} is listed twice, skipped.`);

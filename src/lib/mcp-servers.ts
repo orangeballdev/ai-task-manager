@@ -597,8 +597,8 @@ export function describeHttpFailure(status: number, wwwAuthenticate: string | nu
       "auth_required",
     );
   }
-  if (status === 404) return new McpTestError(`HTTP 404 — no MCP endpoint at this URL. Check the path (often /mcp or /sse).`);
-  if (status === 405) return new McpTestError(`HTTP 405 — the URL doesn't accept this request. Check the server type (Streamable HTTP vs SSE).`);
+  if (status === 404) return new McpTestError(`HTTP 404: no MCP endpoint at this URL. Check the path (often /mcp or /sse).`);
+  if (status === 405) return new McpTestError(`HTTP 405: the URL doesn't accept this request. Check the server type (Streamable HTTP vs SSE).`);
   return new McpTestError(`HTTP ${status}${snippet ? `: ${snippet}` : ""}`);
 }
 
@@ -611,7 +611,7 @@ export function isAuthErrorMessage(message: string): boolean {
 export function describeTestSuccess(r: Pick<McpTestResult, "serverName" | "serverVersion" | "tools">): string {
   const who = r.serverName ? `${r.serverName}${r.serverVersion ? ` ${r.serverVersion}` : ""}` : "Server";
   const n = r.tools?.length ?? 0;
-  return `Connected and authenticated — ${who} offers ${n} tool${n === 1 ? "" : "s"}.`;
+  return `Connected and authenticated. ${who} offers ${n} tool${n === 1 ? "" : "s"}.`;
 }
 
 /** Whether an update changes how the server is reached (which makes the last test result stale). */

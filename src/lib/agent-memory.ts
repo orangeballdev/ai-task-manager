@@ -165,15 +165,15 @@ export function buildMemoryBlock(notes: MemoryNote[]): string {
   const oneLine = (t: string) => t.replace(/\s*\n\s*/g, " / ");
   const out: string[] = ["## Memory"];
   if (pinned.length === 0 && learned.length === 0) {
-    out.push("(empty — no pinned facts or learned notes yet)");
+    out.push("(empty: no pinned facts or learned notes yet)");
   } else {
-    if (pinned.length) out.push("Pinned facts (from your user — always follow them):", ...pinned.map((n) => `- ${oneLine(n.text)}`));
+    if (pinned.length) out.push("Pinned facts (from your user; always follow them):", ...pinned.map((n) => `- ${oneLine(n.text)}`));
     if (learned.length) {
       if (pinned.length) out.push("");
-      out.push("Learned notes (yours, approved by the user — list the ids you relied on in \"usedNotes\"; unused notes are forgotten):", ...learned.map((n) => `- [${n.id}] ${oneLine(n.text)}`));
+      out.push("Learned notes (yours, approved by the user; list the ids you relied on in \"usedNotes\"; unused notes are forgotten):", ...learned.map((n) => `- [${n.id}] ${oneLine(n.text)}`));
     }
   }
-  out.push("(Task history and logs aren't memory — look them up with the task tools when you need them.)");
+  out.push("(Task history and logs aren't memory; look them up with the task tools when you need them.)");
   return out.join("\n");
 }
 
@@ -193,7 +193,7 @@ export function parseNoteProposal(input: unknown): MemoryResult<NoteProposal> {
   if (typeof o.text !== "string") return { ok: false, message: "'text' is required." };
   const text = normalizeNoteText(o.text);
   if (!text) return { ok: false, message: "'text' can't be empty." };
-  if (text.length > MAX_NOTE_CHARS) return { ok: false, message: `A memory note is at most ${MAX_NOTE_CHARS} characters — keep it to one durable lesson.` };
+  if (text.length > MAX_NOTE_CHARS) return { ok: false, message: `A memory note is at most ${MAX_NOTE_CHARS} characters. Keep it to one durable lesson.` };
   if (o.reason !== undefined && o.reason !== null && typeof o.reason !== "string") return { ok: false, message: "'reason' must be a string." };
   const reason = typeof o.reason === "string" ? normalizeNoteText(o.reason).slice(0, MAX_REASON_CHARS) : "";
   return { ok: true, value: { text, reason } };
@@ -207,7 +207,7 @@ export function proposalProblem(p: NoteProposal, notes: MemoryNote[], capTokens:
   if (isDuplicateNote(p.text, notes)) return "The agent already has this note (or it is waiting for approval).";
   if (estimateTokens(p.text) > capTokens) return `The note (≈${estimateTokens(p.text)} tokens) is bigger than the whole memory cap (${capTokens} tokens).`;
   if (notes.filter((n) => n.status === "pending").length >= MAX_PENDING_NOTES) {
-    return `${MAX_PENDING_NOTES} memory notes are already waiting for approval — approve or discard some first.`;
+    return `${MAX_PENDING_NOTES} memory notes are already waiting for approval. Approve or discard some first.`;
   }
   return null;
 }
@@ -232,7 +232,7 @@ export function parseCycleMemory(d: Record<string, unknown>): { notes: NotePropo
     notes.length = MAX_NOTES_PER_CYCLE;
   }
   if (typeof d.memory === "string" && d.memory.trim()) {
-    warnings.push("'memory' ignored: memory is now pinned facts and approved notes — propose a note in 'memoryNotes' instead");
+    warnings.push("'memory' ignored: memory is now pinned facts and approved notes; propose a note in 'memoryNotes' instead");
   }
   const usedNotes = Array.isArray(d.usedNotes)
     ? [...new Set(d.usedNotes.filter((x): x is string => typeof x === "string").map((x) => x.trim().replace(/^\[|\]$/g, "")).filter(Boolean))].slice(0, 100)
@@ -335,7 +335,7 @@ export function parseMemoryUpdate(body: unknown, opts: { daysPerCycle?: number }
 function checkText(text: string, kind: MemoryKind): MemoryResult<string> {
   const t = normalizeNoteText(text);
   const max = kind === "pinned" ? MAX_PINNED_CHARS : MAX_NOTE_CHARS;
-  if (!t) return { ok: false, message: "A note can't be empty — delete it instead." };
+  if (!t) return { ok: false, message: "A note can't be empty. Delete it instead." };
   if (t.length > max) return { ok: false, message: `A ${kind === "pinned" ? "pinned fact" : "learned note"} is at most ${max} characters.` };
   return { ok: true, value: t };
 }

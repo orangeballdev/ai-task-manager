@@ -340,7 +340,7 @@ export function describeSmartPick(pick: SmartPick, actual: { model?: string | nu
   const effort = pick.effort ?? actual.effort;
   const run = `run with ${model}${pick.model ? " (picked)" : ""}${effort ? ` @ ${effort} effort${pick.effort ? " (picked)" : ""}` : ""}`;
   const why = c.reasons.length ? ` (${c.reasons.join(", ")})` : "";
-  const notes = pick.notes.length ? ` — ${pick.notes.join("; ")}` : "";
+  const notes = pick.notes.length ? `; ${pick.notes.join("; ")}` : "";
   return `Smart model picker: ${COMPLEXITY_LABELS[c.complexity].toLowerCase()} task${why} → ${run}${notes}.`;
 }
 

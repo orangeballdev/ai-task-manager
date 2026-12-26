@@ -545,5 +545,5 @@ export async function runSuggestionAction(id: string, action: string, body: Reco
   if (action === "accept") return acceptSuggestion(id, body, userId);
   if (action === "dismiss") return dismissSuggestion(id);
   if (action === "snooze") return snoozeSuggestion(id, body);
-  return fail(404, "not_found", `Unknown action '${action}' — use one of: ${SUGGESTION_ACTIONS.join(", ")}.`);
+  return fail(404, "not_found", `Unknown action '${action}'. Use one of: ${SUGGESTION_ACTIONS.join(", ")}.`);
 }
