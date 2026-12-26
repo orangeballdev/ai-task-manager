@@ -74,7 +74,7 @@ export function YouMenu({ authEnabled, user, health, docsUrl, onHelp, onNavigate
   const initials = shownUser ? initialsOf(shownUser.name, shownUser.email) : initialsOf(displayName);
   const alert = youMenuAlert(health);
   const entries = youMenuEntries({ authEnabled, user: shownUser, health, docsUrl });
-  const label = alert ? `You — account and help menu. ${alert.label}` : "You — account and help menu";
+  const label = alert ? `You: account and help menu. ${alert.label}` : "You: account and help menu";
   const link = (href: string) => <Link href={href} onClick={onNavigate} />;
 
   return (
@@ -82,7 +82,7 @@ export function YouMenu({ authEnabled, user, health, docsUrl, onHelp, onNavigate
       <DropdownMenuTrigger
         className="flex h-11 w-full shrink-0 items-center gap-3 rounded-[10px] px-2 text-left outline-none hover:bg-rail-hover focus-visible:ring-2 focus-visible:ring-focus-soft min-[900px]:h-9 min-[900px]:w-9 min-[900px]:justify-center min-[900px]:px-0"
         aria-label={label}
-        data-tip={alert ? `You — ${alert.label}` : "You"}
+        data-tip={alert ? `You: ${alert.label}` : "You"}
         data-testid="you-menu-trigger"
       >
         <span className="relative grid size-7 shrink-0 place-items-center rounded-full bg-me text-[11px] font-bold text-me-fg" aria-hidden="true">

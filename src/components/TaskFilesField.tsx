@@ -239,8 +239,8 @@ export function TaskFilesField({
           {hint !== undefined
             ? hint
             : takesAnyFile
-            ? <>Or drop / paste them on the description. Any file — video, audio, images, documents — is copied into <code>input/</code> for the agent.</>
-            : "Or drop / paste them on the description. Any file — screenshots, video, documents — is copied into the agent's workspace."}
+            ? <>Or drop / paste them on the description. Any file (video, audio, images, documents) is copied into <code>input/</code> for the agent.</>
+            : "Or drop / paste them on the description. Any file (screenshots, video, documents) is copied into the agent's workspace."}
         </span>
       </div>
       {canPickRemote && remote && (

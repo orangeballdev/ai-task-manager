@@ -350,7 +350,7 @@ function WebhookRow({
             {webhook.legacySlug && (
               <div className="flex flex-col gap-1 rounded-md border border-yellow-500/30 bg-yellow-500/5 px-2 py-1.5">
                 <p className="text-xs text-yellow-700 dark:text-yellow-400">
-                  Old URL still accepted. Point your integration at the URL above, then retire the old one — it can be guessed from the webhook&apos;s name.
+                  Old URL still accepted. Point your integration at the URL above, then retire the old one. It can be guessed from the webhook&apos;s name.
                 </p>
                 <div className="flex items-center gap-2">
                   <div className="min-w-0 flex-1"><TriggerUrl id={webhook.legacySlug} legacy /></div>
@@ -492,7 +492,7 @@ function AssistantSettings({
           >
             <option value="">The webhook&apos;s owner</option>
             {users.map((u) => (
-              <option key={u.id} value={u.id}>{u.name ? `${u.name} (${u.email})` : u.email}{u.current ? " — you" : ""}</option>
+              <option key={u.id} value={u.id}>{u.name ? `${u.name} (${u.email})` : u.email}{u.current ? " · you" : ""}</option>
             ))}
           </select>
         </div>
@@ -740,7 +740,7 @@ export default function WebhooksPage() {
         <div>
           <h1 className="text-2xl font-bold">Webhooks</h1>
           <p className="text-sm text-muted-foreground mt-0.5">
-            Configure HTTP endpoints that trigger tasks — or hand the event to the assistant — when called by external services.
+            Configure HTTP endpoints that trigger tasks (or hand the event to the assistant) when called by external services.
           </p>
         </div>
         {!showForm && (

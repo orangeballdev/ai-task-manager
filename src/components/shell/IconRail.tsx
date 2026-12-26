@@ -42,7 +42,7 @@ function RailLink({ href, label, name = label, icon, on, badge, onNavigate }: {
   badge?: RailBadge | null;
   onNavigate?: () => void;
 }) {
-  const suffix = badge ? ` — ${badge.label}` : "";
+  const suffix = badge ? `, ${badge.label}` : "";
   return (
     <Link href={href} aria-label={`${name}${suffix}`} data-tip={`${label}${suffix}`} aria-current={on ? "page" : undefined} className={railClass(on)} onClick={onNavigate}>
       {icon}

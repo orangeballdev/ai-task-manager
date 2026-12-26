@@ -104,7 +104,7 @@ export function ToolRequestCard({ taskId, initial }: { taskId: string; initial: 
       if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
       setProgress(null);
       setState((s) => ({ ...s, status: data.status ?? s.status, decidedAt: new Date().toISOString(), error: undefined }));
-      toast.success(decision === "approve" ? "Downloading — the task carries on once it's installed" : "The task carries on without it");
+      toast.success(decision === "approve" ? "Downloading. The task carries on once it's installed" : "The task carries on without it");
       router.refresh();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : String(err));

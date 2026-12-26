@@ -793,7 +793,7 @@ function TeamPicker({
           >
             {teams.map((t) => (
               <option key={t.id} value={t.id}>
-                {t.name}{t.isDefault ? " (default)" : ""} — {t.members.length} member{t.members.length === 1 ? "" : "s"}
+                {t.name}{t.isDefault ? " (default)" : ""} · {t.members.length} member{t.members.length === 1 ? "" : "s"}
               </option>
             ))}
           </select>
@@ -1448,7 +1448,7 @@ export function TaskFormContent({
                 <div className="flex items-center gap-1.5 text-xs font-medium text-sky-400">
                   <Link2 size={13} />
                   Linked from Files
-                  <span className="font-normal text-muted-foreground">— the agent gets {linkedContext.length === 1 ? "this" : "these"} as context</span>
+                  <span className="font-normal text-muted-foreground">(the agent gets {linkedContext.length === 1 ? "this" : "these"} as context)</span>
                 </div>
                 {linkedContext.map((item) => (
                   <div key={item.key} className="flex items-start gap-2 text-sm">

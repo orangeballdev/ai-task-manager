@@ -252,7 +252,7 @@ function MemberDialog({
             </div>
             <p className="text-xs text-muted-foreground pl-11">
               {requiresApproval && isLast
-                ? "This is the last member, so there's no next member to hold back — the finished task goes to review as usual."
+                ? "This is the last member, so there's no next member to hold back. The finished task goes to review as usual."
                 : APPROVAL_HELP}
             </p>
           </div>

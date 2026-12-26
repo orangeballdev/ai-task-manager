@@ -192,7 +192,7 @@ export default function AccountSettingsPage() {
     if (!ok) return;
     try {
       const r = await api(`/api/auth/passkeys/${p.id}`, "DELETE");
-      toast.success(r.passwordLoginReenabled ? "Passkey removed — password sign-in re-enabled" : "Passkey removed");
+      toast.success(r.passwordLoginReenabled ? "Passkey removed. Password sign-in re-enabled" : "Passkey removed");
       load();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to remove");
@@ -204,7 +204,7 @@ export default function AccountSettingsPage() {
       const ok = await confirm({
         title: "Turn off password sign-in?",
         description:
-          "You'll only be able to sign in with one of your passkeys. Make sure you can use it on every device you need — consider registering a second passkey as a backup.",
+          "You'll only be able to sign in with one of your passkeys. Make sure you can use it on every device you need. Consider registering a second passkey as a backup.",
         confirmLabel: "Turn off",
       });
       if (!ok) return;
@@ -384,7 +384,7 @@ export default function AccountSettingsPage() {
               <p className="text-sm text-muted-foreground">
                 {hasPasskeys
                   ? "Turn this off to require a passkey. Removing your last passkey turns it back on, so you can't lock yourself out."
-                  : "Add a passkey first — then you can turn password sign-in off and sign in with the passkey only."}
+                  : "Add a passkey first, then you can turn password sign-in off and sign in with the passkey only."}
               </p>
             </div>
           </div>

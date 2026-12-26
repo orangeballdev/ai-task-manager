@@ -109,7 +109,7 @@ export function GatewayPauseControl({ compact = false }: { compact?: boolean }) 
         <span className="text-sm text-muted-foreground">
           {paused
             ? status.until
-              ? `Requests are refused (503) until ${new Date(status.until).toLocaleString()} — ${formatRemaining(new Date(status.until).getTime() - now)} left.`
+              ? `Requests are refused (503) until ${new Date(status.until).toLocaleString()} (${formatRemaining(new Date(status.until).getTime() - now)} left).`
               : "Requests are refused (503) until you re-enable it."
             : "Accepting requests at /api/llm/v1."}
         </span>

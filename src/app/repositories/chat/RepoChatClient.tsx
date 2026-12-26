@@ -444,7 +444,7 @@ export default function RepoChatClient() {
             </span>
             <p className="text-sm font-medium">Ask anything about {alias}</p>
             <p className="max-w-sm text-sm text-muted-foreground">
-              This is a read-only conversation — nothing is committed and no task is created.
+              This is a read-only conversation: nothing is committed and no task is created.
             </p>
             <div className="mt-1 flex w-full flex-col gap-1.5">
               {SUGGESTED_QUESTIONS.map((q) => (

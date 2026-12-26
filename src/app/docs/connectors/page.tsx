@@ -4,7 +4,7 @@ import { CodeBlock } from "@/components/docs/CodeBlock";
 import { CONNECTORS_ENABLED } from "@/lib/connectors/registry";
 import { CONNECTORS_DOC as d, VAULT_DOC_TITLE } from "@/lib/docs-content/connectors";
 
-export const metadata = { title: CONNECTORS_ENABLED ? "Connectors — Docs" : "Vault — Docs" };
+export const metadata = { title: CONNECTORS_ENABLED ? "Connectors · Docs" : "Vault · Docs" };
 
 // All text comes from src/lib/docs-content/connectors.ts, which also feeds the MCP get_docs
 // tool — edit it there, not here.

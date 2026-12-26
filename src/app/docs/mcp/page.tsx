@@ -5,7 +5,7 @@ import { Prose, ProseList, ProseTable, renderInline } from "@/components/docs/Pr
 import { MCP_PROMPTS, MCP_TOOLS } from "@/lib/mcp/tools";
 import { MCP_DOC as d, MCP_USE_CASES, schemaParams } from "@/lib/docs-content/mcp";
 
-export const metadata = { title: "MCP Server — Docs" };
+export const metadata = { title: "MCP Server · Docs" };
 
 // All text comes from src/lib/docs-content/mcp.ts, which also feeds the MCP get_docs tool —
 // edit it there. The tools/prompts reference is rendered straight from MCP_TOOLS / MCP_PROMPTS,
@@ -152,7 +152,7 @@ export default function McpDocsPage() {
                     {tool.access}
                   </span>
                   <code className="text-sm font-mono">{tool.name}</code>
-                  <span className="text-sm text-muted-foreground">— {tool.title}</span>
+                  <span className="text-sm text-muted-foreground">{tool.title}</span>
                 </div>
                 <p className="text-sm text-muted-foreground">{tool.description}</p>
                 <ParamsTable title="Arguments" params={schemaParams(tool.inputSchema)} />

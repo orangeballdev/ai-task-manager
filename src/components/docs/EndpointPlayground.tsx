@@ -95,7 +95,7 @@ export function EndpointPlayground({ endpoint }: { endpoint: ApiEndpoint }) {
       try { pretty = JSON.stringify(JSON.parse(text), null, 2); } catch { /* non-JSON response, show raw */ }
       setResult({ status: res.status, ok: res.ok, body: pretty });
     } catch (e) {
-      setErrorMsg(e instanceof Error ? e.message : "Request failed — is the app running?");
+      setErrorMsg(e instanceof Error ? e.message : "Request failed. Is the app running?");
     } finally {
       setSending(false);
     }

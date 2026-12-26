@@ -5,7 +5,7 @@ import { DESIGN_WORKFLOW_DOC as d } from "@/lib/docs-content/design-workflow";
 import { prisma } from "@/lib/db";
 import { getEnabledPlugins } from "@/lib/workload-settings";
 
-export const metadata = { title: "Design workflow — Docs" };
+export const metadata = { title: "Design workflow · Docs" };
 export const dynamic = "force-dynamic";
 
 // All text comes from src/lib/docs-content/design-workflow.ts, which also feeds the MCP

@@ -2,6 +2,7 @@ import { prisma } from "@/lib/db";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import Link from "next/link";
 import { AnalyticsTabs } from "../AnalyticsTabs";
+import { EmptyValue } from "@/components/EmptyValue";
 
 // ── AWS Batch Fargate pricing (us-east-1, 2024) ──────────────────────────────
 // https://aws.amazon.com/fargate/pricing/
@@ -62,7 +63,7 @@ function formatDuration(ms: number): string {
   return `${secs}s`;
 }
 
-function statCard(label: string, value: string, sub?: string) {
+function statCard(label: string, value: React.ReactNode, sub?: string) {
   return (
     <Card key={label}>
       <CardContent className="pt-5 pb-4">
@@ -320,17 +321,17 @@ export default async function AdminAnalyticsPage({
         {statCard("Tasks Analyzed", String(tasksWithDuration), `of ${totalTasks} finished tasks`)}
         {statCard(
           "Total Compute Time",
-          avgDurationMs !== null ? formatDuration(totalDurationMs) : "—",
+          avgDurationMs !== null ? formatDuration(totalDurationMs) : <EmptyValue />,
           tasksWithDuration > 0 ? `avg ${formatDuration(avgDurationMs!)} / task` : undefined
         )}
         {statCard(
           "Total Est. Batch Cost",
-          totalEstCost > 0 ? `$${totalEstCost.toFixed(4)}` : "—",
+          totalEstCost > 0 ? `$${totalEstCost.toFixed(4)}` : <EmptyValue />,
           `${instanceSize.description} · ${spot ? "Spot" : "On-Demand"}`
         )}
         {statCard(
           "Avg Cost / Task",
-          avgCostPerTask !== null ? `$${avgCostPerTask.toFixed(5)}` : "—",
+          avgCostPerTask !== null ? `$${avgCostPerTask.toFixed(5)}` : <EmptyValue />,
           avgCostPerTask !== null ? `at $${hourlyRate.toFixed(5)}/hr` : undefined
         )}
       </div>
@@ -379,13 +380,13 @@ export default async function AdminAnalyticsPage({
                         </span>
                       </td>
                       <td className="px-4 py-2.5 text-right text-muted-foreground tabular-nums">
-                        {dur !== undefined ? formatDuration(dur) : <span className="text-muted-foreground/40">—</span>}
+                        {dur !== undefined ? formatDuration(dur) : <span className="text-muted-foreground/40"><EmptyValue /></span>}
                       </td>
                       <td className="px-6 py-2.5 text-right tabular-nums font-medium">
                         {cost !== null ? (
                           <span>${cost.toFixed(5)}</span>
                         ) : (
-                          <span className="text-muted-foreground/40">—</span>
+                          <span className="text-muted-foreground/40"><EmptyValue /></span>
                         )}
                       </td>
                     </tr>

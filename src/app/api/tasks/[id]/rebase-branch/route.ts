@@ -52,14 +52,14 @@ export async function POST(_req: NextRequest, { params }: { params: Promise<{ id
   const ciFailing = task.ciStatus === "failing";
 
   const rebaseInstruction = `${REBASE_MARKER}
-This task's branch (\`${task.branchName}\`) currently can't be merged${ciFailing ? " — it has merge conflicts and/or failing CI checks" : " because the upstream base branch has moved ahead"}. Before doing anything else this run:
+This task's branch (\`${task.branchName}\`) currently can't be merged${ciFailing ? ": it has merge conflicts and/or failing CI checks" : " because the upstream base branch has moved ahead"}. Before doing anything else this run:
 
 1. For each repo below, fetch the base branch and rebase this branch onto it (\`git fetch origin <base> && git rebase origin/<base>\`).
 ${repoLines.join("\n")}
-2. If the rebase reports conflicts, resolve them by hand: open each conflicted file, merge the two sides so that BOTH this branch's functionality and the upstream changes are preserved — do not blindly discard either side with \`--ours\`/\`--theirs\` unless one side is fully superseded by the other. Stage resolved files with \`git add\` and run \`git rebase --continue\`, repeating until the rebase completes.
-3. Do not run \`git rebase --abort\`. Do not force-push — the system pushes automatically once this run finishes.${ciFailing ? `
+2. If the rebase reports conflicts, resolve them by hand: open each conflicted file, merge the two sides so that BOTH this branch's functionality and the upstream changes are preserved; do not blindly discard either side with \`--ours\`/\`--theirs\` unless one side is fully superseded by the other. Stage resolved files with \`git add\` and run \`git rebase --continue\`, repeating until the rebase completes.
+3. Do not run \`git rebase --abort\`. Do not force-push. The system pushes automatically once this run finishes.${ciFailing ? `
 4. CI is currently failing on this branch. After the rebase completes, investigate the failure (check the repo's CI config and recent error output, run the relevant tests/build/lint locally) and fix it.` : ""}
-${ciFailing ? "5" : "4"}. Once the rebase is complete, all conflicts are resolved${ciFailing ? ", and CI should now pass" : ""}, this run is done — do not start new feature work.`;
+${ciFailing ? "5" : "4"}. Once the rebase is complete, all conflicts are resolved${ciFailing ? ", and CI should now pass" : ""}, this run is done; do not start new feature work.`;
 
   // Replace a previous rebase-request section if one exists, so repeated clicks don't accumulate.
   const existingContext = task.context ?? "";

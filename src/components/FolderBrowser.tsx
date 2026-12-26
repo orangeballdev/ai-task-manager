@@ -688,7 +688,7 @@ export function FolderBrowser({ initialFolderId = null, initialShowLibrary = fal
       toast.success(`Copied ${copied}`, {
         description: entry.agentTool
           ? "Every task's agent can already read it at that path."
-          : "Paste it into a task's description or context — the agent gets the file at that path.",
+          : "Paste it into a task's description or context. The agent gets the file at that path.",
       });
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Couldn't copy the path");

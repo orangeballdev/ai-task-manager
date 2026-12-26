@@ -129,8 +129,8 @@ function LlmGatewayCard() {
       <CardContent className="flex flex-col gap-4">
         <p className="text-sm text-muted-foreground">
           Point any service that speaks the OpenAI or Anthropic API at these base URLs and use one of the
-          API keys below as its API key. Requests run on the provider chosen for that key — the default
-          provider (Settings → AI), Smart Provider, or one specific connection — whichever vendor it is, and are translated between the two formats when needed. Pass model <code>default</code>
+          API keys below as its API key. Requests run on the provider chosen for that key (the default
+          provider under Settings → AI, Smart Provider, or one specific connection), whichever vendor it is, and are translated between the two formats when needed. Pass model <code>default</code>
           {" "}(or any model from the other vendor) to use the provider&apos;s configured model.
         </p>
         <CopyRow label="OpenAI base URL (chat/completions, models)" value={`${base}/api/llm/v1`} />
@@ -253,7 +253,7 @@ export default function ApiKeysSettingsPage() {
       <Card>
         <CardContent className="pt-6 flex flex-col gap-2">
           <p className="text-sm text-muted-foreground">
-            API keys authenticate requests to the public Task Manager API — create a task,
+            API keys authenticate requests to the public Task Manager API: create a task,
             start it, and check its results from your own scripts, CI, or other services.
           </p>
           <Link
@@ -277,7 +277,7 @@ export default function ApiKeysSettingsPage() {
           {revealedKey && (
             <div className="rounded-md border border-amber-500/40 bg-amber-500/10 px-4 py-3 flex flex-col gap-2">
               <p className="text-sm font-medium text-foreground">
-                Save &quot;{revealedKey.name}&quot; now — it won&apos;t be shown again
+                Save &quot;{revealedKey.name}&quot; now. It won&apos;t be shown again
               </p>
               <div className="flex gap-2 items-center">
                 <Input readOnly value={revealedKey.key} className="font-mono text-xs" />

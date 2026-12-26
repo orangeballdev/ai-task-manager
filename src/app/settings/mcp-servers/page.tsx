@@ -90,7 +90,7 @@ const AUTH_TYPE_LABELS: Record<McpAuthType, string> = {
 /** "Signed in · token renews automatically" style line for an OAuth server. */
 function oauthStatus(s: PublicMcpServer): string {
   const o = s.oauth;
-  if (!o?.connected) return "Not signed in — agents run without this server until you sign in";
+  if (!o?.connected) return "Not signed in: agents run without this server until you sign in";
   const since = o.connectedAt ? `signed in ${timeAgo(o.connectedAt)}` : "signed in";
   if (o.canRefresh) return `${since} · token renews automatically`;
   if (o.expiresAt) {
@@ -185,7 +185,7 @@ export default function McpServersSettingsPage() {
     const params = new URLSearchParams(window.location.search);
     const outcome = params.get("oauth");
     if (!outcome) return;
-    if (outcome === "connected") toast.success(`Signed in to "${params.get("server") ?? "server"}" — agents can use it from the next run`);
+    if (outcome === "connected") toast.success(`Signed in to "${params.get("server") ?? "server"}". Agents can use it from the next run`);
     else toast.error(`OAuth sign-in failed: ${params.get("message") ?? "unknown error"}`);
     window.history.replaceState(null, "", window.location.pathname + window.location.hash);
   }, []);
@@ -353,7 +353,7 @@ export default function McpServersSettingsPage() {
       const saved = data as PublicMcpServer;
       if (saved.authType === "oauth" && !saved.oauth?.connected) {
         // Straight on to the provider's sign-in page; the callback brings the user back here.
-        toast.info(`Saved "${name}" — opening the sign-in page…`);
+        toast.info(`Saved "${name}". Opening the sign-in page…`);
         setEditing(null);
         await startSignIn(saved.id, name);
         await load();
@@ -418,7 +418,7 @@ export default function McpServersSettingsPage() {
       <Card>
         <CardContent className="pt-6 flex flex-col gap-2">
           <p className="text-sm text-muted-foreground">
-            Connect agents to external MCP (Model Context Protocol) servers — databases, issue trackers, docs,
+            Connect agents to external MCP (Model Context Protocol) servers: databases, issue trackers, docs,
             browsers, internal APIs. Every <strong>enabled</strong> server is attached to each task run, so the
             agent can call its tools alongside its built-in ones. Changes apply from the next run.
           </p>
@@ -487,7 +487,7 @@ export default function McpServersSettingsPage() {
                   id="mcp-server-description"
                   value={form.description}
                   onChange={(e) => set("description", e.target.value)}
-                  placeholder="What it's for — included in the agent's prompt"
+                  placeholder="What it's for (included in the agent's prompt)"
                 />
               </div>
 
@@ -606,14 +606,14 @@ export default function McpServersSettingsPage() {
                   id="mcp-server-guardrails"
                   value={form.guardrails}
                   onChange={(e) => set("guardrails", e.target.value)}
-                  placeholder={"e.g. Never publish or schedule a piece of content — only create drafts.\nNever delete anything."}
+                  placeholder={"e.g. Never publish or schedule a piece of content; only create drafts.\nNever delete anything."}
                   className="min-h-20"
                   maxLength={MCP_GUARDRAILS_MAX}
                 />
                 <p className="text-xs text-muted-foreground">
                   Rules every agent must follow when using this server&apos;s tools. They&apos;re added to the agent&apos;s
                   prompt and take precedence over the task&apos;s own instructions. They guide the agent but aren&apos;t
-                  enforced by the server — for hard limits, also restrict the credentials you give it.
+                  enforced by the server. For hard limits, also restrict the credentials you give it.
                 </p>
               </div>
 

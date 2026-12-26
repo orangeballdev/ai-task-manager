@@ -19,6 +19,7 @@ import { MemoryTab } from "./MemoryTab";
 import { SelfReviewTab } from "./SelfReviewTab";
 import { ApprovalRulesPanel } from "@/components/approvals/ApprovalRulesPanel";
 import { ApprovalDecisionsLog } from "@/components/approvals/ApprovalDecisionsLog";
+import { EmptyValue } from "@/components/EmptyValue";
 
 const TABS = [
   { id: "overview", label: "Overview" },
@@ -132,7 +133,7 @@ export default function AgentPage({ params }: { params: Promise<{ id: string }> 
           <div className="text-sm">{agent.liveStatus ? <AgentLiveStatusWord live={agent.liveStatus} agentId={agent.id} waiting={agent.waiting} reviewCount={agent.reviewCount} onOpenTab={selectTab} /> : <AgentStatusWord status={agent.status} reason={agent.statusReason} />}</div>
         </div>
         <div className="flex flex-wrap gap-2">
-          <Button onClick={() => act(() => fetch(`/api/agents/${id}/wake`, { method: "POST" }), "Cycle queued — it runs within about 30 seconds")} disabled={busy || agent.status === "completed"}>
+          <Button onClick={() => act(() => fetch(`/api/agents/${id}/wake`, { method: "POST" }), "Cycle queued. It runs within about 30 seconds")} disabled={busy || agent.status === "completed"}>
             <Zap className="size-4" /> Wake now
           </Button>
           <Button variant="outline" onClick={() => setEditing(true)} disabled={busy || editing}><Pencil className="size-4" /> Edit</Button>
@@ -213,7 +214,7 @@ export default function AgentPage({ params }: { params: Promise<{ id: string }> 
           <CardContent className="flex flex-col gap-3 text-sm">
             <p className="whitespace-pre-wrap">{agent.goal}</p>
             {(agent.successMetric || agent.metricTarget !== null) && (
-              <p><span className="text-muted-foreground">Success metric: </span>{agent.successMetric}{agent.metricCurrent !== null || agent.metricTarget !== null ? ` (${agent.metricCurrent ?? "—"} / ${agent.metricTarget ?? "—"})` : ""}</p>
+              <p><span className="text-muted-foreground">Success metric: </span>{agent.successMetric}{agent.metricCurrent !== null || agent.metricTarget !== null ? ` (${agent.metricCurrent ?? "n/a"} / ${agent.metricTarget ?? "n/a"})` : ""}</p>
             )}
             {agent.instructions && <div><p className="text-muted-foreground">Role & instructions</p><p className="whitespace-pre-wrap">{agent.instructions}</p></div>}
             {agent.memory && (
@@ -232,13 +233,13 @@ export default function AgentPage({ params }: { params: Promise<{ id: string }> 
           <CardHeader><CardTitle>Settings</CardTitle></CardHeader>
           <CardContent className="flex flex-col gap-2 text-sm">
             <p><span className="text-muted-foreground">Schedule: </span>{agent.schedule ?? "none"}{agent.nextWakeAt ? ` · next ${formatWhen(agent.nextWakeAt)}` : ""}</p>
-            <p><span className="text-muted-foreground">Also wakes when: </span>{agent.triggers.length ? agent.triggers.map((t) => AGENT_TRIGGER_LABELS[t].toLowerCase()).join("; ") : "—"}</p>
+            <p><span className="text-muted-foreground">Also wakes when: </span>{agent.triggers.length ? agent.triggers.map((t) => AGENT_TRIGGER_LABELS[t].toLowerCase()).join("; ") : "none"}</p>
             <p><span className="text-muted-foreground">Repositories: </span>{agent.repos.length ? agent.repos.map((r) => r.alias).join(", ") : "automatic, chosen from the goal"}</p>
             {agent.team && <p><span className="text-muted-foreground">Team: </span>{agent.team.name}</p>}
             <p>
               <span className="text-muted-foreground">MCP servers: </span>
               {agent.mcpServers?.length
-                ? agent.mcpServers.map((m) => `${m.name}${m.enabled ? "" : " (off for other tasks)"}${m.authStatus === "sign_in_required" || m.authStatus === "expired" ? " — needs sign-in" : ""}`).join(", ")
+                ? agent.mcpServers.map((m) => `${m.name}${m.enabled ? "" : " (off for other tasks)"}${m.authStatus === "sign_in_required" || m.authStatus === "expired" ? " (needs sign-in)" : ""}`).join(", ")
                 : "only the ones enabled for every task"}
             </p>
             <p><span className="text-muted-foreground">Vault secrets: </span>{agent.secrets?.length ? agent.secrets.map((g) => g.name).join(", ") : "none"}</p>
@@ -260,7 +261,7 @@ export default function AgentPage({ params }: { params: Promise<{ id: string }> 
                     <tr key={label}>
                       <td>{label}{period === "cycle" && <> <InfoTip text={CYCLE_EXPLAINER} label="What is a cycle?" /></>}</td>
                       <td>{limit !== null ? `${limit.toLocaleString()} tok` : "no limit"}</td>
-                      <td>{spent ? `${spent.tokens.toLocaleString()} tok · ${formatUsd(spent.usd)}` : "—"}</td>
+                      <td>{spent ? `${spent.tokens.toLocaleString()} tok · ${formatUsd(spent.usd)}` : <EmptyValue />}</td>
                     </tr>
                   );
                 })}
@@ -297,7 +298,7 @@ export default function AgentPage({ params }: { params: Promise<{ id: string }> 
                 {c.summary && <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{c.summary}</p>}
                 {c.update && <p className="[overflow-wrap:anywhere]"><span className="text-muted-foreground">Update sent to your Inbox: </span>{c.update}</p>}
                 {c.triggerDetail && <p><span className="text-muted-foreground">Woken by: </span>{c.triggerDetail}</p>}
-                {c.triage && <p><span className="text-muted-foreground">Triage ({c.triage.model ?? "fast model"}, {formatUsd(c.triage.cost)}): </span>{c.triage.result}{c.triage.reason ? ` — ${c.triage.reason}` : ""}</p>}
+                {c.triage && <p><span className="text-muted-foreground">Triage ({c.triage.model ?? "fast model"}, {formatUsd(c.triage.cost)}): </span>{c.triage.result}{c.triage.reason ? `: ${c.triage.reason}` : ""}</p>}
                 {c.taskId && <p><span className="text-muted-foreground">Planning run: </span><Link href={`/tasks/${c.taskId}`} className="underline">open task</Link></p>}
                 {c.error && <p className="text-status-bad">{c.error}</p>}
                 {c.actions.length > 0 && (

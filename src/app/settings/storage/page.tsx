@@ -248,7 +248,7 @@ export default function StorageSettingsPage() {
             keeping everything in the local Files section.
           </p>
           <p className="text-sm text-muted-foreground">
-            Credentials are used only by this app and the worker to talk to the bucket directly — they are
+            Credentials are used only by this app and the worker to talk to the bucket directly. They are
             never handed to the agent running a task, never written into its prompt or workspace, and never
             shown once saved.
           </p>
@@ -313,7 +313,7 @@ export default function StorageSettingsPage() {
                     className="font-mono text-xs"
                   />
                   <p className="text-xs text-muted-foreground">
-                    Your service&apos;s S3 API endpoint — e.g. <code>https://s3.us-west-004.backblazeb2.com</code>,{" "}
+                    Your service&apos;s S3 API endpoint, e.g. <code>https://s3.us-west-004.backblazeb2.com</code>,{" "}
                     <code>https://s3.eu-central-1.wasabisys.com</code>, <code>https://nyc3.digitaloceanspaces.com</code> or{" "}
                     <code>http://minio:9000</code>.
                   </p>
@@ -345,7 +345,7 @@ export default function StorageSettingsPage() {
                   <p className="text-xs text-muted-foreground">
                     {form.flavor === "aws"
                       ? "The bucket's AWS region, e.g. us-east-1 or eu-west-2."
-                      : "Whatever your service documents — \"auto\" for R2, the region in the endpoint for B2/Wasabi/Spaces, us-east-1 for MinIO."}
+                      : "Whatever your service documents: \"auto\" for R2, the region in the endpoint for B2/Wasabi/Spaces, us-east-1 for MinIO."}
                   </p>
                 </div>
               </div>

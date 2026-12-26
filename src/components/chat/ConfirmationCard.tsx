@@ -97,11 +97,11 @@ function stateNote(state: ApprovalState, destructive: boolean): string {
     case "running":
       return "Running…";
     case "rejected":
-      return "You rejected this — nothing was changed.";
+      return "You rejected this. Nothing was changed.";
     case "failed":
       return "This didn't go through.";
     case "expired":
-      return "This waited too long and can no longer be approved — nothing was changed. Ask the assistant to prepare it again.";
+      return "This waited too long and can no longer be approved. Nothing was changed. Ask the assistant to prepare it again.";
     default:
       return "Done.";
   }
@@ -121,7 +121,7 @@ function ItemLines({ lines, destructive, className = "" }: { lines: string[]; de
     <div className={className}>
       {destructive && (
         <p className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-status-bad" data-testid="approval-destructive-label">
-          Will delete / change — can&apos;t be undone
+          Will delete / change (can&apos;t be undone)
         </p>
       )}
       <ul
@@ -133,7 +133,7 @@ function ItemLines({ lines, destructive, className = "" }: { lines: string[]; de
           </li>
         ))}
       </ul>
-      {lines.length > VISIBLE_LINES && <p className="mt-1 text-[11px] text-muted-foreground">{lines.length} items — scroll to see them all.</p>}
+      {lines.length > VISIBLE_LINES && <p className="mt-1 text-[11px] text-muted-foreground">{lines.length} items. Scroll to see them all.</p>}
     </div>
   );
 }
@@ -196,12 +196,12 @@ export function ConfirmationCard({ action, onDecide, deciding, disabled, highlig
           <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
           <span className="min-w-0 flex-1 truncate text-muted-foreground">
             <span className="text-foreground/80">{title}</span>
-            <span data-testid="approval-outcome"> — {outcome.label}</span>
+            <span data-testid="approval-outcome">: {outcome.label}</span>
           </span>
           <span className="hidden sm:inline shrink-0 text-[11px] text-muted-foreground">{time}</span>
           <ApprovalStateBadge state={state} />
         </button>
-        {state === "rejected" && <span className="sr-only">You rejected this — nothing was changed.</span>}
+        {state === "rejected" && <span className="sr-only">You rejected this. Nothing was changed.</span>}
         <div className="px-3 pb-2 flex flex-col gap-2 empty:hidden">
           <Outcome action={action} now={now} compact />
         </div>

@@ -118,7 +118,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
                 <div className="border-b border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-[#8a4b00] dark:text-[#f5b56b] sm:px-8">
                   You&apos;re still using the initial password for {session.user.email}.{" "}
                   <Link href="/settings/account" className="underline underline-offset-4">Change it now</Link>
-                  {" "}— and consider adding a passkey.
+                  , and consider adding a passkey.
                 </div>
               ) : null
             }

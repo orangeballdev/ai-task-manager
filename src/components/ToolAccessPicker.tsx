@@ -106,7 +106,7 @@ export function ToolAccessPicker({ value, onChange }: ToolAccessPickerProps) {
               {effective && !ready && (
                 <p className="mt-1.5 flex items-center gap-1 text-xs text-amber-500">
                   <TriangleAlert className="size-3" />
-                  Not set up yet —{" "}
+                  Not set up yet:{" "}
                   <Link href={`/settings/tools#${tool.settingsAnchor}`} className="underline">add a token in Settings</Link>
                   , otherwise the agent will be told it&apos;s unavailable.
                 </p>

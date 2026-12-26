@@ -330,7 +330,7 @@ export default function DataSettingsPage() {
           <p className="text-sm text-muted-foreground">
             Automatically delete finished tasks (and their workspaces) after a set period. Runs daily in the background.
             Choose <strong className="text-foreground">Done tasks only</strong> to delete just the tasks in the board&rsquo;s Done
-            column and leave everything else &mdash; tasks still In Review and failed, killed or timed-out tasks &mdash; untouched.
+            column and leave everything else (tasks still In Review and failed, killed or timed-out tasks) untouched.
           </p>
           <div className="flex flex-wrap items-end gap-3">
             <div className="flex flex-col gap-2">

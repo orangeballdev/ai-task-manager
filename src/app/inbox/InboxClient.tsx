@@ -218,7 +218,7 @@ function Preview({ item, large = false }: { item: InboxItem; large?: boolean }) 
         {p.items.map((it) => (
           <div key={it.label} className="min-w-0">
             <span className="font-mono text-[12.5px]">{it.label}</span>
-            {large && it.reason ? <span className="text-muted-foreground"> — {it.reason}</span> : null}
+            {large && it.reason ? <span className="text-muted-foreground">: {it.reason}</span> : null}
           </div>
         ))}
         {p.note ? <div className="text-muted-foreground">{p.note}</div> : null}

@@ -6,6 +6,7 @@ import { buildGatewayAnalytics, gatewayRowCost, type GatewayUsageRow } from "@/l
 import { parseCustomPricing, type CustomPricing } from "@/lib/custom-pricing";
 import { AnalyticsTabs } from "../AnalyticsTabs";
 import { GatewayCostChart, GatewayTokensChart } from "./GatewayCharts";
+import { EmptyValue } from "@/components/EmptyValue";
 
 // "API Proxy" analytics tab: when the OpenAI / Anthropic-compatible LLM gateway (/api/llm/v1)
 // spends tokens, how many, and the estimated cost — plus the switch to disable it for a while.
@@ -60,7 +61,7 @@ function fmtAgo(d: Date, now: Date) {
   return `${Math.floor(h / 24)}d ago`;
 }
 
-function statCard(label: string, value: string, sub?: string) {
+function statCard(label: string, value: React.ReactNode, sub?: string) {
   return (
     <Card key={label}>
       <CardContent className="pt-5 pb-4">
@@ -132,7 +133,7 @@ export default async function GatewayAnalyticsPage({ searchParams }: { searchPar
           <Link href="/tasks" className="text-sm text-muted-foreground hover:text-foreground block mb-2">← Tasks</Link>
           <h1 className="text-2xl font-bold">Analytics</h1>
           <p className="text-muted-foreground text-sm mt-1">
-            Token usage and estimated cost of the API proxy — the OpenAI / Anthropic-compatible endpoint at <code>/api/llm/v1</code>.
+            Token usage and estimated cost of the API proxy, the OpenAI / Anthropic-compatible endpoint at <code>/api/llm/v1</code>.
           </p>
         </div>
         <div className="flex items-center gap-1 bg-muted rounded-lg p-1 shrink-0 mt-6">
@@ -174,14 +175,14 @@ export default async function GatewayAnalyticsPage({ searchParams }: { searchPar
         )}
         {statCard(
           "Est. Cost",
-          t.estimatedCost > 0 ? fmtCost(t.estimatedCost) : "—",
+          t.estimatedCost > 0 ? fmtCost(t.estimatedCost) : <EmptyValue />,
           t.estimatedCost > 0
             ? `${fmtCost(t.billedCost)} billed · ${fmtCost(t.subscriptionEquivalentCost)} subscription at API prices`
             : t.unpricedRequests > 0 ? `${t.unpricedRequests} request(s) with no known price` : "No priced usage",
         )}
         {statCard(
           "Last Request",
-          t.lastAt ? fmtAgo(t.lastAt, now) : "—",
+          t.lastAt ? fmtAgo(t.lastAt, now) : <EmptyValue />,
           t.avgDurationMs != null ? `avg ${fmtDuration(t.avgDurationMs)} per request` : "No requests in range",
         )}
       </div>
@@ -248,7 +249,7 @@ export default async function GatewayAnalyticsPage({ searchParams }: { searchPar
                         <td className={td}>{m.requests}{m.errors > 0 && <span className="text-red-400"> ({m.errors} failed)</span>}</td>
                         <td className={td}>{fmtTokens(m.tokens)}</td>
                         <td className="px-4 py-2.5 text-right tabular-nums">
-                          {m.cost > 0 ? fmtCost(m.cost) : "—"}
+                          {m.cost > 0 ? fmtCost(m.cost) : <EmptyValue />}
                           {m.atApiPricing && m.cost > 0 && <span className="block text-[10px] text-muted-foreground">at API prices</span>}
                         </td>
                       </tr>
@@ -282,7 +283,7 @@ export default async function GatewayAnalyticsPage({ searchParams }: { searchPar
                         <td className="px-4 py-2.5 font-medium text-foreground">{k.name}</td>
                         <td className={td}>{k.requests}{k.errors > 0 && <span className="text-red-400"> ({k.errors} failed)</span>}</td>
                         <td className={td}>{fmtTokens(k.tokens)}</td>
-                        <td className="px-4 py-2.5 text-right tabular-nums">{k.cost > 0 ? fmtCost(k.cost) : "—"}</td>
+                        <td className="px-4 py-2.5 text-right tabular-nums">{k.cost > 0 ? fmtCost(k.cost) : <EmptyValue />}</td>
                         <td className={td} title={k.lastUsedAt.toLocaleString()}>{fmtAgo(k.lastUsedAt, now)}</td>
                       </tr>
                     ))}
@@ -329,7 +330,7 @@ export default async function GatewayAnalyticsPage({ searchParams }: { searchPar
                       <td className="px-4 py-2.5">
                         <span className="text-foreground">{r.model ?? "unknown"}</span>
                         <span className="block text-xs text-muted-foreground">
-                          {r.providerName ?? "—"}
+                          {r.providerName ?? <EmptyValue />}
                           {r.errorType && <span className="ml-1 text-red-400">· failed ({r.errorType})</span>}
                         </span>
                       </td>
@@ -338,7 +339,7 @@ export default async function GatewayAnalyticsPage({ searchParams }: { searchPar
                       {hasCache && <td className={td}>{fmtTokens(r.cacheReadTokens)} / {fmtTokens(r.cacheCreationTokens)}</td>}
                       <td className={td}>{fmtDuration(r.durationMs)}</td>
                       <td className="px-4 pr-6 py-2.5 text-right tabular-nums">
-                        {c.estimated != null && c.estimated > 0 ? fmtCost(c.estimated) : "—"}
+                        {c.estimated != null && c.estimated > 0 ? fmtCost(c.estimated) : <EmptyValue />}
                         {c.atApiPricing && c.estimated != null && c.estimated > 0 && (
                           <span className="block text-[10px] text-muted-foreground">at API prices</span>
                         )}

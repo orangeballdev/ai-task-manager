@@ -835,7 +835,7 @@ function KanbanCard({ task, column: col, onRequestChange, onUpdateStatus, onReba
             setTogglingEnabled(false);
           }}
           className={task.isEnabled ? "text-muted-foreground hover:text-foreground" : ""}
-          title={task.isEnabled ? "Disable this task so the worker skips it — pending tasks show up in the Backlog" : "Re-enable this task so the worker can pick it up again"}
+          title={task.isEnabled ? "Disable this task so the worker skips it; pending tasks show up in the Backlog" : "Re-enable this task so the worker can pick it up again"}
         >
           {togglingEnabled ? (
             <Loader2 className="size-3.5 animate-spin" />
@@ -2199,7 +2199,7 @@ export function KanbanBoard({ tasks: initialTasks, initialWorkload, workloads: e
         // Re-queueing by hand would skip the decision (and wipe the team's progress):
         // approving on the task page is what sends it back to the worker.
         if (task && isAwaitingApproval(task)) {
-          toast.info(`"${task.title}" is waiting for your approval — approve it on the task page to continue.`);
+          toast.info(`"${task.title}" is waiting for your approval. Approve it on the task page to continue.`);
           continue;
         }
         if (task?.status === "throttled") await resumeThrottled(id);

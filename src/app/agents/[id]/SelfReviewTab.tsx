@@ -122,7 +122,7 @@ function PendingSuggestion({ s, agentId, onDecided }: { s: PublicAgentSuggestion
       )}
       {mode === "reject" && (
         <div className="flex flex-col gap-1.5">
-          <label className="text-sm text-muted-foreground" htmlFor={`reason-${s.id}`}>Why not? (optional — the next review sees it)</label>
+          <label className="text-sm text-muted-foreground" htmlFor={`reason-${s.id}`}>Why not? (optional; the next review sees it)</label>
           <Input id={`reason-${s.id}`} value={reason} onChange={(e) => setReason(e.target.value)} maxLength={500} autoFocus
             onKeyDown={(e) => { if (e.key === "Enter") void decide({ decision: "reject", reason }, "Rejected"); }} />
         </div>
@@ -221,7 +221,7 @@ export function SelfReviewTab({ agentId, onChanged }: { agentId: string; onChang
       if (!res.ok) toast.error(out.error ?? "That didn't work");
       else if (out.status === "skipped") toast.message(out.summary ?? "Skipped");
       else if (out.status === "failed") toast.error(out.error ?? "The review failed");
-      else toast.success(out.suggestionCount ? `${out.suggestionCount} suggestion${out.suggestionCount === 1 ? "" : "s"} for you to check` : "Reviewed — no changes needed");
+      else toast.success(out.suggestionCount ? `${out.suggestionCount} suggestion${out.suggestionCount === 1 ? "" : "s"} for you to check` : "Reviewed: no changes needed");
       changed();
     } finally {
       setReviewing(false);
@@ -245,8 +245,8 @@ export function SelfReviewTab({ agentId, onChanged }: { agentId: string; onChang
         <CardHeader><CardTitle className="flex items-center gap-2"><Sparkles className="size-4" aria-hidden="true" />Weekly self-review</CardTitle></CardHeader>
         <CardContent className="flex flex-col gap-3 text-sm">
           <p className="text-muted-foreground">
-            About once a week the agent looks at the feedback its work got from you — proposals you accepted or dismissed and why,
-            your review comments, approvals and failed tasks — and suggests edits to its own instructions and learned notes.
+            About once a week the agent looks at the feedback its work got from you (proposals you accepted or dismissed and why,
+            your review comments, approvals and failed tasks) and suggests edits to its own instructions and learned notes.
             Nothing changes until you approve it. It never touches its goal, budgets, schedule, permissions or pinned facts, and
             it skips the review (no cost) when there&apos;s too little new feedback.
           </p>

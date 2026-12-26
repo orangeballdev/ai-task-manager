@@ -6,6 +6,7 @@ import { parseCustomPricing, type CustomPricing } from "@/lib/custom-pricing";
 import { AnalyticsTabs } from "../AnalyticsTabs";
 import { GatewayCostChart, GatewayTokensChart } from "../gateway/GatewayCharts";
 import { ChatActivityChart } from "./ChatCharts";
+import { EmptyValue } from "@/components/EmptyValue";
 
 // "Chat" analytics tab: usage of the in-app assistant chat (/chat), recorded as
 // LlmGatewayUsage rows with source "chat" (src/lib/chat-telemetry.ts) — tokens and cost,
@@ -44,7 +45,7 @@ function fmtCost(n: number) {
 }
 
 function fmtDuration(ms: number | null) {
-  if (ms == null) return "—";
+  if (ms == null) return "n/a";
   if (ms < 1000) return `${Math.round(ms)}ms`;
   const s = ms / 1000;
   if (s < 60) return `${s.toFixed(1)}s`;
@@ -52,10 +53,10 @@ function fmtDuration(ms: number | null) {
 }
 
 function fmtPct(r: number | null) {
-  return r == null ? "—" : `${(r * 100).toFixed(r > 0 && r < 0.1 ? 1 : 0)}%`;
+  return r == null ? "n/a" : `${(r * 100).toFixed(r > 0 && r < 0.1 ? 1 : 0)}%`;
 }
 
-function statCard(label: string, value: string, sub?: string) {
+function statCard(label: string, value: React.ReactNode, sub?: string) {
   return (
     <Card key={label}>
       <CardContent className="pt-5 pb-4">
@@ -113,7 +114,7 @@ export default async function ChatAnalyticsPage({ searchParams }: { searchParams
           <h1 className="text-2xl font-bold">Analytics</h1>
           <p className="text-muted-foreground text-sm mt-1">
             Usage of the in-app assistant <Link href="/chat" className="text-primary hover:underline">chat</Link>, tagged{" "}
-            <span className="font-medium text-foreground">chat</span> — kept apart from task runs and the API proxy. Only counts,
+            <span className="font-medium text-foreground">chat</span>, kept apart from task runs and the API proxy. Only counts,
             names and outcomes are recorded, never message content.
           </p>
         </div>
@@ -143,14 +144,14 @@ export default async function ChatAnalyticsPage({ searchParams }: { searchParams
         )}
         {statCard(
           "Est. Cost",
-          t.estimatedCost > 0 ? fmtCost(t.estimatedCost) : "—",
+          t.estimatedCost > 0 ? fmtCost(t.estimatedCost) : <EmptyValue />,
           t.estimatedCost > 0
             ? `${fmtCost(t.billedCost)} billed · ${fmtCost(t.subscriptionEquivalentCost)} subscription at API prices`
             : `${t.modelCalls} model call${t.modelCalls === 1 ? "" : "s"}, none priced`,
         )}
-        {statCard("Error Rate", fmtPct(t.errorRate), `${t.turnErrors} of ${t.turns} turn${t.turns === 1 ? "" : "s"} failed · ${t.modelCallErrors} failed model call${t.modelCallErrors === 1 ? "" : "s"}`)}
-        {statCard("Time to First Token", fmtDuration(t.avgTimeToFirstTokenMs), `avg · p95 ${fmtDuration(t.p95TimeToFirstTokenMs)}`)}
-        {statCard("Turn Duration", fmtDuration(t.avgTurnDurationMs), `avg · p95 ${fmtDuration(t.p95TurnDurationMs)} · model call avg ${fmtDuration(t.avgModelDurationMs)}`)}
+        {statCard("Error Rate", t.errorRate != null ? fmtPct(t.errorRate) : <EmptyValue />, `${t.turnErrors} of ${t.turns} turn${t.turns === 1 ? "" : "s"} failed · ${t.modelCallErrors} failed model call${t.modelCallErrors === 1 ? "" : "s"}`)}
+        {statCard("Time to First Token", t.avgTimeToFirstTokenMs != null ? fmtDuration(t.avgTimeToFirstTokenMs) : <EmptyValue />, `avg · p95 ${fmtDuration(t.p95TimeToFirstTokenMs)}`)}
+        {statCard("Turn Duration", t.avgTurnDurationMs != null ? fmtDuration(t.avgTurnDurationMs) : <EmptyValue />, `avg · p95 ${fmtDuration(t.p95TurnDurationMs)} · model call avg ${fmtDuration(t.avgModelDurationMs)}`)}
         {statCard("Tool Calls", String(t.toolCalls), t.toolErrors > 0 ? `${t.toolErrors} failed` : "none failed")}
         {statCard(
           "Confirmations",
@@ -206,14 +207,14 @@ export default async function ChatAnalyticsPage({ searchParams }: { searchParams
                         <td className="px-4 py-2.5 font-mono text-xs text-foreground">{r.toolName}</td>
                         <td className={td}>{r.calls}</td>
                         <td className={`px-4 py-2.5 text-right tabular-nums ${r.errors > 0 ? "text-red-400" : "text-muted-foreground"}`}>{r.errors}</td>
-                        <td className={td}>{fmtDuration(r.avgDurationMs)}</td>
+                        <td className={td}>{r.avgDurationMs != null ? fmtDuration(r.avgDurationMs) : <EmptyValue />}</td>
                         <td className={td}>
                           {r.prepared > 0 ? (
                             <>
                               {r.approved} / {r.rejected}
                               <span className="block text-[10px]">{r.prepared} prepared · {fmtPct(r.approvalRate)} approved</span>
                             </>
-                          ) : "—"}
+                          ) : <EmptyValue />}
                         </td>
                       </tr>
                     ))}
@@ -247,7 +248,7 @@ export default async function ChatAnalyticsPage({ searchParams }: { searchParams
                         <td className={td}>{m.requests}{m.errors > 0 && <span className="text-red-400"> ({m.errors} failed)</span>}</td>
                         <td className={td}>{fmtTokens(m.tokens)}</td>
                         <td className="px-4 py-2.5 text-right tabular-nums">
-                          {m.cost > 0 ? fmtCost(m.cost) : "—"}
+                          {m.cost > 0 ? fmtCost(m.cost) : <EmptyValue />}
                           {m.atApiPricing && m.cost > 0 && <span className="block text-[10px] text-muted-foreground">at API prices</span>}
                         </td>
                       </tr>
@@ -283,7 +284,7 @@ export default async function ChatAnalyticsPage({ searchParams }: { searchParams
                         <td className={td}>{u.conversations}</td>
                         <td className={td}>{u.messages}</td>
                         <td className={td}>{fmtTokens(u.tokens)}</td>
-                        <td className="px-4 py-2.5 text-right tabular-nums">{u.cost > 0 ? fmtCost(u.cost) : "—"}</td>
+                        <td className="px-4 py-2.5 text-right tabular-nums">{u.cost > 0 ? fmtCost(u.cost) : <EmptyValue />}</td>
                       </tr>
                     ))}
                   </tbody>

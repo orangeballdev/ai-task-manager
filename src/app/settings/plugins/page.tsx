@@ -356,7 +356,7 @@ export default function PluginsSettingsPage() {
         for (const p of json.plugins) {
           const before = prevReady.current.get(p.id);
           if (before === false && p.ready) {
-            toast.success(`${p.label} is now ready — a worker has everything it needs.`);
+            toast.success(`${p.label} is now ready: a worker has everything it needs.`);
           }
         }
       }
@@ -392,11 +392,11 @@ export default function PluginsSettingsPage() {
       const json = await res.json().catch(() => ({})) as { error?: string; seededTeams?: string[] };
       if (!res.ok) throw new Error(json.error || "Failed to update plugin");
       if (enabled && json.seededTeams && json.seededTeams.length > 0) {
-        toast.success(`${plugin.label} enabled — seeded team${json.seededTeams.length > 1 ? "s" : ""}: ${json.seededTeams.join(", ")}`);
+        toast.success(`${plugin.label} enabled. Seeded team${json.seededTeams.length > 1 ? "s" : ""}: ${json.seededTeams.join(", ")}`);
       } else if (enabled) {
         toast.success(`${plugin.label} enabled`);
       } else {
-        toast.success(`${plugin.label} disabled — new tasks won't offer it. Existing and queued tasks are unaffected.`);
+        toast.success(`${plugin.label} disabled. New tasks won't offer it. Existing and queued tasks are unaffected.`);
       }
       await load(false);
     } catch (err) {

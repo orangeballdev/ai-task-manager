@@ -22,6 +22,7 @@ import {
   type HealthTone,
   type ProviderHealthRow,
 } from "@/lib/provider-health-view";
+import { EmptyValue } from "@/components/EmptyValue";
 
 export const TONE_TEXT: Record<HealthTone, string> = {
   ok: "text-status-ok",
@@ -103,7 +104,7 @@ function ExtraUsageLine({ extra }: { extra: OAuthExtraUsage }) {
     <div className="flex flex-wrap items-center justify-between gap-x-2 text-xs">
       <span className="font-medium text-muted-foreground">Usage credits</span>
       <span className={`tabular-nums ${spent ? "text-status-bad" : "text-status-ok"}`}>
-        {spent ? "spend limit reached" : used && limit ? `${used} of ${limit} used — covers plan limits` : "enabled — covers plan limits"}
+        {spent ? "spend limit reached" : used && limit ? `${used} of ${limit} used, covers plan limits` : "enabled, covers plan limits"}
       </span>
     </div>
   );
@@ -259,7 +260,7 @@ export function ProviderHealthCard({ row, now = new Date(), defaultExpanded = fa
             )}
             {!s ? (
               <p className="text-sm text-muted-foreground">
-                {row.isEnabled ? "Not covered by a health check yet — run a check." : "Disabled connections of this type aren't health-checked."}
+                {row.isEnabled ? "Not covered by a health check yet. Run a check." : "Disabled connections of this type aren't health-checked."}
               </p>
             ) : (
               <div className="flex flex-col gap-2">
@@ -292,12 +293,12 @@ export function ProviderHealthCard({ row, now = new Date(), defaultExpanded = fa
                   {row.tiers.map((t) => (
                     <div key={t.tier} className="contents">
                       <dt className="text-muted-foreground">{MODEL_TIER_LABELS[t.tier]}</dt>
-                      <dd className="break-all text-right font-mono">{t.model ?? "—"}</dd>
+                      <dd className="break-all text-right font-mono">{t.model ?? <EmptyValue />}</dd>
                     </div>
                   ))}
                 </dl>
               ) : (
-                <p className="text-xs text-muted-foreground">No tier mapping — team stages use the default model.</p>
+                <p className="text-xs text-muted-foreground">No tier mapping. Team stages use the default model.</p>
               )}
               {row.tierSource === "built-in" && <p className="text-xs text-muted-foreground">Built-in tier suggestion.</p>}
               <ModelsList providerId={row.id} />

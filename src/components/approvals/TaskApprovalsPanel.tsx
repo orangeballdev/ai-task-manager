@@ -21,7 +21,7 @@ function PendingRequest({ request, onDone }: { request: PublicApprovalRequest; o
 
   async function decide(decision: "approve" | "reject", alwaysAllow = false) {
     if (decision === "reject" && !note.trim()) {
-      toast.error("Say why you're rejecting it — the agent gets your reason.");
+      toast.error("Say why you're rejecting it. The agent gets your reason.");
       return;
     }
     setBusy(decision);
@@ -37,9 +37,9 @@ function PendingRequest({ request, onDone }: { request: PublicApprovalRequest; o
         return;
       }
       toast.success(
-        body?.outcome === "cancelled" ? "Rejected — the task is cancelled."
-          : body?.outcome === "waiting" ? "Recorded — the task still waits on another approval."
-          : decision === "approve" ? "Approved — the task carries on." : "Rejected — the task goes back to the agent.",
+        body?.outcome === "cancelled" ? "Rejected. The task is cancelled."
+          : body?.outcome === "waiting" ? "Recorded. The task still waits on another approval."
+          : decision === "approve" ? "Approved. The task carries on." : "Rejected. The task goes back to the agent.",
       );
       onDone();
     } finally {
@@ -57,7 +57,7 @@ function PendingRequest({ request, onDone }: { request: PublicApprovalRequest; o
         </div>
       </div>
       {request.details && <pre className="max-h-80 overflow-auto whitespace-pre-wrap rounded bg-background p-2 text-xs">{request.details}</pre>}
-      <Textarea value={note} onChange={(e) => setNote(e.target.value)} placeholder="A note for the agent — required to reject" className="min-h-16" />
+      <Textarea value={note} onChange={(e) => setNote(e.target.value)} placeholder="A note for the agent (required to reject)" className="min-h-16" />
       <div className="flex flex-wrap gap-2">
         <Button size="sm" disabled={!!busy} onClick={() => void decide("approve")}><Check className="size-3.5" /> Approve</Button>
         {tool && (

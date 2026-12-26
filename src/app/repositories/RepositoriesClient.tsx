@@ -237,7 +237,7 @@ function GitDefaultsEditor({
           />
         </div>
         <p className="text-xs text-muted-foreground">
-          Branch new tasks clone this repo at — agent branches and PRs are based on it. Leave blank
+          Branch new tasks clone this repo at. Agent branches and PRs are based on it. Leave blank
           to use the global default (<code>{defaultBaseBranch}</code>, from{" "}
           <Link href="/settings/git" className="underline underline-offset-2">
             Settings → Git
@@ -364,7 +364,7 @@ function TeamDefaultEditor({
           {teams.map((t) => (
             <option key={t.id} value={t.id}>
               {t.name}
-              {t.isDefault ? " (default)" : ""} — {t.members.length} member{t.members.length === 1 ? "" : "s"}
+              {t.isDefault ? " (default)" : ""} · {t.members.length} member{t.members.length === 1 ? "" : "s"}
             </option>
           ))}
         </select>
@@ -660,7 +660,7 @@ export function SavedRepoRow({
             </div>
             <p className="text-xs text-muted-foreground">
               Where this repo is cloned from. Update this if the remote moved or the URL was
-              entered wrong — existing tasks keep using the URL they were created with.
+              entered wrong. Existing tasks keep using the URL they were created with.
             </p>
           </div>
 
@@ -720,7 +720,7 @@ export function SavedRepoRow({
             />
             <p className="text-xs text-muted-foreground">
               How many tasks may run against this repo at the same time. Set it to{" "}
-              <strong>1</strong> to run this repo&apos;s tasks strictly one after another — useful
+              <strong>1</strong> to run this repo&apos;s tasks strictly one after another, useful
               when parallel agents would clash over shared state or conflicting branches. Extra
               tasks stay in Pending until a slot frees up; tasks for other repos keep running.
               Leave blank for no per-repo limit (only the global{" "}
@@ -762,7 +762,7 @@ export function SavedRepoRow({
             intro={
               <p className="text-xs text-muted-foreground">
                 Applied to every new task created against this repo. Anything you set by hand
-                in a task&apos;s own Advanced Options wins — these only fill in what you left alone.
+                in a task&apos;s own Advanced Options wins; these only fill in what you left alone.
               </p>
             }
             hints={{
@@ -1000,7 +1000,7 @@ export default function RepositoriesClient() {
   async function removeRecent(url: string, alias: string) {
     const ok = await confirm({
       title: "Remove repository",
-      description: `Remove ${alias} from your recently used list? This only tidies up this list — it does not affect any existing tasks, and it will reappear if you run a new task against it again.`,
+      description: `Remove ${alias} from your recently used list? This only tidies up this list: it does not affect any existing tasks, and it will reappear if you run a new task against it again.`,
       confirmLabel: "Remove",
       variant: "destructive",
     });
@@ -1034,8 +1034,8 @@ export default function RepositoriesClient() {
           <p className="mt-1 text-sm text-muted-foreground">
             Save the Git repos you work with and give each a default branch, an &ldquo;After task
             completes&rdquo; choice (agent branch, push to a branch, push to base, or open a PR), a
-            default context plus its own advanced options — priority, effort, budget, provider,
-            model, labels — automatically applied to every task for that repo. Open a saved repo
+            default context plus its own advanced options (priority, effort, budget, provider,
+            model, labels) automatically applied to every task for that repo. Open a saved repo
             to edit them. Hit <strong className="font-medium text-foreground">Ask</strong> on
             any repo to chat with it and get questions about the codebase answered.
           </p>

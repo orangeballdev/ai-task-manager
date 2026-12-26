@@ -3,7 +3,7 @@ import { LlmGatewayBaseUrl, LlmGatewaySnippets } from "@/components/docs/LlmGate
 import { Prose, ProseList, ProseTable } from "@/components/docs/Prose";
 import { LLM_GATEWAY_DOC as d } from "@/lib/docs-content/llm-gateway";
 
-export const metadata = { title: "OpenAI / Anthropic-compatible API — Docs" };
+export const metadata = { title: "OpenAI / Anthropic-compatible API · Docs" };
 
 // All text comes from src/lib/docs-content/llm-gateway.ts, which also feeds the MCP
 // get_docs tool — edit it there, not here.

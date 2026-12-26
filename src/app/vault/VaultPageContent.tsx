@@ -54,7 +54,7 @@ function when(d: string | Date | null | undefined): string {
 
 function StatusBadge({ c }: { c: PublicConnector }) {
   if (c.status === "connected") return <Badge className="bg-emerald-600/15 text-emerald-700 dark:text-emerald-400 border-emerald-600/30">Connected</Badge>;
-  if (c.status === "expired") return <Badge className="bg-amber-500/15 text-amber-700 dark:text-amber-400 border-amber-500/30">Expired — reconnect</Badge>;
+  if (c.status === "expired") return <Badge className="bg-amber-500/15 text-amber-700 dark:text-amber-400 border-amber-500/30">Expired: reconnect</Badge>;
   if (c.status === "error") return <Badge className="bg-red-500/15 text-red-700 dark:text-red-400 border-red-500/30">Error</Badge>;
   return <Badge variant="outline">Pending</Badge>;
 }
@@ -138,7 +138,7 @@ export default function VaultPageContent() {
         title: `Allow agents to ${cap.label.toLowerCase()}?`,
         description:
           capId === "send"
-            ? "Agents will be able to send email from your real account without review. Only tasks that select Gmail can use it, and the agent is told to send only when the task explicitly says so — but sent mail can't be recalled. Prefer drafts unless a task really must send."
+            ? "Agents will be able to send email from your real account without review. Only tasks that select Gmail can use it, and the agent is told to send only when the task explicitly says so, but sent mail can't be recalled. Prefer drafts unless a task really must send."
             : `Agents running tasks that select ${type.name} will be able to act on your real account: ${cap.description} Every call is recorded in the task log.`,
         confirmLabel: "Allow",
         variant: capId === "send" ? "destructive" : undefined,
@@ -156,7 +156,7 @@ export default function VaultPageContent() {
       const body = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(body.error || "Failed");
       if (body.reauthorizeUrl) {
-        toast.info(`${type.name} needs to grant the extra permission — redirecting to the sign-in`);
+        toast.info(`${type.name} needs to grant the extra permission. Redirecting to the sign-in`);
         window.location.assign(body.reauthorizeUrl);
         return;
       }
@@ -237,7 +237,7 @@ export default function VaultPageContent() {
       <Card>
         <CardContent className="pt-6 flex flex-col gap-2 text-sm text-muted-foreground">
           <p>
-            Connect your accounts so agents can use them as tools — research digests, competitor monitoring, weekly
+            Connect your accounts so agents can use them as tools: research digests, competitor monitoring, weekly
             reports. A connector is only used by tasks that select it (Advanced options → <strong>Connectors</strong>),
             and it&apos;s <strong>read-only</strong> unless you switch write access on below.
           </p>
@@ -313,7 +313,7 @@ export default function VaultPageContent() {
                               <div className="min-w-0">
                                 <div className="text-sm">{cap.label}</div>
                                 <div className="text-xs text-muted-foreground">{cap.description}</div>
-                                {pending && <div className="text-xs text-amber-600 dark:text-amber-400">Enabled, but the permission wasn&apos;t granted yet — reconnect to grant it.</div>}
+                                {pending && <div className="text-xs text-amber-600 dark:text-amber-400">Enabled, but the permission wasn&apos;t granted yet. Reconnect to grant it.</div>}
                               </div>
                               <Switch
                                 checked={on}

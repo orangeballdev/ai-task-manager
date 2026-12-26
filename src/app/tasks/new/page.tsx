@@ -877,7 +877,7 @@ function NewTaskPageContent() {
       {tab !== "review" && providerConfigured?.configured && providerConfigured.throttledUntil && (
         <div className="mb-6 rounded-lg border border-blue-600/50 bg-blue-600/10 px-4 py-3 text-sm text-blue-400">
           <strong>All providers are rate-limited.</strong>{" "}
-          You can still create this task — it will queue and start automatically when{" "}
+          You can still create this task. It will queue and start automatically when{" "}
           {providerConfigured.throttledProviderName ?? "the provider"} resets at{" "}
           {new Date(providerConfigured.throttledUntil).toLocaleString()}.
         </div>

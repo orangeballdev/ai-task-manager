@@ -80,7 +80,7 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
       {
         href: "/settings/approvals",
         label: "Rules & Permissions",
-        description: "Approval rules for risky actions — pushing to main, posting publicly, external messages, expensive tasks, secrets — and the log of every decision.",
+        description: "Approval rules for risky actions (pushing to main, posting publicly, external messages, expensive tasks, secrets) and the log of every decision.",
       },
     ],
   },
@@ -120,7 +120,7 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
       {
         href: "/settings/preferences",
         label: "Preferences",
-        description: "How you like commit messages, pull requests, summaries and tone written — learned from your feedback.",
+        description: "How you like commit messages, pull requests, summaries and tone written, learned from your feedback.",
       },
       {
         href: "/settings/security",

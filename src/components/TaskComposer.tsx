@@ -45,7 +45,7 @@ const COPY: Record<TaskMessageMode, { title: string; hint: string; placeholder: 
   },
   held: {
     title: "Add instructions",
-    hint: "The task is on hold — these instructions are added to its context and used when it resumes.",
+    hint: "The task is on hold. These instructions are added to its context and used when it resumes.",
     placeholder: "Add instructions to include when this task resumes…",
     cta: "Add",
   },
@@ -61,7 +61,7 @@ const WHOLE_TEAM = "__team";
 
 /** The hint when the message is addressed to one team member instead of the whole team. */
 function memberHint(mode: TaskMessageMode, name: string): string {
-  if (mode === "live") return `Handed to ${name} when their stage runs — right away if they're working now.`;
+  if (mode === "live") return `Handed to ${name} when their stage runs, right away if they're working now.`;
   if (mode === "held") return `Added to the task's context for ${name}, used when it resumes.`;
   return `Re-runs the team from ${name} onward, in the same workspace. Earlier members' work is kept, not re-run.`;
 }
@@ -206,7 +206,7 @@ export function TaskComposer({
           detail: { taskId, requeued: !!data.requeued },
         }),
       );
-      if (data.requeued) toast.success("Follow-up sent — task re-queued");
+      if (data.requeued) toast.success("Follow-up sent, task re-queued");
       else if (data.queued) toast.success("Instructions saved for when the task resumes");
     } catch {
       toast.error("Couldn't send message");

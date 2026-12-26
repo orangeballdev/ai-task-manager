@@ -69,10 +69,10 @@ export function FileReviewPanel({
       setReviews(data.fileReviews ?? reviews);
       setOpenComment(null);
       if (data.requeued) {
-        toast.success("Changes requested — the task has been re-queued.");
+        toast.success("Changes requested. The task has been re-queued.");
         router.refresh();
       } else if (data.allApproved) {
-        toast.success("All deliverables approved — task moved to Done.");
+        toast.success("All deliverables approved. Task moved to Done.");
         router.refresh();
       } else {
         toast.success(decision === "approved" ? "Approved" : "Changes requested");

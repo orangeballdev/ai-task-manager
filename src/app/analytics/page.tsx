@@ -5,6 +5,7 @@ import Link from "next/link";
 import { AnalyticsTabs } from "./AnalyticsTabs";
 import { buildTokenSpendBreakdown, type ChatSpendRow, type GatewaySpendRow, type TaskSpendRow } from "@/lib/token-spend";
 import { ApiKeySpendTable, DailySpendBySourceChart, DailyCostChart, DailyTokensChart, LabelBreakdownTable, ProviderBreakdownChart, ProviderSuccessTable, SourceSplitBar, type LabelBreakdownRow } from "./AnalyticsCharts";
+import { EmptyValue } from "@/components/EmptyValue";
 
 function formatDuration(ms: number): string {
   if (ms < 1000) return "<1s";
@@ -33,7 +34,7 @@ function getRangeCutoff(range: RangeKey): Date | null {
 
 export const dynamic = "force-dynamic";
 
-function statCard(label: string, value: string, sub?: string) {
+function statCard(label: string, value: React.ReactNode, sub?: string) {
   return (
     <Card key={label}>
       <CardContent className="pt-5 pb-4">
@@ -305,10 +306,10 @@ export default async function AnalyticsPage({ searchParams }: { searchParams: Pr
         {statCard("Task Tokens", fmtTokens(totalInputTokens + totalOutputTokens), `${fmtTokens(totalInputTokens)} in · ${fmtTokens(totalOutputTokens)} out · tasks only (chat: ${fmtTokens(chatSpend.tokens)})`)}
         {statCard(
           "Task Est. Cost",
-          totalCost > 0 ? `$${totalCost.toFixed(4)}` : "—",
+          totalCost > 0 ? `$${totalCost.toFixed(4)}` : <EmptyValue />,
           `${totalCost > 0 ? "API tasks only" : "CLI tasks have no billing"} · all sources $${spend.totalCost.toFixed(4)} (gateway $${gatewaySpend.cost.toFixed(4)}, chat $${chatSpend.cost.toFixed(4)})`,
         )}
-        {statCard("Avg Duration", avgDurationMs !== null ? formatDuration(avgDurationMs) : "—", "per finished task")}
+        {statCard("Avg Duration", avgDurationMs !== null ? formatDuration(avgDurationMs) : <EmptyValue />, "per finished task")}
       </div>
 
       <Card>
@@ -316,7 +317,7 @@ export default async function AnalyticsPage({ searchParams }: { searchParams: Pr
           <CardTitle className="text-base">Token Spend by Source ({chartRangeLabel})</CardTitle>
           <p className="text-xs text-muted-foreground">
             Task runs vs. requests through the OpenAI / Anthropic-compatible endpoint (<code>/api/llm/v1</code>) vs. the in-app assistant chat
-            (tagged <span className="font-medium text-foreground">chat</span>: {spend.chatConversations} conversation{spend.chatConversations === 1 ? "" : "s"} —{" "}
+            (tagged <span className="font-medium text-foreground">chat</span>: {spend.chatConversations} conversation{spend.chatConversations === 1 ? "" : "s"},{" "}
             <Link href={`/analytics/chat?range=${range}`} className="text-primary hover:underline">Chat details →</Link>).
             {(spend.gatewayCacheReadTokens > 0 || spend.gatewayCacheCreationTokens > 0) && (
               <> Gateway cache tokens ({fmtTokens(spend.gatewayCacheReadTokens)} read · {fmtTokens(spend.gatewayCacheCreationTokens)} written) are not included in the split.</>
@@ -399,15 +400,15 @@ export default async function AnalyticsPage({ searchParams }: { searchParams: Pr
                   <tr key={t.id} className="border-b border-border/50 hover:bg-muted/30 transition-colors">
                     <td className="px-6 py-2.5">
                       <Link href={`/tasks/${t.id}`} className="hover:underline font-medium text-foreground line-clamp-1">{t.title}</Link>
-                      <p className="text-xs text-muted-foreground">{t.aiProvider?.name ?? "—"} · {new Date(t.createdAt).toLocaleDateString()}</p>
+                      <p className="text-xs text-muted-foreground">{t.aiProvider?.name ?? <EmptyValue />} · {new Date(t.createdAt).toLocaleDateString()}</p>
                     </td>
                     <td className="px-4 py-2.5 text-right">
                       <span className={`text-xs px-2 py-0.5 rounded-full capitalize ${t.status === "completed" ? "bg-green-500/15 text-green-400" : "bg-red-500/15 text-red-400"}`}>{t.status}</span>
                     </td>
-                    <td className="px-4 py-2.5 text-right text-muted-foreground tabular-nums">{dur !== undefined ? formatDuration(dur) : "—"}</td>
-                    <td className="px-4 py-2.5 text-right text-muted-foreground tabular-nums">{t.inputTokens != null ? fmtTokens(t.inputTokens) : "—"}</td>
-                    <td className="px-4 py-2.5 text-right text-muted-foreground tabular-nums">{t.outputTokens != null ? fmtTokens(t.outputTokens) : "—"}</td>
-                    <td className="px-6 py-2.5 text-right tabular-nums">{t.estimatedCost != null && t.estimatedCost > 0 ? `$${t.estimatedCost.toFixed(5)}` : "—"}</td>
+                    <td className="px-4 py-2.5 text-right text-muted-foreground tabular-nums">{dur !== undefined ? formatDuration(dur) : <EmptyValue />}</td>
+                    <td className="px-4 py-2.5 text-right text-muted-foreground tabular-nums">{t.inputTokens != null ? fmtTokens(t.inputTokens) : <EmptyValue />}</td>
+                    <td className="px-4 py-2.5 text-right text-muted-foreground tabular-nums">{t.outputTokens != null ? fmtTokens(t.outputTokens) : <EmptyValue />}</td>
+                    <td className="px-6 py-2.5 text-right tabular-nums">{t.estimatedCost != null && t.estimatedCost > 0 ? `$${t.estimatedCost.toFixed(5)}` : <EmptyValue />}</td>
                   </tr>
                   );
                 })}

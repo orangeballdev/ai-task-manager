@@ -179,7 +179,7 @@ export function MemoryTab({ agentId, onChanged }: { agentId: string; onChanged?:
         <CardContent className="flex flex-col gap-4 text-sm">
           <SizeMeter memory={memory} />
           <p className="text-muted-foreground">
-            Every cycle starts with the pinned facts and approved learned notes below — nothing else. Task history and logs
+            Every cycle starts with the pinned facts and approved learned notes below, nothing else. Task history and logs
             aren&apos;t memory; the agent looks them up when it needs them. Learned notes have a hard size cap, and a note no
             cycle uses for {memory.expiryDays} days is forgotten (long enough for work that comes round monthly).
           </p>
@@ -219,7 +219,7 @@ export function MemoryTab({ agentId, onChanged }: { agentId: string; onChanged?:
                     busy={busy}
                     onSave={(text) => update({ approve: [{ id: n.id, text }] }, "Edited and saved to memory")}
                     onDelete={() => void update({ delete: [n.id] }, "Discarded")}
-                    meta={fits ? null : "over the cap — delete or shorten notes first"}
+                    meta={fits ? null : "over the cap: delete or shorten notes first"}
                     extra={<Button size="sm" disabled={busy || !fits} onClick={() => void update({ approve: [n.id] }, "Saved to memory")}><Check className="size-4" /> Approve</Button>}
                   />
                 );

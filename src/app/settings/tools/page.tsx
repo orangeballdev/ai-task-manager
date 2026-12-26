@@ -263,7 +263,7 @@ export default function AgentToolsSettingsPage() {
           </CardHeader>
           <CardContent className="flex flex-col gap-5">
             <p className="text-sm text-muted-foreground">
-              Lets agents run <code className="text-xs bg-muted px-1 py-0.5 rounded">gh</code> — for example to open an
+              Lets agents run <code className="text-xs bg-muted px-1 py-0.5 rounded">gh</code>, for example to open an
               issue, comment on a pull request, or check a workflow run.
             </p>
 
@@ -405,7 +405,7 @@ export default function AgentToolsSettingsPage() {
               </div>
               {github.grantedByDefault && !gh.ready && (
                 <p className="text-xs text-amber-500">
-                  Granted by default, but not usable yet — {gh.installed ? "save a token above" : "gh is not installed"}.
+                  Granted by default, but not usable yet: {gh.installed ? "save a token above" : "gh is not installed"}.
                   Tasks will be told the tool is unavailable.
                 </p>
               )}

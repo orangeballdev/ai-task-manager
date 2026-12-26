@@ -36,7 +36,7 @@ const STATUS_META: Record<TeamStageDisplayStatus, { label: string; icon: React.R
   failed: { label: "Failed", icon: <XCircle className="size-4" />, tone: "text-red-500" },
   stopped: { label: "Stopped", icon: <OctagonX className="size-4" />, tone: "text-amber-500" },
   skipped: { label: "Not run", icon: <MinusCircle className="size-4" />, tone: "text-muted-foreground/60" },
-  paused: { label: "Paused — will resume", icon: <PauseCircle className="size-4" />, tone: "text-yellow-500" },
+  paused: { label: "Paused, will resume", icon: <PauseCircle className="size-4" />, tone: "text-yellow-500" },
   interrupted: { label: "Interrupted", icon: <AlertTriangle className="size-4" />, tone: "text-amber-500" },
 };
 
@@ -141,9 +141,9 @@ export function TeamProgressTracker({
   const pct = Math.round((view.completed / view.total) * 100);
 
   let headline: string;
-  if (!view.hasRun) headline = "Not started yet — members will run in this order.";
+  if (!view.hasRun) headline = "Not started yet. Members will run in this order.";
   else if (current) headline = `${current.name} is working (stage ${view.currentIndex! + 1} of ${view.total})`;
-  else if (view.awaitingIndex !== null) headline = `${view.stages[view.awaitingIndex].name} finished — waiting for your approval`;
+  else if (view.awaitingIndex !== null) headline = `${view.stages[view.awaitingIndex].name} finished, waiting for your approval`;
   else if (view.completed === view.total) headline = "All members finished.";
   else {
     const ended = view.stages.find((s) => ["failed", "stopped", "interrupted", "paused"].includes(s.status));
@@ -228,8 +228,8 @@ export function TeamProgressTracker({
                   <p
                     className="text-xs text-muted-foreground mt-0.5 truncate"
                     title={[
-                      `Model: ${stage.runSettings.model ?? "provider default"} — ${stage.runSettings.modelReason}`,
-                      `Effort: ${stage.runSettings.effort ?? "provider default"} — ${stage.runSettings.effortReason}`,
+                      `Model: ${stage.runSettings.model ?? "provider default"} · ${stage.runSettings.modelReason}`,
+                      `Effort: ${stage.runSettings.effort ?? "provider default"} · ${stage.runSettings.effortReason}`,
                       ...stage.runSettings.notes,
                     ].join("\n")}
                   >
@@ -307,8 +307,8 @@ function ApprovalPanel({
         return;
       }
       toast.success(decision === "approve"
-        ? `Approved — ${nextStageName ?? "the next member"} will start shortly`
-        : `Changes requested — ${stageName} will run again`);
+        ? `Approved. ${nextStageName ?? "the next member"} will start shortly`
+        : `Changes requested. ${stageName} will run again`);
       setFeedback("");
       onDecided("pending");
     } catch {
@@ -333,14 +333,14 @@ function ApprovalPanel({
       <div className="max-h-96 overflow-auto rounded border border-border bg-background p-3 text-sm">
         {output?.trim()
           ? <MarkdownContent content={output} />
-          : <p className="text-xs text-muted-foreground">No output was captured for this stage — check the activity log below.</p>}
+          : <p className="text-xs text-muted-foreground">No output was captured for this stage. Check the activity log below.</p>}
       </div>
       <StageFilesList taskId={taskId} stageName={stageName} files={files} omitted={filesOmitted} />
       <Textarea
         rows={3}
         value={feedback}
         onChange={(e) => setFeedback(e.target.value)}
-        placeholder={`Optional notes for ${nextStageName ?? "the next member"} when approving — or, required, the changes you want ${stageName} to make.`}
+        placeholder={`Optional notes for ${nextStageName ?? "the next member"} when approving, or (required) the changes you want ${stageName} to make.`}
         className="text-sm"
       />
       <div className="flex flex-wrap justify-end gap-2">
@@ -434,7 +434,7 @@ function StageFilesList({
             );
           })}
           {omitted > 0 && (
-            <li className="px-2.5 py-1.5 text-xs text-muted-foreground">…and {omitted} more — open the Files view to see them all.</li>
+            <li className="px-2.5 py-1.5 text-xs text-muted-foreground">…and {omitted} more. Open the Files view to see them all.</li>
           )}
         </ul>
       )}

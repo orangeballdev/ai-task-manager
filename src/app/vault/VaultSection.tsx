@@ -17,6 +17,7 @@ import { toast } from "sonner";
 import { confirm } from "@/components/ui/confirm-dialog";
 import { KeyRound, Plus, Trash2, TriangleAlert, X } from "lucide-react";
 import type { PublicSecret, SecretKind } from "@/lib/vault/vault";
+import { EmptyValue } from "@/components/EmptyValue";
 
 interface AccessRow {
   id: string;
@@ -138,7 +139,7 @@ export function VaultSection() {
           <KeyRound className="size-4" /> Vault
         </CardTitle>
         <p className="text-sm text-muted-foreground">
-          API keys and other secrets, encrypted at rest and handed only to the tasks and agents you grant them to — as environment
+          API keys and other secrets, encrypted at rest and handed only to the tasks and agents you grant them to, as environment
           variables, at run time. They&apos;re never put in the prompt, and every log line is scrubbed of them. Values can be replaced but
           never shown again.
         </p>
@@ -167,7 +168,7 @@ export function VaultSection() {
                   {s.description && <p className="text-xs text-muted-foreground">{s.description}</p>}
                   {s.kind === "login" && (
                     <p className="text-xs text-muted-foreground">
-                      {s.username} at {s.origin} — only the browser tool may fill it in (coming soon); never injected.
+                      {s.username} at {s.origin}. Only the browser tool may fill it in (coming soon); never injected.
                     </p>
                   )}
                   <p className="text-xs text-muted-foreground">Last used: {s.lastUsedAt ? new Date(s.lastUsedAt).toLocaleString() : "never"}</p>
@@ -192,7 +193,7 @@ export function VaultSection() {
 
               <div className="flex flex-col gap-2">
                 <div className="text-sm">Granted to</div>
-                {s.grants.length === 0 && <p className="text-xs text-muted-foreground">Nothing yet — no task can use it.</p>}
+                {s.grants.length === 0 && <p className="text-xs text-muted-foreground">Nothing yet: no task can use it.</p>}
                 <div className="flex flex-wrap gap-2">
                   {s.grants.map((gr) => (
                     <span key={gr.id} className="inline-flex items-center gap-1 rounded-md border border-border px-2 py-0.5 touch:py-0 touch:pr-0 text-xs break-all">
@@ -376,7 +377,7 @@ export function VaultSection() {
                             {a.taskTitle ?? a.taskId}
                           </a>
                         ) : (
-                          "—"
+                          <EmptyValue />
                         )}
                       </td>
                       <td className="py-1">

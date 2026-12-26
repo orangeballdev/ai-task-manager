@@ -9,8 +9,8 @@ export default function DocsIndexPage() {
       <div className="flex flex-col gap-2">
         <h1 className="text-3xl font-bold">Documentation</h1>
         <p className="text-muted-foreground">
-          Everything you need to drive the Task Manager from outside the UI — create tasks,
-          kick them off, and pull results back into your own tools — either from code with the
+          Everything you need to drive the Task Manager from outside the UI: create tasks,
+          kick them off, and pull results back into your own tools, either from code with the
           REST API, or by chatting with an AI assistant through the MCP server.
         </p>
       </div>
@@ -25,7 +25,7 @@ export default function DocsIndexPage() {
             </CardHeader>
             <CardContent className="flex flex-col gap-3">
               <p className="text-sm text-muted-foreground">
-                Create a task, start it, and check its results — with copy-pasteable
+                Create a task, start it, and check its results, with copy-pasteable
                 cURL/JS/Python samples and a live &quot;Try it&quot; console you can run
                 right from this site.
               </p>
@@ -64,7 +64,7 @@ export default function DocsIndexPage() {
             <CardContent className="flex flex-col gap-3">
               <p className="text-sm text-muted-foreground">
                 Connect Claude Code, Claude Desktop, Cursor or VS Code and ask questions about
-                your tasks, create and edit them, and review results — from a chat.
+                your tasks, create and edit them, and review results, from a chat.
               </p>
               <span className="inline-flex items-center gap-1 text-sm text-primary">
                 Set up MCP <ArrowRight className="size-3.5" />

@@ -50,7 +50,7 @@ export function ApprovalDecisionsLog({ agentId, taskId, limit = 50, title = "Dec
       {rows === null ? (
         <p className="text-sm text-muted-foreground">Loading…</p>
       ) : rows.length === 0 ? (
-        <p className="text-sm text-muted-foreground">Nothing yet — every request a rule raises, and your decision, is recorded here.</p>
+        <p className="text-sm text-muted-foreground">Nothing yet. Every request a rule raises, and your decision, is recorded here.</p>
       ) : (
         <div className="overflow-x-auto rounded-md border border-border">
           <table className="w-full min-w-[640px] text-left text-sm">

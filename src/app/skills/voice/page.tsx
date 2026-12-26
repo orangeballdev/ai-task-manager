@@ -235,7 +235,7 @@ function SetupTab({ voice, onSaved }: { voice: PublicVoice; onSaved: (v: PublicV
       {step === "samples" && (
         <div className="flex flex-col gap-4">
           <p className="text-sm text-muted-foreground">
-            Paste {MIN_SAMPLES}–{MAX_SAMPLES} things you&apos;ve written and were happy with — emails, posts, support replies. Remove anything private.
+            Paste {MIN_SAMPLES}–{MAX_SAMPLES} things you&apos;ve written and were happy with: emails, posts, support replies. Remove anything private.
           </p>
           {samples.map((s, i) => (
             <div key={i} className="flex flex-col gap-1.5">
@@ -323,7 +323,7 @@ function LearnTab({ onProposed }: { onProposed: () => void }) {
       </div>
       <div className="flex flex-col gap-1.5">
         <Label htmlFor="learn-feedback">Anything to add? (optional)</Label>
-        <Input id="learn-feedback" value={feedback} onChange={(e) => setFeedback(e.target.value)} placeholder="e.g. too stiff — I'd never say 'kindly'" />
+        <Input id="learn-feedback" value={feedback} onChange={(e) => setFeedback(e.target.value)} placeholder="e.g. too stiff, I'd never say 'kindly'" />
       </div>
       {diff && <details className="text-sm"><summary className="cursor-pointer text-muted-foreground">Show the diff</summary><div className="mt-2"><Diff lines={diff} /></div></details>}
       <div>
@@ -397,7 +397,7 @@ function RulesTab({ suggestions, onDecided }: { suggestions: PublicVoiceSuggesti
 
 function HistoryTab({ voice, onRolledBack }: { voice: PublicVoice; onRolledBack: (v: PublicVoice) => void }) {
   const [open, setOpen] = useState<number | null>(null);
-  if (!voice.versions.length) return <Card className="px-4 py-8 text-center text-sm text-muted-foreground">No versions yet — they appear once the skill is saved.</Card>;
+  if (!voice.versions.length) return <Card className="px-4 py-8 text-center text-sm text-muted-foreground">No versions yet. They appear once the skill is saved.</Card>;
 
   async function rollback(version: number) {
     const ok = await confirm({
@@ -511,8 +511,7 @@ export default function VoicePage() {
           {voice && voice.version > 0 && <Badge variant="outline"><History />v{voice.version}</Badge>}
         </div>
         <p className="text-sm text-muted-foreground">
-          A short guide to how you write, kept in the Skills Library. It&apos;s added to tasks that write external communication —
-          emails, blog posts, support replies, social captions — so they sound like you. Tasks labelled <code>external-comms</code> get
+          A short guide to how you write, kept in the Skills Library. It&apos;s added to tasks that write external communication (emails, blog posts, support replies, social captions) so they sound like you. Tasks labelled <code>external-comms</code> get
           it (it&apos;s added automatically when a task looks like one); label a task <code>no-voice</code> to leave it out. Keep it to about a page:
           it rides along on every one of those tasks.
         </p>
@@ -523,7 +522,7 @@ export default function VoicePage() {
           <Switch checked={voice.autoInclude} onCheckedChange={(v) => void toggleAuto(v)} aria-label="Detect external-communication tasks" />
           <div className="text-sm">
             <span className="font-medium">Detect external-communication tasks</span>
-            <span className="text-muted-foreground"> — {voice.autoInclude ? "tasks that look like emails, posts, replies or captions get the voice and the external-comms label." : "only tasks you label external-comms get the voice."}</span>
+            <span className="text-muted-foreground">: {voice.autoInclude ? "tasks that look like emails, posts, replies or captions get the voice and the external-comms label." : "only tasks you label external-comms get the voice."}</span>
           </div>
         </Card>
       )}

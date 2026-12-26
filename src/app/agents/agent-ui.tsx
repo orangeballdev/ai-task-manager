@@ -79,7 +79,7 @@ export function CycleStatusWord({ status }: { status: string }) {
 }
 
 export function formatUsd(n: number | null | undefined): string {
-  if (n === null || n === undefined) return "—";
+  if (n === null || n === undefined) return "n/a";
   return `$${n.toFixed(n !== 0 && n < 1 ? 3 : 2)}`;
 }
 
@@ -92,7 +92,7 @@ export function formatWhen(iso: string | null | undefined): string {
 /** What one cycle is, for the ⓘ next to "cycle" on the Agents pages. */
 export const CYCLE_EXPLAINER =
   "A cycle is one wake of the agent: by its schedule, by a trigger (one of its tasks finishing or failing, a proposal decided) or by Wake now. " +
-  "It reads a short summary of its goal, memory and recent work, and a quick check on the fast model decides whether there's anything to do (unless triage is turned off) — if not, the cycle ends as \"Nothing to do\". " +
+  "It reads a short summary of its goal, memory and recent work, and a quick check on the fast model decides whether there's anything to do (unless triage is turned off); if not, the cycle ends as \"Nothing to do\". " +
   "If there is, one read-only planning run queues up to the agent's max new tasks, or proposals for you to decide. " +
   "The tasks it queues run on their own afterwards and aren't part of the cycle.";
 

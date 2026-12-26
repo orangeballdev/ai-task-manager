@@ -759,7 +759,7 @@ function SmartProviderSettings({ onEnabledChange }: { onEnabledChange?: (enabled
           <li>Prefers CLI providers with credentials expiring soonest (but still valid)</li>
           <li>Falls back to API / OpenAI providers when no CLI provider is suitable</li>
           <li>Skips any provider currently throttled or with expired credentials</li>
-          <li>Never uses a provider marked &quot;excluded from smart pick&quot; below — not even as the default or a fallback — unless a task is pinned to it explicitly</li>
+          <li>Never uses a provider marked &quot;excluded from smart pick&quot; below, not even as the default or a fallback, unless a task is pinned to it explicitly</li>
         </ul>
         <div className="flex items-center gap-3">
           <button
@@ -1249,7 +1249,7 @@ function WorkersSection() {
       <CardContent>
         <p className="text-sm text-muted-foreground mb-3">
           Worker processes (<code className="bg-muted px-1 rounded">npm run worker</code>) and the capabilities each
-          one reports — see <a href="/settings/plugins" className="underline">Settings → Plugins</a> for which
+          one reports. See <a href="/settings/plugins" className="underline">Settings → Plugins</a> for which
           plugins those capabilities unlock.
         </p>
         {workers === null ? (
@@ -1382,10 +1382,10 @@ function AgentDelegationSettings() {
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
         <p className="text-sm text-muted-foreground">
-          Tells the agent it can delegate well-scoped pieces of a task to subagents (Claude Code&apos;s built-in Task tool) instead of doing everything inline, and to pick the cheapest model that can reliably do each subagent&apos;s job &mdash; Haiku for simple/mechanical work, Sonnet by default, Opus reserved for the hardest reasoning. The agent still decides, per task, whether delegating actually helps.
+          Tells the agent it can delegate well-scoped pieces of a task to subagents (Claude Code&apos;s built-in Task tool) instead of doing everything inline, and to pick the cheapest model that can reliably do each subagent&apos;s job: Haiku for simple/mechanical work, Sonnet by default, Opus reserved for the hardest reasoning. The agent still decides, per task, whether delegating actually helps.
         </p>
         <p className="text-xs text-muted-foreground">
-          Only applies to Claude CLI providers &mdash; the Anthropic API and OpenAI providers use a fixed tool set with no subagent support, so this has no effect for tasks that run on them.
+          Only applies to Claude CLI providers. The Anthropic API and OpenAI providers use a fixed tool set with no subagent support, so this has no effect for tasks that run on them.
         </p>
         <div className="flex items-center gap-3">
           <button

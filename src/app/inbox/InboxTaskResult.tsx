@@ -97,7 +97,7 @@ export function TaskResultPanel({ item, large = false, placeholder = false }: { 
             {open ? "Show less" : preview.truncated ? "Show full result" : "Show more"}
           </button>
           {loading ? <span className="text-[12.5px] text-muted-foreground">Loading…</span> : null}
-          {failed && open ? <span className="text-[12.5px] text-muted-foreground">Couldn&apos;t load the rest — open the task to read it all.</span> : null}
+          {failed && open ? <span className="text-[12.5px] text-muted-foreground">Couldn&apos;t load the rest. Open the task to read it all.</span> : null}
         </div>
       ) : null}
     </div>

@@ -135,9 +135,9 @@ export default function McpSettingsPage() {
         <CardContent className="pt-6 flex flex-col gap-2">
           <p className="text-sm text-muted-foreground">
             The MCP server lets AI assistants such as Claude Code, Claude Desktop, Cursor and VS Code work with
-            your tasks — ask questions about them, create and edit them, start or cancel runs, and review results.
+            your tasks: ask questions about them, create and edit them, start or cancel runs, and review results.
             Clients that support OAuth (Claude Code, Claude Desktop, Codex, VS Code, Cursor…) only need the server
-            URL — they open a browser to sign in and you approve them. Others authenticate with an access token
+            URL: they open a browser to sign in and you approve them. Others authenticate with an access token
             created on this page.
           </p>
           <p className="text-sm text-muted-foreground">
@@ -163,7 +163,7 @@ export default function McpSettingsPage() {
           {revealed && (
             <div className="rounded-md border border-amber-500/40 bg-amber-500/10 px-4 py-3 flex flex-col gap-3">
               <p className="text-sm font-medium text-foreground">
-                Save &quot;{revealed.name}&quot; now — it won&apos;t be shown again
+                Save &quot;{revealed.name}&quot; now. It won&apos;t be shown again
               </p>
               <div className="flex gap-2 items-center">
                 <Input readOnly value={revealed.token} className="font-mono text-xs" />
@@ -264,7 +264,7 @@ export default function McpSettingsPage() {
             </div>
           )}
           <p className="text-xs text-muted-foreground">
-            Changing a token&apos;s access applies to the client&apos;s next request — some clients cache the tool
+            Changing a token&apos;s access applies to the client&apos;s next request. Some clients cache the tool
             list, so reconnect them to see newly allowed tools.
           </p>
         </CardContent>

@@ -140,9 +140,9 @@ function DestinationEditor({ dest, index, exportEnabled, globalSignals, onChange
       const data = await res.json() as { ok: boolean; error?: string; results?: SignalTestResult[] };
       if (data.results) setTestResults(data.results);
       if (data.ok && !(exportEnabled && dest.enabled)) {
-        toast.success(`${destinationLabel(dest)} accepted the test data — switch it on to start sending`);
+        toast.success(`${destinationLabel(dest)} accepted the test data. Switch it on to start sending`);
       } else if (data.ok) toast.success(`${destinationLabel(dest)} accepted the test data`);
-      else toast.error(data.error ?? "Some signals failed — see details below");
+      else toast.error(data.error ?? "Some signals failed. See details below");
     } catch {
       toast.error("Test request failed");
     } finally {
@@ -156,7 +156,7 @@ function DestinationEditor({ dest, index, exportEnabled, globalSignals, onChange
         <ToggleRow
           id={`${idp}-enabled`}
           label={dest.name.trim() || dest.endpoint.trim() || `Destination ${index + 1}`}
-          description={dest.enabled ? (exportEnabled ? "Receiving telemetry." : "On, but export is off at the top of the page.") : "Off — nothing is sent here."}
+          description={dest.enabled ? (exportEnabled ? "Receiving telemetry." : "On, but export is off at the top of the page.") : "Off. Nothing is sent here."}
           checked={dest.enabled}
           onChange={() => onCommit({ enabled: !dest.enabled })}
         />
@@ -201,7 +201,7 @@ function DestinationEditor({ dest, index, exportEnabled, globalSignals, onChange
         <p className="text-xs text-muted-foreground">
           {dest.protocol === "grpc"
             ? "The collector's gRPC address, usually port 4317. Use https:// for TLS."
-            : "The base OTLP/HTTP URL, usually port 4318 — /v1/traces, /v1/metrics and /v1/logs are appended automatically."}
+            : "The base OTLP/HTTP URL, usually port 4318; /v1/traces, /v1/metrics and /v1/logs are appended automatically."}
         </p>
       </div>
 
@@ -234,7 +234,7 @@ function DestinationEditor({ dest, index, exportEnabled, globalSignals, onChange
           </>
         )}
         <p className="text-xs text-muted-foreground">
-          Optional, one <code>key=value</code> per line (or comma-separated) — typically an API key
+          Optional, one <code>key=value</code> per line (or comma-separated), typically an API key
           for a hosted backend. Stored like other credentials and never shown again.
         </p>
       </div>
@@ -438,13 +438,13 @@ export default function ObservabilitySettingsPage() {
             Send traces, metrics and logs from the app, worker and integrations processes to one or
             more OTLP-compatible collectors or backends (OpenTelemetry Collector, Grafana, Honeycomb,
             Datadog, Jaeger…). Changes apply to the app immediately and to the worker and
-            integrations within about 30 seconds — no restart needed.
+            integrations within about 30 seconds; no restart needed.
           </p>
           <ToggleRow
             id="otel-enabled"
             label="Export telemetry"
             description={!enabled
-              ? "Off — nothing is sent."
+              ? "Off. Nothing is sent."
               : activeCount === 0
                 ? "On, but no destination is switched on below."
                 : `Exporting to ${activeCount} destination${activeCount === 1 ? "" : "s"}.`}
@@ -461,11 +461,11 @@ export default function ObservabilitySettingsPage() {
         <CardContent className="flex flex-col gap-4">
           <p className="text-sm text-muted-foreground">
             Every destination receives its own copy of the selected signals, so you can feed two
-            platforms at once. Each one exports independently — a slow or unreachable backend
+            platforms at once. Each one exports independently: a slow or unreachable backend
             doesn&apos;t hold up the others.
           </p>
           {destinations.length === 0 && (
-            <p className="text-sm text-muted-foreground italic">No destinations yet — add one to start exporting.</p>
+            <p className="text-sm text-muted-foreground italic">No destinations yet. Add one to start exporting.</p>
           )}
           {destinations.map((dest, index) => (
             <DestinationEditor
@@ -547,14 +547,14 @@ export default function ObservabilitySettingsPage() {
               <ToggleRow
                 id="otel-db-spans"
                 label="Database query spans"
-                description="A span per Prisma query with its SQL (parameters are never included), nested under the task or request that ran it. Background polling isn't traced. Adds many spans per task — every log line is a write."
+                description="A span per Prisma query with its SQL (parameters are never included), nested under the task or request that ran it. Background polling isn't traced. Adds many spans per task: every log line is a write."
                 checked={on(K.dbSpans)}
                 onChange={() => toggle(K.dbSpans)}
               />
               <ToggleRow
                 id="otel-tool-arguments"
                 label="Record tool call arguments"
-                description="Add what each agent tool call was asked to do to its execute_tool span (gen_ai.tool.call.arguments): the Bash command and its description, file paths, search patterns, URLs. File contents, edits and tool output are never recorded. Values that look like secrets (tokens, passwords, keys, credentials in URLs) are masked, but that is best effort — leave this off if commands may contain secrets in other forms. Takes effect on the next tool call."
+                description="Add what each agent tool call was asked to do to its execute_tool span (gen_ai.tool.call.arguments): the Bash command and its description, file paths, search patterns, URLs. File contents, edits and tool output are never recorded. Values that look like secrets (tokens, passwords, keys, credentials in URLs) are masked, but that is best effort. Leave this off if commands may contain secrets in other forms. Takes effect on the next tool call."
                 checked={on(K.toolArguments)}
                 onChange={() => toggle(K.toolArguments)}
               />
@@ -613,7 +613,7 @@ export default function ObservabilitySettingsPage() {
             <ToggleRow
               id="otel-chat-content"
               label="Record chat content"
-              description="The in-app chat is traced as an invoke_agent assistant span per turn with chat and execute_tool children, and counted in ctm.chat.* metrics, all tagged ctm.source=chat — but by default only with counts, token usage, cost, durations, tool names and outcomes. Turn this on to also record the chat's prompts (needs Record prompts) and each chat tool call's arguments (gen_ai.tool.call.arguments). Values that look like secrets are masked (best effort). Takes effect on the next message."
+              description="The in-app chat is traced as an invoke_agent assistant span per turn with chat and execute_tool children, and counted in ctm.chat.* metrics, all tagged ctm.source=chat, but by default only with counts, token usage, cost, durations, tool names and outcomes. Turn this on to also record the chat's prompts (needs Record prompts) and each chat tool call's arguments (gen_ai.tool.call.arguments). Values that look like secrets are masked (best effort). Takes effect on the next message."
               checked={on(K.chatContent)}
               onChange={() => toggle(K.chatContent)}
             />

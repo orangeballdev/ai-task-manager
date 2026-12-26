@@ -560,7 +560,7 @@ export default function SkillsPage() {
     }
     await loadRepos();
     if (!editing) {
-      toast.success("Repository added — syncing now");
+      toast.success("Repository added, syncing now");
       void handleSync(r.data as unknown as SkillRepo);
     } else toast.success("Repository saved");
     return true;
@@ -617,7 +617,7 @@ export default function SkillsPage() {
           <div className="min-w-0 flex-1 basis-60">
             <h2 className="font-semibold">Watched repositories</h2>
             <p className="text-xs text-muted-foreground">
-              Pulled on their interval and on &ldquo;Sync now&rdquo;. Skills from a repository are read-only here — edit the file and commit.
+              Pulled on their interval and on &ldquo;Sync now&rdquo;. Skills from a repository are read-only here: edit the file and commit.
             </p>
           </div>
           <Button size="sm" variant="outline" className="shrink-0" onClick={() => setRepoDialog((d) => ({ open: true, repo: null, key: d.key + 1 }))}>

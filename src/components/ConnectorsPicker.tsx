@@ -50,8 +50,8 @@ export function ConnectorsPicker({ value, onChange }: ConnectorsPickerProps) {
           let status: React.ReactNode = null;
           if (connected === null) status = null;
           else if (!c) status = <span>not connected</span>;
-          else if (c.status === "expired") status = <span className="text-amber-500">sign-in expired — reconnect</span>;
-          else if (c.status === "error") status = <span className="text-amber-500">error — test it in Settings</span>;
+          else if (c.status === "expired") status = <span className="text-amber-500">sign-in expired: reconnect</span>;
+          else if (c.status === "error") status = <span className="text-amber-500">error: test it in Settings</span>;
           else status = <span>{c.accountLabel ? `${c.accountLabel} · ` : ""}{writes.length ? `write: ${writes.join(", ")}` : "read-only"}</span>;
           return (
             <label key={type.id} className="flex items-start gap-2.5 rounded-md border border-border px-3 py-2 cursor-pointer">
@@ -67,7 +67,7 @@ export function ConnectorsPicker({ value, onChange }: ConnectorsPickerProps) {
                 {checked && connected !== null && (!c || c.status !== "connected") && (
                   <p className="mt-1 flex items-center gap-1 text-xs text-amber-500">
                     <TriangleAlert className="size-3" />
-                    Not usable yet —{" "}
+                    Not usable yet:{" "}
                     <Link href="/vault" className="underline">connect it on the Connectors &amp; Vault page</Link>
                     , otherwise the agent is told it&apos;s unavailable.
                   </p>

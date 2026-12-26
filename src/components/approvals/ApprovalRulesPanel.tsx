@@ -104,7 +104,7 @@ function ConversionNotice() {
         <p className="flex items-start gap-1.5 font-medium text-foreground">
           <Info className="mt-px size-3.5 shrink-0" />
           Repository rules were removed. Each one that asked for approval is now a rule on every agent working in that repository, plus a
-          global rule so tasks no agent owns stay protected — review the global rules below and narrow or delete any that are too broad.
+          global rule so tasks no agent owns stay protected. Review the global rules below and narrow or delete any that are too broad.
         </p>
         <Button size="icon" variant="ghost" className="size-6 shrink-0" aria-label="Dismiss" onClick={() => void dismiss()}><X className="size-3.5" /></Button>
       </div>
@@ -177,7 +177,7 @@ export function ApprovalRulesPanel({ scope, agentId }: { scope: RuleScope; agent
         <h3 className="flex items-center gap-1.5 text-sm font-semibold"><ShieldCheck className="size-4" /> Approval rules</h3>
         <p className="text-xs text-muted-foreground">
           Risky actions on {where} wait in your <Link href="/inbox" className="underline">Inbox</Link> until you approve them. The most
-          specific rule wins: an agent rule beats a global one — so an <em>Allowed</em> rule on an agent exempts its tasks from a
+          specific rule wins: an agent rule beats a global one, so an <em>Allowed</em> rule on an agent exempts its tasks from a
           global <em>Needs approval</em> rule.
         </p>
       </div>
@@ -238,7 +238,7 @@ export function ApprovalRulesPanel({ scope, agentId }: { scope: RuleScope; agent
             <div className="flex flex-col gap-1.5">
               <Label className="text-xs" htmlFor="rule-branches">Branches</Label>
               <Input id="rule-branches" className="h-9 sm:h-8" value={draft.branches} onChange={(e) => setDraft({ ...draft, branches: e.target.value })} placeholder="main, master, release/*" />
-              <p className="text-xs text-muted-foreground">Comma-separated; <code>*</code> matches anything. Tasks that open a pull request aren&apos;t affected — only direct pushes.</p>
+              <p className="text-xs text-muted-foreground">Comma-separated; <code>*</code> matches anything. Tasks that open a pull request aren&apos;t affected, only direct pushes are.</p>
             </div>
           )}
           {draft.action === "cost_over" && (
@@ -275,7 +275,7 @@ export function ApprovalRulesPanel({ scope, agentId }: { scope: RuleScope; agent
           )}
           <div className="flex flex-col gap-1.5">
             <Label className="text-xs" htmlFor="rule-note">Note (optional)</Label>
-            <Input id="rule-note" className="h-9 sm:h-8" value={draft.note} maxLength={500} onChange={(e) => setDraft({ ...draft, note: e.target.value })} placeholder="Why this rule exists — shown with every request" />
+            <Input id="rule-note" className="h-9 sm:h-8" value={draft.note} maxLength={500} onChange={(e) => setDraft({ ...draft, note: e.target.value })} placeholder="Why this rule exists (shown with every request)" />
           </div>
           <div className="flex gap-2">
             <Button size="sm" disabled={busy} onClick={() => void save()}>{draft.id ? "Save rule" : "Add rule"}</Button>

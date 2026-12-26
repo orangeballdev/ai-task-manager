@@ -9,6 +9,7 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Badge } from "@/components/ui/badge";
 import { confirm } from "@/components/ui/confirm-dialog";
+import { EmptyValue } from "@/components/EmptyValue";
 import { SignInProvidersCard } from "../_components/SignInProvidersCard";
 
 interface UserRow {
@@ -128,7 +129,7 @@ export default function SecuritySettingsPage() {
       const ok = await confirm({
         title: "Turn off required sign-in?",
         description:
-          "Anyone who can reach this instance will be able to use it — see and change tasks, settings and stored credentials — without signing in.",
+          "Anyone who can reach this instance will be able to use it (see and change tasks, settings and stored credentials) without signing in.",
         confirmLabel: "Turn off",
         variant: "destructive",
       });
@@ -226,7 +227,7 @@ export default function SecuritySettingsPage() {
             <Label htmlFor="signupsToggle">Allow new accounts to be created at /signup</Label>
             <p className="text-sm text-muted-foreground">
               Every account can see and change everything on this instance, so leave this off unless you&apos;re
-              adding someone — then turn it off again once they&apos;ve signed up.
+              adding someone, then turn it off again once they&apos;ve signed up.
             </p>
           </div>
         </CardContent>
@@ -299,10 +300,10 @@ export default function SecuritySettingsPage() {
                         </span>
                       )}
                     </td>
-                    <td className="px-3 py-1.5 whitespace-nowrap">{e.email ?? "—"}</td>
-                    <td className="px-3 py-1.5 whitespace-nowrap font-mono text-xs">{e.ip ?? "—"}</td>
+                    <td className="px-3 py-1.5 whitespace-nowrap">{e.email ?? <EmptyValue />}</td>
+                    <td className="px-3 py-1.5 whitespace-nowrap font-mono text-xs">{e.ip ?? <EmptyValue />}</td>
                     <td className="px-3 py-1.5 max-w-xs truncate text-xs text-muted-foreground" title={e.userAgent ?? undefined}>
-                      {e.userAgent ?? "—"}
+                      {e.userAgent ?? <EmptyValue />}
                     </td>
                   </tr>
                 ))}

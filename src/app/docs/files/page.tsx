@@ -2,7 +2,7 @@ import Link from "next/link";
 import { Prose, ProseList, ProseTable } from "@/components/docs/Prose";
 import { FILES_DOC as d } from "@/lib/docs-content/files";
 
-export const metadata = { title: "Files — Docs" };
+export const metadata = { title: "Files · Docs" };
 
 // All text comes from src/lib/docs-content/files.ts, which also feeds the MCP get_docs
 // tool — edit it there, not here.

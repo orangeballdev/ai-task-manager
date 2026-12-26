@@ -1056,7 +1056,7 @@ export function ChatApp() {
       onStop={() => void stop()}
       busy={busy}
       autoFocus
-      placeholder={empty ? "How can I help you today?" : busy ? "Queue a message — it's sent when the reply finishes…" : "Reply…"}
+      placeholder={empty ? "How can I help you today?" : busy ? "Queue a message. It's sent when the reply finishes…" : "Reply…"}
       footer={
         <ChatModelPicker {...pickerProps} disabled={busy} />
       }
@@ -1194,7 +1194,7 @@ export function ChatApp() {
               <PendingSendHint hint={sendHint} />
               {composer}
               <p className="mt-2 min-w-0 text-center text-[11px] text-pretty break-words text-muted-foreground" data-testid="chat-disclaimer">
-                The assistant acts on your behalf and can make mistakes — check what it prepares before approving.
+                The assistant acts on your behalf and can make mistakes. Check what it prepares before approving.
               </p>
             </div>
           </>

@@ -519,7 +519,7 @@ export const SETTINGS_INDEX: SettingsIndexEntry[] = [
     href: "/settings/data",
     section: "Data",
     anchor: "automatic-cleanup",
-    description: "Automatically remove old tasks and workspaces — all finished tasks or Done tasks only.",
+    description: "Automatically remove old tasks and workspaces: all finished tasks or Done tasks only.",
     keywords: ["cleanup", "auto", "prune", "workspaces", "retention", "done"],
   },
   {

@@ -13,7 +13,7 @@ const METHOD_COLOR: Record<string, string> = {
   DELETE: "bg-red-500/15 text-red-400",
 };
 
-export const metadata = { title: "API Reference — Docs" };
+export const metadata = { title: "API Reference · Docs" };
 
 // Overview text lives in src/lib/docs-content/api.ts (shared with the MCP get_docs tool);
 // the endpoints come from API_ENDPOINTS.

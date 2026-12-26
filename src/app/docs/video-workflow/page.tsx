@@ -6,7 +6,7 @@ import { VIDEO_WORKFLOW_DOC as d } from "@/lib/docs-content/video-workflow";
 import { prisma } from "@/lib/db";
 import { getEnabledPlugins } from "@/lib/workload-settings";
 
-export const metadata = { title: "Video workflow — Docs" };
+export const metadata = { title: "Video workflow · Docs" };
 export const dynamic = "force-dynamic";
 
 // All text comes from src/lib/docs-content/video-workflow.ts, which also feeds the MCP

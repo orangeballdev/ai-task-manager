@@ -378,7 +378,7 @@ function SlackBotCard() {
               </p>
               {pinnedUnavailable && (
                 <p className="text-xs text-amber-500">
-                  This provider is disabled or no longer exists — the bot is currently replying with
+                  This provider is disabled or no longer exists. The bot is currently replying with
                   another enabled provider.
                 </p>
               )}
@@ -692,7 +692,7 @@ function EmailIntegrationCard() {
           </div>
 
           <p className="text-xs text-muted-foreground border-t border-border pt-4">
-            Emailed tasks run with the platform&apos;s default AI provider — configure that under{" "}
+            Emailed tasks run with the platform&apos;s default AI provider. Configure that under{" "}
             <a href="/settings/ai#ai-providers" className="underline hover:text-foreground">Settings → AI Providers</a>.
           </p>
 

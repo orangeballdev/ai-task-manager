@@ -32,6 +32,7 @@ import {
   type ScheduleSortColumn,
 } from "@/lib/schedule-list";
 import type { ScheduleTemplate } from "@/lib/recurring-schedules-store";
+import { EmptyValue } from "@/components/EmptyValue";
 
 export interface ScheduleRowActions {
   onToggle: (id: string, enabled: boolean) => void;
@@ -74,7 +75,7 @@ function NextRunText({ t, next, timeZone, now }: { t: ScheduleTemplate; next: Da
   if (hasReachedRunLimit(t)) {
     return <span className="text-status-needs" title={`Run limit reached (${formatRunUsage(t)}). Edit the task to raise the limit.`}>Limit reached</span>;
   }
-  if (!next) return <span className="text-muted-foreground" title="The schedule can't be read">—</span>;
+  if (!next) return <span className="text-muted-foreground" title="The schedule can't be read"><EmptyValue label="The schedule can't be read" /></span>;
   return (
     <time dateTime={next.toISOString()} title={formatExactTime(next, timeZone)} className="tabular-nums">
       {formatNextRun(next, now)}

@@ -50,6 +50,7 @@ import {
   useTableGroupRaw,
   useTableSortRaw,
 } from "@/lib/use-layout-preferences";
+import { EmptyValue } from "@/components/EmptyValue";
 
 const GROUP_LABELS: Record<TableGroup, string> = { none: "None", repo: "Repo", status: "Status", priority: "Priority" };
 
@@ -95,7 +96,7 @@ function Cell({ task, column, pinned, queuePosition }: { task: Task; column: Tab
       );
     case "repo":
       return task.repos.length === 0 ? (
-        <span className="text-muted-foreground/50">—</span>
+        <span className="text-muted-foreground/50"><EmptyValue /></span>
       ) : (
         <span className="flex flex-col gap-0.5 min-w-0">
           {task.repos.map((r) => (
@@ -123,7 +124,7 @@ function Cell({ task, column, pinned, queuePosition }: { task: Task; column: Tab
         : <PriorityBadge priority={task.priority} />;
     case "labels": {
       const labels = taskLabels(task);
-      if (labels.length === 0) return <span className="text-muted-foreground/50">—</span>;
+      if (labels.length === 0) return <span className="text-muted-foreground/50"><EmptyValue /></span>;
       return (
         <span className="flex flex-wrap gap-1">
           {labels.map((l) => (
@@ -138,11 +139,11 @@ function Cell({ task, column, pinned, queuePosition }: { task: Task; column: Tab
     case "workload":
       return <span className="text-xs text-muted-foreground">{workloadBadge(task.workload) ?? "Coding"}</span>;
     case "provider":
-      return <span className="text-xs text-muted-foreground truncate block">{task.aiProvider?.name ?? "—"}</span>;
+      return <span className="text-xs text-muted-foreground truncate block">{task.aiProvider?.name ?? <EmptyValue />}</span>;
     case "cost":
       return (
         <span className="text-xs text-muted-foreground tabular-nums">
-          {task.estimatedCost != null && task.estimatedCost > 0 ? formatCost(task.estimatedCost) : "—"}
+          {task.estimatedCost != null && task.estimatedCost > 0 ? formatCost(task.estimatedCost) : <EmptyValue />}
         </span>
       );
     case "created":

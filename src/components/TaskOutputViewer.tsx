@@ -190,7 +190,7 @@ export function TaskOutputViewer({
           />
         </div>
         {listing?.truncated && (
-          <p className="text-xs text-muted-foreground">Only the first {files.length} files are listed — browse the workspace for the rest.</p>
+          <p className="text-xs text-muted-foreground">Only the first {files.length} files are listed. Browse the workspace for the rest.</p>
         )}
 
         {selected && (

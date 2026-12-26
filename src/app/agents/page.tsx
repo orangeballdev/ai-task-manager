@@ -58,7 +58,7 @@ export default function AgentsPage() {
           <h1 className="text-2xl font-semibold">Agents</h1>
           <p className="text-sm text-muted-foreground">
             An agent works toward a goal on a schedule. Each wake is one short cycle <InfoTip text={CYCLE_EXPLAINER} label="What is a cycle?" />: a cheap
-            check for work, then — only if there is some — a planning run that queues up to a few tasks it owns, or proposals for you
+            check for work, then, only if there is some, a planning run that queues up to a few tasks it owns, or proposals for you
             to decide. Optional token limits are hard: when one runs out the agent stops and shows as blocked.
           </p>
         </div>

@@ -5,6 +5,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { LocalDateTime } from "@/components/LocalDateTime";
 import { findPricing, formatCost, formatTokens, isSubscriptionProvider, usageCost } from "@/lib/token-cost";
 import type { CustomPricing } from "@/lib/custom-pricing";
+import { EmptyValue } from "@/components/EmptyValue";
 
 interface TokenData {
   /** Uncached input tokens; cache reads/writes are separate. */
@@ -218,7 +219,7 @@ export function LiveTokenUsage({
               hint="Based on API pricing"
             />
           ) : subscription && cliModelKnown === false && model != null ? (
-            <StatBox label="Est. cost" value={<span className="text-muted-foreground">—</span>} hint="Pricing not available" />
+            <StatBox label="Est. cost" value={<span className="text-muted-foreground"><EmptyValue /></span>} hint="Pricing not available" />
           ) : null}
         </div>
         {hasRetryInfo && (

@@ -2,6 +2,7 @@
 
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid, Legend } from "recharts";
 import type { ApiKeySpendRow, DailySpendRow, SourceTotals } from "@/lib/token-spend";
+import { EmptyValue } from "@/components/EmptyValue";
 
 interface DailyRow {
   date: string;
@@ -121,7 +122,7 @@ export function LabelBreakdownTable({ data }: { data: LabelBreakdownRow[] }) {
                 <td className="px-4 py-2.5 text-right tabular-nums text-red-400">{row.failed}</td>
                 {hasCost && (
                   <td className="px-4 py-2.5 text-right tabular-nums text-muted-foreground">
-                    {row.cost > 0 ? `$${row.cost.toFixed(4)}` : "—"}
+                    {row.cost > 0 ? `$${row.cost.toFixed(4)}` : <EmptyValue />}
                   </td>
                 )}
                 <td className="px-4 py-2.5">
@@ -198,7 +199,7 @@ export const SOURCE_COLORS = { tasks: "#E8865A", gateway: "#a78bfa", chat: "#34d
 const SOURCE_UNITS = { tasks: ["task", "tasks"], gateway: ["request", "requests"], chat: ["model call", "model calls"] } as const;
 
 function fmtCost(n: number) {
-  if (n <= 0) return "—";
+  if (n <= 0) return "n/a";
   if (n < 0.01) return `$${n.toFixed(5)}`;
   if (n < 1) return `$${n.toFixed(4)}`;
   return `$${n.toFixed(2)}`;
@@ -226,7 +227,7 @@ export function SourceSplitBar({ sources }: { sources: SourceTotals[] }) {
             <div className="flex items-center gap-2 text-xs text-muted-foreground uppercase tracking-wide">
               <span className="inline-block w-2.5 h-2.5 rounded-sm" style={{ background: SOURCE_COLORS[s.source] }} />
               {s.label}
-              <span className="ml-auto tabular-nums normal-case">{total > 0 ? `${(s.share * 100).toFixed(1)}%` : "—"}</span>
+              <span className="ml-auto tabular-nums normal-case">{total > 0 ? `${(s.share * 100).toFixed(1)}%` : <EmptyValue />}</span>
             </div>
             <p className="text-xl font-bold mt-1 tabular-nums">{fmt(s.tokens)} <span className="text-sm font-normal text-muted-foreground">tokens</span></p>
             <p className="text-xs text-muted-foreground mt-0.5 tabular-nums">
@@ -293,7 +294,7 @@ export function ApiKeySpendTable({ data }: { data: ApiKeySpendRow[] }) {
               {hasCache && (
                 <td className="px-4 py-2.5 text-right tabular-nums text-muted-foreground">{fmt(r.cacheReadTokens)} / {fmt(r.cacheCreationTokens)}</td>
               )}
-              <td className="px-4 py-2.5 text-right tabular-nums">{fmtCost(r.cost)}</td>
+              <td className="px-4 py-2.5 text-right tabular-nums">{r.cost > 0 ? fmtCost(r.cost) : <EmptyValue />}</td>
             </tr>
           ))}
         </tbody>
