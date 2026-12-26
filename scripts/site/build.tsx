@@ -366,7 +366,7 @@ function releaseCompose(): string {
     `# Generated from ${GITHUB_URL}/blob/main/docker-compose.yml by scripts/site/build.tsx.`,
     `# Env: AI_TASK_MANAGER_PORT (default 3000), AI_TASK_MANAGER_TAG (default latest),`,
     `# AI_TASK_MANAGER_PLUGINS (default none; e.g. video to start with the optional`,
-    `# video-editing plugin on — download its tools in Settings -> Plugins).`,
+    `# video-editing plugin on; download its tools in Settings -> Plugins).`,
     body,
   ].join("\n");
 }

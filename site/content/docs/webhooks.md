@@ -1,6 +1,6 @@
 ---
 title: Webhooks
-description: Let GitHub, Sentry, CI or any script hand an event to the Chat assistant, which decides what to do with it — write a task, fan out over repos, start it — without anyone watching.
+description: Let GitHub, Sentry, CI or any script hand an event to the Chat assistant, which decides what to do with it (write a task, fan out over repos, start it) without anyone watching.
 ---
 
 # Webhooks

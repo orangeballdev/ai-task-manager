@@ -317,10 +317,10 @@ async function main() {
   const plan = [
     "## Plan: saved searches on the orders page",
     "",
-    "1. **Schema** — add `SavedSearch` (userId, name, query JSON) with a migration.",
-    "2. **API** — `GET/POST/DELETE /api/saved-searches`, scoped to the signed-in user.",
-    "3. **UI** — a \"Save search\" button next to the filters and a dropdown of saved searches.",
-    "4. **Tests** — route tests for ownership checks; a component test for the dropdown.",
+    "1. **Schema**: add `SavedSearch` (userId, name, query JSON) with a migration.",
+    "2. **API**: `GET/POST/DELETE /api/saved-searches`, scoped to the signed-in user.",
+    "3. **UI**: a \"Save search\" button next to the filters and a dropdown of saved searches.",
+    "4. **Tests**: route tests for ownership checks; a component test for the dropdown.",
     "",
     "Risk: the filter state lives in the URL, so saved searches store the query string as-is.",
   ].join("\n");
@@ -352,7 +352,7 @@ async function main() {
       { agoMs: 48 * MIN, content: "Cloned acme/web-app (main) and acme/api (main) into the workspace" },
       { agoMs: 48 * MIN, content: "Running team \"Feature squad\": Planner → Coder → Tester → Reviewer" },
       { agoMs: 47 * MIN, member: "Planner", content: "Reading src/app/orders/page.tsx and the filter hooks" },
-      { agoMs: 45 * MIN, member: "Planner", content: "Tool: Grep \"useOrderFilters\" — 6 matches" },
+      { agoMs: 45 * MIN, member: "Planner", content: "Tool: Grep \"useOrderFilters\": 6 matches" },
       { agoMs: 42 * MIN, member: "Planner", content: "Plan written: 4 steps, touches 2 repos" },
       { agoMs: 41 * MIN, member: "Planner", level: "system", content: "Waiting for approval before Coder runs" },
       { agoMs: 30 * MIN, level: "system", content: "Plan approved by Alex Rivera: \"Looks good. Keep the dropdown keyboard-accessible.\"" },
@@ -361,7 +361,7 @@ async function main() {
       { agoMs: 21 * MIN, member: "Coder", content: "Created api/src/routes/saved-searches.ts (GET, POST, DELETE)" },
       { agoMs: 14 * MIN, member: "Coder", content: "Created web-app/src/components/SavedSearchMenu.tsx" },
       { agoMs: 6 * MIN, member: "Coder", content: "Wiring the menu into OrdersFilters with arrow-key navigation" },
-      { agoMs: 2 * MIN, member: "Coder", content: "Tool: Bash npm run typecheck — no errors" },
+      { agoMs: 2 * MIN, member: "Coder", content: "Tool: Bash npm run typecheck: no errors" },
       { agoMs: 1 * MIN, member: "Coder", content: "Updating the orders page snapshot" },
     ],
   });

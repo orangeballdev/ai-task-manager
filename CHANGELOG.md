@@ -286,7 +286,7 @@ Agents can now be fully managed from an AI assistant or a script. Pause and resu
 
 ## 2026-12-21 · Approval rules: you decide on risky actions
 
-Set rules that make risky actions wait for you — pushing straight to main, posting publicly, sending an email or support reply, running a task estimated over a dollar amount, or using a stored secret. When a rule applies, the task pauses and your Inbox says exactly what will happen and why; approve and it carries on, reject with a reason and the agent gets it.
+Set rules that make risky actions wait for you: pushing straight to main, posting publicly, sending an email or support reply, running a task estimated over a dollar amount, or using a stored secret. When a rule applies, the task pauses and your Inbox says exactly what will happen and why; approve and it carries on, reject with a reason and the agent gets it.
 
 - Rules can be global (Settings → Rules & Permissions), per repository or per agent (their Rules & Permissions tabs). The most specific rule wins, so a repository or agent can be exempted from a global rule.
 - An approval covers exactly what you saw: the same email, the same post, the next push. An approved push goes out as-is without running the agent again.
@@ -386,7 +386,7 @@ When you ask for the same kind of change on three different tasks, it's offered 
 
 ## 2026-12-20 · Agents learn how you like PRs, commits and summaries
 
-Agents now remember your style — "use conventional commits", "keep the summary to three bullets", "no emoji" — learned from your feedback, and apply it to every later task in every repo, so you stop correcting the same formatting.
+Agents now remember your style ("use conventional commits", "keep the summary to three bullets", "no emoji"), learned from your feedback, and apply it to every later task in every repo, so you stop correcting the same formatting.
 
 - Learned in the background only when your review feedback or a message is about style, when you tell the assistant a preference, or when you edit a PR title or description the agent wrote. Code feedback is ignored and costs nothing.
 - A small profile of at most 15 preferences: a newer one replaces an older one it conflicts with. Each task gets only the relevant ones (commit and PR preferences only when it pushes code), in about 200 tokens at most.
@@ -394,7 +394,7 @@ Agents now remember your style — "use conventional commits", "keep the summary
 
 ## 2026-12-20 · Repo memory: agents learn from your reviews
 
-Agents now remember short lessons about each repository — "run pnpm lint before committing", "the UI uses shadcn, don't add MUI" — learned from your reviews, and later tasks on that repo get the relevant ones automatically, so you stop repeating the same feedback.
+Agents now remember short lessons about each repository ("run pnpm lint before committing", "the UI uses shadcn, don't add MUI"), learned from your reviews, and later tasks on that repo get the relevant ones automatically, so you stop repeating the same feedback.
 
 - Lessons are learned in the background only when a review requests changes, when work is approved after changes, or when a failed task is fixed, using the cheapest model on a small input.
 - Each task gets at most a small, configurable token budget of lessons (default 400 tokens, Settings → AI). Each task's page shows how many lesson tokens it used and what the learning cost.
@@ -402,7 +402,7 @@ Agents now remember short lessons about each repository — "run pnpm lint befor
 
 ## 2026-12-20 · Connect Gmail, Google Calendar, Google Drive and Notion
 
-Agents can now work with your own accounts: connect Gmail, Google Calendar, Google Drive and Notion in Settings → Connectors, pick which ones a task may use, and agents can search and read your mail, events, files and pages — handy for research digests, competitor monitoring and weekly reports.
+Agents can now work with your own accounts: connect Gmail, Google Calendar, Google Drive and Notion in Settings → Connectors, pick which ones a task may use, and agents can search and read your mail, events, files and pages. Handy for research digests, competitor monitoring and weekly reports.
 
 - Read-only by default. Creating drafts, sending email, adding calendar events, uploading to Drive and editing Notion pages each need their own opt-in.
 - Choose connectors per task in the form, the REST API or MCP (`connectors`), with defaults per workload and per saved repository.
@@ -422,7 +422,7 @@ Tasks that write files now show an Output files panel beside the task details, s
 Claude subscription usage in Provider Health now stays up to date far more reliably: the app checks Anthropic's usage service much less often, backs off properly when it's told to slow down, and shows each connection's own "updated 4 min ago · next update in 3 min" line instead of a rate-limit error.
 
 - Figures that are only a few minutes old are no longer flagged; an amber note appears only when they're genuinely out of date, with when the next attempt will be made.
-- Each connection also shows the tokens and estimated cost its tasks used in the last 5 hours and 7 days, as recorded by the app — useful numbers even when the usage service is unavailable.
+- Each connection also shows the tokens and estimated cost its tasks used in the last 5 hours and 7 days, as recorded by the app, so there are useful numbers even when the usage service is unavailable.
 
 ## 2026-12-20 · Manage your chat history
 
@@ -592,7 +592,7 @@ Turn on the new GitHub, GitLab or Bitbucket integration, list the repositories t
 
 ## 2026-12-10 · Build and edit agent teams from MCP and the API
 
-AI assistants and scripts can now create and edit agent teams without opening the Teams page: set up a whole pipeline — say Selects, Editor and Grader for video, with an approval gate after the first stage — in one request, then change a stage's instructions, reorder the stages or delete the team.
+AI assistants and scripts can now create and edit agent teams without opening the Teams page: set up a whole pipeline (say Selects, Editor and Grader for video, with an approval gate after the first stage) in one request, then change a stage's instructions, reorder the stages or delete the team.
 
 - New MCP tools: `get_team`, `create_team`, `update_team`, `delete_team`, `add_team_member`, `update_team_member`, `remove_team_member` and `reorder_team_members`. `list_teams` now includes member ids.
 - New REST endpoints under `/api/v1/teams`, using your API key.
@@ -601,14 +601,14 @@ AI assistants and scripts can now create and edit agent teams without opening th
 
 ## 2026-12-10 · MCP-created tasks use your repository defaults
 
-Tasks created by an AI assistant over MCP now pick up every default saved for the repository on the Repositories page — priority, effort, model, provider, labels, budgets, team, follow-up validation task, subtasks and what happens when the task completes — for anything the assistant didn't specify. Previously only the branch, team and "after task completes" choice carried over, so, for example, tasks on a repo saved as low priority were created as normal priority. The same fix applies to tasks created through the public REST API (`POST /api/v1/tasks`).
+Tasks created by an AI assistant over MCP now pick up every default saved for the repository on the Repositories page (priority, effort, model, provider, labels, budgets, team, follow-up validation task, subtasks and what happens when the task completes) for anything the assistant didn't specify. Previously only the branch, team and "after task completes" choice carried over, so, for example, tasks on a repo saved as low priority were created as normal priority. The same fix applies to tasks created through the public REST API (`POST /api/v1/tasks`).
 
 - Anything the assistant does specify still wins. Passing an empty `teamId` runs the task as a single agent even when the repo has a default team.
 - See the [MCP server guide](/docs/mcp).
 
 ## 2026-12-10 · Browse Files and check plugins from MCP
 
-AI assistants connected over MCP can now look through the whole Files section — task outputs, your own folders, Agent tools and the Library — find a file by name, read text files and download anything they find. They can also tell you whether a workload such as Video is ready to run and which tools it's still missing.
+AI assistants connected over MCP can now look through the whole Files section (task outputs, your own folders, Agent tools and the Library), find a file by name, read text files and download anything they find. They can also tell you whether a workload such as Video is ready to run and which tools it's still missing.
 
 - New read-only tools: `list_files`, `search_files`, `get_file_info`, `read_file`, `list_agent_tools` and `get_plugin_status`.
 - Library files show their description, the workloads they're offered to and who saved them.
@@ -786,7 +786,7 @@ Ask a task to keep something for future work, such as a clone of your voice, a t
 
 ## 2026-12-01 · Tasks find files in your Files section
 
-A task that mentions one of your files — say `Ai reference/reference_v2.m4a` — now gets it even if you didn't attach it. The agent receives files you name by their Files path, with or without the `files/` prefix, and can look up and fetch any other file from your Files section while it works instead of reporting it missing.
+A task that mentions one of your files (say `Ai reference/reference_v2.m4a`) now gets it even if you didn't attach it. The agent receives files you name by their Files path, with or without the `files/` prefix, and can look up and fetch any other file from your Files section while it works instead of reporting it missing.
 
 - Paths written the way they appear in Files are copied into the task's workspace before the agent starts.
 - The agent sees a list of your files and can fetch the one a task only describes ("my reference recording").
@@ -878,7 +878,7 @@ Tasks aren't just for code any more: choose a workload (Coding, General, Design 
 
 - **Workload plugins.** Coding and General are always on. Design is on by default. Video is optional and off unless you turn it on in **Settings → Plugins**, which shows whether a worker can run each one and the exact steps if it can't. Turning a plugin off hides it everywhere and never touches existing tasks.
 - **Design.** Pick a fidelity and number of variants, attach a repo read-only so it matches your UI, and review the mockups live in the Files section. **Implement this design** turns a finished design into a coding task with the mockups attached.
-- **Video.** Edit footage into a rendered cut, a Premiere/Final Cut timeline, subtitles, graphics, YouTube metadata and thumbnails: describe what you want, add creative notes, and upload footage from your computer or pick it from a bucket — or skip the footage and have it make a video from scratch, such as an animated intro or explainer. Play the results inline and approve or request changes one file at a time.
+- **Video.** Edit footage into a rendered cut, a Premiere/Final Cut timeline, subtitles, graphics, YouTube metadata and thumbnails: describe what you want, add creative notes, and upload footage from your computer or pick it from a bucket, or skip the footage and have it make a video from scratch, such as an animated intro or explainer. Play the results inline and approve or request changes one file at a time.
 - **Upload input files.** Send footage or documents straight from your computer as task inputs: from the new-task form, the REST API (`POST /api/v1/uploads`) or MCP (`create_upload`). Large files go up in resumable chunks and are deleted along with the last task that uses them.
 - **Storage connections.** Add an Amazon S3 bucket or one on any S3-compatible service (Cloudflare R2, MinIO, Backblaze B2, Wasabi, DigitalOcean Spaces, …) in **Settings → Storage**, browse them from the new-task form, and send results to local files, the bucket or both. Credentials never reach the agent.
 - **Starter teams.** Turning on Design or Video adds a ready-made team for it, with an approval step before the expensive work starts.

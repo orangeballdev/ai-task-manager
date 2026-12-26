@@ -2,21 +2,21 @@
 
 **Website & docs: [aitaskmanager.orangeball.dev](https://aitaskmanager.orangeball.dev/)**
 
-A self-hosted task queue that runs autonomous AI agents for you. You describe a task, and a background worker runs an AI agent (Claude Code, Codex, or an API model) and delivers the result — a pull request against your Git repository, a design mockup, an edited video, or just an answer. You then review the result, logs included, from a kanban board.
+A self-hosted task queue that runs autonomous AI agents for you. You describe a task, and a background worker runs an AI agent (Claude Code, Codex, or an API model) and delivers the result: a pull request against your Git repository, a design mockup, an edited video, or just an answer. You then review the result, logs included, from a kanban board.
 
 Agents are organised into **workload plugins**: Coding and General are always on; Design (HTML mockups/prototypes) is on by default; Video editing is opt-in: download the tools it needs (FFmpeg, and optionally speech-to-text and motion graphics) and turn it on in **Settings → Plugins**.
 
 ## Features
 
 - **Coding agents on your repos.** The worker clones your repos, runs the agent, commits, pushes a branch and can open a PR.
-- **More than coding.** General research/writing, app/UI design mockups and video editing (cuts, NLE timelines, subtitles, motion graphics) are built-in workload plugins — see [Workload plugins](#workload-plugins) below.
+- **More than coding.** General research/writing, app/UI design mockups and video editing (cuts, NLE timelines, subtitles, motion graphics) are built-in workload plugins. See [Workload plugins](#workload-plugins) below.
 - **Use your existing subscription.** Runs the `claude` or `codex` CLI with your own login, so no API key is needed. Anthropic and OpenAI API keys work too.
-- **Remote storage.** Connect an S3 (or S3-compatible) bucket so tasks can read inputs and write outputs straight to your own storage — useful for anything producing large files, like video.
-- **Kanban board and live logs.** Watch agent output stream in real time, message a running agent, approve the result or request changes — file by file for tasks with multiple deliverables.
+- **Remote storage.** Connect an S3 (or S3-compatible) bucket so tasks can read inputs and write outputs straight to your own storage, useful for anything producing large files, like video.
+- **Kanban board and live logs.** Watch agent output stream in real time, message a running agent, approve the result or request changes, file by file for tasks with multiple deliverables.
 - **Scheduling.** Run a task once at a set time, or on a cron schedule (e.g. `0 9 * * 1` for every Monday at 9am).
 - **Teams.** Chain several agents (e.g. Planner → Coder → Reviewer), with optional approval gates between them.
 - **Triggers from anywhere.** Webhooks, a REST API (`/api/v1`), an MCP server for Claude Code/Cursor/VS Code, Slack and inbound email.
-- **Pull request reviews.** Point a GitHub, GitLab or Bitbucket (Cloud or Data Center) webhook at a "Pull request review" webhook and every new or updated PR gets reviewed, with the review posted back as a PR comment — see [Pull request reviews](#pull-request-reviews).
+- **Pull request reviews.** Point a GitHub, GitLab or Bitbucket (Cloud or Data Center) webhook at a "Pull request review" webhook and every new or updated PR gets reviewed, with the review posted back as a PR comment. See [Pull request reviews](#pull-request-reviews).
 - **Sign-in.** Optional login with email and password, passkeys, Google, GitHub or any OpenID Connect provider.
 - **Per-repo defaults.** Set the branch, git mode, model, team and concurrency limit for each saved repo.
 - **Docs.** Guides and the API, MCP and LLM-gateway reference are on the [website](https://aitaskmanager.orangeball.dev/docs/), and in the app at `/docs`.
@@ -47,7 +47,7 @@ Compose runs the database migrations, then starts three containers:
 | `worker` | Picks up tasks and runs the agents |
 | `integrations` | Slack bot and email (idles harmlessly if you don't set them up) |
 
-The database, cloned workspaces and the Claude login are kept in Docker volumes, so they survive restarts and rebuilds. Every service runs the same image; tools for optional plugins are downloaded from **Settings → Plugins** into the data volume — see [Workload plugins](#workload-plugins).
+The database, cloned workspaces and the Claude login are kept in Docker volumes, so they survive restarts and rebuilds. Every service runs the same image; tools for optional plugins are downloaded from **Settings → Plugins** into the data volume. See [Workload plugins](#workload-plugins).
 
 Then open **http://localhost:3000** and continue with [Getting started](#getting-started) below.
 
@@ -100,7 +100,7 @@ The **Library** (Files → Agent tools → "Library") holds files agents can use
 
 ### Storage connections
 
-**Settings → Storage** connects an S3 (or S3-compatible: R2, MinIO, Backblaze B2, Wasabi, …) bucket. A task can stage specific objects or a whole prefix into its workspace before it runs, and upload `output/` to the bucket afterwards (locally, remotely, or both) — handy for anything with large deliverables, like video. Credentials are stored in the app's database and are never sent to the agent, the prompt or the logs.
+**Settings → Storage** connects an S3 (or S3-compatible: R2, MinIO, Backblaze B2, Wasabi, …) bucket. A task can stage specific objects or a whole prefix into its workspace before it runs, and upload `output/` to the bucket afterwards (locally, remotely, or both), which is handy for anything with large deliverables, like video. Credentials are stored in the app's database and are never sent to the agent, the prompt or the logs.
 
 ### Email
 
@@ -198,9 +198,9 @@ All optional. Set them in `.env` (local) or in a `.env` next to `docker-compose.
 | `GH_PATH` | (unset) | Path to the `gh` binary, if it's not in a standard location |
 | `SLACK_BOT_TOKEN` / `SLACK_APP_TOKEN` | (unset) | Slack bot tokens. Usually set in **Settings → Integrations** instead |
 | `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` / `AWS_REGION` | (unset) | Only for Amazon SES email with credentials from the environment (see [Email](#email)), or a storage connection set to "use the worker's environment" |
-| `AI_TASK_MANAGER_PLUGINS` | (unset) | Optional workload plugins (comma-separated ids, e.g. `video`, or `none`). Sets which start enabled — only until **Settings → Plugins** is saved once; see [Workload plugins](#workload-plugins) |
+| `AI_TASK_MANAGER_PLUGINS` | (unset) | Optional workload plugins (comma-separated ids, e.g. `video`, or `none`). Sets which start enabled, but only until **Settings → Plugins** is saved once; see [Workload plugins](#workload-plugins) |
 | `TOOLS_PATH` | `./data/tools` | Where the worker keeps plugin tools downloaded from **Settings → Plugins** (FFmpeg, speech-to-text, …). Put it on persistent storage |
-| `AI_TASK_MANAGER_DEPLOYMENT` | (unset) | `compose`, `helm` or unset (bare metal) — only changes which enable-the-video-plugin instructions **Settings → Plugins** shows |
+| `AI_TASK_MANAGER_DEPLOYMENT` | (unset) | `compose`, `helm` or unset (bare metal). Only changes which enable-the-video-plugin instructions **Settings → Plugins** shows |
 | `AI_TASK_MANAGER_KEEP_GIT_ENV` | (unset) | By default the app and worker strip git-related variables inherited from the host (every `GIT_*` variable, `SSH_ASKPASS`, git's editor/pager variables) before running git commands. Set to `1`/`true`/`yes`/`on` to keep them instead, e.g. when your deployment relies on `GIT_CONFIG_*`, `GIT_SSL_CAINFO` or a proxy set through git env vars. Set it on the app **and** the worker. Unset, empty or any other value keeps the stripping. Config only, there is no setting in the UI |
 
 Docker Compose already sets the paths to its volumes (`/data/dev.db`, `/workspaces`, `/data/attachments`), so you normally don't need a `.env` there.
