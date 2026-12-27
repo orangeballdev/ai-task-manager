@@ -31,6 +31,7 @@
 // agent's page instead of in the Inbox also gets a line in AGENT_PAGE_KINDS.
 import { CALL_CONNECTED_TOOL, externalCallView, LIST_CONNECTED_TOOLS, type ExternalCallView } from "./external-call-view";
 import { parseTaskPlan } from "./task-suggestions";
+import type { BranchPreview } from "./task-branches";
 import { awaitingApprovalIndex, parseTeamProgress } from "./team-progress";
 import { parseToolRequestState, type ToolRequestItem } from "./agent-packages";
 import { recentRowContext } from "./shell";
@@ -168,6 +169,8 @@ export interface InboxItem {
   workload: string | null;
   /** Repo aliases it concerns (the Repository filter); empty when none. */
   repos: string[];
+  /** proposal only: the branch its task starts from and where the work goes; null without a repository. */
+  branches?: BranchPreview | null;
   /** chat_action only: the conversation it came from (Open goes there). */
   conversation?: InboxConversationRef | null;
   /** rule_approval on an external tool: what the Inbox page's "Always allow this tool" would allow. */
@@ -549,7 +552,7 @@ export function withTaskResults(items: InboxItem[], results: ReadonlyMap<string,
 }
 
 /** A pending proposal → one item. `agent` is null for ones left by the removed per-repo scans. */
-export function proposalItem(p: InboxProposalRow, agent: InboxAgentRef | null, revision: InboxProposalRevision | null = null): InboxItem {
+export function proposalItem(p: InboxProposalRow, agent: InboxAgentRef | null, revision: InboxProposalRevision | null = null, branches: BranchPreview | null = null): InboxItem {
   const plan = parseTaskPlan(p.taskPlan);
   const what = !revision ? (plan ? "New task" : "Proposal") : revision.error ? "Couldn't revise" : "Revised";
   const asked = revision ? `You asked: “${clip(revision.feedback.replace(/\s+/g, " "), 120)}”. ` : "";
@@ -571,6 +574,7 @@ export function proposalItem(p: InboxProposalRow, agent: InboxAgentRef | null, r
     task: null,
     workload: repos.length ? "coding" : null,
     repos,
+    branches,
     href: agent ? `${agent.href}#approvals` : "/inbox",
     actions: {
       primary: { decision: "approve", label: "Approve & start", feedback: "none", done: "Approved" },

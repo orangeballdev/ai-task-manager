@@ -19,7 +19,7 @@
 import { activeConnectors, parseConnectorsInput, type ConnectorTypeId } from "./connectors/registry";
 import { normalizeScope } from "./git-urls";
 import { parseSubtaskRequests, type SubtaskRequest } from "./subtasks";
-import { mergeBranchSettings, storedBranchSettings, type RepoBranchSettings } from "./task-branches";
+import { describeBranchSettings, mergeBranchSettings, storedBranchSettings, type RepoBranchSettings } from "./task-branches";
 import { UPDATE_MAX_CHARS, cleanUpdate } from "./agent-updates";
 import {
   DEFAULT_MEMORY_CAP_TOKENS,
@@ -693,6 +693,12 @@ function budgetLine(label: string, spent: Spend, limitTokens: number | null): st
   return `- ${label}: ${spent.tokens.toLocaleString("en-US")} of ${limitTokens.toLocaleString("en-US")} tokens`;
 }
 
+/** A repository in the cycle summary, with the agent's branch settings when it has any. */
+function repoLine(r: AgentRepo): string {
+  const settings = describeBranchSettings(r);
+  return `- ${r.alias}: ${r.url}${settings ? ` (your tasks here: ${settings})` : ""}`;
+}
+
 /**
  * The compact, bounded summary a cycle is given (and stored on the cycle as its inputs): goal and
  * metric, memory, open to-dos, recent outcomes and decisions, the last cycles, and budget headroom.
@@ -709,7 +715,7 @@ export function buildCycleSummary(s: SummaryInput): string {
     out.push("", "## Success metric", [a.successMetric.trim(), nums ? `(${nums})` : ""].filter(Boolean).join(" "));
   }
   if (a.instructions.trim()) out.push("", "## Role & instructions", a.instructions.trim());
-  if (a.repos.length) out.push("", "## Repositories", ...a.repos.map((r) => `- ${r.alias}: ${r.url}`));
+  if (a.repos.length) out.push("", "## Repositories", ...a.repos.map(repoLine));
   else if (a.availableRepos?.length) out.push("", "## Available repositories (choose the ones the goal needs)", ...a.availableRepos.map((r) => `- ${r.alias}: ${r.url}`));
   out.push("", a.memoryBlock.trim() || "## Memory\n(empty)");
 

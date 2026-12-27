@@ -321,6 +321,16 @@ export function describeDestination(git: GitFields, defaultBranch: string): stri
   return git.createPR ? "New branch and a pull request" : "New branch";
 }
 
+/** An agent's own settings for a repository in a few words, e.g. "starts from x, finished work is pushed to x"; null when it has none. */
+export function describeBranchSettings(s: RepoBranchSettings): string | null {
+  const destination = !s.afterCompletion ? null
+    : s.afterCompletion === "target" ? `finished work is pushed to ${s.targetBranch}`
+    : s.afterCompletion === "main" ? "finished work is pushed to the default base branch"
+    : s.afterCompletion === "pr" ? "finished work goes to a new branch with a pull request"
+    : "finished work goes to a new branch";
+  return [s.baseBranch && `starts from ${s.baseBranch}`, destination].filter(Boolean).join(", ") || null;
+}
+
 /** A task's branches as shown before it's approved (proposals, planned tasks). */
 export interface BranchPreview {
   repos: {

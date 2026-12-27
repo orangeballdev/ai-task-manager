@@ -35,6 +35,7 @@ import {
   runSelfReview,
   type ReviewServiceResult,
 } from "@/lib/agent-self-review-store";
+import { REPO_GIT_MODES, touchesBranchSettings } from "@/lib/task-branches";
 import { CONNECTORS_ENABLED, CONNECTOR_TYPE_IDS } from "@/lib/connectors/registry";
 import { prisma } from "@/lib/db";
 import { toMcpServerSummary, type McpServerRow } from "@/lib/mcp-servers";
@@ -71,8 +72,9 @@ const userOf = (ctx: unknown): string | null => ((ctx ?? {}) as Ctx).createdByUs
 const vaultActorOf = (ctx: unknown) => ({ userId: userOf(ctx), via: ((ctx ?? {}) as Ctx).via ?? "MCP" });
 
 /**
- * Permissions guard: attaching MCP servers (connectors) to an agent or granting / revoking its
- * Vault secrets is refused for every agent run — its own agent or any other — like approval rules.
+ * Permissions guard: attaching MCP servers (connectors) to an agent, granting / revoking its Vault
+ * secrets or choosing the branches it starts from and pushes to is refused for every agent run —
+ * its own agent or any other — like approval rules.
  */
 async function assertNotAgentRunPermissions(ctx: unknown, tool: string, what?: string): Promise<void> {
   const taskId = ((ctx ?? {}) as Ctx).callerTaskId;
@@ -110,6 +112,14 @@ function unwrapAgent<T>(result: AgentServiceResult<T>): T {
 
 const changesConnectors = (args: Record<string, unknown>) => args.connectors !== undefined || (CONNECTORS_ENABLED && args.connectorTypes !== undefined);
 
+/** Refuses an agent run that sets what an agent may reach: its connectors or its branches. */
+async function assertMaySetAccess(ctx: unknown, tool: string, args: Record<string, unknown>): Promise<void> {
+  if (changesConnectors(args)) await assertNotAgentRunPermissions(ctx, tool);
+  if (Array.isArray(args.repos) && args.repos.some(touchesBranchSettings)) {
+    await assertNotAgentRunPermissions(ctx, tool, "give branch settings (a repository's baseBranch, afterCompletion, targetBranch)");
+  }
+}
+
 /**
  * Self-modification guard. Agent runs connect to this app's own MCP server; the worker hands
  * each run a per-run MCP token tied to its task (src/lib/mcp/run-tokens.ts), which /api/mcp
@@ -135,8 +145,34 @@ const AGENT_FIELDS = {
   instructions: { type: "string", description: "Role and standing instructions for every cycle." },
   repos: {
     type: ["array", "null"],
-    items: { anyOf: [{ type: "string" }, { type: "object", properties: { url: { type: "string" }, alias: { type: "string" } }, required: ["url"] }] },
-    description: "Limit the agent to these repositories: names of saved or recently used ones, URLs, or { url, alias }. Usually leave it out (or null): the agent then works out the repositories from its goal and instructions, choosing among the saved and recently used ones.",
+    items: {
+      anyOf: [
+        { type: "string" },
+        {
+          type: "object",
+          properties: {
+            url: { type: "string", description: "Git URL, or the name of a saved or recently used repository." },
+            alias: { type: "string" },
+            baseBranch: { type: ["string", "null"], description: "Branch this agent's runs start from (clone); its planning cycles read it too. null = the repository's saved default." },
+            afterCompletion: {
+              type: ["string", "null"],
+              enum: [...REPO_GIT_MODES, null],
+              description: "Where its finished work goes: 'branch' (a new agent branch), 'target' (works on and pushes to targetBranch), 'main' (the base branch from Settings → Git) or 'pr' (new branch + pull request). null = the repository's saved default.",
+            },
+            targetBranch: { type: ["string", "null"], description: "The existing branch to push to; required with afterCompletion 'target' (giving only this implies 'target')." },
+          },
+          required: ["url"],
+        },
+      ],
+    },
+    description:
+      "Limit the agent to these repositories: names of saved or recently used ones, URLs, or { url, alias, baseBranch, afterCompletion, targetBranch }. " +
+      "Usually leave it out (or null): the agent then works out the repositories from its goal and instructions, choosing among the saved and recently used ones. " +
+      "baseBranch / afterCompletion / targetBranch are this agent's own branch settings for that repository, used for every task it gets unless the task says " +
+      "otherwise; unset, the repository's saved defaults apply (an agent not limited to repositories always uses those). To keep an agent on its own branch, set " +
+      "baseBranch and targetBranch to it with afterCompletion 'target'; the branch must exist, or its tasks fail. On update the list replaces the repositories, but " +
+      "one that stays keeps the branch settings you leave out, and null clears one. Tasks that already exist keep their branches. Branch settings are refused when " +
+      "called from any agent's run.",
   },
   connectors: {
     anyOf: [
@@ -201,7 +237,8 @@ const listAgentsTool: Tool = {
     "liveStatus (the derived live status: state working, idle, needs_you or blocked, its label and detail, e.g. \"Weekly budget " +
     "reached\" or \"next run in 3h\"), waiting (what needs the user's decision, each item once: approvals (its Approvals tab, proposals and planned tasks included), memoryNotes, other (flagged runs, only in the Inbox) and total), inboxCount (its open Inbox items that need a decision; list_inbox with agent: <id> lists them, along with its latest update; proposals and memory notes aren't in the Inbox), reviewCount (its finished tasks in In Review, which aren't either), connectors " +
     "(the MCP servers attached to it: id, name, transport, url, enabled, authStatus) and secrets (the Vault secrets granted to it: " +
-    "names and env vars, never values).",
+    "names and env vars, never values). Each entry of repos carries the agent's own branch settings for it (baseBranch, afterCompletion, " +
+    "targetBranch); a missing one means the repository's saved default.",
   inputSchema: {
     type: "object",
     properties: { status: { type: "string", enum: [...AGENT_STATUSES], description: "Only agents in this status." } },
@@ -221,7 +258,8 @@ const getAgentTool: Tool = {
     "One agent in full (goal, metric, instructions, memory counts, budgets, spend) with its open tasks and last 5 cycles. With " +
     "cycles: true, returns its cycle history instead, each with the trigger, the inputs summary it was given, the triage verdict, " +
     "the actions it took (tasks/proposals created, memory/metric updates), its full summary, the short update it sent to the Inbox (update, null when it had nothing to report) and its cost. Like list_agents, the agent carries its " +
-    "derived liveStatus, waiting (what needs the user's decision), inboxCount (open Inbox items that need a decision), connectors (attached MCP servers) and secrets (granted Vault secret names).",
+    "derived liveStatus, waiting (what needs the user's decision), inboxCount (open Inbox items that need a decision), connectors (attached MCP servers) and secrets (granted Vault secret names), and " +
+    "repos carries its own branch settings (baseBranch, afterCompletion, targetBranch; a missing one = the repository's saved default).",
   inputSchema: {
     type: "object",
     properties: {
@@ -246,11 +284,11 @@ const createAgentTool: Tool = {
   description:
     "Creates a goal-driven agent. name and goal are required. Give it a schedule (cron) and/or triggers so it wakes on its " +
     "own, or wake it with wake_agent. Set budgets; they're enforced hard. The tasks it creates use its repos and team, and " +
-    "its runs get the MCP servers in connectors. Grant it Vault secrets with grant_agent_secret. Setting connectors is " +
-    "refused when called from an agent's run.",
+    "its runs get the MCP servers in connectors. Grant it Vault secrets with grant_agent_secret. Setting connectors or a " +
+    "repository's branch settings is refused when called from an agent's run.",
   inputSchema: { type: "object", properties: { ...AGENT_FIELDS }, required: ["name", "goal"], additionalProperties: false },
   async handler(args, ctx) {
-    if (changesConnectors(args)) await assertNotAgentRunPermissions(ctx, "create_agent");
+    await assertMaySetAccess(ctx, "create_agent", args);
     return { created: true, agent: forMcp(unwrapAgent(await createAgent(toAgentBody(args), userOf(ctx), undefined, userOf(ctx) ?? "mcp"))) };
   },
 };
@@ -265,7 +303,7 @@ const updateAgentTool: Tool = {
     "scheduled and triggered wakes (wake_agent still works); set active to resume a blocked agent after raising its budget. " +
     "Prefer pause_agent / resume_agent / set_agent_metric for those changes. connectors attaches / detaches MCP servers " +
     "(a list replaces them, { add, remove } edits them). Refused when called from a run of this agent; changing connectors " +
-    "is refused from any agent's run.",
+    "or a repository's branch settings is refused from any agent's run.",
   inputSchema: {
     type: "object",
     properties: {
@@ -278,7 +316,7 @@ const updateAgentTool: Tool = {
   },
   async handler(args, ctx) {
     await assertNotSelfModifying(ctx, args.id, "update_agent");
-    if (changesConnectors(args)) await assertNotAgentRunPermissions(ctx, "update_agent");
+    await assertMaySetAccess(ctx, "update_agent", args);
     const { id, ...body } = args;
     return { updated: true, agent: forMcp(unwrapAgent(await updateAgent(id, toAgentBody(body), undefined, userOf(ctx) ?? "mcp"))) };
   },

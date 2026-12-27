@@ -68,7 +68,7 @@ import { decideApprovalRequest, decideTeamApproval, decideToolRequest, resolveRu
 import { loadOpenRunFlags } from "./run-flags-store";
 import { loadPendingApprovalRequests } from "./approval-rules-store";
 import { alwaysAllowTarget, APPROVAL_ACTION_META, isApprovalAction, parsePayload } from "./approval-rules";
-import { acceptProposal, dismissProposal } from "./task-suggestions-store";
+import { acceptProposal, dismissProposal, proposalBranches } from "./task-suggestions-store";
 import { latestRevisions, requestProposalChanges } from "./proposal-revision-store";
 import { approveMemoryNote, discardMemoryNote, loadPendingMemoryNotes } from "./agent-memory-store";
 import { estimateTokens } from "./agent-memory";
@@ -189,8 +189,9 @@ const proposalProvider: InboxProvider = {
     // Agents' proposals, plus any left by the removed per-repo scans (no agentId).
     const rows = await db.taskProposal.findMany({ where: { status: "pending" }, orderBy: { createdAt: "desc" }, take: 200 });
     const revisions = await latestRevisions(rows, db);
+    const branches = await proposalBranches(rows, db);
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    return rows.map((p: any) => proposalItem(p, agentRef(p.agentId), revisions.get(p.id) ?? null));
+    return rows.map((p: any) => proposalItem(p, agentRef(p.agentId), revisions.get(p.id) ?? null, branches.get(p.id) ?? null));
   },
   async decide(_kind, ref, decision, feedback, ctx) {
     if (decision === "reply") {

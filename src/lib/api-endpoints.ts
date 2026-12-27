@@ -133,7 +133,7 @@ const AGENT_EXAMPLE = {
   metricNote: null,
   metricUpdatedAt: "2026-12-21T09:01:12.000Z",
   instructions: "Small PRs, one endpoint each. Match the existing docs style.",
-  repos: [{ url: "https://github.com/acme/api.git", alias: "api" }],
+  repos: [{ url: "https://github.com/acme/api.git", alias: "api", baseBranch: "agents", afterCompletion: "target", targetBranch: "agents" }],
   connectors: [],
   teamId: null,
   schedule: "0 9 * * 1-5",
@@ -217,7 +217,7 @@ const AGENT_FIELD_PARAMS: ApiParam[] = [
   { name: "metricTarget", type: "number | null", description: "Optional numeric target." },
   { name: "metricCurrent", type: "number | null", description: "Latest measured value (cycles update it too)." },
   { name: "instructions", type: "string", description: "Role and standing instructions for every cycle." },
-  { name: "repos", type: "(string | { url, alias? })[] | null", description: "Limit the agent to these repositories (names of saved or recently used ones, or URLs). Empty or null: it chooses among the saved and recently used repositories from its goal and instructions. Cycles read them (read-only); its tasks run in them." },
+  { name: "repos", type: "(string | { url, alias?, baseBranch?, afterCompletion?, targetBranch? })[] | null", description: "Limit the agent to these repositories (names of saved or recently used ones, or URLs). Empty or null: it chooses among the saved and recently used repositories from its goal and instructions, and uses their saved defaults. Cycles read them (read-only); its tasks run in them. An entry can carry the agent's own branch settings for that repository: `baseBranch` (the branch its runs start from), `afterCompletion` (`branch`, `target`, `main` or `pr`) and `targetBranch` (required with `target`; giving only this implies it). They beat the repository's saved defaults and are beaten by a value set on the task; unset ones are left out of the response. The branches must exist on the remote, or the task fails. On PATCH the list replaces the repositories, but one that stays keeps the branch settings its entry leaves out; `null` clears one. Existing tasks keep their branches." },
   ...(CONNECTORS_ENABLED ? [{ name: "connectors", type: "string[] | null", description: "Connectors its runs may use (gmail, google-calendar, google-drive, notion)." }] : []),
   { name: "teamId", type: "string | null", description: "Team pipeline the tasks it creates run through." },
   { name: "schedule", type: "string | null", description: "Cron expression for scheduled wakes; null = triggers and wake only." },
@@ -347,6 +347,12 @@ const PROPOSAL_EXAMPLE = {
   taskId: null,
   scanId: null,
   agentId: "cmagent0001",
+  plannedTask: false,
+  repos: ["api"],
+  branches: {
+    repos: [{ url: "https://github.com/acme/api.git", alias: "api", baseBranch: "agents", baseBranchSource: "agent", startsFrom: "agents" }],
+    destination: { afterCompletion: "target", targetBranch: "agents", label: "Push to agents", source: "agent" },
+  },
   createdAt: "2026-12-21T06:04:10.000Z",
   decidedAt: null,
 };
@@ -1197,7 +1203,8 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     description:
       "To-do tasks proposed by agents: when an agent's cycle decides work needs the user's go-ahead, it proposes it " +
       "instead of creating a task. Each has a title, agent-ready description, rationale, size (xs/s/m/l), category, the " +
-      "repository it's for (may be empty) and the proposing `agentId`. Older proposals may come from the per-repository " +
+      "repository it's for (may be empty) and the proposing `agentId`. `branches` is where its task would start and where the work " +
+      "would go if you accepted it now, with the source of each (`agent`, `repository` or `system`); null once decided or without a repository. Older proposals may come from the per-repository " +
       "scans that no longer exist (`scanId` set, `agentId` null); they can still be accepted or dismissed. Also returns " +
       "the pending count.",
     queryParams: [
@@ -1216,7 +1223,7 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     summary: "Accept a suggested task",
     description:
       "Creates a real task on the proposal's repository with the repo's saved defaults (priority, effort, budgets, " +
-      "provider/model, labels, team, git mode); an agent's proposal becomes that agent's task. The task is queued at once; " +
+      "provider/model, labels, team, git mode); an agent's proposal becomes that agent's task, with the agent's branch settings. The task is queued at once; " +
       "`start: false` parks it in the backlog instead (To Do, not started). Pass `title` / `description` to edit it first. 409 if the proposal was already decided.",
     pathParams: [{ name: "id", type: "string", required: true, description: "Proposal id." }],
     bodyParams: [
@@ -1226,7 +1233,7 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     ],
     bodyExample: JSON.stringify({ title: "Upgrade lodash to v5" }, null, 2),
     successStatus: 200,
-    responseExample: JSON.stringify({ data: { proposal: { ...PROPOSAL_EXAMPLE, status: "accepted", taskId: "clt9task0001", decidedAt: "2026-12-21T09:00:00.000Z" }, task: { id: "clt9task0001", title: PROPOSAL_EXAMPLE.title, status: "pending", isEnabled: true } } }, null, 2),
+    responseExample: JSON.stringify({ data: { proposal: { ...PROPOSAL_EXAMPLE, status: "accepted", taskId: "clt9task0001", branches: null, decidedAt: "2026-12-21T09:00:00.000Z" }, task: { id: "clt9task0001", title: PROPOSAL_EXAMPLE.title, status: "pending", isEnabled: true } } }, null, 2),
   },
   {
     id: "dismiss-task-proposal",
@@ -1239,7 +1246,7 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     bodyParams: [{ name: "reason", type: "string", description: "Why not (≤ 300 chars), e.g. \"we're replacing this module next quarter\"." }],
     bodyExample: JSON.stringify({ reason: "We pin this dependency on purpose." }, null, 2),
     successStatus: 200,
-    responseExample: JSON.stringify({ data: { ...PROPOSAL_EXAMPLE, status: "dismissed", dismissReason: "We pin this dependency on purpose.", decidedAt: "2026-12-21T09:00:00.000Z" } }, null, 2),
+    responseExample: JSON.stringify({ data: { ...PROPOSAL_EXAMPLE, branches: null, status: "dismissed", dismissReason: "We pin this dependency on purpose.", decidedAt: "2026-12-21T09:00:00.000Z" } }, null, 2),
   },
   {
     id: "request-task-proposal-changes",

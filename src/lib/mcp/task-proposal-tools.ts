@@ -43,6 +43,8 @@ const listTaskProposalsTool: Tool = {
     "size (xs/s/m/l), a category, the repository it's for (may be empty) and agentId. Older proposals may come from " +
     "the per-repository scans that no longer exist (scanId set, agentId null); they can still be accepted or " +
     "dismissed. plannedTask: true marks a task the agent wants to run that needs approval (its requireTaskApproval setting). " +
+    "branches says where the task would start and where its work would go if approved now (repos[].startsFrom, " +
+    "destination.label, and whether each comes from the agent's setting, the repository or the system default); null once decided or without a repository. " +
     "They wait on the agent's Approvals tab, not in the Inbox (list_inbox leaves them out). Defaults to pending proposals.",
   inputSchema: {
     type: "object",
@@ -66,7 +68,7 @@ const acceptTaskProposalTool: Tool = {
   annotations: { destructiveHint: false, idempotentHint: false },
   description:
     "Turns a proposal into a real task on its repository, with the repo's saved defaults (an agent's proposal becomes " +
-    "that agent's task, with its " + (CONNECTORS_ENABLED ? "connectors and " : "") + "budgets). The task is queued at once; " +
+    "that agent's task, with its branch settings, " + (CONNECTORS_ENABLED ? "connectors and " : "") + "budgets). The task is queued at once; " +
     "start: false parks it in the backlog instead (To Do, not started). title/description edit it first; to have it rewritten " +
     "and checked by the user before it's accepted, use decide_inbox_item with id \"proposal:<id>\" and decision \"reply\". Pass ids " +
     "(instead of id) to accept several at once. Refused from an agent's own run.",

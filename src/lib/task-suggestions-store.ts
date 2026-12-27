@@ -14,6 +14,9 @@ import { agentSpend } from "./agents-store";
 import { budgetsOf, remainingBudget } from "./agents";
 import { requestProposalChanges } from "./proposal-revision-store";
 import { createTaskFromInput, type CreateTaskInput } from "./task-actions";
+import { loadGitProviderSettings } from "./git-auth";
+import { branchPreview, type BranchPreview } from "./task-branches";
+import { loadAgentBranches, resolveBranchesForTask } from "./task-branches-store";
 import {
   PROPOSAL_VIEWS,
   acceptedTaskContext,
@@ -57,12 +60,46 @@ export interface PublicProposal {
   plannedTask: boolean;
   /** Every repository the task gets (names). */
   repos: string[];
+  /**
+   * Where the task will start and where its work will go, as settings are now (task-branches.ts).
+   * Null once it's decided (the task has its own) or when it has no repository.
+   */
+  branches: BranchPreview | null;
   createdAt: string;
   decidedAt: string | null;
 }
 
+/** The repositories the proposal's task gets. */
+function proposalRepos(p: { repoUrl: string; repoAlias: string; taskPlan?: string | null }): { url: string; alias: string }[] {
+  const plan = parseTaskPlan(p.taskPlan);
+  return plan ? plan.repos : p.repoUrl ? [{ url: p.repoUrl, alias: p.repoAlias }] : [];
+}
+
+/** The branches each open proposal's task would get if it were approved now, resolved as createTaskFromInput() will. */
+export async function proposalBranches(
+  rows: { id: string; status: string; agentId: string | null; repoUrl: string; repoAlias: string; taskPlan?: string | null }[],
+  db: Db = prisma,
+): Promise<Map<string, BranchPreview>> {
+  const out = new Map<string, BranchPreview>();
+  const open = rows.filter((p) => (p.status === "pending" || p.status === "revising") && proposalRepos(p).length > 0);
+  if (open.length === 0) return out;
+  const agentIds = [...new Set(open.map((p) => p.agentId))];
+  const agents = new Map(await Promise.all(agentIds.map(async (id) => [id, await loadAgentBranches(id, db)] as const)));
+  const { defaultBaseBranch } = await loadGitProviderSettings();
+  for (const p of open) {
+    const resolved = await resolveBranchesForTask({ repos: proposalRepos(p), agent: agents.get(p.agentId) ?? null });
+    // Without a repository of its own the task is read-only (acceptProposal).
+    out.set(p.id, branchPreview(resolved, { defaultBranch: defaultBaseBranch, pushes: Boolean(p.repoUrl) }));
+  }
+  return out;
+}
+
+async function withBranches(row: Parameters<typeof proposalBranches>[0][number], db: Db): Promise<PublicProposal> {
+  return serializeProposal(row, (await proposalBranches([row], db)).get(row.id));
+}
+
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-function serializeProposal(p: any): PublicProposal {
+function serializeProposal(p: any, branches?: BranchPreview): PublicProposal {
   const plan = parseTaskPlan(p.taskPlan);
   return {
     id: p.id,
@@ -80,6 +117,7 @@ function serializeProposal(p: any): PublicProposal {
     agentId: p.agentId ?? null,
     plannedTask: plan !== null,
     repos: plan ? plan.repos.map((r) => r.alias) : p.repoAlias ? [p.repoAlias] : [],
+    branches: branches ?? null,
     createdAt: new Date(p.createdAt).toISOString(),
     decidedAt: p.decidedAt ? new Date(p.decidedAt).toISOString() : null,
   };
@@ -121,11 +159,13 @@ export async function listProposals(
     orderBy: status === "pending" ? { createdAt: "desc" } : { updatedAt: "desc" },
     take: Math.min(200, Math.floor(limitRaw)),
   });
+  const branches = await proposalBranches(rows, db);
   return {
     ok: true,
     value: {
       pendingCount: await countPendingProposals(db),
-      proposals: rows.map(serializeProposal),
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      proposals: rows.map((p: any) => serializeProposal(p, branches.get(p.id))),
     },
   };
 }
@@ -134,7 +174,7 @@ export async function getProposal(id: unknown, db: Db = prisma): Promise<Proposa
   if (typeof id !== "string" || !id.trim()) return fail(400, "invalid_request", "'id' is required.");
   const row = await db.taskProposal.findUnique({ where: { id: id.trim() } });
   if (!row) return fail(404, "not_found", `No suggested task with id '${id}'.`);
-  return { ok: true, value: serializeProposal(row) };
+  return { ok: true, value: await withBranches(row, db) };
 }
 
 async function loadPending(id: unknown, db: Db) {
@@ -169,7 +209,7 @@ async function plannedTaskFields(
 /**
  * Accept a proposal: creates a real task on the proposal's repo through createTaskFromInput(),
  * so the repo's saved defaults (priority, effort, budgets, provider/model, labels, team, git mode,
- * branch) apply exactly as for any other new task. Accepting is the go-ahead, so the task is queued
+ * branch) and the agent's own branch settings apply exactly as for any other new task. Accepting is the go-ahead, so the task is queued
  * at once; `start: false` parks it in the backlog instead (disabled, To Do). `title`/`description` edit it first.
  * A task the agent planned (`taskPlan`) is created as planned: all its repos, context, the agent's
  * team and budget headroom, and its dependency — which must be decided first.
@@ -201,7 +241,7 @@ export async function acceptProposal(
     description: text.description,
     context: (plan ? plan.context : acceptedTaskContext(p)) || undefined,
     // An agent's proposal may have no repo: it then runs as a read-only "result" task.
-    repos: plan ? plan.repos : p.repoUrl ? [{ url: p.repoUrl, alias: p.repoAlias }] : [],
+    repos: proposalRepos(p),
     ...(p.repoUrl ? {} : { outputType: "result" }),
     // Proposals from an agent's cycle become the agent's tasks (its budgets, its triggers).
     agentId: p.agentId ?? null,
