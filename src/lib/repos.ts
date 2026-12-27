@@ -44,38 +44,11 @@ import { prisma } from "./db";
 import { normalizeScope } from "./knowledge";
 import { isTaskPriority, priorityWeight, type TaskPriority } from "./priority";
 import { normalizeEffortChoice, type TaskEffortChoice } from "./effort";
+import { REPO_GIT_MODES, gitFieldsForMode, isRepoGitMode, resolveRepoBranch, type RepoGitMode } from "./task-branches";
 
-/**
- * What happens to the agent's work once a task completes — the "After task
- * completes" section of the new-task form. Maps onto the Task columns as:
- *
- * - `branch` — push to a fresh agent branch (no PR)
- * - `target` — push to an existing, named branch (`targetBranch`)
- * - `main`   — push directly to the base branch (`pushToMain`)
- * - `pr`     — push to an agent branch and open a PR (`createPR`)
- */
-export type RepoGitMode = "branch" | "target" | "main" | "pr";
-
-export const REPO_GIT_MODES: readonly RepoGitMode[] = ["branch", "target", "main", "pr"];
-
-export function isRepoGitMode(v: unknown): v is RepoGitMode {
-  return typeof v === "string" && (REPO_GIT_MODES as readonly string[]).includes(v);
-}
-
-/**
- * The Task columns a git mode stands for. `targetBranch` is only meaningful
- * (and only returned non-null) for `target`.
- */
-export function gitFieldsForMode(
-  mode: RepoGitMode,
-  targetBranch?: string | null,
-): { pushToMain: boolean; createPR: boolean; targetBranch: string | null } {
-  return {
-    pushToMain: mode === "main",
-    createPR: mode === "pr",
-    targetBranch: mode === "target" ? targetBranch?.trim() || null : null,
-  };
-}
+// The git modes and the branch rules live in a pure, client-safe module; re-exported here for
+// the many callers that already import them from this file.
+export { REPO_GIT_MODES, gitFieldsForMode, isRepoGitMode, resolveRepoBranch, type RepoGitMode };
 
 export const SAVED_REPOS_SETTING_KEY = "saved_repo_presets";
 
@@ -682,12 +655,4 @@ export async function resolveRepoBranches<T extends { url?: string | null; branc
     ...r,
     branch: resolveRepoBranch(r.branch, r.url ? byScope.get(normalizeScope(r.url))?.defaultBranch : undefined),
   }));
-}
-
-/** Pure half of {@link resolveRepoBranches}: explicit branch, else the repo default, else null. */
-export function resolveRepoBranch(
-  branch: string | null | undefined,
-  repoDefault: string | null | undefined,
-): string | null {
-  return (typeof branch === "string" && branch.trim()) || repoDefault?.trim() || null;
 }

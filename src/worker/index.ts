@@ -15,7 +15,8 @@ import { spawn } from "child_process";
 import { CronExpressionParser } from "cron-parser";
 import { createProvider } from "../lib/providers/index";
 import type { Provider, ExecutionResult, MessageFetcher, CancelChecker, TokenUpdateCallback } from "../lib/providers/index";
-import { cloneRepo, createAndCheckoutBranch, branchName, commitAll, pushBranch, generatePRSummary, safeEnv, gitOptions, openRepo, pullAndSyncWorkingRepo, rebaseOntoBase, syncWithBaseBranch, resolveRepoHadChanges, EMPTY_REPO_BASELINE, countCommitsAheadOfBase, resolveBaseBranch, verifyBranchPushed, remoteBranchExists } from "../lib/git";
+import { cloneRepo, createAndCheckoutBranch, branchName, commitAll, pushBranch, generatePRSummary, safeEnv, gitOptions, openRepo, pullAndSyncWorkingRepo, rebaseOntoBase, syncWithBaseBranch, resolveRepoHadChanges, EMPTY_REPO_BASELINE, countCommitsAheadOfBase, resolveBaseBranch, verifyBranchPushed, remoteBranchExists, remoteUrlHasBranch } from "../lib/git";
+import { copyTaskRepo, missingBranchMessage, requiredBranches } from "../lib/task-branches";
 import { loadGitCredentials, loadGitProviderSettings } from "../lib/git-auth";
 import { resolvePrHost, createPullRequest, findOpenPullRequest, commentOnPullRequest } from "../lib/pr-creator";
 import { syncTaskPRStatuses } from "../lib/pr-sync";
@@ -562,7 +563,7 @@ async function createRequestedSubtasks(task: any): Promise<void> {
   }
 
   try {
-    const parentRepos: { alias: string; url: string; branch?: string | null }[] = task.repos;
+    const parentRepos: Parameters<typeof copyTaskRepo>[0][] = task.repos;
     const { subtasks, warnings } = parseSubtaskRequests(raw, parentRepos.map((r) => r.alias));
     for (const w of warnings) await log(taskId, `Subtasks: ${w}`, "system");
 
@@ -605,7 +606,7 @@ async function createRequestedSubtasks(task: any): Promise<void> {
           dependsOnTaskId: req.dependsOnPrevious && previousId ? previousId : null,
           position: position++,
           repos: {
-            create: repos.map((r) => ({ alias: r.alias, url: r.url, branch: r.branch || null })),
+            create: repos.map((r) => copyTaskRepo(r, { target: false })),
           },
         },
         select: { id: true, title: true },
@@ -1082,10 +1083,19 @@ async function runTaskOnce(taskId: string) {
       // agent could branch off a different commit than the one its PR is later opened against.
       const repoBranch = (repo as { branch?: string | null }).branch || gitDefaultBaseBranch;
 
+      // Branches that come from an agent's settings must exist: starting from another branch
+      // would put the work somewhere the user didn't choose. A remote that doesn't answer is left
+      // to the clone below, which never replaces these branches either.
+      const required = requiredBranches(repo, isReadOnly ? null : task.targetBranch);
+      for (const r of required) {
+        if ((await remoteUrlHasBranch(repo.url, taskId, r.branch)) === false) throw new Error(missingBranchMessage(repo.alias, r));
+      }
+      const strictBranches = required.map((r) => r.branch);
+
       if (isReadOnly) {
         // For file/result output tasks, clone repos as read-only context only — no branch creation
         if (!isResume || !fs.existsSync(path.join(repoDest, ".git"))) {
-          await cloneRepo(repo.url, taskId, repo.alias, repoBranch);
+          await cloneRepo(repo.url, taskId, repo.alias, repoBranch, undefined, strictBranches);
           await log(taskId, `Cloned ${repo.alias} for context (read-only)`, "system");
         } else {
           await log(taskId, `Using existing workspace for context: ${repo.alias}`, "system");
@@ -1129,7 +1139,7 @@ async function runTaskOnce(taskId: string) {
           // When that agent branch was never pushed, start from the task's base branch
           // (not origin's default) so the agent builds on the branch its PR targets.
           const resumeCloneBranch = (isResume && !workOnExistingBranch) ? branch : cloneBranch;
-          const git = await cloneRepo(repo.url, taskId, repo.alias, resumeCloneBranch, repoBranch);
+          const git = await cloneRepo(repo.url, taskId, repo.alias, resumeCloneBranch, repoBranch, strictBranches);
           if (isResume && !workOnExistingBranch && (await git.branch()).current === branch) {
             // Cloned the previously pushed agent branch — bring it up to date with the base.
             const syncBase = await resolveBaseBranch(git, repoBranch);
@@ -2349,7 +2359,9 @@ async function runTaskOnce(taskId: string) {
           const pushTarget = branch; // already resolved above (targetBranch / main / agent branch)
           const providerSettings = await loadGitProviderSettings();
           const configuredBase = repoBranch || providerSettings.defaultBaseBranch;
-          const prBaseBranch = await resolveBaseBranch(git, configuredBase);
+          // A base branch from an agent's settings is never swapped for the default one: if it was
+          // deleted during the run, the work is still pushed and opening the PR fails naming it.
+          const prBaseBranch = repo.branchAgent ? configuredBase : await resolveBaseBranch(git, configuredBase);
           if (prBaseBranch !== configuredBase) {
             await log(taskId, `Base branch '${configuredBase}' doesn't exist on ${repo.alias}'s origin, using its default branch '${prBaseBranch}' instead.`, "system");
           }
@@ -2705,11 +2717,7 @@ async function runTaskOnce(taskId: string) {
               useSmartProvider: Boolean(task.useSmartProvider),
               dependsOnTaskId: taskId,
               repos: {
-                create: task.repos.map((r: { alias: string; url: string; branch?: string | null }) => ({
-                  alias: r.alias,
-                  url: r.url,
-                  branch: r.branch || null,
-                })),
+                create: task.repos.map((r: Parameters<typeof copyTaskRepo>[0]) => copyTaskRepo(r, { target: false })),
               },
             },
           });

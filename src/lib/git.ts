@@ -41,7 +41,12 @@ export async function cloneRepo(
    * branch when resuming an agent branch that was never pushed). Without it the clone
    * falls back to origin's default branch, which may not be the branch the PR targets.
    */
-  fallbackBranch?: string
+  fallbackBranch?: string,
+  /**
+   * Branches that must be used as they are: when one of them can't be cloned the error is thrown
+   * instead of starting from another branch (branches set on an agent, src/lib/task-branches.ts).
+   */
+  strictBranches: string[] = []
 ): Promise<SimpleGit> {
   await ensureWorkspace(taskId);
   const dest = getRepoDest(taskId, alias);
@@ -69,7 +74,7 @@ export async function cloneRepo(
   try {
     await doClone(branchArgs);
   } catch (err) {
-    if (branch) {
+    if (branch && !strictBranches.includes(branch)) {
       // Branch likely doesn't exist on remote — clone the fallback (or default) branch
       // and create it locally
       await fs.rm(dest, { recursive: true, force: true });
@@ -78,7 +83,8 @@ export async function cloneRepo(
         try {
           await doClone(["--depth", "1", "--branch", fallbackBranch]);
           clonedFallback = true;
-        } catch {
+        } catch (fallbackErr) {
+          if (strictBranches.includes(fallbackBranch)) throw fallbackErr;
           await fs.rm(dest, { recursive: true, force: true });
         }
       }
@@ -241,6 +247,24 @@ export async function remoteBranchExists(git: SimpleGit, branch: string): Promis
   try {
     const heads = await git.raw(["ls-remote", "--heads", "origin", branch]);
     // ls-remote patterns match on path suffix too, so check the exact ref.
+    return heads.split("\n").some((line) => line.trim().endsWith(`\trefs/heads/${branch}`));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * remoteBranchExists() for a repository that isn't cloned yet, with the credentials the clone
+ * would use. Null = couldn't tell (the remote didn't answer).
+ */
+export async function remoteUrlHasBranch(url: string, taskId: string, branch: string): Promise<boolean | null> {
+  const creds = await loadGitCredentials({ taskId });
+  const git = isSshUrl(url)
+    ? simpleGit(gitOptions({ config: [`core.sshCommand=${creds.sshCommand}`], unsafe: { allowUnsafeSshCommand: true } }))
+    : simpleGit(gitOptions());
+  const remote = url.startsWith("https://") && creds.token ? injectToken(url, creds.token) : url;
+  try {
+    const heads = await git.env(safeEnv()).raw(["ls-remote", "--heads", remote, `refs/heads/${branch}`]);
     return heads.split("\n").some((line) => line.trim().endsWith(`\trefs/heads/${branch}`));
   } catch {
     return null;

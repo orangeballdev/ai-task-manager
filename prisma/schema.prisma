@@ -437,6 +437,11 @@ model TaskRepo {
   alias  String
   url    String
   branch String?
+  // Name of the agent whose repository settings chose `branch` / the task's `targetBranch`
+  // (null = nobody's). The worker then requires that branch on the remote instead of falling
+  // back to the default one, and names the agent in the error.
+  branchAgent       String?
+  targetBranchAgent String?
   task   Task    @relation(fields: [taskId], references: [id], onDelete: Cascade)
 
   @@index([taskId])
@@ -1564,7 +1569,9 @@ model Agent {
   metricUpdatedAt     DateTime?
   // Role / standing instructions for every cycle.
   instructions        String    @default("")
-  // JSON [{ url, alias }] — the repos the agent may work in (cycles read them, tasks run in them).
+  // JSON [{ url, alias, baseBranch?, afterCompletion?, targetBranch? }] — the repos the agent may work
+  // in (cycles read them, tasks run in them), each with the agent's own branch settings; an absent
+  // one means the repository's saved default (src/lib/task-branches.ts).
   repos               String?
   // JSON array of connector type ids the agent's runs may use.
   connectors          String?

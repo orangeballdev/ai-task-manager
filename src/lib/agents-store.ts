@@ -519,13 +519,23 @@ async function resolveRepoNames(body: unknown): Promise<AgentServiceResult<unkno
   const list = (body as { repos?: unknown } | null)?.repos;
   // Anything with a scheme, an scp-style host or a leading slash is already a location.
   const isName = (r: unknown): r is string => typeof r === "string" && !!r.trim() && !r.includes(":") && !r.trim().startsWith("/");
-  if (!Array.isArray(list) || !list.some(isName)) return { ok: true, value: body };
+  // A bare word is a name in { url } too, so branch settings can be given without looking up the URL.
+  const nameOf = (r: unknown): string | null => {
+    const url = r && typeof r === "object" ? (r as { url?: unknown }).url : r;
+    return isName(url) && (typeof r === "string" || !url.includes("/")) ? url : null;
+  };
+  if (!Array.isArray(list) || !list.some(nameOf)) return { ok: true, value: body };
   const catalog = await loadRepoCatalog();
-  const { unknown } = matchRepos(list.filter(isName), catalog);
+  const { unknown } = matchRepos(list.map(nameOf).filter((n) => n !== null), catalog);
   if (unknown.length) {
     return fail(400, "invalid_request", `Unknown repositories: ${unknown.join(", ")}. Use the name of a saved or recently used repository, or a Git URL, or leave repos empty and the agent picks them from its goal.`);
   }
-  return { ok: true, value: { ...(body as object), repos: list.map((r) => (isName(r) ? matchRepos([r], catalog).repos[0] : r)) } };
+  return { ok: true, value: { ...(body as object), repos: list.map((r) => {
+    const name = nameOf(r);
+    if (!name) return r;
+    const { url, alias } = matchRepos([name], catalog).repos[0];
+    return typeof r === "string" ? { url, alias } : { ...r, url, alias: r.alias ?? alias };
+  }) } };
 }
 
 /**
@@ -569,7 +579,11 @@ export async function updateAgent(id: unknown, body: unknown, db: Db = prisma, a
   if (!servers.ok) return servers;
   const named = await resolveRepoNames(servers.value);
   if (!named.ok) return named;
-  const parsed = parseAgentInput(named.value, "update", { cronError: cronExpressionError, daysPerCycle: daysPerCycleFor(loaded.value.schedule) });
+  const parsed = parseAgentInput(named.value, "update", {
+    cronError: cronExpressionError,
+    daysPerCycle: daysPerCycleFor(loaded.value.schedule),
+    currentRepos: parseStoredRepos(loaded.value.repos),
+  });
   if (!parsed.ok) return fail(400, "invalid_request", parsed.message);
   if (Object.keys(parsed.value).length === 0) return fail(400, "invalid_request", "Nothing to update.");
   const teamErr = await checkTeam(parsed.value.teamId, db);

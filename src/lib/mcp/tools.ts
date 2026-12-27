@@ -33,7 +33,9 @@ type TaskWithRepos = Task & { repos: TaskRepo[] };
 import { PRIORITY_LEVELS } from "@/lib/priority";
 import { EFFORT_LEVELS, SMART_CHOICE } from "@/lib/effort";
 import type { FollowUpSettings } from "@/lib/follow-up-settings";
-import { REPO_GIT_MODES, gitFieldsForMode, resolveRepoBranches, type RepoGitMode } from "@/lib/repos";
+import { REPO_GIT_MODES, gitFieldsForMode, type RepoGitMode } from "@/lib/repos";
+import { keepBranchAgents, type BranchAgents } from "@/lib/task-branches";
+import { loadAgentBranches, resolveBranchesForTask } from "@/lib/task-branches-store";
 import { AGENT_TOOLS } from "@/lib/agent-tools";
 import {
   OUTPUT_TYPES,
@@ -1121,7 +1123,7 @@ const createTask: Tool = {
               properties: {
                 url: { type: "string" },
                 alias: { type: "string" },
-                branch: { type: "string", description: "Base branch to clone (default: repo default / Settings → Git)." },
+                branch: { type: "string", description: "Base branch to clone (default: with agentId, the agent's base branch for this repo; else the repo's default, else Settings → Git)." },
               },
               required: ["url"],
             },
@@ -1136,9 +1138,9 @@ const createTask: Tool = {
       afterCompletion: {
         type: "string",
         enum: [...REPO_GIT_MODES],
-        description: "What happens to the work: 'branch' (push a new branch), 'pr' (open a pull request), 'main' (push to the default branch), 'target' (push to targetBranch). Omit to use the repo's default.",
+        description: "What happens to the work: 'branch' (push a new branch), 'pr' (open a pull request), 'main' (push to the default branch), 'target' (push to targetBranch). Omit to use the default: with agentId, the agent's own setting for the repo; else the repo's.",
       },
-      targetBranch: { type: "string", description: "Branch to push to when afterCompletion is 'target' (passing it alone implies 'target'). Omit both to use the repo's default." },
+      targetBranch: { type: "string", description: "Branch to push to when afterCompletion is 'target' (passing it alone implies 'target'). Omit both to use the default." },
       priority: { type: "string", enum: [...PRIORITY_LEVELS], description: "Queue priority. Omit to use the repo's default (defaultPriority), else 'normal'." },
       effort: { type: "string", enum: [...EFFORT_LEVELS, SMART_CHOICE], description: "Thinking effort for the agent. 'smart' = picked per task by size when it runs. Omit to use the repo's default." },
       model: { type: "string", description: "Model id override, e.g. claude-opus-5-6, or 'smart' to pick one per task by size when it runs. Omit to use the repo's default; \"\" = the provider's default model." },
@@ -1173,7 +1175,7 @@ const createTask: Tool = {
       },
       reviewMetadata: REVIEW_METADATA_SCHEMA,
       notes: { type: "string", description: "Private notes on the task (not shown to an agent)." },
-      agentId: { type: "string", description: "Make an agent (list_agents) own the task: its cost counts toward the agent's budgets and its outcome can wake the agent. Must exist. This only sets the owner: to hand an agent a one-off task with its instructions, memory and repositories, use give_agent_task." },
+      agentId: { type: "string", description: "Make an agent (list_agents) own the task: its cost counts toward the agent's budgets and its outcome can wake the agent. Must exist. Its branch settings for the task's repos (base branch, after completion) apply where you pass none. This only sets the owner: to hand an agent a one-off task with its instructions, memory and repositories, use give_agent_task." },
     },
     required: ["description"],
     additionalProperties: false,
@@ -1334,7 +1336,7 @@ const updateTask: Tool = {
       },
       repos: {
         type: "array",
-        description: "Replaces the task's whole repo list. Each item is a URL string or { url, alias?, branch? }; a repo without a branch uses its saved default.",
+        description: "Replaces the task's whole repo list. Each item is a URL string or { url, alias?, branch? }; a repo without a branch uses its default (the owning agent's base branch for it, else the saved one).",
         items: {
           anyOf: [
             { type: "string" },
@@ -1438,20 +1440,25 @@ const updateTask: Tool = {
 
     // Resolve "use the repo's default branch" before opening the transaction.
     const inputs = await Promise.all(planned.map(async ({ task, plan }) => {
-      let repos: { alias: string; url: string; branch: string | null }[] | undefined;
+      // A branch the caller changes is no longer the one an agent's settings chose.
+      const targetUnchanged = plan.data.targetBranch === undefined || plan.data.targetBranch === task.targetBranch;
+      let repos: ({ alias: string; url: string; branch: string | null } & BranchAgents)[] | undefined;
       if (plan.repos) {
-        // Repos the caller asked to put on their default branch resolve against the
-        // saved repo's defaultBranch, exactly as they would on create.
-        const resolved = await resolveRepoBranches(plan.repos.map((r) => ({ url: r.url, branch: r.branch ?? null })));
-        repos = plan.repos.map((r, i) => ({
-          alias: r.alias,
-          url: r.url,
-          branch: r.branch === undefined ? resolved[i].branch : r.branch,
-        }));
+        // Repos the caller asked to put on their default branch resolve against the task's
+        // agent's settings, then the saved repo's defaultBranch, exactly as they would on create.
+        const resolved = await resolveBranchesForTask({
+          repos: plan.repos.map((r) => ({ url: r.url, branch: r.branch ?? null })),
+          agent: await loadAgentBranches(task.agentId),
+        });
+        const next = plan.repos.map((r, i) => ({ alias: r.alias, url: r.url, branch: r.branch === undefined ? resolved.repos[i].branch : r.branch }));
+        repos = keepBranchAgents(next, task.repos, targetUnchanged)
+          .map((r, i) => (plan.repos![i].branch === undefined ? { ...r, branchAgent: resolved.repos[i].branchAgent } : r));
       }
       const data: Prisma.TaskUpdateInput = {
         ...(plan.data as Prisma.TaskUpdateInput),
-        ...(repos && { repos: { deleteMany: {}, create: repos } }),
+        ...(repos
+          ? { repos: { deleteMany: {}, create: repos } }
+          : !targetUnchanged && { repos: { updateMany: { where: {}, data: { targetBranchAgent: null } } } }),
       };
       return { id: task.id, data, changedFields: [...Object.keys(plan.data), ...(repos ? ["repos"] : [])] };
     }));

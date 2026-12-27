@@ -17,7 +17,9 @@
  * src/lib/__tests__/agents.test.ts.
  */
 import { activeConnectors, parseConnectorsInput, type ConnectorTypeId } from "./connectors/registry";
+import { normalizeScope } from "./git-urls";
 import { parseSubtaskRequests, type SubtaskRequest } from "./subtasks";
+import { mergeBranchSettings, storedBranchSettings, type RepoBranchSettings } from "./task-branches";
 import { UPDATE_MAX_CHARS, cleanUpdate } from "./agent-updates";
 import {
   DEFAULT_MEMORY_CAP_TOKENS,
@@ -109,7 +111,8 @@ export function isAgentTrigger(v: unknown): v is AgentTrigger {
 // Stored JSON columns
 // ---------------------------------------------------------------------------------------
 
-export interface AgentRepo {
+/** A repository of an agent, with the agent's own branch settings for it (absent = the repository's saved default). */
+export interface AgentRepo extends RepoBranchSettings {
   url: string;
   alias: string;
 }
@@ -133,7 +136,7 @@ export function parseStoredRepos(raw: string | null | undefined): AgentRepo[] {
   if (!Array.isArray(data)) return [];
   return data
     .filter((r): r is { url: string; alias?: unknown } => !!r && typeof r === "object" && typeof (r as { url?: unknown }).url === "string")
-    .map((r) => ({ url: r.url, alias: typeof r.alias === "string" && r.alias.trim() ? r.alias.trim() : repoAliasFromUrl(r.url) }));
+    .map((r) => ({ url: r.url, alias: typeof r.alias === "string" && r.alias.trim() ? r.alias.trim() : repoAliasFromUrl(r.url), ...storedBranchSettings(r) }));
 }
 
 export function parseStoredTriggers(raw: string | null | undefined): AgentTrigger[] {
@@ -249,6 +252,8 @@ export interface ParseAgentOptions {
   cronError: (expr: string) => string | null;
   /** The agent's usual days between wakes — converts the old `memoryExpiryCycles` input to days. */
   daysPerCycle?: number;
+  /** The agent's stored repositories: the ones that stay keep the branch settings the caller doesn't mention. */
+  currentRepos?: AgentRepo[];
 }
 
 const has = (o: Record<string, unknown>, k: string) => Object.prototype.hasOwnProperty.call(o, k) && o[k] !== undefined;
@@ -273,9 +278,14 @@ function optionalNumber(v: unknown, key: string, opts: { integer?: boolean; posi
   return { ok: true, value: n };
 }
 
-function parseReposInput(v: unknown): ParseResult<AgentRepo[]> {
+/**
+ * The new repository list: URLs, or { url, alias, baseBranch, afterCompletion, targetBranch }. A
+ * repository already in `current` (same repo, any URL form) keeps the branch settings its entry
+ * leaves out, so resending a plain list of URLs changes none of them.
+ */
+function parseReposInput(v: unknown, current: AgentRepo[] = []): ParseResult<AgentRepo[]> {
   if (v === null) return { ok: true, value: [] };
-  if (!Array.isArray(v)) return { ok: false, message: "'repos' must be a list of repository URLs or { url, alias } objects." };
+  if (!Array.isArray(v)) return { ok: false, message: "'repos' must be a list of repository URLs or { url, alias, baseBranch, afterCompletion, targetBranch } objects." };
   if (v.length > MAX_AGENT_REPOS) return { ok: false, message: `At most ${MAX_AGENT_REPOS} repos per agent.` };
   const out: AgentRepo[] = [];
   for (const r of v) {
@@ -285,7 +295,12 @@ function parseReposInput(v: unknown): ParseResult<AgentRepo[]> {
     if (aliasRaw !== undefined && aliasRaw !== null && typeof aliasRaw !== "string") return { ok: false, message: "A repo 'alias' must be a string." };
     const alias = (typeof aliasRaw === "string" && aliasRaw.trim()) || repoAliasFromUrl(url);
     if (out.some((o) => o.alias === alias)) return { ok: false, message: `Two repos share the alias '${alias}'. Give one an alias.` };
-    out.push({ url: url.trim(), alias });
+    const scope = normalizeScope(url);
+    const same = current.filter((c) => normalizeScope(c.url) === scope);
+    const stored = storedBranchSettings(same.find((c) => c.alias === alias) ?? same[0] ?? {});
+    const branches = mergeBranchSettings(stored, r && typeof r === "object" ? (r as Record<string, unknown>) : {}, alias);
+    if (!branches.ok) return branches;
+    out.push({ url: url.trim(), alias, ...branches.value });
   }
   return { ok: true, value: out };
 }
@@ -363,7 +378,7 @@ export function parseAgentInput(body: unknown, mode: "create" | "update", opts: 
   }
 
   if (has(b, "repos")) {
-    const r = parseReposInput(b.repos);
+    const r = parseReposInput(b.repos, opts.currentRepos);
     if (!r.ok) return r;
     out.repos = r.value.length ? JSON.stringify(r.value) : null;
   }

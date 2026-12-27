@@ -14,6 +14,7 @@
 
 import type { OAuthUsageMetrics, HealthCheckCache, ProviderHealthStatus } from "./health-check";
 import { templateWorkloadFields } from "./workloads";
+import { copyTaskRepo } from "./task-branches";
 import { isProviderUsable } from "./smart-provider";
 
 // ---------------------------------------------------------------------------
@@ -301,11 +302,7 @@ export async function runProviderBurst(
           recurringTemplateId: tpl.id,
           ...templateWorkloadFields(tpl),
           repos: {
-            create: tpl.repos.map((r: { alias: string; url: string; branch?: string | null }) => ({
-              alias: r.alias,
-              url: r.url,
-              branch: r.branch ?? null,
-            })),
+            create: tpl.repos.map((r: Parameters<typeof copyTaskRepo>[0]) => copyTaskRepo(r)),
           },
         },
       });

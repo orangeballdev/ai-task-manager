@@ -9,6 +9,7 @@ import { normalizeOutputType } from "@/lib/output-type";
 import { normalizeMaxRuns } from "@/lib/max-runs";
 import { revalidateThrottledProviders } from "@/lib/provider-throttle";
 import { deriveAlias } from "@/lib/repos";
+import { keepBranchAgents } from "@/lib/task-branches";
 import { recordTaskReview } from "@/lib/task-evaluation";
 import { recordAgentFeedback } from "@/lib/agent-self-review-store";
 import { triggerMemoryExtraction } from "@/lib/repo-memory-runtime";
@@ -73,6 +74,11 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
           branch: r.branch?.trim() || null,
         }))
     : undefined;
+  // A branch the user changes is no longer the one an agent's settings chose (TaskRepo.branchAgent).
+  const branchesNow = nextRepos || targetBranch !== undefined
+    ? await prisma.task.findUnique({ where: { id }, select: { targetBranch: true, repos: true } })
+    : null;
+  const targetUnchanged = targetBranch === undefined || (targetBranch || null) === (branchesNow?.targetBranch ?? null);
 
   // Workload fields are validated together against the task's (possibly new) workload,
   // with anything the caller left out taken from the stored task. Editing a task whose
@@ -192,7 +198,9 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     ...(reviewStatus !== undefined && { reviewStatus: reviewStatus || null }),
     ...(workloadData ?? {}),
     ...(resetLastScheduledAt && { lastScheduledAt: new Date() }),
-    ...(nextRepos && { repos: { deleteMany: {}, create: nextRepos } }),
+    ...(nextRepos
+      ? { repos: { deleteMany: {}, create: keepBranchAgents(nextRepos, branchesNow?.repos ?? [], targetUnchanged) } }
+      : !targetUnchanged && { repos: { updateMany: { where: {}, data: { targetBranchAgent: null } } } }),
     ...reviewMeta.columns,
   };
 

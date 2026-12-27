@@ -21,7 +21,9 @@ import { prisma } from "@/lib/db";
 import { normalizePriority } from "@/lib/priority";
 import { serializeToolAccess } from "@/lib/agent-tools";
 import { normalizeOutputType } from "@/lib/output-type";
-import { resolveRepoBranches, resolveRepoDefaults } from "@/lib/repos";
+import { resolveRepoDefaults } from "@/lib/repos";
+import { copyTaskRepo, type AgentBranches } from "@/lib/task-branches";
+import { agentBranches, resolveBranchesForTask } from "@/lib/task-branches-store";
 import { applyRepoTaskDefaults } from "@/lib/repo-task-defaults";
 import { existingTeamId } from "@/lib/teams";
 import { AWAITING_APPROVAL_STATUS, addressFollowUpToMember, approveStage, liveMessageBlocker, parseTeamProgress, requestStageRestartByName, requestStageRevision, serializeTeamProgress } from "@/lib/team-progress";
@@ -186,9 +188,10 @@ export interface CreateTaskInput extends WorkloadFieldsInput {
 /**
  * Creates a task the way POST /api/v1/tasks does: validates, applies the saved-repo
  * defaults to every field the caller left out (applyRepoTaskDefaults(): priority,
- * effort, budgets, provider/model, labels, validation task, subtasks, team, "after task
- * completes" mode; resolveRepoBranches(): branch per repo), and appends it to the end
- * of the queue. Shared by POST /api/v1/tasks and MCP create_task.
+ * effort, budgets, provider/model, labels, validation task, subtasks, team;
+ * resolveTaskBranches(): branch per repo and "after task completes" mode, where the settings of
+ * the agent it belongs to come before the saved repo's), and appends it to the end
+ * of the queue. Shared by POST /api/v1/tasks, MCP create_task and every task an agent gets.
  */
 export async function createTaskFromInput(input: CreateTaskInput): Promise<ActionResult<Task & { repos: TaskRepo[] }>> {
   const {
@@ -240,10 +243,12 @@ export async function createTaskFromInput(input: CreateTaskInput): Promise<Actio
   }
   // An agent's task that names no connectors gets the agent's (e.g. an accepted agent proposal).
   let agentConnectors: string[] | undefined;
+  let agentSettings: AgentBranches | null = null;
   if (input.agentId) {
-    const agent = await prisma.agent.findUnique({ where: { id: input.agentId }, select: { id: true, connectors: true } });
+    const agent = await prisma.agent.findUnique({ where: { id: input.agentId }, select: { id: true, name: true, connectors: true, repos: true } });
     if (!agent) return fail(404, "not_found", `No agent found with id '${input.agentId}' (agentId).`);
     agentConnectors = activeConnectors(agent.connectors);
+    agentSettings = agentBranches(agent);
   }
   if (aiProviderId) {
     const providerError = await checkProviderUsable(aiProviderId);
@@ -256,14 +261,19 @@ export async function createTaskFromInput(input: CreateTaskInput): Promise<Actio
   // Saved-repo defaults (Repositories page) for every field the caller left out —
   // the same applyRepoTaskDefaults() POST /api/tasks uses, so MCP create_task and
   // POST /api/v1/tasks inherit priority, effort, budgets, provider/model, labels,
-  // validation task, subtasks, team and the "after task completes" mode. Each repo
-  // without a branch is cloned at its saved default branch.
+  // validation task, subtasks and team. The base branch per repo and the "after task
+  // completes" mode go through resolveTaskBranches(), which also knows the settings of the
+  // agent the task belongs to: the task's own value, else the agent's, else the saved repo's.
+  const branches = await resolveBranchesForTask({
+    repos: cleanRepos,
+    choice: { pushToMain, createPR, targetBranch },
+    agent: agentSettings,
+  });
   const d = applyRepoTaskDefaults(
     { priority, effort, model, labels, tokenBudget, costBudget, createValidationTask, allowSubtasks,
-      pushToMain, createPR, targetBranch, aiProviderId, useSmartProvider, teamId },
+      ...branches.git, aiProviderId, useSmartProvider, teamId },
     repoDefaults,
   );
-  const resolvedRepos = await resolveRepoBranches(cleanRepos.map((r) => ({ ...r, branch: r.branch?.trim() })));
   // Connectors: the task's own choice, else its agent's, else the workload default. Saved repos
   // have no connector default.
   const conn = await resolveConnectorsForNewTask(input.connectors !== undefined ? input.connectors : agentConnectors, wl.value.workload);
@@ -312,10 +322,12 @@ export async function createTaskFromInput(input: CreateTaskInput): Promise<Actio
       // single create call behaves like every other task-creation path.
       isEnabled: Boolean(autoStart),
       repos: {
-        create: resolvedRepos.map((r) => ({
+        create: branches.repos.map((r) => ({
           alias: r.alias?.trim() || (r.url!.split("/").pop()?.replace(/\.git$/, "") || "repo"),
           url: r.url!.trim(),
           branch: r.branch,
+          branchAgent: r.branchAgent,
+          targetBranchAgent: r.targetBranchAgent,
         })),
       },
     },
@@ -400,7 +412,7 @@ export function templateRunData(t: RunTemplate, position: number) {
     position,
     recurringTemplateId: t.id,
     ...templateWorkloadFields(t),
-    repos: { create: t.repos.map((r) => ({ alias: r.alias, url: r.url, branch: r.branch || null })) },
+    repos: { create: t.repos.map((r) => copyTaskRepo(r)) },
   };
 }
 

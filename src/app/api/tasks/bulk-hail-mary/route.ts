@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { templateWorkloadFields } from "@/lib/workloads";
+import { copyTaskRepo } from "@/lib/task-branches";
 import { prisma } from "@/lib/db";
 
 // PATCH /api/tasks/bulk-hail-mary — set/unset isHailMary on multiple recurring templates
@@ -55,11 +56,7 @@ export async function POST() {
         ...templateWorkloadFields(template),
         aiProviderId: template.aiProviderId,
         repos: {
-          create: template.repos.map((r: { alias: string; url: string; branch?: string | null }) => ({
-            alias: r.alias,
-            url: r.url,
-            branch: r.branch || null,
-          })),
+          create: template.repos.map((r: Parameters<typeof copyTaskRepo>[0]) => copyTaskRepo(r)),
         },
       },
     });

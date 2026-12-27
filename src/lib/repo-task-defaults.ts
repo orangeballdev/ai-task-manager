@@ -12,13 +12,15 @@
 // - "after task completes" and the provider are each one choice spread over several
 //   fields, so setting any one of them counts as making the whole choice.
 //
-// Not resolved here: the per-repo clone branch (resolveRepoBranches()), the workload
+// Not resolved here: the per-repo clone branch and an agent's own branch settings
+// (resolveTaskBranches() in src/lib/task-branches.ts), the workload
 // (resolveTaskWorkload()), whether a default team still exists (existingTeamId()) and
 // the repo's default context, which is never copied onto the task — the prompt builder
 // injects it at run time (buildRepoContextSection() in src/lib/prompt-builder.ts).
 import { normalizePriority } from "@/lib/priority";
 import { normalizeEffortChoice } from "@/lib/effort";
-import { gitFieldsForMode, type RepoTaskDefaults } from "@/lib/repos";
+import type { RepoTaskDefaults } from "@/lib/repos";
+import { resolveGitFields } from "@/lib/task-branches";
 import type { TaskPriority } from "@/lib/priority";
 import type { TaskEffortChoice } from "@/lib/effort";
 
@@ -82,14 +84,7 @@ export function applyRepoTaskDefaults(input: RepoDefaultableFields, defaults: Re
 
   const model = fromCaller<string | null>(input.model, defaults.defaultModel);
 
-  const gitChosen = input.pushToMain !== undefined || input.createPR !== undefined || input.targetBranch !== undefined;
-  const git = !gitChosen && defaults.defaultGitMode
-    ? gitFieldsForMode(defaults.defaultGitMode, defaults.defaultTargetBranch)
-    : {
-      pushToMain: Boolean(input.pushToMain),
-      createPR: Boolean(input.createPR),
-      targetBranch: (typeof input.targetBranch === "string" && input.targetBranch.trim()) || null,
-    };
+  const git = resolveGitFields(input, defaults.defaultGitMode, defaults.defaultTargetBranch);
 
   const providerChosen = input.aiProviderId !== undefined || input.useSmartProvider !== undefined;
   const useSmartProvider = Boolean(providerChosen ? input.useSmartProvider : defaults.defaultUseSmartProvider);
