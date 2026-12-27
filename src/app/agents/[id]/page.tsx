@@ -11,6 +11,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { AGENT_TRIGGER_LABELS, type PublicCycle } from "@/lib/agents";
 import type { AgentDetails } from "@/lib/agents-store";
+import { describeBranchSettings } from "@/lib/task-branches";
 import { AgentLiveStatusWord, AgentStatusWord, CYCLE_EXPLAINER, CycleStatusWord, InfoTip, formatUsd, formatWhen } from "../agent-ui";
 import { EditAgentCard } from "./EditAgentCard";
 import { GiveTaskCard } from "./GiveTaskCard";
@@ -30,6 +31,11 @@ const TABS = [
   { id: "rules", label: "Rules & Permissions" },
 ] as const;
 type TabId = (typeof TABS)[number]["id"];
+
+function repoText(r: AgentDetails["repos"][number]): string {
+  const settings = describeBranchSettings(r);
+  return settings ? `${r.alias} (${settings})` : r.alias;
+}
 
 type Detail = AgentDetails & { recentCycles: PublicCycle[]; openTasks: { id: string; title: string; status: string; reviewStatus: string | null }[] };
 
@@ -234,7 +240,7 @@ export default function AgentPage({ params }: { params: Promise<{ id: string }> 
           <CardContent className="flex flex-col gap-2 text-sm">
             <p><span className="text-muted-foreground">Schedule: </span>{agent.schedule ?? "none"}{agent.nextWakeAt ? ` · next ${formatWhen(agent.nextWakeAt)}` : ""}</p>
             <p><span className="text-muted-foreground">Also wakes when: </span>{agent.triggers.length ? agent.triggers.map((t) => AGENT_TRIGGER_LABELS[t].toLowerCase()).join("; ") : "none"}</p>
-            <p><span className="text-muted-foreground">Repositories: </span>{agent.repos.length ? agent.repos.map((r) => r.alias).join(", ") : "automatic, chosen from the goal"}</p>
+            <p><span className="text-muted-foreground">Repositories: </span>{agent.repos.length ? agent.repos.map(repoText).join(", ") : "automatic, chosen from the goal"}</p>
             {agent.team && <p><span className="text-muted-foreground">Team: </span>{agent.team.name}</p>}
             <p>
               <span className="text-muted-foreground">MCP servers: </span>

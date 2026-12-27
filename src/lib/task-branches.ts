@@ -55,7 +55,6 @@ const MAX_BRANCH_NAME = 200;
 export function branchNameError(name: string): string | null {
   if (!name) return "it's empty";
   if (name.length > MAX_BRANCH_NAME) return `it's longer than ${MAX_BRANCH_NAME} characters`;
-  // eslint-disable-next-line no-control-regex
   if (/[\s\x00-\x1f\x7f]/.test(name)) return "it can't contain spaces";
   const bad = name.match(/[~^:?*[\]\\]/);
   if (bad) return `it can't contain '${bad[0]}'`;
@@ -372,5 +371,34 @@ export function branchPreview(
           source: resolved.gitSource,
         }
       : null,
+  };
+}
+
+const SOURCE_LABELS: Record<BranchSource, string> = {
+  task: "set on the task",
+  agent: "agent setting",
+  repository: "repository default",
+  system: "default",
+};
+
+/** One value of a preview as shown on an approval; `repo` is named only when there are several. */
+export interface BranchLine {
+  repo: string | null;
+  text: string;
+  source: string | null;
+}
+
+/** A preview in words, for the approval card and detail pane. */
+export function branchPreviewText(p: BranchPreview): { startsFrom: BranchLine[]; destination: BranchLine } {
+  return {
+    startsFrom: p.repos.map((r) => ({
+      repo: p.repos.length > 1 ? r.alias : null,
+      text: r.startsFrom,
+      // A run that works on the branch it pushes to starts there because of the destination.
+      source: SOURCE_LABELS[r.startsFrom === r.baseBranch || !p.destination ? r.baseBranchSource : p.destination.source],
+    })),
+    destination: p.destination
+      ? { repo: null, text: p.destination.label, source: SOURCE_LABELS[p.destination.source] }
+      : { repo: null, text: "Nothing is pushed, it only reports back", source: null },
   };
 }

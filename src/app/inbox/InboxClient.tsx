@@ -63,6 +63,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { MarkdownContent } from "@/components/MarkdownContent";
 import { confirmAlwaysAllow } from "@/components/approvals/confirm-always-allow";
+import { BranchRows, BranchSummary } from "./InboxBranches";
 import { TaskResultPanel, ViewTaskButton } from "./InboxTaskResult";
 import { postRead, useInboxDecisions, type Pending } from "./use-inbox-decisions";
 import { DISMISS_QUICK_REASONS, composeDismissReason } from "@/lib/task-suggestions";
@@ -380,6 +381,7 @@ export function InboxCard({ item, pending, onAct, onUndo, onToggleRead, selected
         <p className="text-[14.5px] text-[var(--duet-text2)]">{item.summary}</p>
         {item.agent && item.task ? <p className="mt-1 text-[13px] text-muted-foreground">Task: <Link href={item.task.href} className="hover:underline">{item.task.title}</Link></p> : null}
         {item.conversation ? <p className="mt-1 text-[13px] text-muted-foreground">From the chat <Link href={item.conversation.href} className="font-[550] text-[var(--duet-text2)] hover:underline">“{item.conversation.title}” →</Link></p> : null}
+        <BranchSummary item={item} />
         {item.call ? <CallDetails call={item.call} /> : <Preview item={item} />}
         {item.type === "proposal" && item.body && item.body.trim() !== item.summary.trim() ? (
           <details className="mt-3 text-[14px]" onClick={(e) => e.stopPropagation()}>
@@ -674,6 +676,7 @@ function InboxDetail({ item, pending, onAct, onUndo, onToggleRead, now, replyRef
         {!item.task && item.repos.length ? (
           <div className="flex justify-between gap-4 border-b border-line py-1.5 last:border-0"><dt className="text-muted-foreground">Repository</dt><dd className="min-w-0 font-mono text-[13px] [overflow-wrap:anywhere]">{item.repos.join(", ")}</dd></div>
         ) : null}
+        <BranchRows item={item} />
         <div className="flex justify-between gap-4 py-1.5"><dt className="shrink-0 text-muted-foreground">Open in full</dt><dd className="min-w-0 [overflow-wrap:anywhere]"><Link href={item.href} className="hover:underline">{item.href}</Link></dd></div>
       </dl>
     </section>

@@ -383,7 +383,7 @@ export type RunTemplate = Pick<
   | "id" | "title" | "description" | "context" | "provider" | "model" | "pushToMain" | "targetBranch" | "createPR"
   | "aiProviderId" | "useSmartProvider" | "contextFiles" | "priority" | "effort" | "toolAccess" | "connectors"
   | "allowSubtasks" | "workload" | "outputType" | "workloadOptions" | "storageInputs" | "storageOutput"
-> & { repos: Pick<TaskRepo, "alias" | "url" | "branch">[] };
+> & { repos: Pick<TaskRepo, "alias" | "url" | "branch" | "branchAgent" | "targetBranchAgent">[] };
 
 /**
  * The columns of one run of a recurring template. Every path that spawns a run — the

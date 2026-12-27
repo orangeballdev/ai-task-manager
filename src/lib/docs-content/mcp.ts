@@ -247,13 +247,19 @@ export const MCP_USE_CASES: { id: string; title: string; intro: string; prompts:
       "An agent is a long-lived team member with a goal (and an optional numeric success metric) that owns its own tasks. " +
       "You don't have to list repositories: the agent works out which of your saved and recently used ones it needs from its goal, " +
       "or you can limit it to some by name or URL. " +
+      "A repository you list can carry the agent's own branches: baseBranch (what its tasks and planning start from), afterCompletion " +
+      "(branch, target, main or pr) and targetBranch, for example baseBranch and targetBranch both 'agent-work' with afterCompletion 'target'. They " +
+      "apply to every task the agent gets unless the task sets its own; anything unset uses the repository's saved default, and so " +
+      "do agents without a repository list. A branch you name must already exist: if it doesn't, the task fails with a message " +
+      "naming the branch and the agent rather than using another one. On update_agent, a repository you keep in the list keeps its " +
+      "settings, fields you leave out are unchanged and null clears one; existing tasks keep their branches. " +
       "create_agent sets its goal, instructions, connectors (the MCP servers from Settings → MCP Servers its runs get, by id or name, " +
       "even one switched off for other tasks), an optional team for the tasks it creates, a cron " +
       "schedule and/or triggers (one of its tasks finished or failed, one of its proposals was decided), optional token limits per " +
       "cycle, per week and per goal (agents have no money limits), and how many tasks one cycle may create (3 by default). It never runs " +
       "continuously: each wake is one short cycle. A cheap triage call on the fast model reads a compact summary (goal, memory, " +
       "open to-dos, recent outcomes) and only when there is work does a read-only planning run on the strong model decide the " +
-      "next actions: tasks it queues itself, or proposals for you to approve. The planning run starts straight away: it doesn't wait for, or use up, a repository's concurrency limit or the global concurrent tasks setting (the tasks it creates do). With requireTaskApproval (\"Ask me before creating tasks\" on the agent's page) every task it plans waits for you too. Proposals and planned tasks are on the agent's page, under Approvals, and only become tasks, and start, once you approve them; list_task_proposals lists them. Token limits are hard: once one is " +
+      "next actions: tasks it queues itself, or proposals for you to approve. The planning run starts straight away: it doesn't wait for, or use up, a repository's concurrency limit or the global concurrent tasks setting (the tasks it creates do). With requireTaskApproval (\"Ask me before creating tasks\" on the agent's page) every task it plans waits for you too. Proposals and planned tasks are on the agent's page, under Approvals, and only become tasks, and start, once you approve them; list_task_proposals lists them, with the branch each would start from and where its work would go. Token limits are hard: once one is " +
       "reached the agent stops, its queued tasks are parked and it shows as blocked until you raise the limit and set it active. " +
       "give_agent_task hands an agent one specific task that starts right away, without a cycle, using its instructions, memory, " +
       "repositories and team (also on the agent's page, under Give it a task); wake_agent runs a cycle now; pause_agent stops its wakes and resume_agent starts them again (a blocked agent only once its " +
@@ -264,7 +270,7 @@ export const MCP_USE_CASES: { id: string; title: string; intro: string; prompts:
       "auth status and the agents they're attached to, never their credentials. grant_agent_secret and revoke_agent_secret give " +
       "an agent's runs a Vault secret (as an env var) or take it away; list_secrets and get_agent show secret names only, never " +
       "values. Agent runs connect to this same MCP server with a per-run token " +
-      "tied to their task, so a run can't update, resume, wake, give tasks to or delete its own agent, edit its memory, change approval rules " +
+      "tied to their task, so a run can't update, resume, wake, give tasks to or delete its own agent, set branches for any agent, edit its memory, change approval rules " +
       "or decide approvals, and no agent run can attach MCP servers or grant or revoke secrets for any agent; those calls are " +
       "refused. Memory is kept small: " +
       "pinned facts you write (update_agent_memory) and learned notes the agent proposes (propose_memory_note) that only count " +

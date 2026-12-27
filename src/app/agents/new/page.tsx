@@ -9,7 +9,9 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { AGENT_TRIGGERS, AGENT_TRIGGER_LABELS, MAX_NEW_TASKS_PER_CYCLE_LIMIT, type AgentTrigger } from "@/lib/agents";
+import { repoEntries, type RepoSettingsDrafts } from "@/lib/agent-repo-form";
 import { CYCLE_EXPLAINER, InfoTip } from "../agent-ui";
+import { RepoBranchFields, useRepoOptions } from "../RepoBranchFields";
 
 // The create form for an agent; the list is /agents.
 
@@ -18,6 +20,7 @@ interface Draft {
   goal: string;
   instructions: string;
   repos: string;
+  repoSettings: RepoSettingsDrafts;
   schedule: string;
   triggers: AgentTrigger[];
   perCycleTokens: string;
@@ -28,7 +31,7 @@ interface Draft {
 }
 
 const EMPTY: Draft = {
-  name: "", goal: "", instructions: "", repos: "", schedule: "0 9 * * 1-5",
+  name: "", goal: "", instructions: "", repos: "", repoSettings: {}, schedule: "0 9 * * 1-5",
   triggers: ["task_failed"], perCycleTokens: "", perWeekTokens: "", perGoalTokens: "", maxNewTasksPerCycle: "3", requireTaskApproval: false,
 };
 
@@ -38,6 +41,7 @@ export default function NewAgentPage() {
   const router = useRouter();
   const [draft, setDraft] = useState<Draft>(EMPTY);
   const [busy, setBusy] = useState(false);
+  const repoOptions = useRepoOptions();
 
   async function create() {
     setBusy(true);
@@ -46,7 +50,7 @@ export default function NewAgentPage() {
         name: draft.name,
         goal: draft.goal,
         instructions: draft.instructions,
-        repos: draft.repos.split(/[\s,]+/).map((r) => r.trim()).filter(Boolean),
+        repos: repoEntries({ text: "", drafts: {} }, { text: draft.repos, drafts: draft.repoSettings }, repoOptions.catalog) ?? [],
         schedule: draft.schedule.trim() || null,
         triggers: draft.triggers,
         budgets: { perCycleTokens: num(draft.perCycleTokens), perWeekTokens: num(draft.perWeekTokens), perGoalTokens: num(draft.perGoalTokens) },
@@ -79,7 +83,9 @@ export default function NewAgentPage() {
           <div className="grid gap-1.5"><Label htmlFor="ag-schedule">Schedule (cron, empty = triggers / wake only)</Label><Input id="ag-schedule" value={draft.schedule} onChange={(e) => set("schedule", e.target.value)} /></div>
           <div className="grid gap-1.5 md:col-span-2"><Label htmlFor="ag-goal">Goal</Label><Textarea id="ag-goal" value={draft.goal} onChange={(e) => set("goal", e.target.value)} placeholder="Every public endpoint of acme/api is documented. Say how you'll know it's done." /></div>
           <div className="grid gap-1.5 md:col-span-2"><Label htmlFor="ag-instr">Role & instructions</Label><Textarea id="ag-instr" value={draft.instructions} onChange={(e) => set("instructions", e.target.value)} /></div>
-          <div className="grid gap-1.5 md:col-span-2"><Label htmlFor="ag-repos">Only work in these repositories (optional)</Label><Input id="ag-repos" value={draft.repos} onChange={(e) => set("repos", e.target.value)} placeholder="Automatic" /><p className="text-xs text-muted-foreground">Leave empty and the agent works out which of your saved and recently used repositories it needs from its goal. To limit it, enter names or URLs separated by commas.</p></div>
+          <div className="grid gap-1.5 md:col-span-2"><Label htmlFor="ag-repos">Only work in these repositories (optional)</Label><Input id="ag-repos" value={draft.repos} onChange={(e) => set("repos", e.target.value)} placeholder="Automatic" /><p className="text-xs text-muted-foreground">Leave empty and the agent works out which of your saved and recently used repositories it needs from its goal. To limit it, enter names or URLs separated by commas.</p>
+            <RepoBranchFields text={draft.repos} drafts={draft.repoSettings} onChange={(d) => set("repoSettings", d)} options={repoOptions} />
+          </div>
           <fieldset className="grid gap-1.5 md:col-span-2">
             <legend className="text-sm font-medium mb-1">Also wake when</legend>
             {AGENT_TRIGGERS.map((t) => (

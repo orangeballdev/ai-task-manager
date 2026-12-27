@@ -8,7 +8,10 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { AGENT_TRIGGERS, AGENT_TRIGGER_LABELS, MAX_NEW_TASKS_PER_CYCLE_LIMIT, type AgentTrigger } from "@/lib/agents";
 import type { AgentDetails } from "@/lib/agents-store";
+import { draftsOf, repoEntries } from "@/lib/agent-repo-form";
+import type { CatalogRepo } from "@/lib/agent-repos";
 import { CYCLE_EXPLAINER, InfoTip } from "../agent-ui";
+import { RepoBranchFields, useRepoOptions } from "../RepoBranchFields";
 
 // The edit form on an agent's page. Saves through PATCH /api/agents/{id}, sending only the fields
 // that changed: the page polls while the form is open, and a cycle or the API may have changed others.
@@ -24,6 +27,7 @@ function draftOf(a: AgentDetails) {
     goal: a.goal,
     instructions: a.instructions ?? "",
     repos: a.repos.map((r) => r.url).join(", "),
+    repoSettings: draftsOf(a.repos),
     schedule: a.schedule ?? "",
     triggers: [...a.triggers] as AgentTrigger[],
     perCycleTokens: str(a.budgets.perCycleTokens),
@@ -36,7 +40,7 @@ function draftOf(a: AgentDetails) {
 }
 type Draft = ReturnType<typeof draftOf>;
 
-function changesBetween(before: Draft, after: Draft, repos: Repo[]): Record<string, unknown> {
+function changesBetween(before: Draft, after: Draft, repos: Repo[], catalog: CatalogRepo[]): Record<string, unknown> {
   const changed = (k: keyof Draft) => JSON.stringify(before[k]) !== JSON.stringify(after[k]);
   const body: Record<string, unknown> = {};
   if (changed("name")) body.name = after.name;
@@ -47,10 +51,8 @@ function changesBetween(before: Draft, after: Draft, repos: Repo[]): Record<stri
   if (changed("triageEnabled")) body.triageEnabled = after.triageEnabled;
   if (changed("requireTaskApproval")) body.requireTaskApproval = after.requireTaskApproval;
   if (changed("maxNewTasksPerCycle")) body.maxNewTasksPerCycle = num(after.maxNewTasksPerCycle) ?? 3;
-  if (changed("repos")) {
-    // A repository that was already there keeps its alias.
-    body.repos = after.repos.split(/[\s,]+/).filter(Boolean).map((r) => repos.find((x) => x.url === r) ?? r);
-  }
+  const entries = repoEntries({ text: before.repos, drafts: before.repoSettings }, { text: after.repos, drafts: after.repoSettings }, catalog, repos);
+  if (entries) body.repos = entries;
   const budgets: Record<string, number | null> = {};
   for (const k of ["perCycleTokens", "perWeekTokens", "perGoalTokens"] as const) if (changed(k)) budgets[k] = num(after[k]);
   if (Object.keys(budgets).length > 0) body.budgets = budgets;
@@ -62,10 +64,11 @@ export function EditAgentCard({ agent, onClose, onSaved }: { agent: AgentDetails
   const [initial] = useState(() => ({ draft: draftOf(agent), repos: agent.repos }));
   const [draft, setDraft] = useState<Draft>(initial.draft);
   const [busy, setBusy] = useState(false);
+  const repoOptions = useRepoOptions();
   const set = <K extends keyof Draft>(k: K, v: Draft[K]) => setDraft((d) => ({ ...d, [k]: v }));
 
   async function save() {
-    const body = changesBetween(initial.draft, draft, initial.repos);
+    const body = changesBetween(initial.draft, draft, initial.repos, repoOptions.catalog);
     if (Object.keys(body).length === 0) { onClose(); return; }
     setBusy(true);
     try {
@@ -91,7 +94,9 @@ export function EditAgentCard({ agent, onClose, onSaved }: { agent: AgentDetails
           <div className="grid gap-1.5"><Label htmlFor="ea-schedule">Schedule (cron, empty = triggers / wake only)</Label><Input id="ea-schedule" value={draft.schedule} onChange={(e) => set("schedule", e.target.value)} /></div>
           <div className="grid gap-1.5 md:col-span-2"><Label htmlFor="ea-goal">Goal</Label><Textarea id="ea-goal" value={draft.goal} onChange={(e) => set("goal", e.target.value)} /></div>
           <div className="grid gap-1.5 md:col-span-2"><Label htmlFor="ea-instr">Role & instructions</Label><Textarea id="ea-instr" rows={12} className="max-h-[32rem] overflow-y-auto" value={draft.instructions} onChange={(e) => set("instructions", e.target.value)} /></div>
-          <div className="grid gap-1.5 md:col-span-2"><Label htmlFor="ea-repos">Only work in these repositories (optional)</Label><Input id="ea-repos" value={draft.repos} onChange={(e) => set("repos", e.target.value)} placeholder="Automatic" /><p className="text-xs text-muted-foreground">Names or URLs separated by commas. Leave empty and the agent chooses from its goal.</p></div>
+          <div className="grid gap-1.5 md:col-span-2"><Label htmlFor="ea-repos">Only work in these repositories (optional)</Label><Input id="ea-repos" value={draft.repos} onChange={(e) => set("repos", e.target.value)} placeholder="Automatic" /><p className="text-xs text-muted-foreground">Names or URLs separated by commas. Leave empty and the agent chooses from its goal.</p>
+            <RepoBranchFields text={draft.repos} drafts={draft.repoSettings} onChange={(d) => set("repoSettings", d)} options={repoOptions} />
+          </div>
           <fieldset className="grid gap-1.5 md:col-span-2">
             <legend className="text-sm font-medium mb-1">Also wake when</legend>
             {AGENT_TRIGGERS.map((t) => (

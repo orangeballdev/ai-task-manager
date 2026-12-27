@@ -103,7 +103,7 @@ describe("templateRunData", () => {
         targetBranch: null, createPR: false, aiProviderId: "", useSmartProvider: false, contextFiles: '["a.md"]',
         priority: "urgent", effort: "low", toolAccess: null, connectors: '["notion"]', allowSubtasks: false,
         workload: "", outputType: "", workloadOptions: null, storageInputs: null, storageOutput: null,
-        repos: [{ alias: "r", url: "u", branch: "" }],
+        repos: [{ alias: "r", url: "u", branch: "", branchAgent: null, targetBranchAgent: null }, { alias: "a", url: "v", branch: "agent", branchAgent: "Fixer", targetBranchAgent: "Fixer" }],
       },
       7,
     );
@@ -117,7 +117,12 @@ describe("templateRunData", () => {
     assert.equal(data.connectors, '["notion"]');
     assert.equal(data.workload, "coding");
     assert.equal(data.outputType, "repository");
-    assert.deepEqual(data.repos, { create: [{ alias: "r", url: "u", branch: null }] });
+    assert.deepEqual(data.repos, {
+      create: [
+        { alias: "r", url: "u", branch: null, branchAgent: null, targetBranchAgent: null },
+        { alias: "a", url: "v", branch: "agent", branchAgent: "Fixer", targetBranchAgent: "Fixer" },
+      ],
+    });
     assert.equal("isRecurringTemplate" in data, false, "a run is never a template");
     assert.equal("cronExpression" in data, false);
   });

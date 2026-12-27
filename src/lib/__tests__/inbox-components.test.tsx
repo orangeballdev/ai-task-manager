@@ -71,3 +71,29 @@ test("a proposal offers Request changes next to approving and dismissing, and a 
   const html = renderToStaticMarkup(<InboxCard item={revised} pending={undefined} onAct={() => true} onUndo={() => {}} onToggleRead={() => {}} selected={false} now={new Date()} cardRef={() => {}} onSelect={() => {}} />);
   for (const s of ["Approve &amp; start", "Request changes…", "Dismiss with a reason…", "Revised · api", "Made it shorter.", "Write short docs"]) assert.ok(html.includes(s), s);
 });
+
+test("a task waiting for approval shows its branches on the card and in the detail pane", async () => {
+  const { InboxCard } = await import("@/app/inbox/InboxClient");
+  const { BranchRows } = await import("@/app/inbox/InboxBranches");
+  const text = (html: string) => html.replace(/<[^>]+>/g, "");
+  const card = (item: InboxItem) => renderToStaticMarkup(<InboxCard item={item} pending={undefined} onAct={() => true} onUndo={() => {}} onToggleRead={() => {}} selected={false} now={new Date()} cardRef={() => {}} onSelect={() => {}} />);
+  const item: InboxItem = {
+    ...proposal,
+    branches: {
+      repos: [{ url: "https://github.com/acme/api.git", alias: "api", baseBranch: "api-agent", baseBranchSource: "agent", startsFrom: "api-agent" }],
+      destination: { afterCompletion: "target", targetBranch: "api-agent", label: "Push to api-agent", source: "agent" },
+    },
+  };
+  assert.ok(text(card(item)).includes("Starts from api-agent (agent setting) · When finished: Push to api-agent (agent setting)"));
+  assert.ok(text(renderToStaticMarkup(<dl><BranchRows item={item} /></dl>)).includes("Starts fromapi-agent (agent setting)When finishedPush to api-agent (agent setting)"));
+  assert.doesNotMatch(card(proposal), /inbox-branches/);
+});
+
+test("the agent form offers branch fields per repository, each unset one naming its default", async () => {
+  const { RepoBranchFields } = await import("@/app/agents/RepoBranchFields");
+  const url = "https://github.com/acme/api.git";
+  const options = { catalog: [{ url, alias: "api" }], saved: [{ url, alias: "api", saved: true, defaultBranch: "develop", defaultGitMode: "target", defaultTargetBranch: "develop" }], defaultBranch: "main" } as never;
+  const html = (text: string) => renderToStaticMarkup(<RepoBranchFields text={text} drafts={{}} onChange={() => {}} options={options} />);
+  for (const s of ["Base branch", "Repository default: develop", "Repository default: push to develop", "Its tasks start from develop"]) assert.ok(html("api").includes(s), s);
+  assert.match(html(""), /each repository(&#x27;|')s own branch defaults/);
+});

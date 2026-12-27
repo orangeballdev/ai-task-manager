@@ -405,12 +405,14 @@ export function RepoBranchInput({
   repoUrl,
   className,
   placeholder = "main",
+  id,
 }: {
   value: string;
   onChange: (v: string) => void;
   repoUrl: string;
   className?: string;
   placeholder?: string;
+  id?: string;
 }) {
   const [open, setOpen] = useState(false);
   const [branches, setBranches] = useState<string[]>([]);
@@ -436,6 +438,7 @@ export function RepoBranchInput({
   return (
     <div className="relative">
       <Input
+        id={id}
         value={value}
         onChange={(e) => onChange(e.target.value)}
         placeholder={placeholder}

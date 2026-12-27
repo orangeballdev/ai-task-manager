@@ -9,6 +9,15 @@ user-noticeable fixes. Each entry is a `## YYYY-MM-DD · Title` heading, a one-p
 summary (shown on the homepage and in the feed), then optional detail. Link docs pages
 as root paths, e.g. `/docs/teams`.
 
+## 2026-12-27 · Give an agent its own branch
+
+An agent can now start from and push to its own branch in a repository, while your own tasks keep using the repository's usual one. Its work stays separate until you decide to merge it.
+
+- Set the base branch, what happens after completion and the target branch beside the agent's repositories. Anything you leave unset follows the repository's defaults, and a branch set on a task still wins.
+- When an agent asks you to approve a task, you now see which branch it starts from and where the finished work goes.
+- If the branch you chose doesn't exist, the task stops and tells you, instead of using another one.
+- You can also set it from the assistant, the API and the [MCP server](/docs/mcp#examples-agents).
+
 ## 2026-12-23 · The assistant can use your connected servers
 
 Ask the assistant a question like "is my website getting visitors?" and it now looks up the answer itself in the servers you've connected, such as your analytics, monitoring or website admin tools. Before, it had to create a task for that.
