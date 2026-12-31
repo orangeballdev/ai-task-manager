@@ -449,7 +449,7 @@ export function InboxCard({ item, pending, onAct, onUndo, onToggleRead, selected
  * List mode, an agent's update: something to read, so it's lighter than the cards above it — no
  * border or icon tile, the text itself as the link to the full cycle, and only Dismiss.
  */
-function InboxUpdateCard({ item, pending, onAct, onUndo, onToggleRead, selected, now, cardRef, onSelect }: ActProps & { selected: boolean; now: Date; cardRef: (el: HTMLElement | null) => void; onSelect: () => void }) {
+export function InboxUpdateCard({ item, pending, onAct, onUndo, onToggleRead, selected, now, cardRef, onSelect }: ActProps & { selected: boolean; now: Date; cardRef: (el: HTMLElement | null) => void; onSelect: () => void }) {
   return (
     <article
       ref={cardRef}

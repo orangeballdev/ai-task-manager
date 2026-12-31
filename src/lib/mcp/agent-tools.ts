@@ -241,7 +241,7 @@ const listAgentsTool: Tool = {
     "tier that creates up to maxNewTasksPerCycle tasks (owned by the agent) or proposals (list_task_proposals). Returns every " +
     "agent with its status, budgets, spend this week and toward the goal, open task count, next scheduled wake and last cycle, plus " +
     "liveStatus (the derived live status: state working, idle, needs_you or blocked, its label and detail, e.g. \"Weekly budget " +
-    "reached\" or \"next run in 3h\"), waiting (what needs the user's decision, each item once: approvals (its Approvals tab, proposals and planned tasks included), memoryNotes, other (flagged runs, only in the Inbox) and total), inboxCount (its open Inbox items that need a decision; list_inbox with agent: <id> lists them, along with its latest update; proposals and memory notes aren't in the Inbox), reviewCount (its finished tasks in In Review, which aren't either), connectors " +
+    "reached\" or \"next run in 3h\"), waiting (what needs the user's decision, each item once: approvals (its Approvals tab, proposals and planned tasks included), memoryNotes, other (flagged runs, in the Inbox) and total), inboxCount (its open Inbox items that need a decision; list_inbox with agent: <id> lists them, along with its latest update; proposals and memory notes aren't in the Inbox), reviewCount (its finished tasks in In Review, which aren't either), connectors " +
     "(the MCP servers attached to it: id, name, transport, url, enabled, authStatus) and secrets (the Vault secrets granted to it: " +
     "names and env vars, never values). Each entry of repos carries the agent's own branch settings for it (baseBranch, afterCompletion, " +
     "targetBranch); a missing one means the repository's saved default.",

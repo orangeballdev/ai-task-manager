@@ -37,38 +37,40 @@ export function AgentStatusWord({ status, reason }: { status: string; reason?: s
   );
 }
 
+type StatusTab = "approvals" | "memory" | "inbox" | "board";
+
 /**
  * The derived live status (Working / Idle / Needs you / Blocked, deriveAgentStatus) as a coloured
- * dot + word, with its detail, and a link per place where something waits for a decision: the
- * agent's Approvals and Memory tabs, and the Inbox for what is only there. Each item is counted
- * in one of them. On the agent's own page `onOpenTab` switches tabs instead of navigating.
+ * dot + word, with its detail, and a link per tab of the agent's page where something waits for a
+ * decision (Approvals, Memory, Inbox; each item is counted in one of them), then its finished
+ * tasks in review, on its Board tab. On the agent's own page `onOpenTab` switches tabs instead of navigating.
  */
-export function AgentLiveStatusWord({ live, agentId, waiting = NOTHING_WAITING, reviewCount = 0, onOpenTab }: { live: AgentLiveStatus; agentId: string; waiting?: AgentWaiting; reviewCount?: number; onOpenTab?: (tab: "approvals" | "memory") => void }) {
+export function AgentLiveStatusWord({ live, agentId, waiting = NOTHING_WAITING, reviewCount = 0, onOpenTab }: { live: AgentLiveStatus; agentId: string; waiting?: AgentWaiting; reviewCount?: number; onOpenTab?: (tab: StatusTab) => void }) {
   // The derived detail repeats the waiting count while it needs you or works; the links say it.
   const detail = waiting.total > 0 && (live.state === "needs_you" || live.state === "working") ? null : live.detail;
-  const parts: { text: string; tab?: "approvals" | "memory" }[] = [];
+  const parts: { text: string; tab: StatusTab }[] = [];
   if (waiting.approvals > 0) parts.push({ text: `${waiting.approvals} waiting for approval`, tab: "approvals" });
   if (waiting.memoryNotes > 0) parts.push({ text: `${waiting.memoryNotes} ${waiting.memoryNotes === 1 ? "note" : "notes"} to remember`, tab: "memory" });
-  if (waiting.other > 0) parts.push({ text: `${waiting.other} in your Inbox` });
+  if (waiting.other > 0) parts.push({ text: `${waiting.other} in your Inbox`, tab: "inbox" });
+  if (reviewCount > 0) parts.push({ text: `${reviewCount} in review`, tab: "board" });
   return (
     <span className="inline-flex flex-wrap items-center gap-x-1" data-state={live.state} data-testid="agent-live-status">
       <StatusWord label={live.label} tone={live.tone} />
       {detail ? <span className="text-muted-foreground">· {detail}</span> : null}
-      {parts.map((p) => (
-        <span key={p.text} className="text-muted-foreground">
-          ·{" "}
-          {p.tab && onOpenTab ? (
-            <button type="button" onClick={() => onOpenTab(p.tab!)} className="touch:py-2 text-status-needs hover:underline">{p.text}</button>
-          ) : (
-            <Link href={p.tab ? `/agents/${encodeURIComponent(agentId)}#${p.tab}` : `/inbox?agent=${encodeURIComponent(agentId)}&unread=0`} className="touch:py-2 text-status-needs hover:underline">{p.text}</Link>
-          )}
-        </span>
-      ))}
-      {reviewCount > 0 ? (
-        <span className="text-muted-foreground">
-          · <Link href="/tasks/kanban" className="hover:underline">{reviewCount} in review</Link>
-        </span>
-      ) : null}
+      {parts.map((p) => {
+        // Finished work in review holds nothing up, so it isn't in the "needs you" colour.
+        const className = `touch:py-2 hover:underline ${p.tab === "board" ? "" : "text-status-needs"}`;
+        return (
+          <span key={p.tab} className="text-muted-foreground">
+            ·{" "}
+            {onOpenTab ? (
+              <button type="button" onClick={() => onOpenTab(p.tab)} className={className}>{p.text}</button>
+            ) : (
+              <Link href={`/agents/${encodeURIComponent(agentId)}#${p.tab}`} className={className}>{p.text}</Link>
+            )}
+          </span>
+        );
+      })}
     </span>
   );
 }

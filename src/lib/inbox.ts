@@ -1040,6 +1040,14 @@ export function agentApprovals(items: InboxItem[], agentId: string): InboxItem[]
   return items.filter((it) => it.agent?.id === agentId && isOnApprovalsTab(it));
 }
 
+/**
+ * The Inbox tab on an agent's page: what the Inbox holds from this agent that isn't on its
+ * Approvals tab, so flagged runs and questions (`AgentWaiting.other`) and its latest update.
+ */
+export function agentInboxItems(items: InboxItem[], agentId: string): InboxItem[] {
+  return items.filter((it) => it.agent?.id === agentId && it.type !== "review" && isInInbox(it) && !isOnApprovalsTab(it));
+}
+
 /** Whether any filter narrows the list (the header then says "3 of 12"). */
 export function hasActiveFilter(f: InboxFilter): boolean {
   return !isAll(f.type) || !isAll(f.source) || !isAll(f.workload) || !isAll(f.repo) || !!f.unread;
@@ -1208,7 +1216,7 @@ export interface AgentWaiting {
   approvals: number;
   /** Notes on its Memory tab. */
   memoryNotes: number;
-  /** Only in the Inbox: runs that flagged their result, questions. */
+  /** On its Inbox tab, and in the Inbox: runs that flagged their result, questions. */
   other: number;
 }
 

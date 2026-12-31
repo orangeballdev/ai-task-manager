@@ -1576,7 +1576,7 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
       "(a task labelled `agent-cycle`) decide the next actions (tasks the agent owns, set as `agentId`, or proposals for you " +
       "to approve). Each agent comes with its spend (this week and toward the goal), open task count, next scheduled " +
       "wake and last cycle, plus `waiting` (what needs your decision, each item once: `approvals` (its Approvals tab), " +
-      "`memoryNotes`, `other` (flagged runs, only in the Inbox) and `total`) and `inboxCount`, how many of those are in the Inbox.",
+      "`memoryNotes`, `other` (flagged runs, in the Inbox) and `total`) and `inboxCount`, how many of those are in the Inbox.",
     queryParams: [{ name: "status", type: "string", description: "active, paused, blocked or completed." }],
     successStatus: 200,
     responseExample: JSON.stringify({ data: [{ ...AGENT_EXAMPLE, lastCycle: { ...CYCLE_EXAMPLE, inputSummary: null } }] }, null, 2),

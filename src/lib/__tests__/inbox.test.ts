@@ -5,6 +5,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
   agentApprovals,
+  agentInboxItems,
   agentUpdateItem,
   needsDecision,
   needsYouTotal,
@@ -142,6 +143,8 @@ describe("items from rows", () => {
 
     const items = [proposal(AGENT), note, rule, stage, flagged, review];
     assert.deepEqual(agentApprovals(items, AGENT.id).map((i) => i.kind), ["proposal", "rule_approval", "team_stage"], "a note isn't on the Approvals tab");
+    const news = { ...flagged, id: "agent_update:c", kind: "agent_update" as const, type: "update" as const };
+    assert.deepEqual(agentInboxItems([...items, news, { ...flagged, agent: { ...AGENT, id: "other" } }], AGENT.id).map((i) => i.id), ["run_flag:f", "agent_update:c"], "the Inbox tab has what isn't on another tab");
     // Each waiting item is counted once, where it's shown; finished work isn't waiting.
     assert.deepEqual(waitingByAgent(items).get(AGENT.id), { total: 5, approvals: 3, memoryNotes: 1, other: 1 });
     assert.equal(waitingByAgent([proposal(null), review]).size, 0);

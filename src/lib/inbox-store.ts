@@ -23,6 +23,7 @@ import { agentAvatar, parseStoredActions } from "./agents";
 import { needsUser } from "./shell";
 import {
   agentApprovals,
+  agentInboxItems,
   agentUpdateItem,
   applyReadState,
   chatActionItem,
@@ -642,6 +643,11 @@ export async function listInbox(
 export async function listAgentApprovals(agentId: string, db: Db = prisma, viewer: InboxViewer | null = null): Promise<InboxItem[]> {
   const items = agentApprovals(await loadInboxItems(db, viewer, { agentItems: true }), agentId);
   return attachResults(db, items, RESULT_PREVIEW_LIMIT);
+}
+
+/** GET /api/agents/{id}/inbox: the agent page's Inbox tab (agentInboxItems), with the viewer's read flags. */
+export async function listAgentInbox(agentId: string, db: Db = prisma, viewer: InboxViewer | null = null): Promise<InboxItem[]> {
+  return attachResults(db, agentInboxItems(await loadInboxItems(db, viewer), agentId), RESULT_PREVIEW_LIMIT);
 }
 
 /** Which decisions need feedback, from an item's actions (null for one it doesn't offer). */

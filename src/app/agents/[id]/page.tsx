@@ -1,5 +1,5 @@
 "use client";
-import { AgentApprovalsPanel, ApprovalsCount, useAgentApprovals } from "./AgentApprovals";
+import { AgentApprovalsPanel, AgentInboxPanel, WaitingCount, useAgentItems } from "./AgentApprovals";
 import { use, useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -25,6 +25,7 @@ import { EmptyValue } from "@/components/EmptyValue";
 const TABS = [
   { id: "overview", label: "Overview" },
   { id: "board", label: "Board" },
+  { id: "inbox", label: "Inbox" },
   { id: "approvals", label: "Approvals" },
   { id: "memory", label: "Memory" },
   { id: "self-review", label: "Self-review" },
@@ -48,7 +49,8 @@ const BUDGET_ROWS: [string, "cycle" | "week" | "goal", "perCycleTokens" | "perWe
 export default function AgentPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
   const router = useRouter();
-  const approvals = useAgentApprovals(id);
+  const approvals = useAgentItems(id, "approvals");
+  const inbox = useAgentItems(id, "inbox");
   const [agent, setAgent] = useState<Detail | null>(null);
   const [cycles, setCycles] = useState<PublicCycle[]>([]);
   const [missing, setMissing] = useState(false);
@@ -176,7 +178,8 @@ export default function AgentPage({ params }: { params: Promise<{ id: string }> 
             className={`-mb-px flex shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 px-3 py-2.5 text-sm touch:mb-0 touch:min-h-11 font-medium transition-colors ${tab === t.id ? "border-primary text-foreground" : "border-transparent text-muted-foreground hover:text-foreground"}`}
           >
             {t.label}
-            {t.id === "approvals" && <ApprovalsCount count={approvals.items?.length ?? 0} />}
+            {t.id === "approvals" && <WaitingCount items={approvals.items} title="Waiting for your approval" />}
+            {t.id === "inbox" && <WaitingCount items={inbox.items} title="Needs your attention" />}
             {t.id === "memory" && agent.memory?.pending > 0 && (
               <span className="rounded-full bg-status-needs-bg px-1.5 py-px text-[11px] tabular-nums text-status-needs" title="Notes waiting for approval">{agent.memory.pending}</span>
             )}
@@ -186,6 +189,10 @@ export default function AgentPage({ params }: { params: Promise<{ id: string }> 
 
       <div role="tabpanel" id="agent-panel-board" aria-labelledby="agent-tab-board" hidden={tab !== "board"}>
         {tab === "board" && <AgentBoardTab agentId={agent.id} />}
+      </div>
+
+      <div role="tabpanel" id="agent-panel-inbox" aria-labelledby="agent-tab-inbox" hidden={tab !== "inbox"}>
+        <AgentInboxPanel inbox={inbox} agentId={agent.id} agentName={agent.name} />
       </div>
 
       <div role="tabpanel" id="agent-panel-approvals" aria-labelledby="agent-tab-approvals" hidden={tab !== "approvals"}>
