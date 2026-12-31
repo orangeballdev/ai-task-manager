@@ -25,15 +25,16 @@ type Db = any;
 
 /**
  * Swap this app's tokens in `servers` for per-run tokens of `taskId`. Returns the rewritten
- * servers (inputs untouched) and a cleanup that deletes the minted tokens. Servers without one
- * of our tokens come back unchanged.
+ * servers (inputs untouched), the names of those that carry one (`own`: this app's MCP server)
+ * and a cleanup that deletes the minted tokens. Servers without one of our tokens come back
+ * unchanged.
  */
 export async function withRunTokens(
   taskId: string,
   servers: McpServerConfig[],
   now: Date = new Date(),
   db: Db = prisma,
-): Promise<{ servers: McpServerConfig[]; minted: number; cleanup: () => Promise<void> }> {
+): Promise<{ servers: McpServerConfig[]; own: string[]; minted: number; cleanup: () => Promise<void> }> {
   // Tokens minted for runs that never cleaned up (worker crash) — they'd expire anyway.
   await db.mcpToken.deleteMany({ where: { taskId: { not: null }, expiresAt: { lt: now } } }).catch(() => {});
 
@@ -55,11 +56,14 @@ export async function withRunTokens(
     swaps.set(secret, token);
     return token;
   };
+  let swapped = false;
   const rewrite = async (value: string): Promise<string> => {
     let out = value;
     for (const secret of candidateTokens(value)) {
       const replacement = await swapFor(secret);
-      if (replacement) out = out.split(secret).join(replacement);
+      if (!replacement) continue;
+      out = out.split(secret).join(replacement);
+      swapped = true;
     }
     return out;
   };
@@ -70,13 +74,17 @@ export async function withRunTokens(
   };
 
   const rewritten: McpServerConfig[] = [];
+  const own: string[] = [];
   for (const s of servers) {
+    swapped = false;
     const args: string[] = [];
     for (const a of s.args) args.push(await rewrite(a));
     rewritten.push({ ...s, headers: await rewriteRecord(s.headers), env: await rewriteRecord(s.env), args });
+    if (swapped) own.push(s.name);
   }
   return {
     servers: rewritten,
+    own,
     minted: mintedIds.length,
     cleanup: async () => {
       if (mintedIds.length) await db.mcpToken.deleteMany({ where: { id: { in: mintedIds } } }).catch(() => {});

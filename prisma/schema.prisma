@@ -1594,10 +1594,13 @@ model Agent {
   triageEnabled       Boolean   @default(true)
   // Every task a cycle plans waits for the user as a TaskProposal (with taskPlan) instead of being created.
   requireTaskApproval Boolean   @default(false)
+  // The agent's memory notes wait for the user's approval (AgentMemoryNote status "pending"). Off (the
+  // default) = it saves and corrects its own learned notes itself; pinned facts stay the user's.
+  requireMemoryApproval Boolean @default(false)
   // active | paused | blocked | completed
   status              String    @default("active")
   statusReason        String?
-  // Memory (src/lib/agent-memory.ts): pinned facts + approved learned notes live in
+  // Memory (src/lib/agent-memory.ts): pinned facts + active learned notes live in
   // AgentMemoryNote. Learned notes are capped at memoryCapTokens in total and forgotten after
   // memoryExpiryDays days without being used (AgentMemoryNote.lastUsedAt). memoryCycle counts
   // finished planning cycles. memoryExpiryCycles is the old cycle-based setting: no longer used
@@ -1607,7 +1610,8 @@ model Agent {
   memoryExpiryCycles  Int       @default(10)
   memoryCycle         Int       @default(0)
   // Weekly self-review (src/lib/agent-self-review.ts): proposes edits to its own instructions and
-  // learned notes from the user's feedback; nothing applies without the user's approval.
+  // learned notes from the user's feedback. Changes to the instructions always wait for the user's
+  // approval; note changes do too when requireMemoryApproval is on or they loosen a restriction.
   selfReviewEnabled   Boolean   @default(true)
   lastSelfReviewAt    DateTime?
   // The account that created it — owner of the tasks its cycles create.
@@ -1672,12 +1676,12 @@ model AgentMemoryNote {
   agent         Agent     @relation(fields: [agentId], references: [id], onDelete: Cascade)
   // pinned | learned
   kind          String
-  // pending (a learned note waiting for approval in the Inbox) | active
+  // pending (a learned note waiting for approval on the Memory tab) | active
   status        String    @default("active")
   text          String
-  // Why the agent proposed it (learned notes).
+  // Why the agent proposed, saved or updated it (learned notes).
   reason        String?
-  // The cycle that proposed it (learned notes).
+  // The cycle that proposed, saved or last updated it (learned notes).
   cycleId       String?
   // Agent.memoryCycle when it was last cited by a cycle (or approved / edited).
   lastUsedCycle Int       @default(0)
@@ -1733,7 +1737,8 @@ model AgentReview {
 }
 
 // A change a self-review proposes to the agent's own instructions or learned notes. Waits in the
-// Inbox (agent_suggestion) until the user approves (optionally edited) or rejects it.
+// Inbox (agent_suggestion) until the user approves (optionally edited) or rejects it; a note change
+// that loosens nothing is applied at once (decidedBy "auto") unless Agent.requireMemoryApproval.
 model AgentSuggestion {
   id            String    @id @default(cuid())
   agentId       String
@@ -1753,7 +1758,7 @@ model AgentSuggestion {
   // notes: JSON { edit: [{ id, text }], remove: [id] } and the notes' text when suggested ({ id: text }).
   noteOps       String?
   noteSnapshot  String?
-  // It removes or loosens a restriction in the instructions (flagged in the Inbox).
+  // It removes or loosens a restriction in the instructions or a learned note (flagged in the Inbox).
   weakens       Boolean   @default(false)
   rejectReason  String?
   // What was applied (an approval may edit the text first).

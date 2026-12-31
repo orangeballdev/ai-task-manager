@@ -137,9 +137,11 @@ export async function prepareMcpServers(taskId: string, providerType: string, ex
   const runTokens = await withRunTokens(taskId, allowedUserServers);
   // The agent gets a localhost relay per server instead of the server's address and credentials;
   // the relay checks every tool call (src/lib/mcp-relay-runtime.ts).
+  const gate = run.gate ?? READ_ONLY_GATE;
+  const own = new Set(runTokens.own);
   let relayed: Awaited<ReturnType<typeof relayMcpServers>>;
   try {
-    relayed = await relayMcpServers(taskId, runTokens.servers, { gate: run.gate ?? READ_ONLY_GATE, audit: run.audit, cwd: run.cwd, env: run.env });
+    relayed = await relayMcpServers(taskId, runTokens.servers, { gate: (call) => gate({ ...call, ownServer: own.has(call.server) }), audit: run.audit, cwd: run.cwd, env: run.env });
   } catch (err) {
     await runTokens.cleanup();
     throw err;

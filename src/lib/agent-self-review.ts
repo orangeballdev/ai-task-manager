@@ -2,8 +2,10 @@
  * Agent self-review — the pure rules. About once a week (or on "Review now") an agent looks back
  * at the feedback its work got from the user — proposals accepted or dismissed (with reasons),
  * review comments, approvals with and without changes, failed tasks — and proposes edits to its
- * own instructions and learned notes. Nothing it proposes applies until the user approves it
- * (Inbox `agent_suggestion` items, the agent page, REST, MCP — never from an agent's own run).
+ * own instructions and learned notes. An instructions edit never applies until the user approves
+ * it (Inbox `agent_suggestion` items, the agent page, REST, MCP — never from an agent's own run).
+ * A note change is applied at once, unless the agent's requireMemoryApproval is on or it loosens
+ * a restriction (autoApplies()); then it waits for the user too.
  *
  * Here: when a review is due or skipped (without a model call), the bounded review prompt, the
  * reply parser (evidence-backed suggestions only; repeats of rejected ones dropped), restriction
@@ -45,6 +47,8 @@ export const SUGGESTION_KINDS = ["instructions", "notes"] as const;
 export type SuggestionKind = (typeof SUGGESTION_KINDS)[number];
 export const SUGGESTION_STATUSES = ["pending", "approved", "rejected", "stale"] as const;
 export type SuggestionStatus = (typeof SUGGESTION_STATUSES)[number];
+/** AgentSuggestion.decidedBy of a note change the self-review applied itself. */
+export const AUTO_APPLIED = "auto";
 export type ReviewTrigger = "schedule" | "manual";
 
 // ---------------------------------------------------------------------------------------
@@ -238,7 +242,7 @@ export interface ParsedSuggestion {
   /** notes: the edits/removals and the notes' text when suggested. */
   noteOps: NoteOps | null;
   noteSnapshot: Record<string, string> | null;
-  /** It removes or loosens a restriction in the instructions. */
+  /** It removes or loosens a restriction in the instructions or a learned note. */
   weakens: boolean;
 }
 
@@ -301,6 +305,23 @@ export function weakensRestriction(before: string, after: string): boolean {
     const k = key(l);
     return !!k && RESTRICTION_RE.test(l) && !kept.has(k);
   });
+}
+
+/**
+ * Whether a note change removes or loosens a restriction: a line with restriction wording in a
+ * note it edits or removes that is afterwards in no learned note and not in the instructions.
+ * Rewording such a line counts too — the user checks those.
+ */
+export function noteOpsWeaken(ops: NoteOps, notes: { id: string; text: string }[], instructions: string): boolean {
+  const touched = new Set([...ops.edit.map((e) => e.id), ...ops.remove]);
+  const before = notes.filter((n) => touched.has(n.id)).map((n) => n.text).join("\n");
+  const after = [...ops.edit.map((e) => e.text), ...notes.filter((n) => !touched.has(n.id)).map((n) => n.text), instructions].join("\n");
+  return weakensRestriction(before, after);
+}
+
+/** Whether a self-review's change is applied without asking the user. Instruction edits never are. */
+export function autoApplies(s: { kind: SuggestionKind; weakens: boolean }, agent: { requireMemoryApproval?: boolean | null }): boolean {
+  return s.kind === "notes" && !s.weakens && !agent.requireMemoryApproval;
 }
 
 function words(s: string): Set<string> {
@@ -405,7 +426,8 @@ export function parseReviewReply(raw: string, ctx: ParseContext): { summary: str
       }
       s = {
         kind, title, explanation, evidence: evidence.map(toRef), beforeText: null, afterText: null,
-        noteOps: { edit, remove }, noteSnapshot: Object.fromEntries(ids.map((id) => [id, noteText.get(id)!])), weakens: false,
+        noteOps: { edit, remove }, noteSnapshot: Object.fromEntries(ids.map((id) => [id, noteText.get(id)!])),
+        weakens: noteOpsWeaken({ edit, remove }, ctx.notes, ctx.instructions),
       };
     }
     if (isRepeatOfRejected(s, ctx.rejected)) { warnings.push(`“${title}” dropped: you rejected the same change before and there's no new evidence.`); continue; }
@@ -532,10 +554,11 @@ export interface PublicAgentSuggestion {
   afterText: string | null;
   noteOps: NoteOps | null;
   noteSnapshot: Record<string, string> | null;
-  /** It removes or loosens a restriction in the instructions — check it carefully. */
+  /** It removes or loosens a restriction in the instructions or a learned note — check it carefully. */
   weakensRestriction: boolean;
   rejectReason: string | null;
   appliedText: string | null;
+  /** The user, null (sign-in is off), "system" (went stale) or AUTO_APPLIED. */
   decidedBy: string | null;
   decidedAt: string | null;
   createdAt: string;

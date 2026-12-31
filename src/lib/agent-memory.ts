@@ -5,17 +5,20 @@
  *
  * - **Pinned facts** — written by the user ("use the Stripe connector", "brand colours are …").
  *   Permanent until the user edits or deletes them; never expire.
- * - **Learned notes** — proposed by the agent at the end of a cycle (`memoryNotes` in
- *   `.agent-actions.json`, or the `propose_memory_note` MCP tool). They wait on the Memory tab
- *   (`memory_note`) until the user approves them; only then are they loaded into cycles. Their
- *   total size has a hard cap (`Agent.memoryCapTokens`, default 2,000 tokens), and each one tracks
+ * - **Learned notes** — written by the agent at the end of a cycle (`memoryNotes` in
+ *   `.agent-actions.json`, or the `propose_memory_note` MCP tool). By default they are saved at
+ *   once, and the agent can replace the text of its own notes by id (saveProblem()). With
+ *   `Agent.requireMemoryApproval` on they wait on the Memory tab (`memory_note`) until the user
+ *   approves them (proposalProblem()); only active notes are loaded into cycles. Their total size
+ *   has a hard cap (`Agent.memoryCapTokens`, default 2,000 tokens; a save that would pass it is
+ *   refused, nothing is dropped to make room), and each one tracks
  *   when it was last used: a note no cycle cites (`usedNotes`) for `Agent.memoryExpiryDays` days
  *   (default 60 — long enough for monthly work) is forgotten. (Expiry used to count planning
  *   cycles, which made a daily agent forget a monthly job's lesson in ten days; the old
  *   `expiryCycles` input is still accepted and converted to days — expiryDaysFromCycles().)
  *
  * Nothing else is memory: task history and logs stay searchable through the existing tools and
- * are never copied in. At cycle start the pinned facts + approved learned notes are injected as one
+ * are never copied in. At cycle start the pinned facts + active learned notes are injected as one
  * compact block (buildMemoryBlock).
  *
  * Everything here is pure (no DB, no fs, no npm imports) and unit-tested in
@@ -24,7 +27,7 @@
 
 export const MEMORY_KINDS = ["pinned", "learned"] as const;
 export type MemoryKind = (typeof MEMORY_KINDS)[number];
-/** pending = proposed, waiting on the Memory tab · active = loaded into every cycle. */
+/** pending = waiting for approval on the Memory tab · active = loaded into every cycle. */
 export type MemoryNoteStatus = "pending" | "active";
 
 export const DEFAULT_MEMORY_CAP_TOKENS = 2000;
@@ -43,7 +46,7 @@ export const MAX_NOTE_CHARS = 500;
 /** One pinned fact. */
 export const MAX_PINNED_CHARS = 1000;
 export const MAX_PINNED_FACTS = 30;
-/** Learned notes one cycle may propose (extra ones are dropped with a warning). */
+/** Learned notes one cycle may add or update (extra ones are dropped with a warning). */
 export const MAX_NOTES_PER_CYCLE = 3;
 /** Proposals waiting for approval at once; a new one is refused until the user catches up. */
 export const MAX_PENDING_NOTES = 10;
@@ -86,9 +89,9 @@ export interface MemoryNote {
   status: MemoryNoteStatus;
   text: string;
   reason?: string | null;
-  /** Agent.memoryCycle when the note was last cited (or approved / edited). */
+  /** Agent.memoryCycle when the note was last cited (or saved / approved / edited). */
   lastUsedCycle: number;
-  /** When it was last cited, approved or edited (else when it was created) — the expiry clock. */
+  /** When it was last cited, saved, approved or edited (else when it was created) — the expiry clock. */
   lastUsedAt?: Date | null;
 }
 
@@ -101,7 +104,7 @@ export interface MemorySettings {
 }
 
 export interface MemoryUsage {
-  /** Approved learned notes — what the cap applies to. */
+  /** Active learned notes — what the cap applies to. */
   learnedTokens: number;
   pinnedTokens: number;
   capTokens: number;
@@ -155,11 +158,12 @@ export function expiryDaysFromCycles(cycles: number, daysPerCycle = 1): number {
 // ---------------------------------------------------------------------------------------
 
 /**
- * The compact memory block of a cycle's summary: pinned facts, then approved learned notes with
- * their ids (the planning run cites the ones it relied on in `usedNotes`). Pending proposals are
- * not included — they aren't memory until approved.
+ * The compact memory block of a cycle's summary: pinned facts, then active learned notes with
+ * their ids (the planning run cites the ones it relied on in `usedNotes`, and replaces outdated
+ * ones by id). Pending proposals are not included — they aren't memory until approved. With the
+ * cap, it also says how full the memory is, so the agent can shorten notes before a save is refused.
  */
-export function buildMemoryBlock(notes: MemoryNote[]): string {
+export function buildMemoryBlock(notes: MemoryNote[], capTokens?: number): string {
   const pinned = pinnedOf(notes);
   const learned = learnedActive(notes);
   const oneLine = (t: string) => t.replace(/\s*\n\s*/g, " / ");
@@ -170,7 +174,8 @@ export function buildMemoryBlock(notes: MemoryNote[]): string {
     if (pinned.length) out.push("Pinned facts (from your user; always follow them):", ...pinned.map((n) => `- ${oneLine(n.text)}`));
     if (learned.length) {
       if (pinned.length) out.push("");
-      out.push("Learned notes (yours, approved by the user; list the ids you relied on in \"usedNotes\"; unused notes are forgotten):", ...learned.map((n) => `- [${n.id}] ${oneLine(n.text)}`));
+      const full = capTokens ? `, ≈${memoryUsage(notes, capTokens).learnedTokens} of ${capTokens} tokens used` : "";
+      out.push(`Learned notes (yours${full}; list the ids you relied on in "usedNotes"; unused notes are forgotten):`, ...learned.map((n) => `- [${n.id}] ${oneLine(n.text)}`));
     }
   }
   out.push("(Task history and logs aren't memory; look them up with the task tools when you need them.)");
@@ -178,15 +183,20 @@ export function buildMemoryBlock(notes: MemoryNote[]): string {
 }
 
 // ---------------------------------------------------------------------------------------
-// Proposals (from a cycle or propose_memory_note)
+// New and corrected notes (from a cycle or propose_memory_note)
 // ---------------------------------------------------------------------------------------
 
 export interface NoteProposal {
   text: string;
   reason: string;
+  /** Replace the text of this learned note instead of adding one. */
+  id?: string;
 }
 
-/** Validate one proposed learned note. */
+/** A note id as an agent may write it: "[id]" (how the memory block shows it) or "id". */
+const cleanNoteId = (id: string) => id.trim().replace(/^\[|\]$/g, "").trim();
+
+/** Validate one learned note (`id` or `noteId` = the note it replaces). */
 export function parseNoteProposal(input: unknown): MemoryResult<NoteProposal> {
   if (!input || typeof input !== "object" || Array.isArray(input)) return { ok: false, message: "A memory note must be an object with 'text'." };
   const o = input as Record<string, unknown>;
@@ -196,7 +206,10 @@ export function parseNoteProposal(input: unknown): MemoryResult<NoteProposal> {
   if (text.length > MAX_NOTE_CHARS) return { ok: false, message: `A memory note is at most ${MAX_NOTE_CHARS} characters. Keep it to one durable lesson.` };
   if (o.reason !== undefined && o.reason !== null && typeof o.reason !== "string") return { ok: false, message: "'reason' must be a string." };
   const reason = typeof o.reason === "string" ? normalizeNoteText(o.reason).slice(0, MAX_REASON_CHARS) : "";
-  return { ok: true, value: { text, reason } };
+  const rawId = o.id ?? o.noteId;
+  if (rawId !== undefined && rawId !== null && typeof rawId !== "string") return { ok: false, message: "The id of the note to update must be a string." };
+  const id = typeof rawId === "string" ? cleanNoteId(rawId) : "";
+  return { ok: true, value: { text, reason, ...(id ? { id } : {}) } };
 }
 
 /**
@@ -211,6 +224,55 @@ export function proposalProblem(p: NoteProposal, notes: MemoryNote[], capTokens:
   }
   return null;
 }
+
+export interface SaveProblem {
+  code: "not_found" | "forbidden" | "invalid_state" | "memory_full";
+  message: string;
+}
+
+/**
+ * Why the agent can't save a note by itself (null = it can). `notes` are this agent's own, so an
+ * id from another agent is simply unknown. With an id, only an active learned note may be
+ * replaced: pinned facts belong to the user and a pending note is waiting for them. The learned
+ * notes may not grow past the cap; nothing is dropped to make room.
+ */
+export function saveProblem(p: NoteProposal, notes: MemoryNote[], capTokens: number): SaveProblem | null {
+  const target = p.id ? notes.find((n) => n.id === p.id) : undefined;
+  if (p.id) {
+    if (!target) return { code: "not_found", message: `This agent has no memory note with id '${p.id}'.` };
+    if (target.kind === "pinned") return { code: "forbidden", message: "That is a pinned fact. Only the user can change pinned facts." };
+    if (target.status !== "active") return { code: "invalid_state", message: "That note is still waiting for the user's approval." };
+    if (target.text === p.text) return { code: "invalid_state", message: "The note already says that." };
+  }
+  const others = notes.filter((n) => n !== target);
+  if (isDuplicateNote(p.text, others)) return { code: "invalid_state", message: "The agent already has this note (or it is waiting for approval)." };
+  const before = memoryUsage(notes, capTokens).learnedTokens;
+  const after = memoryUsage(others, capTokens).learnedTokens + estimateTokens(p.text);
+  // An agent already over its cap can still shorten a note.
+  if (after > capTokens && after > before) {
+    return {
+      code: "memory_full",
+      message: `It would put the learned notes at ≈${after} tokens, over the ${capTokens}-token memory cap. Shorten or merge existing notes by updating them, or ask the user to delete some or raise the cap.`,
+    };
+  }
+  return null;
+}
+
+/** A note's text in one action line. */
+export const quoteNote = (text: string, max = 80) => {
+  const t = text.replace(/\s*\n\s*/g, " / ");
+  return `“${t.length > max ? `${t.slice(0, max - 1)}…` : t}”`;
+};
+
+/** The line the cycle's actions show for a saved, updated or proposed note. */
+export function noteActionDetail(outcome: NoteOutcome, text: string): string {
+  if (outcome === "saved") return `Saved a memory note: ${quoteNote(text)}`;
+  if (outcome === "updated") return `Updated a memory note: ${quoteNote(text)}`;
+  return `Proposed a memory note (waiting for approval): ${quoteNote(text)}`;
+}
+
+/** proposed = waiting for approval · saved / updated = active at once. */
+export type NoteOutcome = "proposed" | "saved" | "updated";
 
 /** `memoryNotes` / `usedNotes` from `.agent-actions.json`. */
 export function parseCycleMemory(d: Record<string, unknown>): { notes: NoteProposal[]; usedNotes: string[]; warnings: string[] } {
@@ -232,10 +294,10 @@ export function parseCycleMemory(d: Record<string, unknown>): { notes: NotePropo
     notes.length = MAX_NOTES_PER_CYCLE;
   }
   if (typeof d.memory === "string" && d.memory.trim()) {
-    warnings.push("'memory' ignored: memory is now pinned facts and approved notes; propose a note in 'memoryNotes' instead");
+    warnings.push("'memory' ignored: memory is now pinned facts and learned notes; write a note in 'memoryNotes' instead");
   }
   const usedNotes = Array.isArray(d.usedNotes)
-    ? [...new Set(d.usedNotes.filter((x): x is string => typeof x === "string").map((x) => x.trim().replace(/^\[|\]$/g, "")).filter(Boolean))].slice(0, 100)
+    ? [...new Set(d.usedNotes.filter((x): x is string => typeof x === "string").map(cleanNoteId).filter(Boolean))].slice(0, 100)
     : [];
   return { notes, usedNotes, warnings };
 }
@@ -343,7 +405,7 @@ function checkText(text: string, kind: MemoryKind): MemoryResult<string> {
 /**
  * Apply an update to the current notes, all-or-nothing: deletes first, then edits, new pinned
  * facts and approvals. Fails when an id is unknown, a text is empty/too long, there would be too
- * many pinned facts, or the approved learned notes would exceed the cap (a lower cap included —
+ * many pinned facts, or the active learned notes would exceed the cap (a lower cap included —
  * delete notes first). Edited or approved learned notes count as freshly used.
  */
 export function planMemoryUpdate(current: MemoryNote[], s: MemorySettings, input: MemoryUpdateInput): MemoryResult<MemoryPlan> {
@@ -434,6 +496,8 @@ export interface PublicMemoryNote {
 
 export interface PublicAgentMemory {
   agentId: string;
+  /** New learned notes wait for the user's approval (Agent.requireMemoryApproval). */
+  requireApproval: boolean;
   capTokens: number;
   /** Days an unused learned note is kept. */
   expiryDays: number;
@@ -457,7 +521,7 @@ export function toMemoryNote(row: any): MemoryNote {
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export function serializeMemory(agent: { id: string; memoryCapTokens?: number | null; memoryExpiryDays?: number | null; memoryCycle?: number | null }, rows: any[], now: Date = new Date()): PublicAgentMemory {
+export function serializeMemory(agent: { id: string; memoryCapTokens?: number | null; memoryExpiryDays?: number | null; memoryCycle?: number | null; requireMemoryApproval?: boolean | null }, rows: any[], now: Date = new Date()): PublicAgentMemory {
   const s: MemorySettings = {
     capTokens: agent.memoryCapTokens ?? DEFAULT_MEMORY_CAP_TOKENS,
     expiryDays: agent.memoryExpiryDays ?? DEFAULT_MEMORY_EXPIRY_DAYS,
@@ -486,6 +550,7 @@ export function serializeMemory(agent: { id: string; memoryCapTokens?: number | 
   const all = rows.map((r, i) => pub(r, notes[i]));
   return {
     agentId: agent.id,
+    requireApproval: agent.requireMemoryApproval ?? false,
     capTokens: s.capTokens,
     expiryDays: s.expiryDays,
     cycle: s.cycle,
@@ -493,6 +558,6 @@ export function serializeMemory(agent: { id: string; memoryCapTokens?: number | 
     pinned: all.filter((n) => n.kind === "pinned"),
     notes: all.filter((n) => n.kind === "learned" && n.status === "active"),
     pending: all.filter((n) => n.status === "pending"),
-    block: buildMemoryBlock(notes),
+    block: buildMemoryBlock(notes, s.capTokens),
   };
 }

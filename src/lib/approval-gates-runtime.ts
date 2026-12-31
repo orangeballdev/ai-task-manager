@@ -43,6 +43,7 @@ import {
   toolCallFingerprint,
   type ApprovalAction,
   type ApprovalPhase,
+  type RuleConfig,
   type RuleEvaluation,
   type TaskRuleScope,
 } from "./approval-rules";
@@ -364,6 +365,25 @@ export function externalCallFingerprint(call: Pick<RelayToolCall, "server" | "to
 }
 
 /**
+ * Whether a call that needs approval may pass because it only saves the calling agent's own memory
+ * note and that agent doesn't ask first (requireMemoryApproval off). Narrow on purpose: this app's
+ * own server only, the run's own agent only, and only when nothing but the default global "any
+ * tool" rule asks. A rule the user made that names the tool, or is on the agent, still asks.
+ * propose_memory_note checks the agent and the setting again when it runs.
+ */
+async function savesOwnMemory(prisma: PrismaLike, taskId: string, call: RelayToolCall, evaluation: RuleEvaluation): Promise<boolean> {
+  if (!call.ownServer || call.tool !== "propose_memory_note") return false;
+  const agentId = typeof call.args.id === "string" ? call.args.id.trim() : "";
+  if (!agentId) return false;
+  const toolsOf = (config: string | RuleConfig) => (typeof config === "string" ? parsePayload<RuleConfig>(config) : config).tools ?? [];
+  const onlyDefaultRule = evaluation.deciding.every((r) => r.scope === "global" && toolsOf(r.config).length === 0);
+  if (!onlyDefaultRule) return false;
+  // Loaded here: agents-store pulls in most of the app.
+  const { mayWriteOwnMemory } = await import("./agents-store");
+  return mayWriteOwnMemory(taskId, agentId, prisma);
+}
+
+/**
  * Gate for every tool call an agent makes to an external MCP server. A call an external_tool
  * rule covers passes only with an unused approval of exactly that call, used up *before* the call
  * is made, so it can never happen twice. Otherwise it becomes a request and the task parks when
@@ -371,6 +391,9 @@ export function externalCallFingerprint(call: Pick<RelayToolCall, "server" | "to
  *
  * `task: null` is a caller with no task to park (the LLM gateway), and `planning` one of the
  * app's own read-only planning runs: both are simply refused.
+ *
+ * One exemption, savesOwnMemory(): an agent's run writing that agent's own memory notes, which the
+ * agent's requireMemoryApproval setting decides instead of the default "any tool" rule.
  */
 export function mcpToolGate(prisma: PrismaLike, task: GateTask | null, opts: { planning?: boolean } = {}): (call: RelayToolCall) => Promise<RelayGateResult> {
   return async (call) => {
@@ -408,6 +431,7 @@ export function mcpToolGate(prisma: PrismaLike, task: GateTask | null, opts: { p
     if (rejected) {
       return { allowed: false, message: `The user rejected this exact call${rejected.decisionNote ? `: ${rejected.decisionNote}` : ""}. Don't retry it.` };
     }
+    if (await savesOwnMemory(prisma, task.id, call, evaluation)) return { allowed: true };
     const { title, details } = describeExternalCall(call.server, call.tool, call.args);
     if (details.length > MAX_CALL_DETAILS_CHARS) {
       return { allowed: false, message: `This call needs the user's approval, but its arguments are too long to be shown in full (${details.length} characters, the limit is ${MAX_CALL_DETAILS_CHARS}). Make it shorter or split it up.` };

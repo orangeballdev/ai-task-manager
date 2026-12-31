@@ -10,17 +10,21 @@
  *   review counts what's new. Never throws, never blocks the decision.
  * - **Self-review** (`AgentReview` + `AgentSuggestion`): runSelfReview() — skipped without a model
  *   call when there isn't enough new feedback or a budget doesn't allow it; otherwise one call on
- *   the strong tier whose usage counts toward the agent's token budgets (agentSpend()).
+ *   the strong tier whose usage counts toward the agent's token budgets (agentSpend()). Note
+ *   changes that loosen no restriction are applied right away unless the agent's
+ *   requireMemoryApproval is on (applyNoteChange()); everything else waits for the user.
  * - **Instructions history** (`AgentInstructionVersion`): every change — manual edit, approved
  *   suggestion, restore — is a version; restoreInstructionVersion() brings one back.
  */
 import { prisma } from "./db";
 import { context } from "@opentelemetry/api";
 import {
+  AUTO_APPLIED,
   MAX_PENDING_SUGGESTIONS,
   REVIEW_MAX_OUTPUT_TOKENS,
   SELF_REVIEW_SYSTEM_PROMPT,
   approvedInstructions,
+  autoApplies,
   buildReviewPrompt,
   countFeedback,
   estimateReviewTokens,
@@ -28,6 +32,7 @@ import {
   evidenceKeys,
   nextSelfReviewAt,
   noteOpsToMemoryUpdate,
+  noteOpsWeaken,
   normalizeInstructions,
   parseReviewReply,
   planRestore,
@@ -345,6 +350,31 @@ export async function loadReviewInput(a: any, since: Date, now: Date, db: Db = p
   };
 }
 
+/**
+ * Apply one of this review's note changes without asking, when it may (autoApplies()). Returns the
+ * suggestion as it ended up, and why it wasn't applied when it should have been. The setting, the
+ * notes and the instructions are read again: they may have changed while the model was thinking or
+ * by the change before this one.
+ */
+async function applyNoteChange(s: PublicAgentSuggestion, db: Db): Promise<{ suggestion: PublicAgentSuggestion; problem?: string }> {
+  const reread = async () => serializeSuggestion(await db.agentSuggestion.findUnique({ where: { id: s.id } }));
+  if (s.kind !== "notes" || !s.noteOps) return { suggestion: s };
+  try {
+    const agent = await db.agent.findUnique({ where: { id: s.agentId }, select: { requireMemoryApproval: true, instructions: true } });
+    if (!agent || !autoApplies({ kind: s.kind, weakens: s.weakensRestriction }, agent)) return { suggestion: s };
+    if (noteOpsWeaken(s.noteOps, await activeNotes(s.agentId, db), agent.instructions ?? "")) {
+      await db.agentSuggestion.update({ where: { id: s.id }, data: { weakens: true } });
+      return { suggestion: await reread() };
+    }
+    const r = await decideSuggestion(s.id, { decision: "approve" }, AUTO_APPLIED, db);
+    return r.ok ? { suggestion: r.value } : { suggestion: await reread(), problem: r.message };
+  } catch (err) {
+    // Back to the user: if the change did get through, the suggestion shows as out of date.
+    await db.agentSuggestion.updateMany({ where: { id: s.id, decidedBy: AUTO_APPLIED }, data: { status: "pending", decidedAt: null, decidedBy: null } });
+    return { suggestion: await reread(), problem: err instanceof Error ? err.message : String(err) };
+  }
+}
+
 export interface ReviewOutcome extends PublicAgentReview {
   suggestions: PublicAgentSuggestion[];
 }
@@ -413,7 +443,14 @@ export async function runSelfReview(
       });
       created.push(serializeSuggestion(row));
     }
-    const summary = [parsed.summary || (created.length ? "" : "No changes needed."), parsed.warnings.length ? `(${parsed.warnings.join(" ")})` : ""].filter(Boolean).join(" ").slice(0, 2000);
+    const outcome: string[] = [];
+    for (const [i, s] of created.entries()) {
+      const applied = await applyNoteChange(s, db);
+      created[i] = applied.suggestion;
+      if (applied.suggestion.decidedBy === AUTO_APPLIED) outcome.push(`Applied to its notes: “${s.title}”.`);
+      else if (applied.problem) outcome.push(`Not applied: “${s.title}” (${applied.problem})`);
+    }
+    const summary = [parsed.summary || (created.length ? "" : "No changes needed."), ...outcome, parsed.warnings.length ? `(${parsed.warnings.join(" ")})` : ""].filter(Boolean).join(" ").slice(0, 2000);
     const value = await finish({ status: "completed", summary: summary || null, suggestionCount: created.length, ...usage });
     return { ok: true, value: { ...value, suggestions: created } };
   } catch (err) {

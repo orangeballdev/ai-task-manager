@@ -12,15 +12,19 @@ import {
   buildMemoryBlock,
   estimateTokens,
   expiredNotes,
+  noteActionDetail,
   memoryUsage,
   parseMemoryUpdate,
   parseNoteProposal,
   planMemoryUpdate,
   proposalProblem,
+  quoteNote,
+  saveProblem,
   serializeMemory,
   toMemoryNote,
   type MemoryNote,
   type MemorySettings,
+  type NoteOutcome,
   type NoteProposal,
   type PublicAgentMemory,
   type PublicMemoryNote,
@@ -71,7 +75,7 @@ async function noteRows(agentId: string, db: Db) {
   return db.agentMemoryNote.findMany({ where: { agentId }, orderBy: { createdAt: "asc" } });
 }
 
-/** The agent's whole memory: pinned facts, approved notes, pending proposals, usage vs the cap. */
+/** The agent's whole memory: pinned facts, learned notes, pending proposals, usage vs the cap. */
 export async function getAgentMemory(agentId: unknown, db: Db = prisma): Promise<MemoryServiceResult<PublicAgentMemory>> {
   const loaded = await loadAgentRow(agentId, db);
   if (!loaded.ok) return loaded;
@@ -98,9 +102,13 @@ export async function memorySummaryFor(agent: { id: string; memoryCapTokens?: nu
 /**
  * Edit the memory — settings (capTokens, expiryDays — or the old expiryCycles, converted), new pinned facts, edits, deletes and
  * approvals — all-or-nothing (planMemoryUpdate). 400 for a bad body, 404 for an unknown note,
- * 409 `memory_full` when approved learned notes would exceed the cap.
+ * 409 `memory_full` when the active learned notes would exceed the cap.
  */
 export async function updateAgentMemory(agentId: unknown, body: unknown, now: Date = new Date(), db: Db = prisma): Promise<MemoryServiceResult<PublicAgentMemory>> {
+  return withAgentLock(String(agentId), () => applyMemoryUpdate(agentId, body, now, db));
+}
+
+async function applyMemoryUpdate(agentId: unknown, body: unknown, now: Date, db: Db): Promise<MemoryServiceResult<PublicAgentMemory>> {
   const loaded = await loadAgentRow(agentId, db);
   if (!loaded.ok) return loaded;
   const a = loaded.value;
@@ -134,28 +142,87 @@ export async function updateAgentMemory(agentId: unknown, body: unknown, now: Da
   return getAgentMemory(a.id, db);
 }
 
+/** One memory change per agent at a time (in this process), so parallel tool calls can't pass the cap together. */
+const saving = new Map<string, Promise<unknown>>();
+
+async function withAgentLock<T>(agentId: string, fn: () => Promise<T>): Promise<T> {
+  const previous = saving.get(agentId) ?? Promise.resolve();
+  const run = previous.then(fn, fn);
+  const tail = run.catch(() => undefined);
+  saving.set(agentId, tail);
+  try {
+    return await run;
+  } finally {
+    if (saving.get(agentId) === tail) saving.delete(agentId);
+  }
+}
+
 /**
- * Queue a learned note for approval (the agent's `memoryNotes`, `propose_memory_note`, or a
- * user's POST). It shows up on the Memory tab; it isn't memory until approved. 409 when it duplicates a
- * note, is bigger than the whole cap, or too many proposals are already waiting.
+ * Add a learned note, or replace one by id (`noteId`) — `propose_memory_note` or a POST. By
+ * default it is saved at once; with the agent's requireMemoryApproval on (or `needsApproval`: a
+ * run that isn't this agent's own) a new note waits on the Memory tab and replacing one is refused.
+ * 409 when it duplicates a note, would pass the cap (`memory_full`), or too many already wait.
  */
 export async function proposeMemoryNote(
   agentId: unknown,
   body: unknown,
-  opts: { cycleId?: string | null } = {},
+  opts: { cycleId?: string | null; needsApproval?: boolean } = {},
   db: Db = prisma,
-): Promise<MemoryServiceResult<PublicMemoryNote>> {
+): Promise<MemoryServiceResult<{ outcome: NoteOutcome; note: PublicMemoryNote }>> {
+  return withAgentLock(String(agentId), () => addMemoryNote(agentId, body, opts, db));
+}
+
+async function addMemoryNote(
+  agentId: unknown,
+  body: unknown,
+  opts: { cycleId?: string | null; needsApproval?: boolean },
+  db: Db,
+): Promise<MemoryServiceResult<{ outcome: NoteOutcome; note: PublicMemoryNote }>> {
   const loaded = await loadAgentRow(agentId, db);
   if (!loaded.ok) return loaded;
   const a = loaded.value;
   const p = parseNoteProposal(body);
   if (!p.ok) return fail(400, "invalid_request", p.message);
   const notes = (await noteRows(a.id, db)).map(toMemoryNote);
-  const problem = proposalProblem(p.value, notes, settingsOf(a).capTokens);
-  if (problem) return fail(409, "invalid_state", problem);
-  const row = await createPending(a, p.value, opts.cycleId ?? null, db);
-  const mem = serializeMemory(a, [row]);
-  return { ok: true, value: mem.pending[0] };
+  const { capTokens } = settingsOf(a);
+  if (a.requireMemoryApproval || opts.needsApproval) {
+    if (p.value.id) {
+      return fail(409, "invalid_state", opts.needsApproval
+        ? "Only the agent itself can update its memory notes. Send a new note instead; it will wait for the user's approval."
+        : "This agent's memory notes need the user's approval, so it can't update one itself. Send the corrected note as a new one and say in 'reason' which note it replaces.");
+    }
+    const problem = proposalProblem(p.value, notes, capTokens);
+    if (problem) return fail(409, "invalid_state", problem);
+    const row = await createPending(a, p.value, opts.cycleId ?? null, db);
+    return { ok: true, value: { outcome: "proposed", note: serializeMemory(a, [row]).pending[0] } };
+  }
+  const saved = await saveNote(a, p.value, notes, { cycleId: opts.cycleId ?? null, cycle: a.memoryCycle ?? 0, now: new Date() }, db);
+  if (!saved.ok) return saved;
+  return { ok: true, value: { outcome: saved.value.outcome, note: serializeMemory(a, [saved.value.row]).notes[0] } };
+}
+
+/** Save a note without approval: a new active one, or new text for the active learned note `p.id`. */
+async function saveNote(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  a: any,
+  p: NoteProposal,
+  notes: MemoryNote[],
+  at: { cycleId: string | null; cycle: number; now: Date },
+  db: Db,
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+): Promise<MemoryServiceResult<{ outcome: "saved" | "updated"; row: any }>> {
+  const problem = saveProblem(p, notes, settingsOf(a).capTokens);
+  if (problem) return fail(problem.code === "not_found" ? 404 : problem.code === "forbidden" ? 403 : 409, problem.code, problem.message);
+  const data = { text: p.text, reason: p.reason || null, cycleId: at.cycleId, lastUsedCycle: at.cycle, lastUsedAt: at.now };
+  if (!p.id) {
+    const row = await db.agentMemoryNote.create({ data: { agentId: a.id, kind: "learned", status: "active", ...data } });
+    return { ok: true, value: { outcome: "saved", row } };
+  }
+  // The where clause repeats the rule: only this agent's own active learned notes.
+  const { count } = await db.agentMemoryNote.updateMany({ where: { id: p.id, agentId: a.id, kind: "learned", status: "active" }, data });
+  const row = count ? await db.agentMemoryNote.findUnique({ where: { id: p.id } }) : null;
+  if (!row) return fail(404, "not_found", `This agent has no memory note with id '${p.id}'.`);
+  return { ok: true, value: { outcome: "updated", row } };
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -199,21 +266,32 @@ export async function loadPendingMemoryNotes(db: Db = prisma) {
   return rows.map((r) => ({ ...r, usedTokens: used.get(r.agentId) ?? 0, capTokens: cap.get(r.agentId) ?? DEFAULT_MEMORY_CAP_TOKENS }));
 }
 
-/** The memory block a cycle starts with (pinned facts + approved learned notes). */
+/** The memory block a cycle starts with (pinned facts + active learned notes). */
 export async function loadMemoryBlock(agentId: string, db: Db = prisma): Promise<string> {
-  return buildMemoryBlock((await noteRows(agentId, db)).map(toMemoryNote));
+  const [a, rows] = await Promise.all([db.agent.findUnique({ where: { id: agentId }, select: { memoryCapTokens: true } }), noteRows(agentId, db)]);
+  return buildMemoryBlock(rows.map(toMemoryNote), a?.memoryCapTokens ?? DEFAULT_MEMORY_CAP_TOKENS);
 }
 
 /**
  * At the end of a planning cycle: mark the notes it cited as used, advance the agent's memory
- * cycle count, forget learned notes unused for `expiryDays` days, and queue the notes it proposed
- * for approval. Returns lines for the cycle's actions.
+ * cycle count, forget learned notes unused for `expiryDays` days, and save the notes it wrote (or
+ * queue them for approval when the agent's requireMemoryApproval is on). Returns lines for the
+ * cycle's actions.
  */
 export async function applyCycleMemory(
   agentId: string,
   cycle: { id: string; usedNotes: string[]; notes: NoteProposal[] },
   now: Date = new Date(),
   db: Db = prisma,
+): Promise<{ detail: string; warning?: boolean }[]> {
+  return withAgentLock(agentId, () => applyMemory(agentId, cycle, now, db));
+}
+
+async function applyMemory(
+  agentId: string,
+  cycle: { id: string; usedNotes: string[]; notes: NoteProposal[] },
+  now: Date,
+  db: Db,
 ): Promise<{ detail: string; warning?: boolean }[]> {
   const out: { detail: string; warning?: boolean }[] = [];
   const a = await db.agent.findUnique({ where: { id: agentId } });
@@ -227,20 +305,34 @@ export async function applyCycleMemory(
     out.push({ detail: `Used ${used.length} learned note${used.length === 1 ? "" : "s"}.` });
   }
   const unknown = cycle.usedNotes.length - used.length;
-  if (unknown > 0) out.push({ detail: `${unknown} cited note id(s) weren't approved notes of this agent (ignored).`, warning: true });
+  if (unknown > 0) out.push({ detail: `${unknown} cited note id(s) weren't active learned notes of this agent (ignored).`, warning: true });
   await db.agent.update({ where: { id: agentId }, data: { memoryCycle: nextCycle } });
 
   const notes: MemoryNote[] = rows.map(toMemoryNote).map((n: MemoryNote) => (used.includes(n.id) ? { ...n, lastUsedCycle: nextCycle, lastUsedAt: now } : n));
   const s = { ...settingsOf(a), cycle: nextCycle };
-  const expired = expiredNotes(notes, s, now);
+  const auto = !a.requireMemoryApproval;
+  // A note this cycle is correcting is in use: it mustn't be forgotten just before the update.
+  const updating = new Set(auto ? cycle.notes.map((p) => p.id) : []);
+  const expired = expiredNotes(notes, s, now).filter((n) => !updating.has(n.id));
   if (expired.length) {
     await db.agentMemoryNote.deleteMany({ where: { agentId, id: { in: expired.map((n) => n.id) } } });
-    const names = expired.map((n) => `“${n.text.length > 60 ? `${n.text.slice(0, 59)}…` : n.text}”`).join(", ");
+    const names = expired.map((n) => quoteNote(n.text, 60)).join(", ");
     out.push({ detail: `Forgot ${expired.length} note${expired.length === 1 ? "" : "s"} unused for ${s.expiryDays} days: ${names}` });
   }
 
   let remaining = notes.filter((n) => !expired.some((e) => e.id === n.id));
   for (const p of cycle.notes) {
+    if (auto) {
+      const saved = await saveNote(a, p, remaining, { cycleId: cycle.id, cycle: nextCycle, now }, db);
+      if (!saved.ok) {
+        out.push({ detail: `Memory note not ${p.id ? "updated" : "saved"}: ${saved.message} (${quoteNote(p.text)})`, warning: true });
+        continue;
+      }
+      const note = toMemoryNote(saved.value.row);
+      remaining = [...remaining.filter((n) => n.id !== note.id), note];
+      out.push({ detail: noteActionDetail(saved.value.outcome, p.text) });
+      continue;
+    }
     const problem = proposalProblem(p, remaining, s.capTokens);
     if (problem) {
       out.push({ detail: `Memory note not proposed: ${problem}`, warning: true });
@@ -248,7 +340,7 @@ export async function applyCycleMemory(
     }
     const row = await createPending({ ...a, memoryCycle: nextCycle }, p, cycle.id, db);
     remaining = [...remaining, toMemoryNote(row)];
-    out.push({ detail: `Proposed a memory note (waiting for approval): “${p.text.length > 80 ? `${p.text.slice(0, 79)}…` : p.text}”` });
+    out.push({ detail: noteActionDetail("proposed", p.text) });
   }
   return out;
 }

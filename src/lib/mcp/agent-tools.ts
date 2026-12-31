@@ -10,6 +10,7 @@ import {
   SETTABLE_AGENT_STATUSES,
   agentRunPermissionsRefusal,
   agentRunRulesRefusal,
+  isOwnRunOf,
   parseStoredStringList,
   selfModificationRefusal,
 } from "@/lib/agents";
@@ -24,6 +25,7 @@ import {
   MAX_PINNED_CHARS,
   MIN_MEMORY_CAP_TOKENS,
   MIN_MEMORY_EXPIRY_CYCLES,
+  noteActionDetail,
 } from "@/lib/agent-memory";
 import { getAgentMemory, proposeMemoryNote, updateAgentMemory, type MemoryServiceResult } from "@/lib/agent-memory-store";
 import {
@@ -44,6 +46,7 @@ import {
   agentRunCaller,
   agentSecretGrants,
   createAgent,
+  cycleOfRun,
   deleteAgent,
   getAgent,
   giveAgentTask,
@@ -52,6 +55,7 @@ import {
   listCyclesPage,
   pauseAgent,
   resumeAgent,
+  recordMemoryAction,
   setAgentMetric,
   updateAgent,
   wakeAgent,
@@ -125,7 +129,8 @@ async function assertMaySetAccess(ctx: unknown, tool: string, args: Record<strin
  * each run a per-run MCP token tied to its task (src/lib/mcp/run-tokens.ts), which /api/mcp
  * passes on as ctx.callerTaskId. A call from a task owned by the target agent (directly or via
  * a parent task), or from any agent's cycle run, may not change that agent's budgets, status,
- * rules, memory or permissions — those tools throw instead.
+ * rules, pinned facts, memory settings or permissions — those tools throw instead. (Its learned
+ * notes it writes through propose_memory_note, under the agent's requireMemoryApproval.)
  */
 export async function assertNotSelfModifying(ctx: unknown, agentId: unknown, tool: string): Promise<void> {
   const taskId = ((ctx ?? {}) as Ctx).callerTaskId;
@@ -206,9 +211,10 @@ const AGENT_FIELDS = {
   maxNewTasksPerCycle: { type: "number", minimum: 1, maximum: MAX_NEW_TASKS_PER_CYCLE_LIMIT, description: "Tasks + proposals one cycle may create (default 3)." },
   triageEnabled: { type: "boolean", description: "Cheap triage call on the fast model first; the strong-tier planning run only starts when it finds work (default true)." },
   requireTaskApproval: { type: "boolean", description: "Ask before creating tasks: every task a cycle plans waits on the agent's Approvals tab (list_task_proposals, plannedTask: true) and is only created once the user approves it (default false: tasks are created and start right away). Tasks the user gives it (give_agent_task) are not affected." },
+  requireMemoryApproval: { type: "boolean", description: "Ask before remembering: the notes the agent writes for itself, and its self-review's changes to them, wait for the user's approval (default false: it saves and corrects its own learned notes right away; the user can edit or delete them on its Memory tab). Pinned facts are always the user's. Notes already waiting stay waiting when this is switched off." },
   memoryCapTokens: {
     type: "number", minimum: MIN_MEMORY_CAP_TOKENS, maximum: MAX_MEMORY_CAP_TOKENS,
-    description: `Hard cap on the total size of its approved learned notes, in tokens (default ${DEFAULT_MEMORY_CAP_TOKENS}).`,
+    description: `Hard cap on the total size of its learned notes, in tokens (default ${DEFAULT_MEMORY_CAP_TOKENS}).`,
   },
   memoryExpiryDays: {
     type: "number", minimum: MIN_MEMORY_EXPIRY_DAYS, maximum: MAX_MEMORY_EXPIRY_DAYS,
@@ -220,7 +226,7 @@ const AGENT_FIELDS = {
   },
   selfReviewEnabled: {
     type: "boolean",
-    description: "Weekly self-review (default true): the agent looks at the feedback its work got and proposes edits to its own instructions and learned notes, which wait in the Inbox for the user's approval. Nothing applies by itself.",
+    description: "Weekly self-review (default true): the agent looks at the feedback its work got and suggests edits to its own instructions and learned notes. Instruction edits always wait in the Inbox for the user's approval; note changes do too when requireMemoryApproval is on or they loosen a restriction, and are applied right away otherwise.",
   },
 } as const;
 
@@ -489,7 +495,8 @@ const listAgentCyclesTool: Tool = {
 
 const MEMORY_INTRO =
   "An agent's memory is small on purpose: pinned facts (written by the user, permanent until edited) and learned notes " +
-  "(proposed by the agent, kept only once the user approves them on its Memory tab, capped in total size, and forgotten after " +
+  "(written by the agent, saved right away unless its requireMemoryApproval setting is on, when each waits for the user's " +
+  "approval on its Memory tab; capped in total size, and forgotten after " +
   "a number of days in which no cycle used them, 60 by default). Both are injected into every cycle as one compact block. " +
   "Task history and logs are NOT memory; they stay searchable with list_tasks / get_task.";
 
@@ -499,7 +506,7 @@ const getAgentMemoryTool: Tool = {
   access: "read",
   annotations: { readOnlyHint: true },
   description:
-    `${MEMORY_INTRO} Returns the pinned facts, the approved learned notes (each with its size, when it was last used and how ` +
+    `${MEMORY_INTRO} Returns the pinned facts, the learned notes (each with its size, when it was last used and how ` +
     "many more unused days it survives, expiresInDays), the notes waiting for approval, usage against the cap, and the exact block the next cycle starts with.",
   inputSchema: { type: "object", properties: { id: { type: "string", description: "Agent id (list_agents)." } }, required: ["id"], additionalProperties: false },
   async handler(args) {
@@ -515,13 +522,14 @@ const updateAgentMemoryTool: Tool = {
   description:
     `${MEMORY_INTRO} Applies any of these at once, all-or-nothing: settings (capTokens, expiryDays), new pinned facts ` +
     "(addPinned), edits to any note (edit), deletes (delete; also discards a pending note) and approvals of pending notes " +
-    "(approve, optionally with edited text). Refused when the approved learned notes would exceed the cap; delete or " +
-    "shorten notes first. Note ids come from get_agent_memory.",
+    "(approve, optionally with edited text). Refused when the learned notes would exceed the cap; delete or " +
+    "shorten notes first. Note ids come from get_agent_memory. For the user's own changes: refused when called from a run " +
+    "of this agent, which adds and corrects its learned notes with propose_memory_note.",
   inputSchema: {
     type: "object",
     properties: {
       id: { type: "string", description: "Agent id." },
-      capTokens: { type: "number", minimum: MIN_MEMORY_CAP_TOKENS, maximum: MAX_MEMORY_CAP_TOKENS, description: "Hard cap on the approved learned notes, in tokens." },
+      capTokens: { type: "number", minimum: MIN_MEMORY_CAP_TOKENS, maximum: MAX_MEMORY_CAP_TOKENS, description: "Hard cap on the learned notes, in tokens." },
       expiryDays: { type: "number", minimum: MIN_MEMORY_EXPIRY_DAYS, maximum: MAX_MEMORY_EXPIRY_DAYS, description: "Days without being used before a learned note is forgotten." },
       expiryCycles: { type: "number", minimum: MIN_MEMORY_EXPIRY_CYCLES, maximum: MAX_MEMORY_EXPIRY_CYCLES, description: "Deprecated: use expiryDays. Converted to days using the agent's usual time between scheduled wakes." },
       addPinned: { type: "array", items: { type: "string", maxLength: MAX_PINNED_CHARS }, description: "New pinned facts, e.g. \"Use the Stripe connector for billing questions\"." },
@@ -549,25 +557,39 @@ const updateAgentMemoryTool: Tool = {
 
 const proposeMemoryNoteTool: Tool = {
   name: "propose_memory_note",
-  title: "Propose a memory note for an agent",
+  title: "Add or update an agent's memory note",
   access: "write",
-  annotations: { destructiveHint: false, idempotentHint: false },
+  annotations: { destructiveHint: true, idempotentHint: false },
   description:
-    `${MEMORY_INTRO} Proposes one learned note: it waits on the agent's Memory tab and is only remembered once the user approves it. ` +
+    `${MEMORY_INTRO} Adds one learned note, or with noteId replaces the text of one the agent already has ` +
+    "(correct an outdated note instead of adding a similar one). It is active at once and part of the next cycle's memory; with the agent's " +
+    "requireMemoryApproval on, a new note waits for the user's approval instead and noteId is refused. A run can only " +
+    "do this for its own agent: a note for another agent always waits for approval. Pinned facts can't be changed here. " +
     `Keep it to one durable lesson that will change future cycles (at most ${MAX_NOTE_CHARS} characters), never task ` +
-    "status or history. Refused for a duplicate, a note bigger than the cap, or when too many notes are already waiting.",
+    "status or history. Refused for a duplicate, when the learned notes would pass the memory cap (nothing is deleted to make room), or when too many notes are already waiting. Returns outcome: saved, updated or proposed (waiting for approval).",
   inputSchema: {
     type: "object",
     properties: {
       id: { type: "string", description: "Agent id." },
-      text: { type: "string", maxLength: MAX_NOTE_CHARS, description: "The note." },
-      reason: { type: "string", description: "Why it is worth remembering (shown to the user when approving)." },
+      text: { type: "string", maxLength: MAX_NOTE_CHARS, description: "The note (with noteId: its complete new text)." },
+      reason: { type: "string", description: "Why it is worth remembering, or what changed (shown to the user)." },
+      noteId: { type: "string", description: "Replace this learned note of the agent instead of adding one (the id in brackets in its memory, or from get_agent_memory)." },
     },
     required: ["id", "text"],
     additionalProperties: false,
   },
-  async handler(args) {
-    return { proposed: true, note: unwrap(await proposeMemoryNote(args.id, { text: args.text, reason: args.reason })) };
+  async handler(args, ctx) {
+    const agentId = typeof args.id === "string" ? args.id.trim() : "";
+    const caller = await agentRunCaller(((ctx ?? {}) as Ctx).callerTaskId);
+    // A task run writes only its own agent's memory; for any other agent the user decides.
+    const own = !!caller && isOwnRunOf(caller, agentId);
+    const cycle = own ? await cycleOfRun(caller, agentId) : null;
+    const result = await proposeMemoryNote(agentId, { text: args.text, reason: args.reason, noteId: args.noteId }, { cycleId: cycle?.id, needsApproval: !!caller && !own });
+    // The user sees what its runs did to its memory in the cycle's actions.
+    if (own && result.ok) await recordMemoryAction(caller, agentId, { detail: noteActionDetail(result.value.outcome, result.value.note.text) });
+    else if (own && !result.ok && result.code === "memory_full") await recordMemoryAction(caller, agentId, { detail: `Memory note not ${args.noteId ? "updated" : "saved"}: ${result.message}`, warning: true });
+    const { outcome, note } = unwrap(result);
+    return { outcome, proposed: outcome === "proposed", note };
   },
 };
 
@@ -578,7 +600,8 @@ const proposeMemoryNoteTool: Tool = {
 const SELF_REVIEW_INTRO =
   "About once a week (when selfReviewEnabled) an agent reviews the feedback its work got from the user (proposals accepted " +
   "or dismissed and why, review comments, approvals with and without changes, failed tasks) and proposes edits to its own " +
-  "instructions or learned notes. Nothing it proposes applies until the user approves it (Inbox items of kind agent_suggestion).";
+  "instructions or learned notes. Instruction edits always wait for the user's approval (Inbox items of kind agent_suggestion). " +
+  "Note changes wait too when the agent's requireMemoryApproval is on or they loosen a restriction; otherwise they are applied right away (decidedBy: auto).";
 
 /** Deciding suggestions and restoring versions is the user's call: refused for every task run (agent or not). */
 async function assertNotAgentRunDecision(ctx: unknown, tool: string): Promise<void> {

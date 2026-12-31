@@ -29,6 +29,8 @@ export interface RelayToolCall {
   tool: string;
   args: Record<string, unknown>;
   readOnly: boolean;
+  /** The server is this app's own (it got a per-run token, mcp/run-tokens.ts), whatever its name. */
+  ownServer?: boolean;
 }
 
 export type RelayGateResult = { allowed: true } | { allowed: false; message: string };

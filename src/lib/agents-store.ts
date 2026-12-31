@@ -69,6 +69,7 @@ import {
   buildCycleSummary,
   capBudget,
   isAgentStatus,
+  isOwnRunOf,
   isScheduleDue,
   nextScheduledWake,
   parseAgentActions,
@@ -588,7 +589,7 @@ export async function updateAgent(id: unknown, body: unknown, db: Db = prisma, a
   if (Object.keys(parsed.value).length === 0) return fail(400, "invalid_request", "Nothing to update.");
   const teamErr = await checkTeam(parsed.value.teamId, db);
   if (teamErr) return teamErr as AgentServiceResult<never>;
-  // The memory cap is hard: it can't be lowered below what the approved learned notes use.
+  // The memory cap is hard: it can't be lowered below what the learned notes use.
   if (parsed.value.memoryCapTokens !== undefined) {
     const used = (await memorySummaryFor(loaded.value, db)).learnedTokens;
     if (parsed.value.memoryCapTokens < used) {
@@ -777,6 +778,13 @@ export async function agentRunCaller(taskId: string | null | undefined, db: Db =
   return { taskId, ownerAgentIds: [...owners], isCycleRun, taskChain: [...seen], cycleAgentIds: [...new Set(cycles.map((c) => c.agentId))] };
 }
 
+/** Whether this run may save notes to `agentId`'s memory without asking: its own agent, with requireMemoryApproval off. */
+export async function mayWriteOwnMemory(taskId: string, agentId: string, db: Db = prisma): Promise<boolean> {
+  const caller = await agentRunCaller(taskId, db);
+  if (!caller || !isOwnRunOf(caller, agentId)) return false;
+  return (await db.agent.count({ where: { id: agentId, requireMemoryApproval: false } })) === 1;
+}
+
 /**
  * Wake an agent: queue one cycle (the worker runs it within ~30 s). Refused (409) while a cycle
  * is in flight, once the goal is reached, or while a budget is used up — that also sets the agent
@@ -929,7 +937,7 @@ async function buildSummaryFor(a: any, cycle: any, spend: { week: Spend; goal: S
       select: { title: true, status: true, dismissReason: true }, orderBy: { decidedAt: "desc" }, take: 12,
     }),
     db.agentCycle.findMany({ where: { agentId: a.id, id: { not: cycle.id }, status: { in: ["completed", "idle", "failed", "blocked"] } }, orderBy: { createdAt: "desc" }, take: 3, select: { createdAt: true, status: true, summary: true, triageReason: true, error: true } }),
-    // Pinned facts + approved learned notes only — task history stays out of memory.
+    // Pinned facts + active learned notes only — task history stays out of memory.
     loadMemoryBlock(a.id, db),
     db.agentTaskRecord.findMany({
       where: { agentId: a.id, isCycle: false, status: { in: [...FINISHED_TASK_STATUSES] }, taskUpdatedAt: { gte: new Date(now.getTime() - OUTCOME_LOOKBACK_MS) } },
@@ -1057,7 +1065,7 @@ export async function processQueuedCycle(cycleId: string, deps: CycleDeps = {}, 
       createdByUserId: a.createdByUserId ?? null,
       agentId: a.id,
       title: `Agent cycle: ${a.name}`,
-      description: buildCycleDescription({ name: a.name, maxActions: a.maxNewTasksPerCycle, repoAliases: repos.map((r) => r.alias), hasTeam: !!a.teamId, choosesRepos: available.length > 0, requireTaskApproval: a.requireTaskApproval }),
+      description: buildCycleDescription({ name: a.name, maxActions: a.maxNewTasksPerCycle, repoAliases: repos.map((r) => r.alias), hasTeam: !!a.teamId, choosesRepos: available.length > 0, requireTaskApproval: a.requireTaskApproval, requireMemoryApproval: a.requireMemoryApproval }),
       context: triageNote ? `${summary}\n\n(${triageNote})` : summary,
       repos: repos.map((r) => ({ url: r.url, alias: r.alias })),
       workload: "coding",
@@ -1086,10 +1094,46 @@ export async function processQueuedCycle(cycleId: string, deps: CycleDeps = {}, 
   }
 }
 
+/** Adds lines to a cycle's recorded actions, atomically (runs may record some at the same time). */
+async function appendCycleActions(cycleId: string, actions: CycleAction[], db: Db): Promise<void> {
+  if (actions.length === 0) return;
+  await db.$transaction(actions.map((action) =>
+    db.$executeRaw`UPDATE "AgentCycle" SET "actions" = json_insert(COALESCE("actions", '[]'), '$[#]', json(${JSON.stringify(action)})) WHERE "id" = ${cycleId}`));
+}
+
+/**
+ * Record what one of the agent's own runs did to its memory through propose_memory_note: on the
+ * cycle the run belongs to (its planning run, or a task that cycle created), else in the calling
+ * task's log. Never throws — the note itself is already saved (or refused).
+ */
+export async function recordMemoryAction(caller: AgentRunCaller, agentId: string, action: { detail: string; warning?: boolean }, db: Db = prisma): Promise<void> {
+  try {
+    const cycle = await cycleOfRun(caller, agentId, db);
+    if (cycle) return await appendCycleActions(cycle.id, [{ type: action.warning ? "warning" : "memory", detail: action.detail }], db);
+    await db.taskLog.create({ data: { taskId: caller.taskId, level: "system", content: action.detail } });
+  } catch (err) {
+    console.error("Memory action not recorded:", err);
+  }
+}
+
+/** The agent's cycle a run belongs to: it is its planning run, or the cycle planned it (or a parent task). */
+export async function cycleOfRun(caller: AgentRunCaller, agentId: string, db: Db = prisma): Promise<{ id: string } | null> {
+  const chain = caller.taskChain ?? [caller.taskId];
+  const planning = await db.agentCycle.findFirst({ where: { agentId, taskId: { in: chain } }, select: { id: true } });
+  if (planning) return planning;
+  // A task created from an approved proposal is in the cycle's actions under the proposal's id.
+  const proposals: { id: string }[] = await db.taskProposal.findMany({ where: { agentId, taskId: { in: chain } }, select: { id: true } });
+  return db.agentCycle.findFirst({
+    where: { agentId, OR: [...chain, ...proposals.map((p) => p.id)].map((id) => ({ actions: { contains: `"id":"${id}"` } })) },
+    orderBy: { createdAt: "desc" },
+    select: { id: true },
+  });
+}
+
 /**
  * Finish a cycle whose planning run ended: read its actions, create the tasks (owned by the agent,
  * its team/connectors/repos, capped by the budget headroom) and proposals, update memory (cited notes
- * marked used, unused ones forgotten, new notes queued for approval) and the metric,
+ * marked used, unused ones forgotten, its notes saved or queued for approval) and the metric,
  * record everything on the cycle, then re-check the budgets. Claimed atomically.
  */
 export async function finalizeCycle(cycleId: string, deps: CycleDeps = {}, now: Date = new Date(), db: Db = prisma): Promise<PublicCycle | null> {
@@ -1106,6 +1150,15 @@ export async function finalizeCycle(cycleId: string, deps: CycleDeps = {}, now: 
     inputTokens: (cycle.triageInputTokens ?? 0) + (task ? tokensOf(task) - (task.outputTokens ?? 0) : 0) || null,
     outputTokens: (cycle.triageOutputTokens ?? 0) + (task?.outputTokens ?? 0) || null,
     estimatedCost: triage.usd + run.usd || null,
+  };
+  // Appended, never overwritten: the planning run may have recorded memory saves of its own
+  // (recordMemoryAction()), and a failure half-way must not lose what was already done.
+  const actions: CycleAction[] = [];
+  let recorded = 0;
+  const recordActions = async () => {
+    const add = actions.slice(recorded);
+    recorded = actions.length;
+    await appendCycleActions(cycleId, add, db);
   };
   const finish = async (data: Record<string, unknown>) => endCycle(cycleId, { ...totals, finishedAt: now, ...data }, db);
 
@@ -1126,17 +1179,18 @@ export async function finalizeCycle(cycleId: string, deps: CycleDeps = {}, now: 
     const parsed = raw === null ? null : parseAgentActions(raw, { repoAliases: repos.map((r) => r.alias), maxActions: a.maxNewTasksPerCycle });
     if (!parsed) return finish({ status: "failed", error: raw === null ? `The planning run didn't write ${ACTIONS_FILE}.` : `${ACTIONS_FILE} wasn't a JSON object.` });
 
-    const actions: CycleAction[] = [...resolved.warnings, ...parsed.warnings].map((w) => ({ type: "warning", detail: w }));
+    for (const w of [...resolved.warnings, ...parsed.warnings]) actions.push({ type: "warning", detail: w });
     const budgets = budgetsOf(a);
     const spend = await agentSpend(a.id, now, db);
     const block = budgetBlockReason(budgets, { ...spend, cycle: addSpend(triage, run) });
     const agentUpdate: Record<string, unknown> = {};
-    // Memory: cited notes count as used, the memory clock advances (unused notes expire), and
-    // proposed notes wait on the Memory tab for approval. Proposals cost nothing, so they're queued
-    // even when a budget stops the cycle's other actions.
+    // Memory: cited notes count as used, the memory clock advances (unused notes expire), and the
+    // cycle's notes are saved (or wait on the Memory tab when the agent must ask first). That costs
+    // nothing, so it happens even when a budget stops the cycle's other actions.
     for (const m of await applyCycleMemory(a.id, { id: cycleId, usedNotes: parsed.usedNotes, notes: parsed.memoryNotes }, now, db)) {
       actions.push({ type: m.warning ? "warning" : "memory", detail: m.detail });
     }
+    await recordActions();
     if (parsed.metricCurrent !== null) {
       agentUpdate.metricCurrent = parsed.metricCurrent;
       agentUpdate.metricNote = null;
@@ -1228,18 +1282,20 @@ export async function finalizeCycle(cycleId: string, deps: CycleDeps = {}, now: 
     await db.taskLog.create({
       data: { taskId: task.id, level: "system", content: `Agent cycle: ${created} task(s) created, ${proposed} proposal(s) added${block ? `; blocked: ${block}` : ""}.` },
     }).catch(() => {});
+    await recordActions();
     if (block) {
       await blockAgent(a.id, block, db);
       // The agent wrote its summary before the budget check, as if its actions had been taken.
       const lost = parsed.tasks.length + parsed.proposals.length;
       const summary = [lost > 0 ? `Not carried out: the ${lost} planned task(s)/proposal(s) were not created because a budget was reached.` : "", parsed.summary].filter(Boolean).join(" ");
-      return finish({ status: "blocked", error: block, summary: summary || null, actions: JSON.stringify(actions) });
+      return finish({ status: "blocked", error: block, summary: summary || null });
     }
     // Its short update goes to the Inbox, unless it only says again what the last one did.
     const last = parsed.update ? await lastReport(a.id, db) : null;
     const update = parsed.update && !(last && sameUpdate(last.text, parsed.update)) ? { update: parsed.update, updateKind: "report" } : {};
-    return finish({ status: "completed", summary: parsed.summary || null, actions: JSON.stringify(actions), ...update });
+    return finish({ status: "completed", summary: parsed.summary || null, ...update });
   } catch (err) {
+    await recordActions().catch(() => {});
     return finish({ status: "failed", error: `Processing the actions failed: ${err instanceof Error ? err.message : String(err)}` });
   }
 }

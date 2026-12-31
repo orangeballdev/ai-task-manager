@@ -7,7 +7,7 @@
  * cycle (src/lib/agents-store.ts):
  *
  *   wake (schedule | trigger | manual) → budget check → compact summary (goal, memory — pinned
- *   facts + approved learned notes, src/lib/agent-memory.ts —, open to-dos, recent outcomes) →
+ *   facts + active learned notes, src/lib/agent-memory.ts —, open to-dos, recent outcomes) →
  *   optional triage call on the fast model ("is there work?") →
  *   only if there is: one read-only planning Task on the strong tier that writes the next
  *   1–N actions to `.agent-actions.json` → the worker turns them into tasks (agentId set) or
@@ -232,6 +232,7 @@ export interface AgentColumns {
   maxNewTasksPerCycle?: number;
   triageEnabled?: boolean;
   requireTaskApproval?: boolean;
+  requireMemoryApproval?: boolean;
   status?: AgentStatus;
   statusReason?: string | null;
   memoryCapTokens?: number;
@@ -345,7 +346,7 @@ export function parseAgentInput(body: unknown, mode: "create" | "update", opts: 
   if (!instr.ok) return instr;
   if (instr.value !== undefined) out.instructions = instr.value;
   if (has(b, "memory")) {
-    return { ok: false, message: "'memory' is now pinned facts and approved learned notes. Edit it with update_agent_memory (PATCH …/agents/{id}/memory)." };
+    return { ok: false, message: "'memory' is now pinned facts and learned notes. Edit it with update_agent_memory (PATCH …/agents/{id}/memory)." };
   }
   for (const [key, min, max] of [["memoryCapTokens", MIN_MEMORY_CAP_TOKENS, MAX_MEMORY_CAP_TOKENS], ["memoryExpiryDays", MIN_MEMORY_EXPIRY_DAYS, MAX_MEMORY_EXPIRY_DAYS]] as const) {
     if (!has(b, key)) continue;
@@ -442,6 +443,10 @@ export function parseAgentInput(body: unknown, mode: "create" | "update", opts: 
   if (has(b, "requireTaskApproval")) {
     if (typeof b.requireTaskApproval !== "boolean") return { ok: false, message: "'requireTaskApproval' must be true or false." };
     out.requireTaskApproval = b.requireTaskApproval;
+  }
+  if (has(b, "requireMemoryApproval")) {
+    if (typeof b.requireMemoryApproval !== "boolean") return { ok: false, message: "'requireMemoryApproval' must be true or false." };
+    out.requireMemoryApproval = b.requireMemoryApproval;
   }
   if (has(b, "status")) {
     if (typeof b.status !== "string" || !(SETTABLE_AGENT_STATUSES as readonly string[]).includes(b.status)) {
@@ -654,7 +659,7 @@ export interface SummaryInput {
     metricTarget: number | null;
     metricCurrent: number | null;
     instructions: string;
-    /** The memory block (buildMemoryBlock in agent-memory.ts): pinned facts + approved learned notes. */
+    /** The memory block (buildMemoryBlock in agent-memory.ts): pinned facts + active learned notes. */
     memoryBlock: string;
     repos: AgentRepo[];
     /** Repos to choose from when `repos` is empty (src/lib/agent-repos.ts). */
@@ -810,7 +815,7 @@ export function parseTriageReply(reply: string): TriageVerdict {
 // ---------------------------------------------------------------------------------------
 
 /** Description (the agent's instructions) of a cycle's planning run. */
-export function buildCycleDescription(a: { name: string; maxActions: number; repoAliases: string[]; hasTeam: boolean; choosesRepos?: boolean; requireTaskApproval?: boolean }): string {
+export function buildCycleDescription(a: { name: string; maxActions: number; repoAliases: string[]; hasTeam: boolean; choosesRepos?: boolean; requireTaskApproval?: boolean; requireMemoryApproval?: boolean }): string {
   const repoNote = a.choosesRepos
     ? `You choose your own repositories from "Available repositories" in the context below, by what the goal and instructions are about. ${a.repoAliases.length ? `${a.repoAliases.join(", ")} ${a.repoAliases.length === 1 ? "is" : "are"} cloned in the workspace as read-only context — don't change anything there: this run never commits or pushes.` : "None are cloned for this run."} For every task that needs code, list the repositories it works in by name in "repos" (and set "repo" on a proposal); they don't have to be cloned here. A task without "repos" runs without any code.`
     : a.repoAliases.length
@@ -828,7 +833,8 @@ Write your decisions as JSON to \`${ACTIONS_FILE}\` at the workspace root (not i
   "update": "",
   "usedNotes": ["<id of each learned note you relied on>"],
   "memoryNotes": [
-    { "text": "One durable lesson worth remembering in future cycles", "reason": "Why it will matter again" }
+    { "text": "One durable lesson worth remembering in future cycles", "reason": "Why it will matter again" }${a.requireMemoryApproval ? "" : `,
+    { "id": "<id of a learned note that is outdated>", "text": "Its full corrected text", "reason": "What changed" }`}
   ],
   "metricCurrent": 42,
   "goalReached": false,
@@ -846,8 +852,10 @@ ${a.requireTaskApproval
     : '- "tasks" are queued and run right away; use "proposals" for anything risky, expensive, or that a human should decide.'}
 - At most ${a.maxActions} tasks and proposals in total; extra ones are dropped. Empty lists are fine.
 - Set "metricCurrent" only when you measured the success metric; set "goalReached" only when the goal is clearly met.
-- "update" is the message your user reads in their Inbox: one or two plain sentences, at most ${UPDATE_MAX_CHARS} characters, separate from "summary" (which is kept in your cycle history). Write one only when there is something worth their time: a notable result or finding, a meaningful change in the metric, the goal reached, a problem, or something only they can do. Leave it "" when there was nothing to do, nothing changed since your last update, or you only did routine checks. Most cycles leave it empty. Say what happened and why it matters, with no task ids, file names or jargon. ${NO_EM_DASHES} You may mention in a few words that tasks or notes are waiting for their approval, but don't list them.
-- Memory: list in "usedNotes" the ids of the learned notes you actually relied on — notes nobody uses are forgotten. Propose a "memoryNotes" entry (at most ${MAX_NOTES_PER_CYCLE}, each under ${MAX_NOTE_CHARS} characters) only for a durable lesson that will change what you do in future cycles (e.g. "the staging deploy needs X first"). Never note task status, results or history — that stays searchable with the task tools. Your user approves each note before it is kept, and memory has a hard size cap, so most cycles propose none.`;
+- "update" is the message your user reads in their Inbox: one or two plain sentences, at most ${UPDATE_MAX_CHARS} characters, separate from "summary" (which is kept in your cycle history). Write one only when there is something worth their time: a notable result or finding, a meaningful change in the metric, the goal reached, a problem, or something only they can do. Leave it "" when there was nothing to do, nothing changed since your last update, or you only did routine checks. Most cycles leave it empty. Say what happened and why it matters, with no task ids, file names or jargon. ${NO_EM_DASHES} You may mention in a few words that ${a.requireMemoryApproval ? "tasks or notes" : "tasks"} are waiting for their approval, but don't list them.
+- Memory: list in "usedNotes" the ids of the learned notes you actually relied on — notes nobody uses are forgotten. ${a.requireMemoryApproval ? "Propose" : "Write"} a "memoryNotes" entry (at most ${MAX_NOTES_PER_CYCLE}, each under ${MAX_NOTE_CHARS} characters) only for a durable lesson that will change what you do in future cycles (e.g. "the staging deploy needs X first"). Never note task status, results or history — that stays searchable with the task tools. ${a.requireMemoryApproval
+    ? "Your user approves each note before it is kept, and memory has a hard size cap, so most cycles propose none."
+    : `It is saved right away without anyone checking it, so only write what you have actually confirmed. When a learned note is outdated, wrong or incomplete, correct it instead of adding a similar one: give its id in "id" and the full new text in "text". You can only change your own learned notes; pinned facts belong to your user. Memory has a hard size cap and a note that would pass it is not saved, so when it is nearly full, shorten or merge notes first. Most cycles write none.`}`;
 }
 
 export interface ProposalAction {
@@ -862,9 +870,9 @@ export interface ParsedAgentActions {
   summary: string;
   /** The short update for the user's Inbox, "" when there's nothing to report. */
   update: string;
-  /** Learned notes proposed this cycle (queued for the user's approval). */
+  /** Learned notes written this cycle: new ones, and corrections of existing ones (`id`). */
   memoryNotes: NoteProposal[];
-  /** Ids of the approved learned notes the run relied on. */
+  /** Ids of the learned notes the run relied on. */
   usedNotes: string[];
   metricCurrent: number | null;
   goalReached: boolean;
@@ -1032,12 +1040,14 @@ export interface PublicAgent {
   triageEnabled: boolean;
   /** Tasks its cycles plan wait for the user's approval instead of being created. */
   requireTaskApproval: boolean;
+  /** Its learned notes wait for the user's approval; off = it saves and corrects them itself. */
+  requireMemoryApproval: boolean;
   status: string;
   statusReason: string | null;
   /** Learned-note cap (tokens) and how many days an unused note survives. */
   memoryCapTokens: number;
   memoryExpiryDays: number;
-  /** The weekly self-review is on (it only ever proposes changes; the user approves them). */
+  /** The weekly self-review is on (instruction changes always wait for the user; note changes follow requireMemoryApproval). */
   selfReviewEnabled: boolean;
   lastSelfReviewAt: string | null;
   lastWokeAt: string | null;
@@ -1072,6 +1082,7 @@ export function serializeAgent(a: any): PublicAgent {
     maxNewTasksPerCycle: a.maxNewTasksPerCycle ?? DEFAULT_MAX_NEW_TASKS_PER_CYCLE,
     triageEnabled: a.triageEnabled ?? true,
     requireTaskApproval: a.requireTaskApproval ?? false,
+    requireMemoryApproval: a.requireMemoryApproval ?? false,
     status: a.status,
     statusReason: a.statusReason ?? null,
     memoryCapTokens: a.memoryCapTokens ?? DEFAULT_MEMORY_CAP_TOKENS,
@@ -1313,6 +1324,15 @@ export function isAgentRun(caller: AgentRunCaller | null | undefined): caller is
 }
 
 /**
+ * Whether the calling run is `agentId`'s own: a run of the nearest agent up its parent chain, or
+ * its planning run. A task another agent started isn't, even when `agentId` is further up. Only
+ * its own runs may write an agent's memory without the user's approval (propose_memory_note).
+ */
+export function isOwnRunOf(caller: AgentRunCaller, agentId: string): boolean {
+  return (caller.ownerAgentIds[0] ?? caller.cycleAgentIds?.[0]) === agentId;
+}
+
+/**
  * The refusal for a run trying to change its own agent's budgets, status, rules or permissions,
  * or null when the call is allowed. Refused when the calling task is owned by `targetAgentId`
  * (directly or through a parent task), or is any agent's cycle run.
@@ -1324,7 +1344,8 @@ export function selfModificationRefusal(caller: AgentRunCaller | null | undefine
   const who = caller.isCycleRun && !own ? "an agent's cycle run" : "a task owned by this agent";
   return (
     `${tool} refused: this MCP session belongs to task ${caller.taskId}, ${who}. An agent's runs can't change its ` +
-    "budgets, status, rules, memory or permissions, or give it work; ask the user to do it (Agents page, or MCP outside a task run)."
+    "budgets, status, rules, memory settings, pinned facts or permissions, or give it work; ask the user to do it (Agents page, or MCP outside a task run)." +
+    (tool === "update_agent_memory" ? " To add or correct a learned note, use propose_memory_note." : "")
   );
 }
 
