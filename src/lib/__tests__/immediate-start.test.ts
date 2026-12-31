@@ -7,7 +7,6 @@ import assert from "node:assert/strict";
 import { createTempDatabase } from "./helpers/temp-db";
 import { handleMcpMessage, type McpServerConfig } from "../mcp/protocol";
 import { bypassedLimits, clearsImmediateStart, immediateStartMessage, tasksSharingRepos, waitsCleared, type LimitSnapshot } from "../immediate-start";
-import { claimTask, immediateTaskWhere, limitsBypassedBy, runningOnSameRepos } from "../immediate-start-store";
 import { availableTaskSlots, buildRepoConcurrencyLimits, countTasksPerRepo, selectTasksWithinRepoLimits } from "../repo-concurrency";
 import { runnableTaskWhere } from "../review-only";
 
@@ -18,6 +17,7 @@ const HOUR = 3_600_000;
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let prisma: any;
 let actions: typeof import("../task-actions");
+let store: typeof import("../immediate-start-store");
 let config: McpServerConfig<unknown>;
 let nextId = 1;
 
@@ -38,11 +38,11 @@ const logs = async (id: string): Promise<string[]> =>
   (await prisma.taskLog.findMany({ where: { taskId: id }, orderBy: { id: "asc" } })).map((l: { content: string }) => l.content);
 const setSetting = (key: string, value: string) => prisma.setting.upsert({ where: { key }, create: { key, value }, update: { value } });
 const capWeb = (maxConcurrentTasks: number) =>
-  setSetting("saved_repos", JSON.stringify([{ id: "web", name: "web", url: WEB, defaultBranch: "main", maxConcurrentTasks }]));
+  setSetting("saved_repo_presets", JSON.stringify([{ id: "web", name: "web", url: WEB, defaultBranch: "main", maxConcurrentTasks }]));
 
 /** Ids the worker's immediate pass would start, given what it's already running. */
 async function pickImmediateTasks(runningIds: string[] = []): Promise<string[]> {
-  return (await prisma.task.findMany({ where: immediateTaskWhere(new Date(), runningIds) })).map((t: { id: string }) => t.id);
+  return (await prisma.task.findMany({ where: store.immediateTaskWhere(new Date(), runningIds) })).map((t: { id: string }) => t.id);
 }
 
 /** Ids the worker's normal pass would start. */
@@ -77,6 +77,7 @@ async function refused(id: string, code: string) {
 before(async () => {
   prisma = (await import("../db")).prisma;
   actions = await import("../task-actions");
+  store = await import("../immediate-start-store");
   const { MCP_TOOLS } = await import("../mcp/tools");
   config = { tools: MCP_TOOLS as unknown as McpServerConfig<unknown>["tools"], instructions: "test" };
 });
@@ -103,8 +104,8 @@ describe("starting past the limits", () => {
 
     await startNow(task.id);
     assert.deepEqual(await pickImmediateTasks([busy.id]), [task.id]);
-    assert.deepEqual(await claimTask(prisma, task.id, "w1"), { claimed: true, immediate: true });
-    assert.deepEqual(await limitsBypassedBy(prisma, task.id, [busy.id, task.id]), ["the global limit (1 running, 1 allowed)"]);
+    assert.deepEqual(await store.claimTask(prisma, task.id, "w1"), { claimed: true, immediate: true });
+    assert.deepEqual(await store.limitsBypassedBy(prisma, task.id, [busy.id, task.id]), ["the global limit (1 running, 1 allowed)"]);
     assert.equal((await get(busy.id)).status, "running", "the running task is left alone");
     assert.equal((await prisma.setting.findUnique({ where: { key: "concurrent_tasks" } })).value, "1");
   });
@@ -118,8 +119,8 @@ describe("starting past the limits", () => {
 
     await startNow(task.id);
     assert.deepEqual(await pickImmediateTasks([busy.id]), [task.id]);
-    await claimTask(prisma, task.id, "w1");
-    const bypassed = await limitsBypassedBy(prisma, task.id, [busy.id, task.id]);
+    await store.claimTask(prisma, task.id, "w1");
+    const bypassed = await store.limitsBypassedBy(prisma, task.id, [busy.id, task.id]);
     assert.equal(bypassed.length, 1);
     assert.match(bypassed[0], /^the limit for .*acme\/web \(1 running, 1 allowed\)$/);
 
@@ -134,8 +135,8 @@ describe("starting past the limits", () => {
     await newTask("Urgent", { priority: "urgent", position: 0 });
     const task = await newTask("Small thing", { priority: "low", position: 9 });
     await startNow(task.id);
-    await claimTask(prisma, task.id, "w1");
-    assert.deepEqual(await limitsBypassedBy(prisma, task.id, [task.id]), ["the queue (1 task ahead)"]);
+    await store.claimTask(prisma, task.id, "w1");
+    assert.deepEqual(await store.limitsBypassedBy(prisma, task.id, [task.id]), ["the queue (1 task ahead)"]);
     const row = await get(task.id);
     assert.deepEqual([row.priority, row.position], ["low", 9]);
   });
@@ -144,10 +145,10 @@ describe("starting past the limits", () => {
     await setSetting("concurrent_tasks", "5");
     await setSetting("task_throttle_per_hour", "1");
     const task = await newTask("Hotfix");
-    assert.deepEqual(await limitsBypassedBy(prisma, task.id, [task.id]), []);
+    assert.deepEqual(await store.limitsBypassedBy(prisma, task.id, [task.id]), []);
     const earlier = await newTask("Earlier", { status: "completed" });
     await prisma.taskLog.create({ data: { taskId: earlier.id, content: "Starting task: Earlier", level: "system" } });
-    assert.deepEqual(await limitsBypassedBy(prisma, task.id, [task.id]), ["the hourly start limit (1 started, 1 allowed)"]);
+    assert.deepEqual(await store.limitsBypassedBy(prisma, task.id, [task.id]), ["the hourly start limit (1 started, 1 allowed)"]);
   });
 
   it("starts a scheduled task", async () => {
@@ -237,13 +238,13 @@ describe("one run only", () => {
     const busy = await newTask("Busy", { status: "running" });
     const task = await newTask("Hotfix");
     await startNow(task.id);
-    await claimTask(prisma, task.id, "w1");
+    await store.claimTask(prisma, task.id, "w1");
     assert.equal((await get(task.id)).startImmediatelyAt, null);
 
     await prisma.task.update({ where: { id: task.id }, data: { status: "paused", nextRetryAt: null, retryCount: 1 } });
     assert.deepEqual(await pickImmediateTasks([busy.id]), []);
     assert.deepEqual(await pickNormalTasks([busy.id], 1), []);
-    assert.deepEqual(await claimTask(prisma, task.id, "w1"), { claimed: true, immediate: false });
+    assert.deepEqual(await store.claimTask(prisma, task.id, "w1"), { claimed: true, immediate: false });
   });
 
   it("cancelling, editing the schedule and a normal start each clear it", async () => {
@@ -261,7 +262,7 @@ describe("claiming once", () => {
   it("lets only one of two workers have it", async () => {
     const task = await newTask("Hotfix");
     await startNow(task.id);
-    const claims = await Promise.all(["w1", "w2", "w3"].map((w) => claimTask(prisma, task.id, w)));
+    const claims = await Promise.all(["w1", "w2", "w3"].map((w) => store.claimTask(prisma, task.id, w)));
     assert.equal(claims.filter((c) => c.claimed).length, 1);
     assert.deepEqual(await pickImmediateTasks(), []);
   });
@@ -272,7 +273,7 @@ describe("claiming once", () => {
     assert.ok(results.every((r) => r.ok));
     await startNow(task.id);
     assert.equal((await logs(task.id)).length, 1);
-    await claimTask(prisma, task.id, "w1");
+    await store.claimTask(prisma, task.id, "w1");
     await refusedWhileRunning(task.id);
   });
 
@@ -285,7 +286,7 @@ describe("claiming once", () => {
   it("won't claim a finished or cancelled task", async () => {
     for (const status of ["running", "completed", "killed", "awaiting_approval"]) {
       const task = await newTask(status, { status });
-      assert.deepEqual(await claimTask(prisma, task.id, "w1"), { claimed: false, immediate: false });
+      assert.deepEqual(await store.claimTask(prisma, task.id, "w1"), { claimed: false, immediate: false });
     }
   });
 });
@@ -331,7 +332,7 @@ describe("REST and MCP", () => {
     const { NextRequest } = await import("next/server");
     const { generateApiKey } = await import("../api-keys");
     const key = generateApiKey();
-    await prisma.apiKey.create({ data: { name: "test", keyHash: key.hash, keyPrefix: key.prefix } });
+    await prisma.apiKey.create({ data: { name: "test", keyHash: key.keyHash, keyPrefix: key.keyPrefix } });
     const post = async (id: string, body?: string) =>
       POST(new NextRequest(`http://localhost/api/v1/tasks/${id}/start`, { method: "POST", body, headers: { authorization: `Bearer ${key.key}` } }), { params: Promise.resolve({ id }) });
 
@@ -350,8 +351,8 @@ describe("running on the same repository", () => {
     await newTask("Other", { status: "running" }, "https://github.com/acme/api.git");
     await newTask("Queued");
     const task = await newTask("Hotfix");
-    assert.deepEqual(await runningOnSameRepos(prisma, task.id), [{ id: same.id, title: "Same" }]);
-    assert.deepEqual(await runningOnSameRepos(prisma, (await newTask("No repo", {}, null)).id), []);
+    assert.deepEqual(await store.runningOnSameRepos(prisma, task.id), [{ id: same.id, title: "Same" }]);
+    assert.deepEqual(await store.runningOnSameRepos(prisma, (await newTask("No repo", {}, null)).id), []);
     assert.equal(tasksSharingRepos({ id: "x", repos: [] }, [{ id: "y", repos: [] }]).length, 0);
   });
 });

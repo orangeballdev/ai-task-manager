@@ -19,6 +19,16 @@ When something can't wait, start it immediately: the task begins within seconds,
 - If another task is running on the same repository, you're asked first. Tasks that push to the same branch now always keep each other's commits: if their changes conflict, the later task stops with a clear message instead of overwriting anything.
 - Your assistant can do it too: see the [MCP guide](/docs/mcp).
 
+## 2026-12-31 · Daily backups, and agents locked out of your data
+
+Agents, and everything they run, can no longer open AI Task Manager's database, its encryption keys or another task's files. The system itself enforces it, so it holds even if an agent finds out where they are. The database is also backed up every day, so you can go back if something goes wrong.
+
+- Agents can write in their own workspace, their home folder and the temp folder. The rest of the machine is read-only or closed to them.
+- Connections from agents to the usual database ports (Postgres, MySQL, Redis, MongoDB and others) are refused. If your agents need one, change the list with `AI_TASK_MANAGER_AGENT_BLOCKED_PORTS`.
+- Agents only get the environment variables they need. Name any others in `AI_TASK_MANAGER_AGENT_ENV`, or store them as a secret and give the task access.
+- This needs Linux 5.19 or later, and 6.7 or later for the database ports. Elsewhere tasks still run, and their log says they aren't isolated. Set `AI_TASK_MANAGER_AGENT_ISOLATION` to `required` to stop them instead.
+- The last 7 daily backups are kept, plus one a week for the 4 weeks before. In Docker they are in `/data/backups`. Restore one in Settings → Data → Backup & Restore, and keep a downloaded copy somewhere else too: backups are on the same disk as the database.
+
 ## 2026-12-31 · Agents keep their own memory notes
 
 Agents now save what they learn and correct notes that are out of date without asking you each time. If you'd rather approve every note first, turn that back on in the agent's settings.
