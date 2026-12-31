@@ -299,6 +299,11 @@ export default function DataSettingsPage() {
             Download a full snapshot of the database, or restore from a previously downloaded backup file. Restoring
             <strong className="text-foreground"> overwrites all current data</strong> and cannot be undone.
           </p>
+          <p className="text-sm text-muted-foreground">
+            A backup is also saved every day in the <code>backups</code> folder next to the database
+            (<code>/data/backups</code> in Docker). The last 7 are kept, plus one a week for the 4 weeks before.
+            They are on the same disk, so download a copy now and then and keep it somewhere else.
+          </p>
           <div className="flex flex-wrap items-center gap-3">
             <Button variant="outline" onClick={downloadBackup} disabled={downloadingBackup}>
               <Download className="size-4" />

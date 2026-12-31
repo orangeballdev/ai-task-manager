@@ -1,4 +1,6 @@
-import { exec } from "child_process";
+import { agentBaseEnv } from "../agent-env";
+import { agentFileProblem, sandboxCommand } from "../agent-sandbox-runtime";
+import { execFile } from "child_process";
 import { SpanStatusCode, trace } from "@opentelemetry/api";
 import { promisify } from "util";
 import fs from "fs";
@@ -9,7 +11,7 @@ import { describeToolError } from "../tool-error";
 import { toolCallArguments } from "../tool-arguments";
 import { currentOtelConfig } from "../otel-config";
 
-const execAsync = promisify(exec);
+const execFileAsync = promisify(execFile);
 
 /**
  * Runs one agent tool call in an `execute_tool <tool>` span (gen_ai semantic conventions), a
@@ -50,10 +52,16 @@ async function runTool(name: string, input: Record<string, string>, cwd: string,
   const resolvePath = (p: string) =>
     path.isAbsolute(p) ? p : path.resolve(cwd, p);
 
+  if (["read_file", "write_file", "str_replace"].includes(name)) {
+    const problem = agentFileProblem(resolvePath(input.path), cwd, name !== "read_file");
+    if (problem) return `Error: ${problem}`;
+  }
+
   switch (name) {
     case "bash": {
       try {
-        const { stdout, stderr } = await execAsync(input.command, { cwd, timeout: 120000, env: applyEnvOverlay(process.env, agentEnv) });
+        const env = applyEnvOverlay(agentBaseEnv(), agentEnv);
+        const { stdout, stderr } = await execFileAsync(...sandboxCommand("/bin/sh", ["-c", input.command], { env, cwd }), { cwd, timeout: 120000, env });
         const out = (stdout + (stderr ? `\nSTDERR: ${stderr}` : "")).trim();
         // Remember build/lint/test outcomes so a resumed run doesn't redo them.
         recordCommandResult(cwd, input.command, true);

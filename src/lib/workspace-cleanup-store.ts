@@ -1,4 +1,6 @@
 /** Finds and frees finished tasks' repository clones — rules in workspace-cleanup.ts. */
+import { agentBaseEnv } from "./agent-env";
+import { sandboxCommand } from "./agent-sandbox-runtime";
 import { execFile } from "child_process";
 import fs from "fs/promises";
 import path from "path";
@@ -24,14 +26,16 @@ export interface CloneScan {
   kept: number;
 }
 
-function run(cmd: string, args: string[], timeout: number): Promise<string | null> {
+function run(cmd: string, args: string[], timeout: number, cwd?: string): Promise<string | null> {
   return new Promise((resolve) => {
-    execFile(cmd, args, { timeout, maxBuffer: 16 * 1024 * 1024 }, (err, stdout) => resolve(err ? null : stdout));
+    const env = agentBaseEnv();
+    const command: [string, string[]] = cwd ? sandboxCommand(cmd, args, { env, cwd }) : [cmd, args];
+    execFile(...command, { cwd, env, timeout, maxBuffer: 16 * 1024 * 1024 }, (err, stdout) => resolve(err ? null : stdout));
   });
 }
 
 // The clone's own config may name an fsmonitor program; never run it.
-const git = (dir: string, ...args: string[]) => run("git", ["-c", "core.fsmonitor=false", "-C", dir, ...args], 60_000);
+const git = (dir: string, ...args: string[]) => run("git", ["-c", "core.fsmonitor=false", ...args], 60_000, dir);
 
 async function cloneState(dir: string): Promise<CloneState> {
   const [status, ahead, stash] = await Promise.all([

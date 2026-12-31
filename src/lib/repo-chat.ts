@@ -12,10 +12,11 @@
  * isn't in the snapshot is worse than one that admits the snapshot is truncated.
  */
 
+import { spawnAgent } from "./agent-sandbox-runtime";
+import { agentBaseEnv } from "@/lib/agent-env";
 import Anthropic from "@anthropic-ai/sdk";
 import { assistantRequestOptions, replyText } from "@/lib/anthropic-reply";
 import OpenAI from "openai";
-import { spawn } from "child_process";
 import { runCodexText } from "@/lib/providers/codex-exec";
 import { DEFAULT_ASSISTANT_MODEL } from "@/lib/models";
 import { writeCliCredentials, type ChatMessage } from "@/lib/task-proposal";
@@ -112,11 +113,11 @@ export async function runRepoChatWithCli(
     const args = ["--system-prompt", systemPrompt, "-p", prompt, "--output-format", "json", "--tools", ""];
     if (model) args.push("--model", model);
 
-    const child = spawn("claude", args, {
+    const child = spawnAgent("claude", args, {
       cwd: "/tmp",
       stdio: ["ignore", "pipe", "pipe"],
       env: {
-        ...process.env,
+        ...agentBaseEnv(),
         ...claudeEntrypointEnv(),
         ANTHROPIC_API_KEY: undefined,
         PATH: [process.env.PATH ?? "", process.env.CLAUDE_PATH].filter(Boolean).join(":"),

@@ -1,3 +1,5 @@
+import { agentBaseEnv } from "./agent-env";
+import { sandboxedGitEnv } from "./agent-sandbox-runtime";
 import { simpleGit, type SimpleGit } from "simple-git";
 import { buildGitEnv, gitOptions } from "./git-env";
 import fs from "fs/promises";
@@ -22,7 +24,9 @@ export function branchName(taskId: string, slug: string): string {
  * them through simple-git's guard only in that case.
  */
 export function safeEnv(extra?: Record<string, string>): Record<string, string> {
-  return buildGitEnv(process.env, extra);
+  // Git runs the repo's own hooks, which often run its tests: not with the app's environment, and
+  // under the same limits as the agent (gitOptions() selects the wrapper that reads this).
+  return { ...buildGitEnv(agentBaseEnv(), extra), ...sandboxedGitEnv() };
 }
 
 /** simple-git options for an instance whose env carries our own GIT_SSH_COMMAND. */

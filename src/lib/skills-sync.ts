@@ -26,12 +26,10 @@ import {
 } from "@/lib/skills";
 import type { Db, SkillRepoRecord } from "@/lib/skills-store";
 import { GIT_ROOT_SKILL_DIRS, checkSkillFileFits, normalizeSkillFilePath, type SkillFileRecord } from "@/lib/skill-files";
+import { getSkillReposDir } from "@/lib/skill-repos-dir";
 import { hashFile, removeSkillFileBytes, removeSkillFilesDir, storeSkillFileCopy } from "@/lib/skill-files-disk";
 
-export function getSkillReposDir(): string {
-  const configured = process.env.SKILL_REPOS_PATH?.trim();
-  return path.resolve(/*turbopackIgnore: true*/ configured || path.join(process.cwd(), "data/skill-repos"));
-}
+export { getSkillReposDir };
 
 /** Limits on what a sync reads, so a huge repo can't exhaust memory. */
 const MAX_SKILL_FILES = 500;
@@ -285,7 +283,8 @@ export async function checkoutSkillRepo(
   }
 
   await fs.rm(dir, { recursive: true, force: true });
-  await fs.mkdir(path.dirname(dir), { recursive: true });
+  // Its own folder too: git may only write to it when it exists (agent-sandbox.ts).
+  await fs.mkdir(dir, { recursive: true });
   await gitFor(undefined, repo.url, creds).clone(remote, dir, ["--depth", "1", "--single-branch", "--branch", repo.branch, "--no-tags"]);
   const git = gitFor(dir, repo.url, creds);
   // The clone URL may carry the token: replace it with the plain URL so it's never on disk.

@@ -3,6 +3,11 @@ import fs from "fs/promises";
 
 const WORKSPACES_ROOT = process.env.WORKSPACES_PATH ?? "/workspaces";
 
+/** The folder holding one workspace per task. */
+export function getWorkspacesRoot(): string {
+  return path.resolve(/*turbopackIgnore: true*/ WORKSPACES_ROOT);
+}
+
 export function getWorkspacePath(taskId: string): string {
   return path.join(/*turbopackIgnore: true*/ WORKSPACES_ROOT, taskId);
 }

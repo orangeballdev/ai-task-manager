@@ -20,9 +20,10 @@
  *
  * The pure translation lives in convert.ts / routing.ts (unit-tested).
  */
+import { spawnAgent } from "../agent-sandbox-runtime";
+import { agentBaseEnv } from "@/lib/agent-env";
 import Anthropic from "@anthropic-ai/sdk";
 import OpenAI from "openai";
-import { spawn } from "child_process";
 import { createInterface } from "readline";
 import { mkdtempSync, rmSync, writeFileSync } from "fs";
 import { homedir, tmpdir } from "os";
@@ -379,11 +380,11 @@ async function* claudeCliEvents(
   if (model) args.push("--model", model);
   if (effort) args.push("--effort", effort);
 
-  const child = spawn("claude", args, {
+  const child = spawnAgent("claude", args, {
     cwd: "/tmp",
     stdio: ["pipe", "pipe", "pipe"],
     env: {
-      ...process.env,
+      ...agentBaseEnv(),
       ...claudeEntrypointEnv(),
       ANTHROPIC_API_KEY: undefined,
       PATH: [process.env.PATH ?? "", process.env.CLAUDE_PATH].filter(Boolean).join(":"),

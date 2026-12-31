@@ -19,6 +19,8 @@
  * writes) degrades to "no record", which just means the agent re-runs the check
  * exactly as it does today.
  */
+import { agentBaseEnv } from "./agent-env";
+import { sandboxCommand } from "./agent-sandbox-runtime";
 import { execFile } from "child_process";
 import crypto from "crypto";
 import fs from "fs";
@@ -104,8 +106,10 @@ function statePath(workspacePath: string): string {
 }
 
 async function git(repoDir: string, args: string[]): Promise<string> {
-  const { stdout } = await execFileAsync("git", args, {
+  const env = agentBaseEnv();
+  const { stdout } = await execFileAsync(...sandboxCommand("git", args, { env, cwd: repoDir }), {
     cwd: repoDir,
+    env,
     maxBuffer: 64 * 1024 * 1024,
   });
   return stdout;

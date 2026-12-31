@@ -1,7 +1,8 @@
 // Small I/O helpers for component installers (src/plugins/*/install.ts): downloads with
 // progress, running a command with a useful error, finding files in an extracted archive.
+import { spawnInstaller } from "../lib/agent-sandbox-runtime";
+import { agentBaseEnv } from "../lib/agent-env";
 import { httpFetch } from "../lib/http-fetch";
-import { spawn } from "child_process";
 import fs from "fs";
 import fsp from "fs/promises";
 import path from "path";
@@ -61,7 +62,7 @@ export function runCommand(
   return new Promise((resolve, reject) => {
     let stdout = "";
     const tail: string[] = [];
-    const child = spawn(command, args, { cwd: opts.cwd, env: opts.env ?? process.env, stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawnInstaller(command, args, { cwd: opts.cwd, env: opts.env ?? agentBaseEnv(), stdio: ["ignore", "pipe", "pipe"] });
     const timer = setTimeout(() => child.kill("SIGKILL"), opts.timeoutMs ?? 60 * 60 * 1000);
     const onData = (isStdout: boolean) => (buf: Buffer) => {
       const text = buf.toString();

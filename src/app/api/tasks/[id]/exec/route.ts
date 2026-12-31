@@ -1,5 +1,6 @@
+import { spawnAgent } from "@/lib/agent-sandbox-runtime";
+import { agentBaseEnv } from "@/lib/agent-env";
 import { NextRequest, NextResponse } from "next/server";
-import { spawn } from "child_process";
 import { prisma } from "@/lib/db";
 import { getWorkspacePath } from "@/lib/workspace";
 import fs from "fs";
@@ -38,10 +39,10 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     let stderr = "";
     let timedOut = false;
 
-    const child = spawn("bash", ["-c", command], {
+    const child = spawnAgent("bash", ["-c", command], {
       cwd: execCwd,
       stdio: ["ignore", "pipe", "pipe"],
-      env: { ...process.env },
+      env: agentBaseEnv(),
     });
 
     const timer = setTimeout(() => {

@@ -34,7 +34,7 @@ Configurable rules that make risky actions wait for the user, built on the exist
 - **Planning runs** (`agent-cycle`) can only read; they save notes through `.agent-actions.json`. **LLM gateway** calls have no task to park, so what needs approval is refused.
 - **Default**: migration `20261222180000_external_tool_rule` adds a global `require` rule for any tool. It's an ordinary rule, so it can be narrowed, deleted or exempted with an `allow`.
 - The Claude CLI runs with `--strict-mcp-config`, so a repo's `.mcp.json` and the signed-in account's own connectors aren't loaded. Codex has no equivalent here: servers in its own `config.toml` bypass the relay.
-- **Not a sandbox**: the agent has a shell as the worker's own user, so it could reach the database file or a server that needs no credentials. The relay stops tool calls, not a deliberate break-out.
+- **Not a network filter**: the agent has a shell. Its isolation (`docs/architecture/agent-environment.md`) keeps it out of the database and the app's files, but it can still reach a server that needs no credentials. The relay stops tool calls, not a deliberate way round them.
 
 ## Lifecycle
 

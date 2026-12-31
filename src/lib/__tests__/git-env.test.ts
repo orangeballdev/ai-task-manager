@@ -87,7 +87,10 @@ describe("hostGitEnvAllowance / gitOptions", () => {
   it("allows nothing extra by default and leaves options untouched", () => {
     assert.deepEqual(hostGitEnvAllowance(HOST), { allowEnvironment: [], allowConfig: [], unsafe: {} });
     const opts = { allowConfig: ["remote.origin.fetch"] };
-    assert.equal(gitOptions(opts, HOST), opts);
+    const { binary, ...rest } = gitOptions(opts, HOST);
+    assert.deepEqual(rest, opts);
+    // The wrapper that puts a repo's hooks under the agent limits, where the machine supports it.
+    assert.ok(binary === undefined || String(binary).endsWith("agent-git.sh"));
   });
 
   it("allows the host's guarded keys when the opt-out is set", () => {

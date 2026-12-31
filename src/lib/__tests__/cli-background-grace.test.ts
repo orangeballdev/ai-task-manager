@@ -83,6 +83,7 @@ describe("CliProvider background work", { skip: process.platform === "win32" }, 
     fs.writeFileSync(path.join(dir, "claude"), FAKE_CLAUDE, { mode: 0o755 });
     savedPath = process.env.PATH;
     process.env.PATH = `${dir}:${process.env.PATH ?? ""}`;
+    process.env.AI_TASK_MANAGER_AGENT_ENV = "FAKE_CLAUDE_*";
     process.env.FAKE_CLAUDE_PIDS = path.join(dir, "pids.json");
   });
 

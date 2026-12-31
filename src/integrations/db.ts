@@ -4,11 +4,14 @@ import path from "path";
 import fs from "fs";
 import { ensureSqliteWalMode } from "../lib/sqlite-pragmas";
 import { withDbTelemetry } from "../lib/db-telemetry";
+import { refusedDatabase, testDatabaseProblem } from "../lib/test-db-guard";
 
 function createPrisma() {
   const rawUrl = process.env.DATABASE_URL ?? "file:./data/dev.db";
   const filePath = rawUrl.startsWith("file:") ? rawUrl.slice(5) : rawUrl;
   const resolvedPath = path.resolve(filePath);
+  const problem = testDatabaseProblem(resolvedPath);
+  if (problem) return refusedDatabase(problem);
   const dir = path.dirname(resolvedPath);
   if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
   ensureSqliteWalMode(resolvedPath);

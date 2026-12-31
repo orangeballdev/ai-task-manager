@@ -2,6 +2,28 @@
 
 Read this before changing the code it describes; the root `CLAUDE.md` indexes every topic.
 
+## What agents inherit and can reach
+
+The reason for both layers below: on 2026-12-31 an agent working on this repo ran a test that clears tables. It imported `db.ts` before creating its temp database, had inherited `DATABASE_URL`, and emptied the live database. Test processes also can't open a database outside a temp folder (`src/lib/test-db-guard.ts`), and the worker takes daily backups (`docs/architecture/storage-and-files.md`).
+
+**Variables: an allowlist.** Everything launched for an agent starts from `agentBaseEnv()` (`src/lib/agent-env.ts`), which passes on only the names and prefixes listed there (system, proxy and certificates, tool locations, `CTM_*`, the agent CLIs' own; `AWS_*` or Google's only while Claude signs in through Bedrock or Vertex). Anything else stays behind whatever it's called. A variable the agents need is added to that file, or by an operator in `AI_TASK_MANAGER_AGENT_ENV` (`NAME, PREFIX_*`).
+
+**Files, processes and ports: Landlock.** `spawnAgent()` / `sandboxCommand()` (`src/lib/agent-sandbox-runtime.ts`) start the command through `scripts/agent-sandbox.py`, which locks itself down with the kernel's Landlock and then becomes the command: same pid, streams and exit code. Every child inherits the limits and none can lift them. No privileges are needed. The policy (`src/lib/agent-sandbox.ts`, pure) comes from where this deployment really keeps things, not from variables the agent sees:
+
+- **Closed**: the database's folder (with backups, `vault.key`, `connectors.key`), attachments, task files, every other task's workspace, the app's `.env*`. If the database shares a folder with the app, home or temp, only its own files are closed.
+- **Writable**: the current workspace, home, temp, the CLI's own login folder; installers also get the tools folder.
+- **Read-only**: everything else, including the app's code, the Library and downloaded tools.
+- **Processes**: the worker can't be signalled (Linux 6.12) and its `/proc/<pid>/environ` can't be read.
+- **Ports** (Linux 6.7): TCP connections to `DATABASE_PORTS` are refused on every host, since Landlock can't tell hosts apart. `AI_TASK_MANAGER_AGENT_BLOCKED_PORTS` replaces the list; `none` turns it off. MCP servers the operator configured are exempt (`spawnMcpServer()`).
+
+It covers the `claude`/`codex` CLIs and helper calls, the API providers' shell, the task page's Terminal, stdio MCP servers, installers, and git: `gitOptions()` points simple-git at `scripts/agent-git.sh`, because a repo's hooks and config run programs. Always pair it with `.env(safeEnv())`. The API providers' file tools run in the worker itself, so `agentFileProblem()` checks their paths (symlinks resolved). `agent-env.test.ts` fails on a process started any other way; `agent-sandbox.test.ts` tries the real thing.
+
+A folder must exist when the process starts for it to be opened: create it before the call (see `checkoutSkillRepo()`). Where a closed path lies inside home (a bare-metal checkout under `~`), agents can use what is already in home but not add new entries at its top level.
+
+**Where it isn't available** (macOS, Windows, Linux before 5.19, no python3): `AI_TASK_MANAGER_AGENT_ISOLATION=auto`, the default, runs without it and says so in the worker's log and every task's log. `required` refuses to start agents instead. `off` turns it off.
+
+**What it doesn't cover**: emptying a closed file by its path with `truncate()` on Linux before 6.2 (opening it is refused); the network apart from those ports, so an agent can call this app's own API over HTTP unless sign-in is required; Unix sockets such as `/var/run/docker.sock` or a local Postgres socket (never mount the Docker socket in the worker); file permissions and timestamps (`chmod`); and the CLI logins in the home folder, which the CLIs need.
+
 ## Agent tool access
 
 Agent tool access: which external CLIs an agent may use (currently the GitHub CLI, `gh`; built to take more, e.g. the AWS CLI). Settings → Agent Tools (`/settings/tools`) stores each tool's credentials (`github_cli_token`, or `github_cli_use_git_token` to fall back to the Git PAT) and whether it's granted by default (`agent_tool_defaults`, JSON map tool id → boolean). A task can override any tool either way via `Task.toolAccess` (JSON map; tools left out follow the default *at run time*, so already-queued tasks see default changes), set from Advanced Options → Tool Access on the new/edit task forms or `toolAccess` on `POST /api/tasks` / `POST /api/v1/tasks`. The pure half (registry, resolution, env overlay, prompt section) is `src/lib/agent-tools.ts` (unit-tested); the worker half is `prepareAgentTools()` in `src/lib/agent-tools-runtime.ts`, called in `runTask()` just before the provider is created. It returns an `AgentEnvOverlay` that every provider applies to what it spawns (`provider.agentEnv` — the `claude`/`codex` child env, and `executeTool()`'s bash for the API providers): granted tools get their token (`GH_TOKEN`/`GITHUB_TOKEN`); every tool's credential env vars are stripped from the inherited env first; denied tools get a PATH shim that prints "access not granted"; and `GH_CONFIG_DIR` always points at an empty per-run temp dir, so a `gh auth login` on the worker host is never visible to agents. A matching "External Tool Access" section is appended to the system prompt (including team stages). To add a tool: registry entry in `AGENT_TOOLS` (secret keys there are auto-masked by `GET /api/settings`), a branch in `prepareAgentTools()`, and a card on the settings page.

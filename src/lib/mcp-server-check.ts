@@ -19,8 +19,9 @@
  * The same sessions carry agent runs' calls through the MCP relay (openMcpSession(), used by
  * src/lib/mcp-relay-runtime.ts) and the assistant chat's (src/lib/connected-servers-runtime.ts).
  */
+import { spawnMcpServer } from "./agent-sandbox-runtime";
+import { agentBaseEnv } from "./agent-env";
 import { httpFetch } from "./http-fetch";
-import { spawn } from "child_process";
 import {
   MCP_TEST_PROTOCOL_VERSION,
   McpTestError,
@@ -164,8 +165,8 @@ function rpcError(method: string, error: NonNullable<JsonRpcMessage["error"]>): 
 
 function openStdioSession(server: McpServerConfig, signal: AbortSignal, opts: McpSessionOptions = {}): McpSession {
   if (!server.command) throw new McpTestError("No command configured.");
-  const child = spawn(server.command, server.args, {
-    env: { ...(opts.env ?? process.env), ...server.env },
+  const child = spawnMcpServer(server.command, server.args, {
+    env: { ...(opts.env ?? agentBaseEnv()), ...server.env },
     cwd: opts.cwd,
     stdio: ["pipe", "pipe", "pipe"],
   });

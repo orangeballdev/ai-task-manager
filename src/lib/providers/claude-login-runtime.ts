@@ -12,7 +12,9 @@
  * `.credentials.json` is read out of it, saved onto the provider, and the dir is deleted.
  */
 
-import { spawn, type ChildProcess } from "child_process";
+import { spawnAgent } from "../agent-sandbox-runtime";
+import { agentBaseEnv } from "../agent-env";
+import { type ChildProcess } from "child_process";
 import { randomUUID } from "crypto";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "fs";
 import { tmpdir } from "os";
@@ -71,7 +73,7 @@ export async function startClaudeLogin(providerId: string): Promise<{ sessionId:
 
   const dir = mkdtempSync(join(tmpdir(), "ctm-claude-login-"));
   const env: NodeJS.ProcessEnv = {
-    ...process.env,
+    ...agentBaseEnv(),
     PATH: [process.env.PATH ?? "", process.env.CLAUDE_PATH].filter(Boolean).join(":"),
     CLAUDE_CONFIG_DIR: dir,
     // The sign-in page is opened by the user's browser, never one on the server.
@@ -84,7 +86,7 @@ export async function startClaudeLogin(providerId: string): Promise<{ sessionId:
 
   let child: ChildProcess;
   try {
-    child = spawn("claude", ["auth", "login", "--claudeai"], { env, stdio: ["pipe", "pipe", "pipe"] });
+    child = spawnAgent("claude", ["auth", "login", "--claudeai"], { env, stdio: ["pipe", "pipe", "pipe"] });
   } catch (err) {
     rmSync(dir, { recursive: true, force: true });
     throw new Error(`Couldn't start the Claude CLI: ${String(err)}`);

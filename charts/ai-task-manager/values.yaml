@@ -23,6 +23,8 @@ env: {}
 #  # Keep the host's git env vars (GIT_*, SSH_ASKPASS, ...) for git commands
 #  # instead of stripping them (the default when unset). See the chart README.
 #  AI_TASK_MANAGER_KEEP_GIT_ENV: "1"
+#  # Don't start agents on nodes that can't isolate them (Linux before 5.19).
+#  AI_TASK_MANAGER_AGENT_ISOLATION: required
 
 # Optional workload plugins (comma-separated ids, e.g. "video"; "none" turns
 # off every optional one), passed to every container as AI_TASK_MANAGER_PLUGINS.

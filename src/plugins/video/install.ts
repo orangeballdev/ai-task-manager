@@ -2,6 +2,7 @@
 // Worker-only: run by src/worker/components.ts as the worker's own user, everything lands in
 // the component's folder under the tools dir. Versions are pinned so a download is the same
 // toolchain the prompts were written against; bump them deliberately.
+import { agentBaseEnv } from "../../lib/agent-env";
 import fs from "fs";
 import path from "path";
 import type { ComponentInstaller, InstalledComponent } from "../runtime-types";
@@ -116,7 +117,7 @@ const whisper: ComponentInstaller = {
   async install({ dir, option, appDir, previous, step }) {
     const model = option || DEFAULT_WHISPER_MODEL;
     const pyPath = path.join(dir, "python");
-    const env = { ...process.env, PYTHONPATH: pyPath, PIP_DISABLE_PIP_VERSION_CHECK: "1" };
+    const env = { ...agentBaseEnv(), PYTHONPATH: pyPath, PIP_DISABLE_PIP_VERSION_CHECK: "1" };
     if (!previous || !fs.existsSync(path.join(pyPath, "faster_whisper"))) {
       step("Installing faster-whisper…");
       try {
@@ -205,7 +206,7 @@ const tts: ComponentInstaller = {
   async install({ dir, appDir, previous, step }) {
     const venv = path.join(dir, "venv");
     const python = path.join(venv, "bin", "python");
-    const env = { ...process.env, PIP_DISABLE_PIP_VERSION_CHECK: "1" };
+    const env = { ...agentBaseEnv(), PIP_DISABLE_PIP_VERSION_CHECK: "1" };
     if (!previous || !fs.existsSync(python)) {
       step("Creating a Python environment…");
       fs.rmSync(venv, { recursive: true, force: true });
@@ -284,7 +285,7 @@ const hyperframes: ComponentInstaller = {
       fs.renameSync(path.join(dir, name), path.join(dir, "runtime"));
       nodeBinDir = path.join(dir, "runtime", "bin");
     }
-    const nodeEnv = { ...process.env, PATH: `${nodeBinDir}${path.delimiter}${process.env.PATH ?? ""}` };
+    const nodeEnv = { ...agentBaseEnv(), PATH: `${nodeBinDir}${path.delimiter}${process.env.PATH ?? ""}` };
     step("Installing the HyperFrames CLI…");
     await runCommand(path.join(nodeBinDir, "npm"), [
       "install", "--prefix", nodeDir, "--no-audit", "--no-fund", "--omit=dev",
@@ -292,7 +293,7 @@ const hyperframes: ComponentInstaller = {
     ], { env: { ...nodeEnv, PUPPETEER_SKIP_DOWNLOAD: "1", PUPPETEER_SKIP_CHROMIUM_DOWNLOAD: "1" } });
     step("Downloading headless Chromium…");
     await runCommand(process.execPath, [path.join(nodeDir, "node_modules/playwright-core/cli.js"), "install", "chromium"], {
-      env: { ...process.env, PLAYWRIGHT_BROWSERS_PATH: browsers },
+      env: { ...agentBaseEnv(), PLAYWRIGHT_BROWSERS_PATH: browsers },
       onLine: (l) => { if (/%|Downloading/.test(l)) step(`Chromium: ${l.slice(0, 120)}`); },
     });
     const chrome = findChromium(browsers);

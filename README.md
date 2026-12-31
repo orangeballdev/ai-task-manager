@@ -202,6 +202,9 @@ All optional. Set them in `.env` (local) or in a `.env` next to `docker-compose.
 | `TOOLS_PATH` | `./data/tools` | Where the worker keeps plugin tools downloaded from **Settings → Plugins** (FFmpeg, speech-to-text, …). Put it on persistent storage |
 | `AI_TASK_MANAGER_DEPLOYMENT` | (unset) | `compose`, `helm` or unset (bare metal). Only changes which enable-the-video-plugin instructions **Settings → Plugins** shows |
 | `AI_TASK_MANAGER_KEEP_GIT_ENV` | (unset) | By default the app and worker strip git-related variables inherited from the host (every `GIT_*` variable, `SSH_ASKPASS`, git's editor/pager variables) before running git commands. Set to `1`/`true`/`yes`/`on` to keep them instead, e.g. when your deployment relies on `GIT_CONFIG_*`, `GIT_SSL_CAINFO` or a proxy set through git env vars. Set it on the app **and** the worker. Unset, empty or any other value keeps the stripping. Config only, there is no setting in the UI |
+| `AI_TASK_MANAGER_AGENT_ISOLATION` | `auto` | Keeps agents, and everything they run, out of the database, the app's files and other tasks' workspaces (Linux 5.19 or later, with `python3`). `auto`: where that isn't available, tasks run without it and their log says so. `required`: they don't start. `off`: never isolate. Set this and the next two on the app **and** the worker |
+| `AI_TASK_MANAGER_AGENT_BLOCKED_PORTS` | the usual database ports | TCP ports agents can't connect to, on any host (Linux 6.7 or later). A comma-separated list replaces the default; `none` blocks nothing |
+| `AI_TASK_MANAGER_AGENT_ENV` | (unset) | Extra environment variables to pass on to agents, e.g. `MY_TOKEN, ACME_*`. By default they only get the ones they need to run |
 
 Docker Compose already sets the paths to its volumes (`/data/dev.db`, `/workspaces`, `/data/attachments`), so you normally don't need a `.env` there.
 

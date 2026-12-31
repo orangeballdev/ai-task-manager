@@ -7,7 +7,8 @@
  * stream is interpreted.
  */
 
-import { spawn } from "child_process";
+import { spawnAgent } from "../agent-sandbox-runtime";
+import { agentBaseEnv } from "../agent-env";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "fs";
 import { homedir } from "os";
 import { join } from "path";
@@ -70,7 +71,7 @@ export const CODEX_NOT_FOUND_MESSAGE =
 /** Environment for a Codex child process: augmented PATH + the provider's isolated CODEX_HOME. */
 export function codexEnv(configDir?: string | null): NodeJS.ProcessEnv {
   return {
-    ...process.env,
+    ...agentBaseEnv(),
     PATH: codexPath(),
     CODEX_HOME: resolveCodexHome(configDir),
   };
@@ -882,7 +883,7 @@ export async function runCodexText(prompt: string, opts: RunCodexTextOptions = {
 function runCodexTextOnce(prompt: string, opts: RunCodexTextOptions): Promise<string> {
   return new Promise((resolve, reject) => {
     const args = [...codexExecArgs({ model: opts.model, effort: opts.effort }), ...(opts.extraArgs ?? []), prompt];
-    const child = spawn(codexCommand(), args, {
+    const child = spawnAgent(codexCommand(), args, {
       cwd: opts.cwd ?? "/tmp",
       stdio: ["ignore", "pipe", "pipe"],
       env: codexEnv(opts.configDir),
@@ -1013,7 +1014,7 @@ export function readCodexRateLimits(configDir?: string | null): Promise<CodexRat
       return;
     }
 
-    const child = spawn(codexCommand(), ["app-server"], {
+    const child = spawnAgent(codexCommand(), ["app-server"], {
       stdio: ["pipe", "pipe", "pipe"],
       env: codexEnv(configDir),
       detached: true,
@@ -1106,7 +1107,7 @@ function probeCodexLivenessOnce(configDir?: string | null, model?: string): Prom
     }
 
     const args = [...codexExecArgs({ model }), "Reply with the single word OK."];
-    const child = spawn(codexCommand(), args, {
+    const child = spawnAgent(codexCommand(), args, {
       cwd: "/tmp",
       stdio: ["ignore", "pipe", "pipe"],
       env: codexEnv(configDir),

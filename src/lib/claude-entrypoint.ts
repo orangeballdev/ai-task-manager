@@ -13,7 +13,7 @@
  */
 export const CLAUDE_ENTRYPOINT = "ai-task-manager";
 
-/** Spread into a `claude` child's env, after `...process.env`. */
+/** Spread into a `claude` child's env, after `...agentBaseEnv()`. */
 export function claudeEntrypointEnv(): { CLAUDE_CODE_ENTRYPOINT: string } {
   return { CLAUDE_CODE_ENTRYPOINT: CLAUDE_ENTRYPOINT };
 }

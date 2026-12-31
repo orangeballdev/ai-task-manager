@@ -4,16 +4,15 @@ import path from "path";
 import fs from "fs";
 import { ensureSqliteWalMode } from "./sqlite-pragmas";
 import { withDbTelemetry } from "./db-telemetry";
+import { getDbPath } from "./db-path";
+import { refusedDatabase, testDatabaseProblem } from "./test-db-guard";
 
-/** Resolves the on-disk path of the SQLite database file, honoring DATABASE_URL. */
-export function getDbPath(): string {
-  const rawUrl = process.env.DATABASE_URL ?? "file:./data/dev.db";
-  const filePath = rawUrl.startsWith("file:") ? rawUrl.slice(5) : rawUrl;
-  return path.resolve(filePath);
-}
+export { getDbPath };
 
 function createClient() {
   const resolvedPath = getDbPath();
+  const problem = testDatabaseProblem(resolvedPath);
+  if (problem) return refusedDatabase(problem);
   const dir = path.dirname(resolvedPath);
   if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
   ensureSqliteWalMode(resolvedPath);

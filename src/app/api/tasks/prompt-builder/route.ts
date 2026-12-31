@@ -1,8 +1,9 @@
+import { spawnAgent } from "@/lib/agent-sandbox-runtime";
+import { agentBaseEnv } from "@/lib/agent-env";
 import { NextRequest, NextResponse } from "next/server";
 import Anthropic from "@anthropic-ai/sdk";
 import { assistantRequestOptions, ModelRefusalError } from "@/lib/anthropic-reply";
 import OpenAI from "openai";
-import { spawn } from "child_process";
 import { writeFileSync, mkdirSync, existsSync } from "fs";
 import { getProvider, providerUnavailableMessage } from "@/lib/smart-provider";
 import { DEFAULT_ASSISTANT_MODEL } from "@/lib/models";
@@ -101,11 +102,11 @@ async function runWithCli(messages: ChatMessage[], configDir?: string, model?: s
     const args = ["-p", prompt, "--output-format", "text", "--tools", ""];
     if (model) args.push("--model", model);
 
-    const child = spawn("claude", args, {
+    const child = spawnAgent("claude", args, {
       cwd: "/tmp",
       stdio: ["ignore", "pipe", "pipe"],
       env: {
-        ...process.env,
+        ...agentBaseEnv(),
         ...claudeEntrypointEnv(),
         ANTHROPIC_API_KEY: undefined,
         PATH: [process.env.PATH ?? "", process.env.CLAUDE_PATH].filter(Boolean).join(":"),

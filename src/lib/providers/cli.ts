@@ -1,6 +1,7 @@
+import { spawnAgent } from "../agent-sandbox-runtime";
+import { agentBaseEnv } from "../agent-env";
 import { budgetTokensOf } from "../token-budget";
 import { detectProviderAuthFailure, tailLines } from "../auth-failure";
-import { spawn } from "child_process";
 import { parseOutput } from "../output-parser";
 import { recordCommandResult } from "../verification-state";
 import { agentTelemetryEnv, currentOtelConfig } from "../otel-config";
@@ -378,11 +379,11 @@ export class CliProvider implements Provider {
         onOutput(`Resuming the agent's previous Claude session (${resume.sessionId}) instead of starting over.`, "system");
       }
 
-      const child = spawn("claude", cliArgs, {
+      const child = spawnAgent("claude", cliArgs, {
         stdio: ["pipe", "pipe", "pipe"],
         cwd,
         env: applyEnvOverlay({
-          ...process.env,
+          ...agentBaseEnv(),
           ...claudeEntrypointEnv(),
           PATH: [process.env.PATH ?? "", process.env.CLAUDE_PATH].filter(Boolean).join(":"),
           ...(this.configDir ? { CLAUDE_CONFIG_DIR: this.configDir } : {}),

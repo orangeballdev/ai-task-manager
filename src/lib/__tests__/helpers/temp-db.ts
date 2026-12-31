@@ -19,7 +19,9 @@ function tempRoot(): string {
 
 export function createTempDatabase(prefix = "ctm-test-"): { dir: string; dbPath: string; cleanup: () => void } {
   const dir = fs.mkdtempSync(path.join(tempRoot(), prefix));
-  const dbPath = path.join(dir, "test.db");
+  // In a folder of its own, as in a deployment: agents and git can't reach what lies beside it.
+  const dbPath = path.join(dir, "db", "test.db");
+  fs.mkdirSync(path.dirname(dbPath));
   const migrationsDir = path.resolve(__dirname, "../../../../prisma/migrations");
   // Migrated in memory and written once: on disk, every statement of every migration waits for
   // its own sync (over a minute per test file on a slow disk).

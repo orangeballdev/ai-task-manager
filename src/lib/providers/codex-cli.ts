@@ -1,6 +1,7 @@
+import type { ChildProcess } from "child_process";
+import { spawnAgent } from "../agent-sandbox-runtime";
 import { applyEnvOverlay, type AgentEnvOverlay } from "../agent-tools";
 import type { AgentMcpConfig } from "../mcp-servers";
-import { spawn } from "child_process";
 import type { CancelChecker, ExecutionResult, MessageFetcher, PromptContent, Provider, TokenUpdateCallback } from "./index";
 import { addUsage, usageCost, ZERO_USAGE, type TokenUsage } from "../token-cost";
 import type { CustomPricing } from "../custom-pricing";
@@ -232,9 +233,9 @@ export class CodexCliProvider implements Provider {
       // `spawn` normally reports failures via the "error" event, but it throws synchronously
       // for things like a cwd that doesn't exist. Catching it here keeps that from escaping
       // as an unhandled rejection out of the promise executor.
-      let child: ReturnType<typeof spawn>;
+      let child: ChildProcess;
       try {
-        child = spawn(codexCommand(), args, {
+        child = spawnAgent(codexCommand(), args, {
           stdio: ["ignore", "pipe", "pipe"],
           cwd,
           env: applyEnvOverlay({ ...codexEnv(this.configDir), ...telemetry.env }, this.agentEnv),

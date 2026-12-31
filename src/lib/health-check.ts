@@ -1,4 +1,5 @@
-import { spawn } from "child_process";
+import { spawnAgent } from "./agent-sandbox-runtime";
+import { agentBaseEnv } from "./agent-env";
 import { readFile } from "fs/promises";
 import { readFileSync } from "fs";
 import { join } from "path";
@@ -357,13 +358,13 @@ function spawnCliCheck(configDir: string): Promise<{ success: boolean; error?: s
   return new Promise((resolve) => {
     let resolved = false;
 
-    const child = spawn(
+    const child = spawnAgent(
       "claude",
       ["-p", "Say OK", "--output-format", "text", "--dangerously-skip-permissions", "--max-turns", "1"],
       {
         stdio: ["ignore", "pipe", "pipe"],
         env: {
-          ...process.env,
+          ...agentBaseEnv(),
           ...claudeEntrypointEnv(),
           CLAUDE_CONFIG_DIR: configDir,
           PATH: [process.env.PATH ?? "", process.env.CLAUDE_PATH].filter(Boolean).join(":"),

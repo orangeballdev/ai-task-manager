@@ -6,9 +6,11 @@
  * light ("fast") model, with a capped input (feedback + PR summary + short diff stat — never logs).
  * Its tokens and cost are added to the task's memoryExtraction* fields, apart from the run's own.
  */
+import { sandboxCommand, spawnAgent } from "./agent-sandbox-runtime";
+import { agentBaseEnv } from "./agent-env";
 import Anthropic from "@anthropic-ai/sdk";
 import OpenAI from "openai";
-import { spawn, execFile } from "child_process";
+import { execFile } from "child_process";
 import { existsSync, mkdirSync, writeFileSync } from "fs";
 import { prisma } from "./db";
 import { getProvider } from "./smart-provider";
@@ -144,7 +146,9 @@ async function diffStat(taskId: string, repos: { alias: string; branch: string |
     if (!existsSync(dest)) continue;
     const base = r.branch ? `origin/${r.branch}` : "origin/HEAD";
     const out = await new Promise<string>((resolve) => {
-      execFile("git", ["-C", dest, "diff", "--stat=80", "--stat-count=10", `${base}...HEAD`], { timeout: 3000, maxBuffer: 64 * 1024 }, (err, stdout) => {
+      const env = agentBaseEnv();
+      const command = sandboxCommand("git", ["diff", "--stat=80", "--stat-count=10", `${base}...HEAD`], { env, cwd: dest });
+      execFile(...command, { cwd: dest, env, timeout: 3000, maxBuffer: 64 * 1024 }, (err, stdout) => {
         resolve(err ? "" : stdout.trim());
       });
     });
@@ -242,12 +246,12 @@ function runClaudeCli(prompt: string, model: string, configDir?: string, credent
     } catch { /* non-fatal */ }
   }
   return new Promise((resolve, reject) => {
-    const child = spawn("claude", ["-p", prompt, "--output-format", "json", "--tools", "", "--model", model], {
+    const child = spawnAgent("claude", ["-p", prompt, "--output-format", "json", "--tools", "", "--model", model], {
       cwd: "/tmp",
       stdio: ["ignore", "pipe", "pipe"],
       timeout: CLI_TIMEOUT_MS,
       env: {
-        ...process.env,
+        ...agentBaseEnv(),
         ...claudeEntrypointEnv(),
         ANTHROPIC_API_KEY: undefined,
         PATH: [process.env.PATH ?? "", process.env.CLAUDE_PATH].filter(Boolean).join(":"),

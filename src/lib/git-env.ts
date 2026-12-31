@@ -1,4 +1,5 @@
 import type { SimpleGitOptions } from "simple-git";
+import { sandboxedGitBinary } from "./agent-sandbox-runtime";
 import { isGuardedEnvKey } from "@simple-git/argv-parser";
 
 /**
@@ -66,9 +67,11 @@ export function hostGitEnvAllowance(env: Env, keep = keepHostGitEnv(env)): GitEn
 /**
  * simple-git options for every instance: `opts` plus, only when the opt-out is set,
  * the allowances that let the host's git env vars through simple-git's guard.
- * With the variable unset this returns `opts` unchanged.
+ * Where agents are isolated, git runs through scripts/agent-git.sh; pass `safeEnv()` with it.
  */
 export function gitOptions(opts: Partial<SimpleGitOptions> = {}, env: Env = process.env): Partial<SimpleGitOptions> {
+  const binary = sandboxedGitBinary();
+  if (binary) opts = { ...opts, binary };
   const host = hostGitEnvAllowance(env);
   if (!host.allowEnvironment.length) return opts;
   return {

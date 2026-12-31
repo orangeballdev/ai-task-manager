@@ -1,4 +1,6 @@
 // Must stay first: patches `http` before any HTTP client loads (see the module).
+import { ISOLATION_PROMPT } from "../lib/agent-sandbox";
+import { isolationStatus, isolationWarning, sandboxCommand, spawnAgent } from "../lib/agent-sandbox-runtime";
 import { budgetTokensOf } from "../lib/token-budget";
 import "../lib/otel-preload";
 import { createRunsFromTemplate } from "../lib/task-actions";
@@ -11,7 +13,6 @@ import { PrismaClient } from "../generated/prisma/client";
 import path from "path";
 import fs from "fs";
 import { ensureSqliteWalMode } from "../lib/sqlite-pragmas";
-import { spawn } from "child_process";
 import { CronExpressionParser } from "cron-parser";
 import { createProvider } from "../lib/providers/index";
 import type { Provider, ExecutionResult, MessageFetcher, CancelChecker, TokenUpdateCallback } from "../lib/providers/index";
@@ -83,6 +84,9 @@ import { integrationsInWorker } from "../lib/deployment";
 import { modelFitsProvider } from "../lib/slack-provider";
 import { prepareAgentTools, type PreparedAgentTools } from "../lib/agent-tools-runtime";
 import { applyEnvOverlay } from "../lib/agent-tools";
+import { agentBaseEnv } from "../lib/agent-env";
+import { backupDatabaseIfDue } from "../lib/db-backup-runtime";
+import { testDatabaseProblem } from "../lib/test-db-guard";
 import { prepareMcpServers, type PreparedMcpServers } from "../lib/mcp-servers-runtime";
 import { prepareConnectors, type PreparedConnectors } from "../lib/connectors/mcp-host-runtime";
 import { prepareVaultSecrets, redactTaskLog, redactTaskValues, releaseVaultRun } from "../lib/vault/runtime";
@@ -170,6 +174,8 @@ function resolveDbPath(): string {
 
 function createPrisma() {
   const resolvedPath = resolveDbPath();
+  const problem = testDatabaseProblem(resolvedPath);
+  if (problem) throw new Error(problem);
   const dir = path.dirname(resolvedPath);
   if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
   ensureSqliteWalMode(resolvedPath);
@@ -192,7 +198,7 @@ async function writeTaskStateFile(
   stopReason: string,
 ): Promise<void> {
   try {
-    const { execSync } = await import("child_process");
+    const { execFileSync } = await import("child_process");
     const workspacePath = getWorkspacePath(taskId);
     if (!fs.existsSync(workspacePath)) {
       fs.mkdirSync(workspacePath, { recursive: true });
@@ -231,7 +237,7 @@ async function writeTaskStateFile(
       const repoDest = getRepoDest(taskId, repo.alias);
       if (fs.existsSync(repoDest)) {
         try {
-          const gitLog = execSync("git log --oneline -20", { cwd: repoDest }).toString().trim();
+          const gitLog = execFileSync(...sandboxCommand("git", ["log", "--oneline", "-20"], { env: agentBaseEnv(), cwd: repoDest }), { cwd: repoDest, env: agentBaseEnv() }).toString().trim();
           if (gitLog) {
             lines.push(`## ${repo.alias} — commits made\n\`\`\`\n${gitLog}\n\`\`\`\n`);
           }
@@ -1649,7 +1655,7 @@ async function runTaskOnce(taskId: string) {
         if (!call.readOnly && outcome !== "blocked") await log(taskId, `External connection · ${call.server} · ${call.tool}${outcome === "error" ? " failed" : ""}`, "system").catch(() => {});
       },
       cwd: getWorkspacePath(taskId),
-      env: applyEnvOverlay({ ...process.env }, agentTools.env),
+      env: applyEnvOverlay(agentBaseEnv(), agentTools.env),
     });
   } catch (err) {
     await log(taskId, `Failed to prepare MCP servers, continuing without them: ${err instanceof Error ? err.message : String(err)}`, "error");
@@ -1762,6 +1768,10 @@ async function runTaskOnce(taskId: string) {
     autoCompactWindow,
     backgroundGraceMs,
   });
+  // What the agent can't reach, so it doesn't spend its run on a refusal it can't change.
+  if (isolationStatus().active) prompt.system += `\n\n${ISOLATION_PROMPT}`;
+  const openWarning = isolationWarning();
+  if (openWarning) await log(taskId, openWarning, "error");
   // A secret value pasted into the task text (or carried in from earlier logs) never reaches the model.
   {
     const system = redactTaskValues(taskId, prompt.system);
@@ -3050,13 +3060,13 @@ async function refreshCliCredentials(): Promise<void> {
 
     // Run a minimal claude command to trigger OAuth token refresh + liveness check
     const { exitCode: credCheckCode, output: credCheckOutput } = await new Promise<{ exitCode: number | null; output: string }>((resolve) => {
-      const child = spawn(
+      const child = spawnAgent(
         "claude",
         ["-p", "OK", "--output-format", "text", "--dangerously-skip-permissions", "--max-turns", "1"],
         {
           stdio: ["ignore", "pipe", "pipe"],
           env: {
-            ...process.env,
+            ...agentBaseEnv(),
             ...claudeEntrypointEnv(),
             CLAUDE_CONFIG_DIR: effectiveConfigDir,
             PATH: [process.env.PATH ?? "", process.env.CLAUDE_PATH].filter(Boolean).join(":"),
@@ -3447,6 +3457,7 @@ async function main() {
   // every 15s, so toggling it takes effect without restarting the worker.
   await initTelemetry({ role: "worker", loadSettings: loadAllSettings, pollIntervalMs: 15_000 });
   console.log(`Worker started (id ${WORKER_ID}).`);
+  console.log(isolationWarning() ?? "Agents run isolated from this app's data.");
   // Downloaded plugin components (Settings → Plugins) go on this process's PATH, which the
   // capability probes and every agent spawn inherit; the Library's folder is announced too.
   refreshInstalledComponents();
@@ -3496,6 +3507,10 @@ async function main() {
   const repoLimitNotified = new Set<string>();
   let lastCleanupAt = 0;
   const CLEANUP_INTERVAL_MS = 24 * 60 * 60 * 1000;
+  // Daily database backup (src/lib/db-backup.ts). Due by the newest file's age, so restarts don't add extra ones.
+  let lastBackupCheckAt = 0;
+  let backupRunning = false;
+  const BACKUP_CHECK_INTERVAL_MS = 10 * 60 * 1000;
   // Finished tasks' repo clones (Settings → Data → Disk space). One pass at a time.
   let lastWorkspaceSweepAt = 0;
   let workspaceSweepRunning = false;
@@ -3593,6 +3608,15 @@ async function main() {
     if (Date.now() - lastOrphanSweepAt >= ORPHAN_SWEEP_INTERVAL_MS) {
       lastOrphanSweepAt = Date.now();
       recoverOrphanedTasks().catch((err) => console.error("Orphaned task sweep failed:", err));
+    }
+
+    if (!backupRunning && Date.now() - lastBackupCheckAt >= BACKUP_CHECK_INTERVAL_MS) {
+      lastBackupCheckAt = Date.now();
+      backupRunning = true;
+      backupDatabaseIfDue(resolveDbPath())
+        .then((file) => { if (file) console.log(`Backup: saved ${file}`); })
+        .catch((err) => console.error("Backup: the daily database backup failed:", err))
+        .finally(() => { backupRunning = false; });
     }
 
     if (Date.now() - lastCleanupAt >= CLEANUP_INTERVAL_MS) {

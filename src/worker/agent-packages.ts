@@ -10,6 +10,7 @@
 //   agent-packages/node/     npm prefix; node_modules/.bin on PATH, NODE_PATH for require().
 //   agent-packages/files/    downloaded files (CTM_AGENT_FILES_DIR).
 //   agent-packages/.records/<id>.json   what's installed (missing = not installed).
+import { agentBaseEnv } from "../lib/agent-env";
 import fs from "fs";
 import path from "path";
 import {
@@ -103,7 +104,7 @@ async function ensureVenv(): Promise<string> {
 // and leave them out of the venv. The packages then only import while that PYTHONPATH is set,
 // and break when an agent sets its own or the component is removed.
 function pipEnv(): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = { ...process.env, PIP_DISABLE_PIP_VERSION_CHECK: "1" };
+  const env: NodeJS.ProcessEnv = { ...agentBaseEnv(), PIP_DISABLE_PIP_VERSION_CHECK: "1" };
   delete env.PYTHONPATH;
   return env;
 }
