@@ -15,7 +15,7 @@ npm run db:migrate   # Run Prisma migrations (after schema changes)
 npm run db:generate  # Regenerate Prisma client (after schema changes)
 ```
 
-Both `dev` and `worker` must run simultaneously for the full system to work. The worker polls the DB every 5s for pending tasks.
+Both `dev` and `worker` must run simultaneously for the full system to work. The worker polls the DB every 5s for pending tasks (and every second for one marked "Start immediately").
 
 ## Changelog (important features only)
 

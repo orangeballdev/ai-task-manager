@@ -567,8 +567,18 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
       "Given a recurring template's id, it works like the app's \"Run now\" button instead: it creates one new run " +
       "of that schedule, queues it and answers 201 with the new run in `data` and `recurringRun: { templateId, templateTitle }` " +
       "naming the schedule. The template itself isn't changed: a paused schedule stays paused, and its next scheduled run, " +
-      "run count and `maxRuns` budget are untouched. Every call on a template creates another run.",
+      "run count and `maxRuns` budget are untouched. Every call on a template creates another run. " +
+      "The body is optional. By default the task waits for its turn. With `immediate: true` this one run skips the queue: the " +
+      "global, per-repository and hourly limits, priority, queue order, schedule and retry backoff don't hold it back, and the worker " +
+      "starts it within seconds without stopping anything. Approval rules, budgets, disabled providers and provider rate limits still " +
+      "apply. An immediate start is refused with a 409 while the task depends on an unfinished one (`dependency_unfinished`, naming it), " +
+      "waits for an approval (`awaiting_approval`) or belongs to an agent that is over its budget (`budget_exceeded`). The task's " +
+      "log lists the limits it bypassed. Later retries queue normally.",
     pathParams: [{ name: "id", type: "string", required: true, description: "Task id, from the create-task response, or a recurring template's id to run it once now." }],
+    bodyParams: [
+      { name: "immediate", type: "boolean", description: "true = start it now, ahead of the queue and past the concurrency limits, for this run only. Defaults to false." },
+    ],
+    bodyExample: JSON.stringify({ immediate: true }, null, 2),
     successStatus: 200,
     responseExample: JSON.stringify(
       { data: { id: "clx1a2b3c0000", status: "pending", updatedAt: "2026-08-01T12:00:05.000Z" } },

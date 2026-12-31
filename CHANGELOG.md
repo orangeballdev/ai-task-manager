@@ -9,15 +9,15 @@ user-noticeable fixes. Each entry is a `## YYYY-MM-DD · Title` heading, a one-p
 summary (shown on the homepage and in the feed), then optional detail. Link docs pages
 as root paths, e.g. `/docs/teams`.
 
-## 2026-12-31 · Daily backups, and agents locked out of your data
+## 2026-12-31 · Start a task immediately
 
-Agents, and everything they run, can no longer open AI Task Manager's database, its encryption keys or another task's files. The system itself enforces it, so it holds even if an agent finds out where they are. The database is also backed up every day, so you can go back if something goes wrong.
+When something can't wait, start it immediately: the task begins within seconds, ahead of the queue, even when all your task slots are busy. Nothing that's already running is stopped.
 
-- Agents can write in their own workspace, their home folder and the temp folder. The rest of the machine is read-only or closed to them.
-- Connections from agents to the usual database ports (Postgres, MySQL, Redis, MongoDB and others) are refused. If your agents need one, change the list with `AI_TASK_MANAGER_AGENT_BLOCKED_PORTS`.
-- Agents only get the environment variables they need. Name any others in `AI_TASK_MANAGER_AGENT_ENV`, or store them as a secret and give the task access.
-- This needs Linux 5.19 or later, and 6.7 or later for the database ports. Elsewhere tasks still run, and their log says they aren't isolated. Set `AI_TASK_MANAGER_AGENT_ISOLATION` to `required` to stop them instead.
-- The last 7 daily backups are kept, plus one a week for the 4 weeks before. In Docker they are in `/data/backups`. Restore one in Settings → Data → Backup & Restore, and keep a downloaded copy somewhere else too: backups are on the same disk as the database.
+- Use "Start immediately" on the task page or on the task's card on the board. It also works for tasks in the backlog, scheduled for later or waiting to retry.
+- It applies to that one run. Your limits and the task's priority stay as they are.
+- Approvals, budgets and provider limits still apply, and a task that depends on an unfinished one can't be started this way.
+- If another task is running on the same repository, you're asked first. Tasks that push to the same branch now always keep each other's commits: if their changes conflict, the later task stops with a clear message instead of overwriting anything.
+- Your assistant can do it too: see the [MCP guide](/docs/mcp).
 
 ## 2026-12-31 · Agents keep their own memory notes
 
