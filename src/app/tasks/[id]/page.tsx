@@ -39,6 +39,8 @@ import { KillTaskButton } from "@/components/KillTaskButton";
 import { ToggleRecurringButton } from "@/components/ToggleRecurringButton";
 import { RunBacklogTaskButton } from "@/components/RunBacklogTaskButton";
 import { RunNowButton } from "@/components/RunNowButton";
+import { StartImmediatelyButton } from "@/components/StartImmediatelyButton";
+import { canStartImmediately } from "@/lib/start-immediately-flow";
 import { EditThrottledButton } from "@/components/EditThrottledButton";
 import { DisableTaskButton } from "@/components/DisableTaskButton";
 import { buttonVariants } from "@/components/ui/button";
@@ -736,6 +738,7 @@ export default async function TaskDetailPage({ params, searchParams }: { params:
           {!task.isRecurringTemplate && task.isEnabled && isScheduledInFuture && (
             <RunNowButton taskId={task.id} mode="scheduled" />
           )}
+          {canStartImmediately(task) && <StartImmediatelyButton taskId={task.id} />}
           {!task.isRecurringTemplate && task.isEnabled && (task.status === "running" || task.status === "pending" || task.status === "paused" || task.status === "awaiting_approval") && (
             <KillTaskButton taskId={task.id} />
           )}

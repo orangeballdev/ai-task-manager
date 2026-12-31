@@ -20,7 +20,7 @@ import {
 } from "@dnd-kit/core";
 import { SortableContext, verticalListSortingStrategy, arrayMove, useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { AlertTriangle, ArrowRight, Bot, Check, CheckSquare, ChevronDown, ChevronRight, CircleDashed, Copy, ExternalLink, Eye, EyeOff, Filter, FolderOpen, GitBranch, GitFork, GitMerge, Loader2, MessageSquarePlus, MinusCircle, Pause, PlayCircle, RefreshCw, RotateCcw, Search, Settings2, Square, Tag, Trash2, X } from "lucide-react";
+import { AlertTriangle, ArrowRight, Bot, Check, CheckSquare, ChevronDown, ChevronRight, CircleDashed, Copy, ExternalLink, Eye, EyeOff, Filter, FolderOpen, GitBranch, GitFork, GitMerge, Loader2, MessageSquarePlus, MinusCircle, Pause, PlayCircle, RefreshCw, RotateCcw, Search, Settings2, Square, Tag, Trash2, X, Zap } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -55,6 +55,8 @@ import { githubCommitUrl, readReviewMetadata, shortSha } from "@/lib/review-only
 import { beginDelete, endDelete } from "@/lib/delete-lock";
 import { confirmAndDeleteTask } from "@/components/delete-task";
 import { getAnalytics } from "@/components/WebAnalytics";
+import { startImmediately } from "@/components/start-immediately";
+import { canStartImmediately } from "@/lib/start-immediately-flow";
 
 // ─── Modal-aware drag sensors ─────────────────────────────────────────────────
 //
@@ -496,6 +498,7 @@ function SortableTodoCard(props: {
   onUpdateStatus: (id: string, reviewStatus: string | null) => Promise<void>;
   onRebase: (id: string) => Promise<boolean>;
   onQueueTask?: (id: string) => Promise<void>;
+  onStartImmediately?: (id: string) => Promise<boolean>;
   onToggleEnabled?: (id: string, enabled: boolean) => Promise<void>;
   onDisableTask?: (id: string) => Promise<void>;
   onRetry?: (id: string) => Promise<void>;
@@ -538,13 +541,14 @@ function SortableTodoCard(props: {
   );
 }
 
-function KanbanCard({ task, column: col, onRequestChange, onUpdateStatus, onRebase, onQueueTask, onToggleEnabled, onDisableTask, onRetry, onSetHidden, onDeleted, deleting, selected, onToggleSelect, hasSelection, onClearSelection, coDragging }: {
+function KanbanCard({ task, column: col, onRequestChange, onUpdateStatus, onRebase, onQueueTask, onStartImmediately, onToggleEnabled, onDisableTask, onRetry, onSetHidden, onDeleted, deleting, selected, onToggleSelect, hasSelection, onClearSelection, coDragging }: {
   task: Task;
   column: ColumnKey;
   onRequestChange: (id: string, description: string) => Promise<boolean>;
   onUpdateStatus: (id: string, reviewStatus: string | null) => Promise<void>;
   onRebase: (id: string) => Promise<boolean>;
   onQueueTask?: (id: string) => Promise<void>;
+  onStartImmediately?: (id: string) => Promise<boolean>;
   onToggleEnabled?: (id: string, enabled: boolean) => Promise<void>;
   onDisableTask?: (id: string) => Promise<void>;
   onRetry?: (id: string) => Promise<void>;
@@ -588,6 +592,7 @@ function KanbanCard({ task, column: col, onRequestChange, onUpdateStatus, onReba
   const [confirmRebaseOpen, setConfirmRebaseOpen] = useState(false);
   const [checkoutCopied, setCheckoutCopied] = useState(false);
   const [queuingTask, setQueuingTask] = useState(false);
+  const [startingNow, setStartingNow] = useState(false);
   const [togglingEnabled, setTogglingEnabled] = useState(false);
   const [disablingTask, setDisablingTask] = useState(false);
   const [retrying, setRetrying] = useState(false);
@@ -801,6 +806,23 @@ function KanbanCard({ task, column: col, onRequestChange, onUpdateStatus, onReba
         >
           <PlayCircle className="size-3.5" />
           {queuingTask ? "Queuing…" : "Queue Task"}
+        </Button>
+      )}
+      {canStartImmediately(task) && onStartImmediately && (
+        <Button
+          size="sm"
+          variant="secondary"
+          disabled={startingNow}
+          title="Start now, ahead of the queue, whatever the limits, schedule or retry wait"
+          onClick={async () => {
+            setStartingNow(true);
+            const started = await onStartImmediately(task.id);
+            setStartingNow(false);
+            if (started) setDetailsOpen(false);
+          }}
+        >
+          <Zap className="size-3.5" />
+          {startingNow ? "Starting…" : "Start immediately"}
         </Button>
       )}
       {task.status === "throttled" && onDisableTask && (
@@ -1410,6 +1432,7 @@ function KanbanColumn({ col, tasks, collapsed, onToggleCollapsed, ...cardProps }
   onUpdateStatus: (id: string, reviewStatus: string | null) => Promise<void>;
   onRebase: (id: string) => Promise<boolean>;
   onQueueTask?: (id: string) => Promise<void>;
+  onStartImmediately?: (id: string) => Promise<boolean>;
   onToggleEnabled?: (id: string, enabled: boolean) => Promise<void>;
   onDisableTask?: (id: string) => Promise<void>;
   onRetry?: (id: string) => Promise<void>;
@@ -1530,6 +1553,7 @@ function KanbanColumn({ col, tasks, collapsed, onToggleCollapsed, ...cardProps }
                   onUpdateStatus={cardProps.onUpdateStatus}
                   onRebase={cardProps.onRebase}
                   onQueueTask={cardProps.onQueueTask}
+                  onStartImmediately={cardProps.onStartImmediately}
                   onToggleEnabled={cardProps.onToggleEnabled}
                   onDisableTask={cardProps.onDisableTask}
                   onRetry={cardProps.onRetry}
@@ -1552,6 +1576,7 @@ function KanbanColumn({ col, tasks, collapsed, onToggleCollapsed, ...cardProps }
                   onUpdateStatus={cardProps.onUpdateStatus}
                   onRebase={cardProps.onRebase}
                   onQueueTask={cardProps.onQueueTask}
+                  onStartImmediately={cardProps.onStartImmediately}
                   onToggleEnabled={cardProps.onToggleEnabled}
                   onDisableTask={cardProps.onDisableTask}
                   onRetry={cardProps.onRetry}
@@ -1963,6 +1988,14 @@ export function KanbanBoard({ tasks: initialTasks, initialWorkload, workloads: e
     }
   };
 
+  // Skips the queue and the limits for one run (src/lib/start-immediately-flow.ts).
+  const startTaskImmediately = async (id: string) => {
+    const outcome = await startImmediately(id);
+    if (outcome.status !== "started") return false;
+    setTasks((prev) => prev.map((t) => (t.id === id ? { ...t, ...outcome.task } : t)));
+    return true;
+  };
+
   // Clears the throttle/retry timer and puts the task back in pending so the
   // worker picks it up on the next poll. Also enables the task if it was disabled
   // so that dragging a disabled+throttled card to In Progress queues it immediately.
@@ -2304,6 +2337,7 @@ export function KanbanBoard({ tasks: initialTasks, initialWorkload, workloads: e
     onUpdateStatus: updateReviewStatus,
     onRebase: rebase,
     onQueueTask: queueTask,
+    onStartImmediately: startTaskImmediately,
     onToggleEnabled: toggleEnabled,
     onDisableTask: disableThrottledTask,
     onRetry: retryTask,

@@ -110,6 +110,8 @@ export interface Task {
   reviewIterationCount: number;
   nextRetryAt: string | null;
   scheduledFor: string | null;
+  /** Set while a "Start immediately" waits to be picked up (src/lib/immediate-start.ts). */
+  startImmediatelyAt?: string | null;
   workspacePath: string | null;
   inputTokens: number | null;
   outputTokens: number | null;
