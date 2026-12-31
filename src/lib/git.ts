@@ -244,6 +244,19 @@ export async function countCommitsAheadOfBase(git: SimpleGit, baseBranch: string
 }
 
 /**
+ * The commit `refs/heads/<branch>` points at in `git ls-remote --heads` output, or null.
+ * ls-remote patterns match on path suffix too (`main` also lists `feature/main`), so only the
+ * exact ref counts.
+ */
+export function remoteHeadSha(lsRemote: string, branch: string): string | null {
+  for (const line of lsRemote.split("\n")) {
+    const [sha, ref] = line.trim().split(/\s+/);
+    if (sha && ref === `refs/heads/${branch}`) return sha;
+  }
+  return null;
+}
+
+/**
  * Whether `branch` exists on origin, or null when origin couldn't be asked. Used to decide
  * whether a run with no changes still needs to push (see decidePushAction()).
  */
@@ -286,51 +299,162 @@ export async function verifyBranchPushed(repoPath: string, branch: string, creds
     ? simpleGit(repoPath, gitOptions(SSH_COMMAND_ENV)).env(safeEnv({ GIT_SSH_COMMAND: creds.sshCommand }))
     : simpleGit(repoPath, gitOptions()).env(safeEnv());
   const localSha = (await git.revparse(["HEAD"])).trim();
-  const remote = await git.raw(["ls-remote", "--heads", "origin", branch]);
-  const remoteSha = remote.trim().split(/\s+/)[0] || "";
+  const remoteSha = remoteHeadSha(await git.raw(["ls-remote", "--heads", "origin", branch]), branch);
   if (!remoteSha) {
     throw new Error(`push verification failed: branch '${branch}' does not exist on origin after push`);
   }
   if (remoteSha !== localSha) {
     // On a shared branch (push-to-main / target branch) someone else may have pushed on
     // top of us in the meantime — that's fine as long as our commit is in the remote's history.
-    const containsOurs = await git.fetch("origin", branch)
-      .then(() => git.raw(["merge-base", "--is-ancestor", localSha, "FETCH_HEAD"]))
-      .then(() => true, () => false);
+    const containsOurs = await git.fetch("origin", branch).then(() => isAncestor(git, localSha, "FETCH_HEAD"), () => false);
     if (containsOurs) return localSha;
     throw new Error(`push verification failed: origin/${branch} is at ${remoteSha.slice(0, 7)} but local HEAD is ${localSha.slice(0, 7)}`);
   }
   return localSha;
 }
 
-export async function pushBranch(repoPath: string, branch: string, creds?: GitCredentials, noForce = false): Promise<void> {
+/**
+ * Whether commit `a` is contained in `b`'s history. Counts commits rather than using
+ * `merge-base --is-ancestor`, which answers only through its exit code: simple-git's raw()
+ * doesn't surface that, so it would always look true.
+ */
+async function isAncestor(git: SimpleGit, a: string, b: string): Promise<boolean> {
+  const missing = await git.raw(["rev-list", "--count", "--max-count=1", a, "--not", b]).catch(() => "");
+  return missing.trim() === "0";
+}
+
+/**
+ * Whether the local `branch` has held `sha` at some point: it is reachable from an entry of the
+ * branch's own reflog. Then this workspace already took those commits in, and a tip that no
+ * longer contains them was rewritten on purpose (a rebase onto the base branch). The same test
+ * as git's --force-if-includes.
+ */
+async function branchHasHeld(git: SimpleGit, branch: string, sha: string): Promise<boolean> {
+  const reflog = await git.raw(["reflog", "show", "--format=%H", `refs/heads/${branch}`]).catch(() => "");
+  const entries = Array.from(new Set(reflog.split("\n").map((l) => l.trim()).filter(Boolean)));
+  for (const entry of entries) if (await isAncestor(git, sha, entry)) return true;
+  return false;
+}
+
+/**
+ * Workspaces are shallow clones: a branch fetched later may not connect to the history we have,
+ * and a rebase would then replay the whole shallow root as one giant commit. Deepens when
+ * needed; false when the two still share no history.
+ */
+async function ensureMergeBase(git: SimpleGit, ref: string): Promise<boolean> {
+  const hasMergeBase = async () => (await git.raw(["merge-base", ref, "HEAD"]).catch(() => "")).trim() !== "";
+  if (await hasMergeBase()) return true;
+  await git.raw(["fetch", "--unshallow", "origin"]).catch(() => undefined);
+  return hasMergeBase();
+}
+
+/** Fetches `branch` and returns origin's tip, or null when origin doesn't have it. Throws when origin can't be asked. */
+async function fetchRemoteTip(git: SimpleGit, branch: string): Promise<string | null> {
+  if (!remoteHeadSha(await git.raw(["ls-remote", "--heads", "origin", branch]), branch)) return null;
+  await git.fetch("origin", `refs/heads/${branch}`);
+  return (await git.revparse(["FETCH_HEAD"])).trim();
+}
+
+/** Thrown when origin's branch has commits that conflict with the local ones. */
+export class RemoteBranchConflictError extends Error {
+  constructor(readonly branch: string) {
+    super(
+      `origin/${branch} has new commits that conflict with this task's changes, so nothing was pushed over them. ` +
+      "The task's work is still committed in its workspace: retry the task to have the agent bring in the new commits and resolve the conflicts."
+    );
+    this.name = "RemoteBranchConflictError";
+  }
+}
+
+/**
+ * Put the local commits on top of `tip` (origin's version of `branch`, already fetched) without
+ * dropping anything from it. Conflicts are never settled by picking a side: that would undo
+ * what somebody else (another task on the same branch, a person) just pushed. Instead the
+ * branch is left as it was and this throws RemoteBranchConflictError.
+ *
+ * The exception is a tip this workspace already had (`alreadyHeld`): then the local commits were
+ * written knowing it (e.g. "Make Branch Mergeable" rebased them), and theirs win.
+ */
+async function rebaseOntoRemoteTip(git: SimpleGit, branch: string, tip: string, alreadyHeld: boolean): Promise<void> {
+  if (!(await ensureMergeBase(git, tip))) {
+    // With complete histories there is simply no common commit (two tasks each made the first
+    // commit of an empty repo), which rebases fine. A shallow one can't be trusted.
+    const shallow = (await git.raw(["rev-parse", "--is-shallow-repository"]).catch(() => "true")).trim() !== "false";
+    if (shallow) throw new Error(`origin/${branch} has moved and its history could not be connected to this workspace's, so nothing was pushed`);
+  }
+  try {
+    await git.rebase([tip]);
+    return;
+  } catch {
+    await git.raw(["rebase", "--abort"]).catch(() => {});
+  }
+  if (alreadyHeld) {
+    try {
+      // In a rebase, "theirs" is the commit being replayed: ours.
+      await git.rebase(["-X", "theirs", tip]);
+      return;
+    } catch {
+      await git.raw(["rebase", "--abort"]).catch(() => {});
+    }
+  }
+  // Commit-by-commit conflicts can still add up to a clean merge (e.g. the agent already merged).
+  try {
+    await git.merge(["--no-edit", tip]);
+    return;
+  } catch {
+    await git.raw(["merge", "--abort"]).catch(() => {});
+  }
+  throw new RemoteBranchConflictError(branch);
+}
+
+const MAX_PUSH_ATTEMPTS = 5;
+
+/**
+ * Push `branch` without ever losing commits that reached origin in the meantime (another task
+ * running at the same time on the same branch, a person).
+ *
+ * - Nothing new on origin: a plain push.
+ * - An agent branch whose local history was rewritten (rebased onto its base branch): origin's
+ *   old version is replaced, but only when it is one this workspace already had or the previous
+ *   run's own push (`ownTip`), and only while origin is still exactly there (--force-with-lease).
+ * - Anything else on origin: our commits are rebased on top and pushed normally. On conflicts it
+ *   throws and pushes nothing.
+ *
+ * When origin moves between the check and the push, git refuses the push and it starts over.
+ * `noForce` is for branches the task doesn't own (target branch, main): those are never forced.
+ */
+export async function pushBranch(
+  repoPath: string,
+  branch: string,
+  creds?: GitCredentials,
+  noForce = false,
+  ownTip?: string | null
+): Promise<{ rebasedOnto: string | null }> {
   const git = creds
     ? simpleGit(repoPath, gitOptions(SSH_COMMAND_ENV)).env(safeEnv({ GIT_SSH_COMMAND: creds.sshCommand }))
     : simpleGit(repoPath, gitOptions()).env(safeEnv());
-  if (noForce) {
-    // Only pull if the branch already exists on the remote; skip pull for new branches
-    const remoteRef = await git.raw(["ls-remote", "--heads", "origin", branch]).catch(() => "");
-    if (remoteRef.trim()) {
-      await git.pull("origin", branch, ["--rebase", "-X", "theirs"]);
-    }
-  }
-  const flags = noForce ? ["--set-upstream"] : ["--set-upstream", "--force"];
-  try {
-    await git.push("origin", branch, flags);
-  } catch (pushErr) {
-    const pushMsg = pushErr instanceof Error ? pushErr.message : String(pushErr);
-    // If origin moved ahead between our pull and push, fetch, rebase, and retry once
-    if (noForce && (pushMsg.includes("non-fast-forward") || pushMsg.includes("rejected"))) {
-      await git.fetch("origin");
-      try {
-        await git.pull("origin", branch, ["--rebase", "-X", "theirs"]);
-      } catch {
-        await git.raw(["rebase", "--abort"]).catch(() => {});
-        throw pushErr;
+  let rebasedOnto: string | null = null;
+  for (let attempt = 1; ; attempt++) {
+    const tip = await fetchRemoteTip(git, branch);
+    const flags = ["--set-upstream"];
+    if (tip && !(await isAncestor(git, tip, "HEAD"))) {
+      const alreadyHeld = await branchHasHeld(git, branch, tip);
+      if (!noForce && (alreadyHeld || (!!ownTip && tip.startsWith(ownTip)))) {
+        flags.push(`--force-with-lease=refs/heads/${branch}:${tip}`);
+      } else {
+        await rebaseOntoRemoteTip(git, branch, tip, alreadyHeld);
+        rebasedOnto = tip;
       }
-      await git.push("origin", branch, ["--set-upstream"]);
-    } else {
-      throw pushErr;
+    }
+    try {
+      await git.push("origin", branch, flags);
+      return { rebasedOnto };
+    } catch (pushErr) {
+      if (attempt >= MAX_PUSH_ATTEMPTS) throw pushErr;
+      // Start over only if origin moved under us; a protected branch or a hook would refuse again.
+      const now = remoteHeadSha(await git.raw(["ls-remote", "--heads", "origin", branch]).catch(() => ""), branch);
+      const raced = /cannot lock ref|failed to update ref/i.test(pushErr instanceof Error ? pushErr.message : String(pushErr));
+      if (!raced && (!now || now === tip)) throw pushErr;
     }
   }
 }
@@ -352,9 +476,6 @@ export async function openRepo(repoDest: string, url?: string, taskId?: string):
   return git;
 }
 
-// Pulls the latest remote changes into an existing working repo before resuming a paused task.
-// Commits any uncommitted agent work first, then rebases on the remote branch.
-// In rebase mode, "-X theirs" keeps the local/agent branch's version on conflicts.
 /**
  * Bring a resumed workspace's agent branch up to date with the latest `origin/<baseBranch>`
  * by rebasing onto it. A task can sit in the backlog (or be retried) long after its
@@ -362,8 +483,8 @@ export async function openRepo(repoDest: string, url?: string, taskId?: string):
  * of the base branch and the resulting PR conflicts with everything merged since.
  *
  * Never leaves a rebase in flight: on conflicts it aborts and reports `hadConflicts` so
- * the caller can tell the agent, leaving the branch exactly as it was. Agent branches are
- * force-pushed, so rewriting already-pushed commits here is safe.
+ * the caller can tell the agent, leaving the branch exactly as it was. pushBranch() replaces an
+ * agent branch's own earlier version on origin, so rewriting already-pushed commits here is safe.
  */
 export async function syncWithBaseBranch(
   git: SimpleGit,
@@ -387,15 +508,9 @@ export async function syncWithBaseBranch(
     return { updated: false, hadConflicts: false, message: `Already up to date with ${baseRef}` };
   }
 
-  // Workspaces are shallow clones. If the agent branch's history doesn't connect to the
-  // base branch's, a rebase would replay the whole shallow root as one giant commit —
-  // deepen first, and give up rather than rebase without a real merge base.
-  const hasMergeBase = async () => (await git.raw(["merge-base", baseRef, "HEAD"]).catch(() => "")).trim() !== "";
-  if (!(await hasMergeBase())) {
-    await git.raw(["fetch", "--unshallow", "origin"]).catch(() => undefined);
-    if (!(await hasMergeBase())) {
-      return { updated: false, hadConflicts: false, message: `Could not find a common ancestor with ${baseRef}; continuing on the existing base` };
-    }
+  // Give up rather than rebase without a real merge base (see ensureMergeBase).
+  if (!(await ensureMergeBase(git, baseRef))) {
+    return { updated: false, hadConflicts: false, message: `Could not find a common ancestor with ${baseRef}; continuing on the existing base` };
   }
 
   try {
@@ -407,6 +522,12 @@ export async function syncWithBaseBranch(
   }
 }
 
+/**
+ * Pulls the latest remote changes into an existing working repo before a task is resumed.
+ * Commits any uncommitted agent work first, then rebases onto the remote branch. When that
+ * conflicts, the branch is left as it was and `hadConflicts` is set, so the caller can have
+ * the agent resolve it: neither side is dropped silently.
+ */
 export async function pullAndSyncWorkingRepo(
   git: SimpleGit,
   branch: string,
@@ -450,8 +571,8 @@ async function pullOwnBranch(
       return { pulled: false, hadConflicts: false, message: "Could not fetch from origin; continuing with existing state" };
     }
 
-    const remoteRef = await git.raw(["ls-remote", "--heads", "origin", branch]);
-    if (!remoteRef.trim()) {
+    const tip = await fetchRemoteTip(git, branch);
+    if (!tip) {
       // Branch not pushed yet. With a known base branch the caller rebases onto it next.
       if (baseBranch) {
         return { pulled: false, hadConflicts: false, message: `origin/${branch} not pushed yet` };
@@ -474,20 +595,18 @@ async function pullOwnBranch(
       }
     }
 
-    // Branch exists on remote — pull with rebase, keeping agent's local changes on conflict
+    const alreadyHeld = await branchHasHeld(git, branch, tip);
+    // Nothing new on origin: either it's in our history, or it's the version of this agent
+    // branch from before it was rebased here.
+    if ((await isAncestor(git, tip, "HEAD")) || (alreadyHeld && baseBranch)) {
+      return { pulled: false, hadConflicts: false, message: `Already up to date with origin/${branch}` };
+    }
     try {
-      await git.pull("origin", branch, ["--rebase", "-X", "theirs"]);
+      await rebaseOntoRemoteTip(git, branch, tip, alreadyHeld);
       return { pulled: true, hadConflicts: false, message: `Pulled latest from origin/${branch}` };
-    } catch {
-      try { await git.raw(["rebase", "--abort"]); } catch { /* ignore */ }
-      // Fallback: merge, preferring local (agent) changes on conflict
-      try {
-        await git.merge([`origin/${branch}`, "-X", "ours"]);
-        return { pulled: true, hadConflicts: true, message: `Merged origin/${branch} (conflicts resolved keeping agent changes)` };
-      } catch {
-        try { await git.raw(["merge", "--abort"]); } catch { /* ignore */ }
-        return { pulled: false, hadConflicts: true, message: "Could not sync with remote; continuing with existing state" };
-      }
+    } catch (err) {
+      if (!(err instanceof RemoteBranchConflictError)) throw err;
+      return { pulled: false, hadConflicts: true, message: `origin/${branch} has new commits that conflict with this task's changes; left the branch as it was` };
     }
   } catch (err) {
     return { pulled: false, hadConflicts: false, message: `Sync error: ${err instanceof Error ? err.message : String(err)}` };

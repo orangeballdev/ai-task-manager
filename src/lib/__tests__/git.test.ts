@@ -13,11 +13,11 @@
  *   npx tsx --test src/lib/__tests__/git.test.ts
  */
 
-import { describe, it } from "node:test";
+import { after, describe, it } from "node:test";
 import assert from "node:assert/strict";
 
 import type { SimpleGit } from "simple-git";
-import { resolveRepoHadChanges, parseRemoteDefaultBranch, resolveBaseBranch, remoteBranchExists, EMPTY_REPO_BASELINE } from "../git";
+import { resolveRepoHadChanges, parseRemoteDefaultBranch, resolveBaseBranch, remoteBranchExists, remoteHeadSha, EMPTY_REPO_BASELINE } from "../git";
 
 describe("resolveRepoHadChanges", () => {
   it("is true when the working tree was dirty at the final commit step", () => {
@@ -216,5 +216,170 @@ describe("syncWithBaseBranch / pullAndSyncWorkingRepo (real git repos)", async (
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }
+  });
+});
+
+describe("remoteHeadSha", () => {
+  it("only counts the exact branch, not one whose path ends the same", () => {
+    const out = "aaa\trefs/heads/feature/main\nbbb\trefs/heads/main\n";
+    assert.equal(remoteHeadSha(out, "main"), "bbb");
+    assert.equal(remoteHeadSha("aaa\trefs/heads/feature/main\n", "main"), null);
+    assert.equal(remoteHeadSha("", "main"), null);
+  });
+});
+
+describe("pushBranch with tasks running side by side (real git repos)", async () => {
+  const { execFileSync } = await import("node:child_process");
+  const fs = await import("node:fs");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const { simpleGit } = await import("simple-git");
+  const { pushBranch, verifyBranchPushed, pullAndSyncWorkingRepo, RemoteBranchConflictError } = await import("../git");
+
+  const run = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, stdio: "pipe" }).toString().trim();
+  const roots: string[] = [];
+  after(() => { for (const r of roots) fs.rmSync(r, { recursive: true, force: true }); });
+
+  /** A bare origin with one commit on main, and a function making a task's own shallow workspace. */
+  function setup() {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "ctm-push-"));
+    roots.push(root);
+    const origin = path.join(root, "origin.git");
+    run(root, "init", "--bare", "-b", "main", origin);
+    const workspace = (name: string, branch = "main", newBranch?: string) => {
+      const dir = path.join(root, name);
+      run(root, "clone", "--depth", "1", ...(branch ? ["--branch", branch] : []), `file://${origin}`, dir);
+      run(dir, "config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*");
+      run(dir, "config", "user.name", name);
+      run(dir, "config", "user.email", `${name}@example.com`);
+      if (newBranch) run(dir, "checkout", "-b", newBranch);
+      return dir;
+    };
+    const commit = (dir: string, file: string, content: string, message = `change ${file}`) => {
+      fs.writeFileSync(path.join(dir, file), content);
+      run(dir, "add", ".");
+      run(dir, "commit", "-m", message);
+      return run(dir, "rev-parse", "HEAD");
+    };
+    const seed = workspace("seed", "");
+    run(seed, "checkout", "-B", "main");
+    commit(seed, "a.txt", "one\ntwo\nthree\n", "init");
+    run(seed, "push", "origin", "main");
+    const show = (ref: string, file: string) => run(origin, "show", `${ref}:${file}`);
+    const contains = (ref: string, sha: string) => run(origin, "rev-list", ref).split("\n").includes(sha);
+    const tip = (ref: string) => run(origin, "rev-parse", ref);
+    return { root, origin, workspace, commit, show, contains, tip };
+  }
+
+  it("keeps the other task's commits when both push to the same shared branch", async () => {
+    const { workspace, commit, show, contains, tip } = setup();
+    const a = workspace("task-a"), b = workspace("task-b");
+    commit(a, "from-a.txt", "a\n");
+    const other = commit(b, "from-b.txt", "b\n");
+    assert.deepEqual(await pushBranch(b, "main", undefined, true), { rebasedOnto: null });
+    assert.deepEqual(await pushBranch(a, "main", undefined, true), { rebasedOnto: other });
+    assert.equal(await verifyBranchPushed(a, "main"), tip("main"));
+    assert.ok(contains("main", other));
+    assert.equal(show("main", "from-a.txt"), "a");
+    assert.equal(show("main", "from-b.txt"), "b");
+  });
+
+  it("starts over when origin moves between the check and the push", async () => {
+    const { origin, workspace, commit, contains, show } = setup();
+    const a = workspace("task-a"), b = workspace("task-b");
+    commit(a, "from-a.txt", "a\n");
+    const other = commit(b, "from-b.txt", "b\n");
+    // The first push of task A is beaten by task B's, from inside A's own pre-push hook.
+    const marker = path.join(a, ".git", "raced");
+    fs.writeFileSync(path.join(a, ".git", "hooks", "pre-push"), `#!/bin/sh\n[ -e "${marker}" ] && exit 0\ntouch "${marker}"\ngit -C "${b}" push -q "file://${origin}" main:main\n`, { mode: 0o755 });
+    await pushBranch(a, "main", undefined, true);
+    assert.ok(fs.existsSync(marker));
+    assert.ok(contains("main", other));
+    assert.equal(show("main", "from-a.txt"), "a");
+  });
+
+  it("pushes nothing on a conflict, and the retry can resolve it", async () => {
+    const { workspace, commit, show, contains, tip } = setup();
+    const a = workspace("task-a"), b = workspace("task-b");
+    const mine = commit(a, "a.txt", "one\nTWO from a\nthree\n");
+    const other = commit(b, "a.txt", "one\nTWO from b\nthree\n");
+    await pushBranch(b, "main", undefined, true);
+    await assert.rejects(pushBranch(a, "main", undefined, true), RemoteBranchConflictError);
+    assert.equal(tip("main"), other);
+    assert.equal(run(a, "rev-parse", "HEAD"), mine, "the work stays committed in the workspace");
+    assert.equal(run(a, "status", "--porcelain"), "");
+
+    const sync = await pullAndSyncWorkingRepo(simpleGit(a), "main");
+    assert.equal(sync.hadConflicts, true);
+    assert.equal(run(a, "rev-parse", "HEAD"), mine, "the resume doesn't pick a side either");
+
+    // What the agent is asked to do.
+    run(a, "fetch", "origin", "main");
+    assert.throws(() => run(a, "rebase", "FETCH_HEAD"));
+    fs.writeFileSync(path.join(a, "a.txt"), "one\nTWO from b and a\nthree\n");
+    run(a, "add", ".");
+    run(a, "-c", "core.editor=true", "rebase", "--continue");
+    await pushBranch(a, "main", undefined, true);
+    assert.ok(contains("main", other));
+    assert.match(show("main", "a.txt"), /from b and a/);
+  });
+
+  it("doesn't force an agent branch over commits another task pushed to it", async () => {
+    const { workspace, commit, contains, show } = setup();
+    const a = workspace("task-a", "main", "agent/a");
+    commit(a, "from-a.txt", "a\n");
+    await pushBranch(a, "agent/a");
+    const b = workspace("task-b", "agent/a");
+    const other = commit(b, "from-b.txt", "b\n");
+    await pushBranch(b, "agent/a", undefined, true);
+    commit(a, "more-a.txt", "a\n");
+    assert.deepEqual(await pushBranch(a, "agent/a"), { rebasedOnto: other });
+    assert.ok(contains("agent/a", other));
+    assert.equal(show("agent/a", "more-a.txt"), "a");
+  });
+
+  it("still replaces its own earlier version after rebasing onto the base branch", async () => {
+    const { workspace, commit, contains, tip } = setup();
+    const a = workspace("task-a", "main", "agent/a");
+    const old = commit(a, "from-a.txt", "a\n");
+    await pushBranch(a, "agent/a");
+    const b = workspace("task-b");
+    const base = commit(b, "from-b.txt", "b\n");
+    await pushBranch(b, "main", undefined, true);
+    const sync = await pullAndSyncWorkingRepo(simpleGit(a, { allowConfig: ["remote.origin.fetch"] }), "agent/a", "main");
+    assert.equal(sync.hadConflicts, false);
+    assert.deepEqual(await pushBranch(a, "agent/a"), { rebasedOnto: null });
+    assert.equal(tip("agent/a"), run(a, "rev-parse", "HEAD"));
+    assert.ok(contains("agent/a", base));
+    assert.ok(!contains("agent/a", old));
+  });
+
+  it("replaces a previous run's push from a fresh workspace only when it is this task's own", async () => {
+    const { workspace, commit, contains, tip } = setup();
+    const first = workspace("run-1", "main", "agent/a");
+    const own = commit(first, "from-a.txt", "first try\n");
+    await pushBranch(first, "agent/a");
+    // A clean second run knows the sha the first one recorded (possibly abbreviated).
+    const second = workspace("run-2", "main", "agent/a");
+    commit(second, "from-a.txt", "second try\n");
+    await pushBranch(second, "agent/a", undefined, false, own.slice(0, 7));
+    assert.equal(tip("agent/a"), run(second, "rev-parse", "HEAD"));
+    // Somebody else's commit on top is not ours to replace.
+    const b = workspace("task-b", "agent/a");
+    const other = commit(b, "from-b.txt", "b\n");
+    await pushBranch(b, "agent/a", undefined, true);
+    const third = workspace("run-3", "main", "agent/a");
+    commit(third, "from-c.txt", "third try\n");
+    await pushBranch(third, "agent/a", undefined, false, run(second, "rev-parse", "HEAD"));
+    assert.ok(contains("agent/a", other));
+  });
+
+  it("verifyBranchPushed notices when origin lacks the local commit", async () => {
+    const { workspace, commit } = setup();
+    const a = workspace("task-a"), b = workspace("task-b");
+    commit(a, "from-a.txt", "a\n");
+    commit(b, "from-b.txt", "b\n");
+    await pushBranch(b, "main", undefined, true);
+    await assert.rejects(verifyBranchPushed(a, "main"), /push verification failed/);
   });
 });

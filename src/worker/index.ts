@@ -16,12 +16,12 @@ import { ensureSqliteWalMode } from "../lib/sqlite-pragmas";
 import { CronExpressionParser } from "cron-parser";
 import { createProvider } from "../lib/providers/index";
 import type { Provider, ExecutionResult, MessageFetcher, CancelChecker, TokenUpdateCallback } from "../lib/providers/index";
-import { cloneRepo, createAndCheckoutBranch, branchName, commitAll, pushBranch, generatePRSummary, safeEnv, gitOptions, openRepo, pullAndSyncWorkingRepo, rebaseOntoBase, syncWithBaseBranch, resolveRepoHadChanges, EMPTY_REPO_BASELINE, countCommitsAheadOfBase, resolveBaseBranch, verifyBranchPushed, remoteBranchExists, remoteUrlHasBranch } from "../lib/git";
+import { cloneRepo, createAndCheckoutBranch, branchName, commitAll, pushBranch, generatePRSummary, safeEnv, gitOptions, openRepo, pullAndSyncWorkingRepo, rebaseOntoBase, syncWithBaseBranch, resolveRepoHadChanges, EMPTY_REPO_BASELINE, countCommitsAheadOfBase, resolveBaseBranch, verifyBranchPushed, remoteBranchExists, remoteUrlHasBranch, remoteHeadSha, RemoteBranchConflictError } from "../lib/git";
 import { copyTaskRepo, missingBranchMessage, requiredBranches } from "../lib/task-branches";
 import { loadGitCredentials, loadGitProviderSettings } from "../lib/git-auth";
 import { resolvePrHost, createPullRequest, findOpenPullRequest, commentOnPullRequest } from "../lib/pr-creator";
 import { syncTaskPRStatuses } from "../lib/pr-sync";
-import { parsePRUrls } from "../lib/git-urls";
+import { parsePRUrls, parseCommitShas } from "../lib/git-urls";
 import { decidePrAction, decidePushAction } from "../lib/pr-decision";
 import { REBASE_MARKER, REVIEW_PR_MARKER } from "../lib/review-pr";
 import { pollPrReviewIntegrations, postPolledReview } from "../lib/pr-review-runtime";
@@ -1083,6 +1083,12 @@ async function runTaskOnce(taskId: string) {
     effectiveContext = `${effectiveContext ? `${effectiveContext}\n\n` : ""}## Base Branch Has Moved (${alias})\nThe \`${alias}\` repo's branch was created from an older \`${baseBranch}\`, and rebasing it onto the latest \`origin/${baseBranch}\` hit conflicts, so the worker left it on its previous base. Before finishing, run \`git fetch origin ${baseBranch} && git rebase origin/${baseBranch}\` in that repo and resolve the conflicts (keeping both the upstream changes and this task's intent) so the pull request merges cleanly.`;
   };
 
+  // Same for a branch that got other commits on origin while this task was waiting: neither
+  // side is dropped, so the agent has to put the two together.
+  const noteBranchConflict = (alias: string, ownBranch: string) => {
+    effectiveContext = `${effectiveContext ? `${effectiveContext}\n\n` : ""}## Branch Has New Commits (${alias})\nSomebody else (possibly another task) pushed commits to \`${ownBranch}\` in the \`${alias}\` repo, and they conflict with this task's earlier commits, so the worker left the branch as it was. Before finishing, run \`git fetch origin ${ownBranch} && git rebase FETCH_HEAD\` in that repo and resolve the conflicts, keeping both the new commits' changes and this task's intent. Never drop or overwrite their work. The push fails until this is done.`;
+  };
+
   for (const repo of task.repos) {
     try {
       await log(taskId, `Setting up repo: ${repo.alias}`, "system");
@@ -1124,6 +1130,7 @@ async function runTaskOnce(taskId: string) {
           await log(taskId, `Repo sync: ${syncResult.message}`, "system");
           if (syncResult.baseConflict && syncBase) noteBaseConflict(repo.alias, syncBase);
           if (syncResult.hadConflicts) {
+            noteBranchConflict(repo.alias, branch);
             await prisma.task.update({
               where: { id: taskId },
               data: { hasConflict: true, conflictMessage: `${repo.alias}: ${syncResult.message}` },
@@ -1214,10 +1221,8 @@ async function runTaskOnce(taskId: string) {
       try {
         const repoDest = getRepoDest(taskId, repo.alias);
         const git = simpleGit(repoDest, gitOptions()).env(safeEnv());
-        const branchRef = await git.raw(["ls-remote", "--heads", "origin", branch]).catch(() => "");
-        const ref = branchRef.trim()
-          || (await git.raw(["ls-remote", "--heads", "origin", await resolveBaseBranch(git, repo.branch || gitDefaultBaseBranch)]).catch(() => "")).trim();
-        const sha = ref ? ref.split(/\s+/)[0] : undefined;
+        const tipOf = async (b: string) => remoteHeadSha(await git.raw(["ls-remote", "--heads", "origin", b]).catch(() => ""), b);
+        const sha = (await tipOf(branch)) ?? (await tipOf(await resolveBaseBranch(git, repo.branch || gitDefaultBaseBranch)));
         if (sha) {
           baseHeadShaMap[repo.alias] = sha;
         } else {
@@ -2329,15 +2334,17 @@ async function runTaskOnce(taskId: string) {
               // then checked out a different branch name of its own choosing.
               await git.checkout(["-B", branch]);
             } else {
-              // Target branch: merge current branch's commits into the target before pushing
+              // Target branch: merge current branch's commits into the target before pushing.
+              // pushBranch() then puts them on top of whatever origin has by now.
               const mergeSource = currentBranch;
-              await git.fetch("origin");
               await git.checkout(branch);
-              const remoteRef = await git.raw(["ls-remote", "--heads", "origin", branch]).catch(() => "");
-              if (remoteRef.trim()) {
-                await git.pull("origin", branch, ["--rebase", "-X", "theirs"]);
+              try {
+                await git.merge([mergeSource]);
+              } catch (mergeErr) {
+                await git.raw(["merge", "--abort"]).catch(() => {});
+                await git.checkout(mergeSource).catch(() => {});
+                throw mergeErr;
               }
-              await git.merge([mergeSource]);
             }
           }
 
@@ -2403,11 +2410,18 @@ async function runTaskOnce(taskId: string) {
             await log(taskId, `No changes in ${repo.alias}, nothing was pushed.`, "system");
             continue;
           }
-          await pushBranch(repoDest, pushTarget, gitCreds, workOnExistingBranch);
+          // Another task may have pushed to this branch while the agent worked: its commits are
+          // kept, ours go on top. A conflict fails the push, and the retry has the agent resolve it.
+          // The sha this task recorded last time tells its own earlier push from someone else's.
+          const { rebasedOnto } = await pushBranch(repoDest, pushTarget, gitCreds, !!workOnExistingBranch, parseCommitShas(task.commitSha)[repo.alias]);
+          if (rebasedOnto) {
+            await log(taskId, `origin/${pushTarget} got new commits during the run, so this task's commits were put on top of them (${rebasedOnto.slice(0, 7)}).`, "system");
+          }
           // Don't take the push's word for it — confirm origin actually has this HEAD.
           // Throws into the catch below (hasErrors) so a task whose work never reached
           // the remote can't be reported as completed.
           const pushedSha = await verifyBranchPushed(repoDest, pushTarget, gitCreds);
+          if (rebasedOnto && commitShaMap[repo.alias]) commitShaMap[repo.alias] = pushedSha;
           await log(taskId, `Pushed ${repo.alias} to ${pushTarget} (${pushedSha.slice(0, 7)})`, "system");
           const prSummary = await generatePRSummary(task.title, pushTarget, !!task.createPR && !workOnExistingBranch);
           await prisma.task.update({ where: { id: taskId }, data: { prSummary } });
@@ -2488,6 +2502,9 @@ async function runTaskOnce(taskId: string) {
         } catch (err: unknown) {
           const msg = err instanceof Error ? err.message : String(err);
           await log(taskId, `Git push error for ${repo.alias}: ${msg}`, "error");
+          if (err instanceof RemoteBranchConflictError) {
+            await prisma.task.update({ where: { id: taskId }, data: { hasConflict: true, conflictMessage: `${repo.alias}: ${msg}` } });
+          }
           hasErrors = true;
         }
       }
