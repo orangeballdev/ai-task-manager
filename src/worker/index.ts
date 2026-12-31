@@ -49,6 +49,8 @@ import { decisionMetrics, getProviderUsage } from "../lib/provider-usage-cache";
 import { revalidateProviderThrottle } from "../lib/provider-throttle";
 import { enforceUsageCap, describeUsageCapHit } from "../lib/usage-cap";
 import { comparePriorityThenPosition } from "../lib/priority";
+import { immediateStartMessage } from "../lib/immediate-start";
+import { START_LOG_PREFIX, claimTask, immediateTaskWhere, limitsBypassedBy, tasksStartedInLastHour } from "../lib/immediate-start-store";
 import { hasReachedRunLimit } from "../lib/max-runs";
 import { getSavedRepos } from "../lib/repos";
 import { ensureRepoSettingsRemoved } from "../lib/repo-settings-removal-runtime";
@@ -903,7 +905,7 @@ async function runTaskOnce(taskId: string) {
       return;
     }
 
-    await prisma.task.update({ where: { id: taskId }, data: { status: "failed" } });
+    await prisma.task.update({ where: { id: taskId }, data: { status: "failed", startImmediatelyAt: null } });
     await log(taskId, "No AI provider configured. Add one in Settings → AI.", "error");
     return;
   }
@@ -940,7 +942,7 @@ async function runTaskOnce(taskId: string) {
       deniedSecrets = gate.deniedSecrets;
     }
   } catch (err) {
-    await prisma.task.updateMany({ where: { id: taskId, status: { in: ["pending", "paused", "throttled"] } }, data: { status: "failed" } });
+    await prisma.task.updateMany({ where: { id: taskId, status: { in: ["pending", "paused", "throttled"] } }, data: { status: "failed", startImmediatelyAt: null } });
     await log(taskId, `Couldn't check the approval rules, so the task wasn't started: ${err instanceof Error ? err.message : String(err)}`, "error");
     return;
   }
@@ -948,12 +950,9 @@ async function runTaskOnce(taskId: string) {
   // Atomic claim: a conditional pending → running update. When several workers share the
   // database (e.g. a base worker plus a media worker), only the one whose update matched
   // gets to run the task; the others see count 0 and walk away without touching it.
-  const claim = await prisma.task.updateMany({
-    where: { id: taskId, status: { in: ["pending", "paused", "throttled"] } },
-    // A card hidden on the board shows again once it runs, so its result can't land in In Review unseen.
-    data: { status: "running", hasConflict: false, conflictMessage: null, workerId: WORKER_ID, hiddenOnBoard: false },
-  });
-  if (claim.count === 0) {
+  // The claim also uses up a "Start immediately", so a retry of this run queues normally.
+  const claim = await claimTask(prisma, taskId, WORKER_ID);
+  if (!claim.claimed) {
     console.log(`Task ${taskId} was claimed by another worker (or is no longer queued) — skipping.`);
     return;
   }
@@ -967,7 +966,12 @@ async function runTaskOnce(taskId: string) {
     runStartedAt = (await latestRunStart(prisma, taskId).catch(() => null)) ?? runStartedAt;
     await log(taskId, `Push approved. Pushing the finished work to ${approvedPush.title.replace(/^Push “.*” to /, "")} without running the agent again.`, "system");
   } else {
-    await log(taskId, isResume ? `Resuming task: ${task.title}` : `Starting task: ${task.title}`, "system");
+    await log(taskId, isResume ? `Resuming task: ${task.title}` : `${START_LOG_PREFIX} ${task.title}`, "system");
+  }
+  if (claim.immediate) {
+    // Only a log line: failing to work out what was bypassed must not fail the run.
+    const bypassed = await limitsBypassedBy(prisma, taskId, Array.from(runningTasks)).catch(() => null);
+    await log(taskId, bypassed ? immediateStartMessage(bypassed) : "Started immediately, ahead of the queue.", "system");
   }
   const workloadPlugin = workloadPluginOrDefault(task.workload);
   if (workloadPlugin.id !== "coding") await log(taskId, `Workload: ${workloadPlugin.label}`, "system");
@@ -3269,20 +3273,6 @@ async function syncPRStatuses(): Promise<void> {
   await syncTaskPRStatuses(prisma);
 }
 
-async function getTasksStartedInLastHour(): Promise<number> {
-  const oneHourAgo = new Date(Date.now() - 3600000);
-  const rows = await prisma.taskLog.findMany({
-    where: {
-      content: { startsWith: "Starting task:" },
-      level: "system",
-      createdAt: { gte: oneHourAgo },
-    },
-    select: { taskId: true },
-    distinct: ["taskId"],
-  });
-  return rows.length;
-}
-
 async function requeueTasks(tasks: { id: string; title: string; repos: Array<{ alias: string }> }[], reason: string): Promise<void> {
   if (tasks.length === 0) return;
   for (const t of tasks) {
@@ -3447,6 +3437,42 @@ async function getPlanningRuns(): Promise<Map<string, string>> {
   return planningRunIndex(cycles);
 }
 
+/** Tasks this process has picked up and not finished with: what the global limit counts. */
+const runningTasks = new Set<string>();
+
+/** Starts a picked-up task without waiting for it. runTask() claims it, so a lost race just returns. */
+function launchTask(task: { id: string; title: string }): void {
+  console.log(`Processing task: ${task.id} (${task.title})`);
+  runningTasks.add(task.id);
+  traceTaskRun(prisma, task.id, () => runTask(task.id))
+    .catch((err) => {
+      console.error(`Unhandled error for task ${task.id}:`, err);
+      prisma.task.update({ where: { id: task.id }, data: { status: "failed", startImmediatelyAt: null } }).catch(() => {});
+    })
+    .finally(() => {
+      runningTasks.delete(task.id);
+    });
+}
+
+/** How often a waiting worker looks for a task to start immediately. */
+const IMMEDIATE_CHECK_MS = 1000;
+
+/**
+ * Waits until the next poll, or until a task is marked "Start immediately". The app and the worker
+ * only share the database, so the wake-up is one indexed query a second. It must match the pick-up
+ * query in main(): waking for a task that query won't return would make the loop spin.
+ */
+async function waitForNextPoll(ms: number, workloads: string[]): Promise<void> {
+  const until = Date.now() + ms;
+  for (let left = ms; left > 0; left = until - Date.now()) {
+    await sleep(Math.min(left, IMMEDIATE_CHECK_MS));
+    const waiting = await prisma.task
+      .findFirst({ where: immediateTaskWhere(new Date(), Array.from(runningTasks), workloads), select: { id: true } })
+      .catch(() => null);
+    if (waiting) return;
+  }
+}
+
 async function loadAllSettings(): Promise<Record<string, string>> {
   const rows: { key: string; value: string }[] = await prisma.setting.findMany();
   return Object.fromEntries(rows.map((r) => [r.key, r.value]));
@@ -3498,7 +3524,6 @@ async function main() {
       .catch((err) => console.error("[integrations] Failed to start:", err));
   }
 
-  const runningTasks = new Set<string>();
   registerWorkerGauges(prisma, runningTasks);
   registerDbSizeGauges(resolveDbPath());
   // Tasks we've already told "you're waiting on a per-repo concurrency slot".
@@ -3677,6 +3702,16 @@ async function main() {
       );
     }
 
+    // "Start immediately" (src/lib/immediate-start.ts): these start whatever the limits below say.
+    // They go into runningTasks like any other run, so normal tasks still count them.
+    const workloads = runnableWorkloads(await getEnabledPlugins(prisma), workerCapabilities);
+    const immediateTasks: { id: string; title: string }[] = await prisma.task.findMany({
+      where: immediateTaskWhere(new Date(), Array.from(runningTasks), workloads),
+      orderBy: { startImmediatelyAt: "asc" },
+      select: { id: true, title: true },
+    });
+    for (const task of immediateTasks) launchTask(task);
+
     const concurrentSetting = await prisma.setting.findUnique({ where: { key: "concurrent_tasks" } });
     const parsedConcurrent = concurrentSetting?.value ? parseInt(concurrentSetting.value, 10) : 1;
     const concurrentLimit = isNaN(parsedConcurrent) || parsedConcurrent < 1 ? 1 : parsedConcurrent;
@@ -3684,12 +3719,12 @@ async function main() {
     const throttleSetting = await prisma.setting.findUnique({ where: { key: "task_throttle_per_hour" } });
     const throttleLimit = throttleSetting?.value ? parseInt(throttleSetting.value, 10) : 0;
     if (throttleLimit > 0) {
-      const started = await getTasksStartedInLastHour();
+      const started = await tasksStartedInLastHour(prisma);
       if (started >= throttleLimit) {
         console.log(`Throttle limit reached (${started}/${throttleLimit} tasks in last hour). Waiting...`);
         const oneHourAgo = new Date(Date.now() - 3600000);
         const oldestLog = await prisma.taskLog.findFirst({
-          where: { content: { startsWith: "Starting task:" }, level: "system", createdAt: { gte: oneHourAgo } },
+          where: { content: { startsWith: START_LOG_PREFIX }, level: "system", createdAt: { gte: oneHourAgo } },
           orderBy: { createdAt: "asc" },
         });
         const throttleLiftsAt = oldestLog
@@ -3701,11 +3736,12 @@ async function main() {
             isRecurringTemplate: false,
             isEnabled: true,
             status: "pending",
+            startImmediatelyAt: null,
             AND: [{ OR: [{ scheduledFor: null }, { scheduledFor: { lte: now } }] }],
           },
           data: { status: "throttled", nextRetryAt: throttleLiftsAt },
         });
-        await sleep(60000);
+        await waitForNextPoll(60000, workloads);
         continue;
       } else {
         // Throttle is under the limit — free any tasks stuck waiting due to old/changed throttle settings
@@ -3716,6 +3752,8 @@ async function main() {
             status: "throttled",
             retryCount: 0,
             nextRetryAt: { gt: now },
+            // One of these is waiting on a provider's rate limit, never on this limit.
+            startImmediatelyAt: null,
           },
           data: { nextRetryAt: now },
         });
@@ -3743,8 +3781,8 @@ async function main() {
       // runnableTaskWhere() (src/lib/review-only.ts, unit-tested) also excludes
       // review-only tickets, which must never run whatever their status.
       // Only workloads that are enabled *and* whose required tools this worker has.
-      const workloads = runnableWorkloads(await getEnabledPlugins(prisma), workerCapabilities);
-      const runnable = runnableTaskWhere(now, Array.from(runningTasks), workloads);
+      // A task marked "Start immediately" since the check above is left for the next one.
+      const runnable = { ...runnableTaskWhere(now, Array.from(runningTasks), workloads), startImmediatelyAt: null };
       const eligibleTasks = await prisma.task.findMany({
         // No free slot: only a planning run can start, so only look at those.
         where: availableSlots > 0 ? runnable : { ...runnable, id: { in: Array.from(planningRuns.keys()) } },
@@ -3790,24 +3828,13 @@ async function main() {
         if (!stillBlocked.has(id)) repoLimitNotified.delete(id);
       }
 
-      for (const task of tasks) {
-        console.log(`Processing task: ${task.id} (${task.title})`);
-        runningTasks.add(task.id);
-        traceTaskRun(prisma, task.id, () => runTask(task.id))
-          .catch((err) => {
-            console.error(`Unhandled error for task ${task.id}:`, err);
-            prisma.task.update({ where: { id: task.id }, data: { status: "failed" } }).catch(() => {});
-          })
-          .finally(() => {
-            runningTasks.delete(task.id);
-          });
-      }
+      for (const task of tasks) launchTask(task);
 
       if (tasks.length === 0) {
-        await sleep(5000);
+        await waitForNextPoll(5000, workloads);
       }
     } else {
-      await sleep(5000);
+      await waitForNextPoll(5000, workloads);
     }
   }
 }

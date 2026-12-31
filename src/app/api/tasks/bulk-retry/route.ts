@@ -41,6 +41,7 @@ export async function POST(req: NextRequest) {
       status: "pending",
       retryCount: 0,
       nextRetryAt: null,
+      startImmediatelyAt: null,
     },
   });
 

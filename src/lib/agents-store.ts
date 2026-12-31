@@ -269,7 +269,7 @@ export async function blockAgent(agentId: string, reason: string, db: Db = prism
   const queued: { id: string }[] = await db.task.findMany({ where: { agentId, status: "pending", isEnabled: true, isRecurringTemplate: false }, select: { id: true } });
   if (queued.length === 0) return 0;
   const ids = queued.map((t) => t.id);
-  await db.task.updateMany({ where: { id: { in: ids }, status: "pending" }, data: { isEnabled: false } });
+  await db.task.updateMany({ where: { id: { in: ids }, status: "pending" }, data: { isEnabled: false, startImmediatelyAt: null } });
   // A planning run parked before it started ends its cycle (it would otherwise wait forever).
   await endCyclesWhere({ agentId, status: "planning", taskId: { in: ids } }, { status: "blocked", error: reason, finishedAt: new Date() }, db);
   for (const t of queued) {

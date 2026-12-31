@@ -50,6 +50,8 @@ import {
   type TaskEditPlan,
 } from "./task-update";
 import { modelFitsProvider } from "@/lib/slack-provider";
+import { clearsImmediateStart } from "@/lib/immediate-start";
+import { runningOnSameRepos } from "@/lib/immediate-start-store";
 import { columnFor } from "@/lib/kanban-column";
 import type { Task as AppTask } from "@/lib/types";
 import { hasReviewMetadata, readReviewMetadata, reviewSearchClauses } from "@/lib/review-only";
@@ -1456,6 +1458,7 @@ const updateTask: Tool = {
       }
       const data: Prisma.TaskUpdateInput = {
         ...(plan.data as Prisma.TaskUpdateInput),
+        ...clearsImmediateStart(plan.data),
         ...(repos
           ? { repos: { deleteMany: {}, create: repos } }
           : !targetUnchanged && { repos: { updateMany: { where: {}, data: { targetBranchAgent: null } } } }),
@@ -1491,10 +1494,18 @@ const startTaskTool: Tool = {
     "Given a recurring template, it works like the app's \"Run now\" button: it creates and queues one new run of that " +
     "schedule and returns the run (task) with fromRecurringTemplate naming the schedule. The template itself is left " +
     "alone: a paused schedule stays paused, and its next scheduled run, runCount and maxRuns don't change. Each call " +
-    "on a template creates another run, so calling it twice runs the job twice.",
+    "on a template creates another run, so calling it twice runs the job twice. " +
+    "By default the task queues and waits for a free slot. immediate: true is the app's \"Start immediately\": this one run " +
+    "skips the queue, the global, per-repository and hourly limits, and the worker starts it within seconds. " +
+    "Use it only when the user asks for the task to start right away or ahead of others. It doesn't stop running tasks, " +
+    "and approvals, budgets and provider limits still apply. It fails, naming the other task, while a dependency is unfinished. " +
+    "runningOnSameRepository lists other tasks running on the same repository: tell the user both may change the same files.",
   inputSchema: {
     type: "object",
-    properties: { id: { type: "string", description: "Task id, or a recurring template's id to run it once now." } },
+    properties: {
+      id: { type: "string", description: "Task id, or a recurring template's id to run it once now." },
+      immediate: { type: "boolean", description: "true = start it now, ahead of the queue and past the concurrency limits, for this run only. Default false: it queues normally." },
+    },
     required: ["id"],
     additionalProperties: false,
   },
@@ -1502,7 +1513,21 @@ const startTaskTool: Tool = {
     const id = argString(args, "id", { required: true });
     // Starting a template creates a task, so an agent that must ask before creating tasks
     // can't use it to get round that (same check as create_task).
-    const { task, template } = unwrap(await startTask(id, { beforeCreatingRun: () => assertMayCreateTasks(ctx, "start_task", args) }));
+    const immediate = argBoolean(args, "immediate") ?? false;
+    const { task, template } = unwrap(await startTask(id, { immediate, beforeCreatingRun: () => assertMayCreateTasks(ctx, "start_task", args) }));
+    if (immediate) {
+      const sharing = await runningOnSameRepos(prisma, task.id);
+      return {
+        started: true,
+        immediate: true,
+        ...(template ? { createdRun: true, fromRecurringTemplate: template } : {}),
+        message: template
+          ? `Created a new run of the recurring task "${template.title}". The worker will start it within seconds, ahead of the queue. The schedule itself is unchanged.`
+          : "The worker will start this task within seconds, ahead of the queue.",
+        ...(sharing.length > 0 ? { runningOnSameRepository: sharing } : {}),
+        task: summarizeTask(task),
+      };
+    }
     if (template) {
       return {
         started: true,

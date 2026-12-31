@@ -18,7 +18,9 @@ import { isExplicitPreferenceStatement } from "./user-preferences";
 import { buildFollowUpContext } from "./follow-up-context";
 import { latestRunStart } from "./run-history-runtime";
 import { prisma } from "@/lib/db";
+import { immediateRequestMessage, isDependencyFinished, waitsCleared } from "@/lib/immediate-start";
 import { normalizePriority } from "@/lib/priority";
+import { revalidateThrottledProviders } from "@/lib/provider-throttle";
 import { serializeToolAccess } from "@/lib/agent-tools";
 import { normalizeOutputType } from "@/lib/output-type";
 import { resolveRepoDefaults } from "@/lib/repos";
@@ -461,35 +463,117 @@ export interface StartedTask {
   template: { id: string; title: string } | null;
 }
 
+export interface StartTaskOptions {
+  /** Runs only for a template, before anything is written — MCP's agent-run restriction on creating tasks. */
+  beforeCreatingRun?: (template: Task) => Promise<void>;
+  /**
+   * "Start immediately": the next run skips the queue and every start limit, once. It never skips
+   * a safeguard — see src/lib/immediate-start.ts.
+   */
+  immediate?: boolean;
+  /**
+   * With `immediate`: carry on from a failed, stopped or timed-out run's work instead of starting
+   * over, as the task page's Retry does. The buttons set it; the API starts the way it always has.
+   */
+  continueWork?: boolean;
+}
+
 /**
  * Start a task. A normal task is re-queued as pending + enabled, clearing a schedule or
  * retry backoff so the worker picks it up on its next poll. A recurring template is never
  * run itself: like "Run now", one new run of it is created and queued (each call creates
  * another), and the template's schedule, enabled state and run count are left alone.
  *
- * `beforeCreatingRun` runs only for a template, before anything is written — MCP uses it
- * for the agent-run restriction on creating tasks (assertMayCreateTasks).
+ * With `immediate` the run also skips the queue and the start limits, but tasks waiting for an
+ * approval, an unfinished dependency or an agent's budget are refused.
  */
-export async function startTask(
-  id: string,
-  options: { beforeCreatingRun?: (template: Task) => Promise<void> } = {},
-): Promise<ActionResult<StartedTask>> {
+export async function startTask(id: string, options: StartTaskOptions = {}): Promise<ActionResult<StartedTask>> {
   const task = await prisma.task.findUnique({ where: { id }, include: { repos: true } });
   if (!task) return fail(404, "not_found", `No task found with id '${id}'.`);
   if (task.isRecurringTemplate) {
     await options.beforeCreatingRun?.(task);
+    if (options.immediate) {
+      const blocked = await immediateStartBlocker(task);
+      if (blocked) return blocked;
+    }
     const [run] = await createRunsFromTemplate(task, 1);
-    return { ok: true, value: { task: run, template: { id: task.id, title: task.title } } };
+    const template = { id: task.id, title: task.title };
+    return { ok: true, value: { task: options.immediate ? await markImmediate(run) : run, template } };
   }
   if (task.status === "running") return fail(409, "already_running", "Task is already running.");
   if (task.reviewOnly) return fail(409, "review_only", REVIEW_ONLY_RUN_REFUSAL);
+  if (options.immediate) return startTaskImmediately(task, Boolean(options.continueWork));
 
   const updated = await prisma.task.update({
     where: { id },
-    data: { isEnabled: true, status: "pending", nextRetryAt: null, scheduledFor: null },
+    data: { isEnabled: true, status: "pending", nextRetryAt: null, scheduledFor: null, startImmediatelyAt: null },
     include: { repos: true },
   });
   return { ok: true, value: { task: updated, template: null } };
+}
+
+/** The safeguards an immediate start is refused for, rather than queueing a run that would skip or sit behind them. */
+async function immediateStartBlocker(task: Task): Promise<ReturnType<typeof fail> | null> {
+  if (task.status === AWAITING_APPROVAL_STATUS) {
+    return fail(409, "awaiting_approval", "This task is waiting for an approval. Decide that first, then it carries on by itself.");
+  }
+  if (task.dependsOnTaskId) {
+    const dependency = await prisma.task.findUnique({ where: { id: task.dependsOnTaskId }, select: { id: true, title: true, status: true } });
+    if (dependency && !isDependencyFinished(dependency.status)) {
+      return fail(409, "dependency_unfinished", `This task can't start yet: it depends on "${dependency.title}" (${dependency.id}), which hasn't finished (${dependency.status}).`);
+    }
+  }
+  if (task.agentId) {
+    // An agent over its budget has its queued tasks parked (blockAgent()); this mustn't run one before that happens.
+    const agent = await prisma.agent.findUnique({ where: { id: task.agentId } });
+    if (agent) {
+      const [{ agentSpend }, { budgetBlockReason, budgetsOf }] = await Promise.all([import("./agents-store"), import("./agents")]);
+      const reason = budgetBlockReason(budgetsOf(agent), await agentSpend(agent.id));
+      if (reason) return fail(409, "budget_exceeded", `${agent.name} can't run a task: ${reason} Raise the budget to continue.`);
+    }
+  }
+  return null;
+}
+
+/** Marks a queued task for an immediate start, unless a worker has already claimed it. */
+async function markImmediate(task: TaskWithRepos): Promise<TaskWithRepos> {
+  const marked = await prisma.task.updateMany({ where: { id: task.id, status: "pending" }, data: { startImmediatelyAt: new Date() } });
+  if (marked.count > 0) await prisma.taskLog.create({ data: { taskId: task.id, content: immediateRequestMessage([]), level: "system" } });
+  return (await prisma.task.findUnique({ where: { id: task.id }, include: { repos: true } })) ?? task;
+}
+
+async function startTaskImmediately(task: TaskWithRepos, continueWork: boolean): Promise<ActionResult<StartedTask>> {
+  const blocked = await immediateStartBlocker(task);
+  if (blocked) return blocked;
+  // A provider flagged as rate limited may have recovered since; one that hasn't still holds the task.
+  await revalidateThrottledProviders().catch(() => {});
+
+  const now = new Date();
+  const waits = waitsCleared(task, now);
+  // Asked twice: it's already first in line.
+  if (task.startImmediatelyAt && task.status === "pending" && waits.length === 0) return { ok: true, value: { task, template: null } };
+  const interrupted = task.status === "failed" || task.status === "killed" || task.status === "timedout";
+  // Conditional on the state read above, so a double click or a worker's claim in between can't
+  // put the task back in the queue.
+  const queued = await prisma.task.updateMany({
+    where: { id: task.id, status: task.status, startImmediatelyAt: task.startImmediatelyAt },
+    data: {
+      isEnabled: true, status: "pending", nextRetryAt: null, scheduledFor: null, startImmediatelyAt: now,
+      ...(continueWork && interrupted && task.retryCount === 0 ? { retryCount: 1 } : {}),
+    },
+  });
+  if (queued.count > 0) {
+    await prisma.taskLog.create({ data: { taskId: task.id, content: immediateRequestMessage(waits), level: "system" } });
+  }
+  const current = await prisma.task.findUnique({ where: { id: task.id }, include: { repos: true } });
+  if (!current) return fail(404, "not_found", `No task found with id '${task.id}'.`);
+  // Not queued by this call: fine if it's already marked (asked twice), otherwise something else got there first.
+  if (queued.count === 0 && !current.startImmediatelyAt) {
+    return current.status === "running"
+      ? fail(409, "already_running", "Task is already running.")
+      : fail(409, "invalid_state", "The task changed while it was being started. Try again.");
+  }
+  return { ok: true, value: { task: current, template: null } };
 }
 
 /** Same as the "Kill Task" button: the worker stops the agent once it sees `killed`. */
@@ -500,7 +584,7 @@ export async function killTask(id: string, reason = "Task killed by user."): Pro
     return fail(400, "already_finished", "Task is already finished");
   }
   await prisma.$transaction([
-    prisma.task.update({ where: { id }, data: { status: "killed" } }),
+    prisma.task.update({ where: { id }, data: { status: "killed", startImmediatelyAt: null } }),
     prisma.taskLog.create({ data: { taskId: id, content: reason, level: "system" } }),
     // Approval requests waiting on this task have nothing left to decide.
     prisma.approvalRequest.updateMany({ where: { taskId: id, status: "pending" }, data: { status: "cancelled", decidedAt: new Date(), decidedVia: "Task cancelled" } }),
@@ -1058,7 +1142,7 @@ export async function decideApprovalRequest(
   if (outcome.kind === "wait") return { ok: true, value: { request: toPublicRequest(row), outcome: "waiting" } };
   if (outcome.kind === "cancel") {
     await prisma.$transaction([
-      prisma.task.updateMany({ where: { id: task.id, status: AWAITING_APPROVAL_STATUS }, data: { status: "killed" } }),
+      prisma.task.updateMany({ where: { id: task.id, status: AWAITING_APPROVAL_STATUS }, data: { status: "killed", startImmediatelyAt: null } }),
       prisma.approvalRequest.updateMany({ where: { taskId: task.id, status: "pending" }, data: { status: "cancelled", decidedAt: now, decidedVia: "Task cancelled" } }),
       prisma.taskLog.create({ data: { taskId: task.id, content: outcome.reason, level: "system" } }),
     ]);

@@ -7,6 +7,7 @@ import { normalizeEffortChoice } from "@/lib/effort";
 import { serializeToolAccess } from "@/lib/agent-tools";
 import { normalizeOutputType } from "@/lib/output-type";
 import { normalizeMaxRuns } from "@/lib/max-runs";
+import { clearsImmediateStart } from "@/lib/immediate-start";
 import { revalidateThrottledProviders } from "@/lib/provider-throttle";
 import { deriveAlias } from "@/lib/repos";
 import { keepBranchAgents } from "@/lib/task-branches";
@@ -202,6 +203,8 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       ? { repos: { deleteMany: {}, create: keepBranchAgents(nextRepos, branchesNow?.repos ?? [], targetUnchanged) } }
       : !targetUnchanged && { repos: { updateMany: { where: {}, data: { targetBranchAgent: null } } } }),
     ...reviewMeta.columns,
+    // Queueing, parking or rescheduling the task by hand replaces a "Start immediately" still waiting.
+    ...clearsImmediateStart({ status: shouldKillRunning ? "killed" : status, isEnabled, scheduledFor, nextRetryAt, dependsOnTaskId }),
   };
 
   // Marking a flagged run done (dragging it to Done) deals with its flag, so the Inbox item goes too.
