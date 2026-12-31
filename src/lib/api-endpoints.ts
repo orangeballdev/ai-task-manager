@@ -274,14 +274,17 @@ const MEMORY_DESCRIPTION =
 const SELF_REVIEW_DESCRIPTION =
   "About once a week (when `selfReviewEnabled`) an agent reviews the feedback its work got from you (proposals accepted or " +
   "dismissed and why, review comments, approvals with and without changes, failed tasks) and may suggest edits to its own " +
-  "instructions or learned notes, each with an explanation and links to the evidence. Suggestions wait in the Inbox " +
-  "(`agent_suggestion` items) and nothing applies until you approve it; suggestions never touch the goal, budgets, " +
+  "instructions or learned notes, each with an explanation and links to the evidence. An instructions edit always waits in the " +
+  "Inbox (an `agent_suggestion` item) and only applies once you approve it. A change to learned notes waits too when it loosens a " +
+  "restriction or the agent's `requireMemoryApproval` is on; otherwise it is applied right away (`status: \"approved\"`, " +
+  "`decidedBy: \"auto\"`). Suggestions never touch the goal, budgets, " +
   "permissions, approval rules, connectors, secrets, repositories, schedule or pinned facts. A suggestion that would remove " +
   "or loosen a restriction is flagged with `weakensRestriction`.";
 
 const SELF_REVIEW_EXAMPLE = {
   agentId: "cmagent0001",
   enabled: true,
+  requireMemoryApproval: false,
   lastReviewAt: "2026-12-18T09:10:00.000Z",
   nextReviewAt: "2026-12-25T09:10:00.000Z",
   reviews: [{ id: "cmreview0001", agentId: "cmagent0001", trigger: "schedule", status: "completed", summary: "Two reviews asked for parameter tables.", feedbackCount: 6, suggestionCount: 1, model: "strong-model", inputTokens: 4200, outputTokens: 380, costUsd: 0.03, error: null, createdAt: "2026-12-18T09:10:00.000Z", finishedAt: "2026-12-18T09:10:20.000Z" }],

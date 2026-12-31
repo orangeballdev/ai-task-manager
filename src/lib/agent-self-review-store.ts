@@ -474,6 +474,8 @@ export async function selfReviewTick(now: Date = new Date(), deps: { call?: Revi
 export interface SelfReviewOverview {
   agentId: string;
   enabled: boolean;
+  /** Note changes wait for the user too; off, a review applies them itself unless one loosens a rule. */
+  requireMemoryApproval: boolean;
   lastReviewAt: string | null;
   nextReviewAt: string | null;
   reviews: PublicAgentReview[];
@@ -507,6 +509,7 @@ export async function getSelfReview(agentId: unknown, input: { limit?: unknown }
     value: {
       agentId: a.id,
       enabled: a.selfReviewEnabled,
+      requireMemoryApproval: a.requireMemoryApproval ?? false,
       lastReviewAt: a.lastSelfReviewAt ? new Date(a.lastSelfReviewAt).toISOString() : null,
       nextReviewAt: next ? next.toISOString() : null,
       reviews: reviews.map(serializeReview),

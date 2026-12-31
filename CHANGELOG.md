@@ -9,6 +9,17 @@ user-noticeable fixes. Each entry is a `## YYYY-MM-DD · Title` heading, a one-p
 summary (shown on the homepage and in the feed), then optional detail. Link docs pages
 as root paths, e.g. `/docs/teams`.
 
+## 2026-12-31 · Agents keep their own memory notes
+
+Agents now save what they learn and correct notes that are out of date without asking you each time. If you'd rather approve every note first, turn that back on in the agent's settings.
+
+- Each saved or corrected note is listed in the cycle's actions, and you can edit or delete it on the agent's Memory tab.
+- Pinned facts stay yours: an agent can't add, change or delete them.
+- The size limit still applies. A note that doesn't fit isn't saved, and the cycle says why.
+- Changes the weekly self-review makes to notes are applied too, unless one loosens a restriction. Changes to an agent's instructions always wait for you.
+- The agents you already have work this way from now on. Notes that were waiting for approval keep waiting until you decide.
+- The setting is "Ask me before saving memory notes". It's also in the assistant, the API and the [MCP server](/docs/mcp#examples-agents).
+
 ## 2026-12-27 · Give an agent its own branch
 
 An agent can now start from and push to its own branch in a repository, while your own tasks keep using the repository's usual one. Its work stays separate until you decide to merge it.
