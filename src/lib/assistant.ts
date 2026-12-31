@@ -129,12 +129,13 @@ export const CHAT_CONFIRMATION: Readonly<Record<string, ConfirmationRule>> = {
   pause_agent: false,
   resume_agent: true,
   set_agent_metric: false,
-  // Agent memory: pinned facts steer every later cycle, so edits ask; a proposed note only
-  // queues an Inbox item the user approves anyway.
+  // Agent memory: pinned facts steer every later cycle, so edits ask, and so does a
+  // learned note: unless the agent has requireMemoryApproval on, it counts from the next cycle.
   update_agent_memory: true,
-  propose_memory_note: false,
-  // Self-review: running one only spends a capped model call and proposes changes the user
-  // approves anyway; approving a suggestion or restoring instructions rewrites what every later
+  propose_memory_note: true,
+  // Self-review: running one only spends a capped model call; instruction changes and anything that
+  // loosens a restriction still wait for the user, other note changes follow the agent's
+  // requireMemoryApproval setting. Approving a suggestion or restoring instructions rewrites what every later
   // cycle follows, so those ask.
   review_agent_now: false,
   decide_agent_suggestion: true,

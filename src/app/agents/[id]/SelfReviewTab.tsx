@@ -14,6 +14,7 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
 import {
+  AUTO_APPLIED,
   INSTRUCTION_SOURCE_LABELS,
   lineDiff,
   type DiffLine,
@@ -106,7 +107,7 @@ function PendingSuggestion({ s, agentId, onDecided }: { s: PublicAgentSuggestion
       {s.weakensRestriction && (
         <p className="flex items-start gap-1.5 rounded-md bg-status-bad-bg px-3 py-2 text-sm text-status-bad">
           <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-          This removes or loosens a restriction in the instructions. Check it carefully before approving.
+          This removes or loosens a restriction{s.kind === "instructions" ? " in the instructions" : ""}. Check it carefully before approving.
         </p>
       )}
       <p className="text-sm">{s.explanation}</p>
@@ -153,6 +154,8 @@ function PendingSuggestion({ s, agentId, onDecided }: { s: PublicAgentSuggestion
   );
 }
 
+// Note changes the review applied itself (AUTO_APPLIED in src/lib/agent-self-review.ts).
+const statusText = (s: PublicAgentSuggestion) => (s.status === "approved" && s.decidedBy === AUTO_APPLIED ? "Applied automatically" : STATUS_TEXT[s.status] ?? s.status);
 const STATUS_TEXT: Record<string, string> = { approved: "Approved", rejected: "Rejected", stale: "Out of date", pending: "Waiting" };
 const REVIEW_STATUS_TEXT: Record<string, string> = { completed: "Completed", skipped: "Skipped", failed: "Failed", running: "Running" };
 
@@ -221,7 +224,7 @@ export function SelfReviewTab({ agentId, onChanged }: { agentId: string; onChang
       if (!res.ok) toast.error(out.error ?? "That didn't work");
       else if (out.status === "skipped") toast.message(out.summary ?? "Skipped");
       else if (out.status === "failed") toast.error(out.error ?? "The review failed");
-      else toast.success(out.suggestionCount ? `${out.suggestionCount} suggestion${out.suggestionCount === 1 ? "" : "s"} for you to check` : "Reviewed: no changes needed");
+      else toast.success(out.suggestionCount ? `${out.suggestionCount} suggestion${out.suggestionCount === 1 ? "" : "s"}, listed below` : "Reviewed: no changes needed");
       changed();
     } finally {
       setReviewing(false);
@@ -247,7 +250,10 @@ export function SelfReviewTab({ agentId, onChanged }: { agentId: string; onChang
           <p className="text-muted-foreground">
             About once a week the agent looks at the feedback its work got from you (proposals you accepted or dismissed and why,
             your review comments, approvals and failed tasks) and suggests edits to its own instructions and learned notes.
-            Nothing changes until you approve it. It never touches its goal, budgets, schedule, permissions or pinned facts, and
+            {data.requireMemoryApproval
+              ? "Nothing changes until you approve it."
+              : "Changes to its instructions wait for your approval, and so does a note change that loosens a restriction; other note changes are applied right away and listed under Review history."}{" "}
+            It never touches its goal, budgets, schedule, permissions or pinned facts, and
             it skips the review (no cost) when there&apos;s too little new feedback.
           </p>
           <label className="flex items-center gap-2">
@@ -304,7 +310,7 @@ export function SelfReviewTab({ agentId, onChanged }: { agentId: string; onChang
               <ul className="mt-2 flex flex-col">
                 {data.decided.map((s) => (
                   <li key={s.id} className="border-b border-border py-2 last:border-0">
-                    <span className="font-medium">{STATUS_TEXT[s.status] ?? s.status}</span>
+                    <span className="font-medium">{statusText(s)}</span>
                     <span className="text-muted-foreground"> · {s.kind === "instructions" ? "Instructions" : "Notes"} · {s.decidedAt ? formatWhen(s.decidedAt) : ""}</span>
                     <p>{s.title}</p>
                     {s.rejectReason && <p className="text-muted-foreground">{s.status === "stale" ? s.rejectReason : `Your reason: “${s.rejectReason}”`}</p>}

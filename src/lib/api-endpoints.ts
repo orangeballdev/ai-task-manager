@@ -142,6 +142,7 @@ const AGENT_EXAMPLE = {
   maxNewTasksPerCycle: 3,
   triageEnabled: true,
   requireTaskApproval: false,
+  requireMemoryApproval: false,
   status: "active",
   statusReason: null,
   memoryCapTokens: 2000,
@@ -171,7 +172,7 @@ const CYCLE_EXAMPLE = {
   actions: [
     { type: "task", id: "clt9task0101", title: "Document GET /items" },
     { type: "proposal", id: "cmprop0007", title: "Split docs/api.md per resource" },
-    { type: "memory", detail: "Proposed a memory note (waiting for approval): “/billing docs need the finance team's sign-off”" },
+    { type: "memory", detail: "Saved a memory note: “/billing docs need the finance team's sign-off”" },
   ],
   summary: "Queued the next endpoint and proposed splitting the docs file.",
   update: "Docs now cover 31 of 40 endpoints. One task is waiting for your approval.",
@@ -226,10 +227,11 @@ const AGENT_FIELD_PARAMS: ApiParam[] = [
   { name: "maxNewTasksPerCycle", type: "number", description: "Tasks + proposals one cycle may create, 1–25 (default 3)." },
   { name: "triageEnabled", type: "boolean", description: "Cheap triage call on the fast model first; the strong-tier planning run only starts when it finds work. Default true." },
   { name: "requireTaskApproval", type: "boolean", description: "Ask before creating tasks: every task a cycle plans waits on the agent's Approvals tab (`GET /api/v1/task-proposals`) and is only created once approved. Default false (tasks are created and start right away). Tasks you give the agent yourself are not affected." },
-  { name: "memoryCapTokens", type: "number", description: "Hard cap on the total size of its approved learned notes, in tokens (100–20000, default 2000). Pinned facts and notes themselves are edited through `/agents/{id}/memory`." },
+  { name: "requireMemoryApproval", type: "boolean", description: "Ask before saving memory notes: every learned note the agent wants to keep, and every note change its self-review suggests, waits for your approval. Default false: it saves and corrects its own learned notes itself (listed in the cycle's `actions`), except a self-review change that loosens a restriction. Pinned facts are never the agent's to change. An agent's own runs can't change this setting." },
+  { name: "memoryCapTokens", type: "number", description: "Hard cap on the total size of its learned notes, in tokens (100–20000, default 2000). Pinned facts and notes themselves are edited through `/agents/{id}/memory`." },
   { name: "memoryExpiryDays", type: "number", description: "A learned note no planning cycle uses for this many days is forgotten (1–365, default 60)." },
   { name: "memoryExpiryCycles", type: "number", description: "Deprecated (input only): the old cycle-based setting, still accepted and converted to `memoryExpiryDays` using the agent's schedule (one day per cycle without one). `memoryExpiryDays` wins when both are given." },
-  { name: "selfReviewEnabled", type: "boolean", description: "About once a week the agent reviews the feedback its work got and proposes edits to its own instructions or learned notes, which wait in the Inbox for your approval. Default true. See `/agents/{id}/reviews`." },
+  { name: "selfReviewEnabled", type: "boolean", description: "About once a week the agent reviews the feedback its work got and proposes edits to its own instructions or learned notes. Instruction edits always wait in the Inbox for your approval; note edits only with `requireMemoryApproval` on or when they loosen a restriction. Default true. See `/agents/{id}/reviews`." },
 ];
 
 const MEMORY_NOTE_EXAMPLE = {
@@ -252,6 +254,7 @@ const MEMORY_EXAMPLE_AGENT = {
   agentId: "cmagent0001",
   capTokens: 2000,
   expiryDays: 60,
+  requireApproval: false,
   cycle: 12,
   usage: { learnedTokens: 18, pinnedTokens: 9, capTokens: 2000, remainingTokens: 1982, fraction: 0.009 },
   pinned: [{ ...MEMORY_NOTE_EXAMPLE, id: "cmnote0001", kind: "pinned", text: "Docs live in docs/api.md, one section per endpoint.", reason: null, tokens: 9, lastUsedCyclesAgo: null, lastUsedDaysAgo: null, expiresInDays: null, cycleId: null }],
@@ -262,8 +265,9 @@ const MEMORY_EXAMPLE_AGENT = {
 
 const MEMORY_DESCRIPTION =
   "An agent's memory is small on purpose. **Pinned facts** are written by you and stay until you edit or delete them. " +
-  "**Learned notes** are proposed by the agent at the end of a cycle (or with `POST …/memory/notes`), wait on its Memory tab " +
-  "(`pending` here, not in the Inbox) and are only kept once approved; their total size is capped (`capTokens`), and a note no " +
+  "**Learned notes** are saved, and corrected when they get outdated, by the agent at the end of a cycle (or with `POST …/memory/notes`). " +
+  "With the agent's `requireMemoryApproval` on (`requireApproval` here) new ones wait on its Memory tab (`pending`, not in the Inbox) and are only kept " +
+  "once approved. Their total size is capped (`capTokens`; a note that doesn't fit is refused), and a note no " +
   "planning cycle uses for `expiryDays` days is forgotten. Both are injected into every cycle as one compact block " +
   "(`block`). Task history and logs are not memory; they stay searchable through the task endpoints.";
 
@@ -1723,7 +1727,7 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     method: "GET",
     path: "/api/v1/agents/{id}/memory",
     summary: "Get an agent's memory",
-    description: `${MEMORY_DESCRIPTION} Returns the pinned facts, approved learned notes (with their size and how many more unused days each survives, \`expiresInDays\`), the notes waiting for approval, usage against the cap and the block the next cycle starts with.`,
+    description: `${MEMORY_DESCRIPTION} Returns the pinned facts, learned notes (with their size and how many more unused days each survives, \`expiresInDays\`), the notes waiting for approval, usage against the cap and the block the next cycle starts with.`,
     pathParams: [AGENT_ID_PARAM],
     successStatus: 200,
     responseExample: JSON.stringify({ data: MEMORY_EXAMPLE_AGENT }, null, 2),
@@ -1735,11 +1739,11 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     summary: "Update an agent's memory",
     description:
       "Applies any of the fields at once, all-or-nothing. Errors: 400 `invalid_request` (empty or too long text, more than 30 " +
-      "pinned facts), 404 `not_found` for an unknown note id, 409 `memory_full` when the approved learned notes would exceed the " +
+      "pinned facts), 404 `not_found` for an unknown note id, 409 `memory_full` when the learned notes would exceed the " +
       "cap (delete or shorten notes first), 409 `invalid_state` when approving a note that isn't pending.",
     pathParams: [AGENT_ID_PARAM],
     bodyParams: [
-      { name: "capTokens", type: "number", description: "Hard cap on the approved learned notes, in tokens (100–20000)." },
+      { name: "capTokens", type: "number", description: "Hard cap on the learned notes, in tokens (100–20000)." },
       { name: "expiryDays", type: "number", description: "Days unused before a learned note is forgotten (1–365)." },
       { name: "expiryCycles", type: "number", description: "Deprecated: the old cycle-based setting, converted to days using the agent's schedule. `expiryDays` wins when both are given." },
       { name: "addPinned", type: "string[]", description: "New pinned facts (≤ 1000 characters each)." },
@@ -1755,19 +1759,22 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     id: "propose-agent-memory-note",
     method: "POST",
     path: "/api/v1/agents/{id}/memory/notes",
-    summary: "Propose a memory note",
+    summary: "Add or update a memory note",
     description:
-      "Queues one learned note for approval: it waits on the agent's Memory tab and becomes memory only once approved. Keep it to one " +
-      "durable lesson (≤ 500 characters). 409 `invalid_state` for a duplicate, a note bigger than the whole cap, or when 10 " +
-      "notes are already waiting.",
+      "Saves one learned note, which counts from the next cycle, or with `noteId` replaces the text of one the agent has. With the agent's " +
+      "`requireMemoryApproval` on, a new note waits on its Memory tab instead and `noteId` is refused. `outcome` says which: `saved` (201), " +
+      "`updated` (200) or `proposed` (201, waiting for approval). Keep it to one durable lesson (≤ 500 characters). 409 `memory_full` when " +
+      "it doesn't fit in the cap (nothing is deleted to make room), 409 `invalid_state` for a duplicate or when 10 notes are already " +
+      "waiting, 403 `forbidden` for a pinned fact (edit those with PATCH), 404 `not_found` for an unknown `noteId`.",
     pathParams: [AGENT_ID_PARAM],
     bodyParams: [
-      { name: "text", type: "string", required: true, description: "The note." },
-      { name: "reason", type: "string", description: "Why it's worth remembering (shown when approving)." },
+      { name: "text", type: "string", required: true, description: "The note (with `noteId`: its complete new text)." },
+      { name: "reason", type: "string", description: "Why it's worth remembering, or what changed." },
+      { name: "noteId", type: "string", description: "Replace this learned note instead of adding one." },
     ],
     bodyExample: JSON.stringify({ text: MEMORY_EXAMPLE_AGENT.pending[0].text, reason: "Saves re-discovering it." }, null, 2),
     successStatus: 201,
-    responseExample: JSON.stringify({ data: MEMORY_EXAMPLE_AGENT.pending[0] }, null, 2),
+    responseExample: JSON.stringify({ data: { ...MEMORY_EXAMPLE_AGENT.pending[0], status: "active", outcome: "saved" } }, null, 2),
   },
   {
     id: "get-agent-reviews",

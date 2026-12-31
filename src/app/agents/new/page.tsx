@@ -28,11 +28,12 @@ interface Draft {
   perGoalTokens: string;
   maxNewTasksPerCycle: string;
   requireTaskApproval: boolean;
+  requireMemoryApproval: boolean;
 }
 
 const EMPTY: Draft = {
   name: "", goal: "", instructions: "", repos: "", repoSettings: {}, schedule: "0 9 * * 1-5",
-  triggers: ["task_failed"], perCycleTokens: "", perWeekTokens: "", perGoalTokens: "", maxNewTasksPerCycle: "3", requireTaskApproval: false,
+  triggers: ["task_failed"], perCycleTokens: "", perWeekTokens: "", perGoalTokens: "", maxNewTasksPerCycle: "3", requireTaskApproval: false, requireMemoryApproval: false,
 };
 
 const num = (s: string) => (s.trim() === "" ? null : Number(s));
@@ -56,6 +57,7 @@ export default function NewAgentPage() {
         budgets: { perCycleTokens: num(draft.perCycleTokens), perWeekTokens: num(draft.perWeekTokens), perGoalTokens: num(draft.perGoalTokens) },
         maxNewTasksPerCycle: num(draft.maxNewTasksPerCycle) ?? 3,
         requireTaskApproval: draft.requireTaskApproval,
+        requireMemoryApproval: draft.requireMemoryApproval,
       };
       const res = await fetch("/api/agents", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
       const out = await res.json().catch(() => ({}));
@@ -102,6 +104,10 @@ export default function NewAgentPage() {
           <label className="flex items-start gap-2 text-sm md:col-span-2">
             <input type="checkbox" className="mt-1" checked={draft.requireTaskApproval} onChange={(e) => set("requireTaskApproval", e.target.checked)} />
             <span>Ask me before creating tasks<span className="block text-xs text-muted-foreground">Each task it plans waits on its Approvals tab and only runs once you approve it. When off, its tasks start right away.</span></span>
+          </label>
+          <label className="flex items-start gap-2 text-sm md:col-span-2">
+            <input type="checkbox" className="mt-1" checked={draft.requireMemoryApproval} onChange={(e) => set("requireMemoryApproval", e.target.checked)} />
+            <span>Ask me before saving memory notes<span className="block text-xs text-muted-foreground">Each note it wants to remember waits on its Memory tab until you approve it. When off, it saves and corrects its own notes itself; you can still edit or delete them. It never changes your pinned facts.</span></span>
           </label>
           <div className="flex gap-2 md:col-span-2">
             <Button onClick={create} disabled={busy || !draft.name.trim() || !draft.goal.trim()}>Create agent</Button>

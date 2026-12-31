@@ -36,6 +36,7 @@ function draftOf(a: AgentDetails) {
     maxNewTasksPerCycle: String(a.maxNewTasksPerCycle),
     triageEnabled: a.triageEnabled,
     requireTaskApproval: a.requireTaskApproval,
+    requireMemoryApproval: a.requireMemoryApproval,
   };
 }
 type Draft = ReturnType<typeof draftOf>;
@@ -50,6 +51,7 @@ function changesBetween(before: Draft, after: Draft, repos: Repo[], catalog: Cat
   if (changed("triggers")) body.triggers = after.triggers;
   if (changed("triageEnabled")) body.triageEnabled = after.triageEnabled;
   if (changed("requireTaskApproval")) body.requireTaskApproval = after.requireTaskApproval;
+  if (changed("requireMemoryApproval")) body.requireMemoryApproval = after.requireMemoryApproval;
   if (changed("maxNewTasksPerCycle")) body.maxNewTasksPerCycle = num(after.maxNewTasksPerCycle) ?? 3;
   const entries = repoEntries({ text: before.repos, drafts: before.repoSettings }, { text: after.repos, drafts: after.repoSettings }, catalog, repos);
   if (entries) body.repos = entries;
@@ -113,6 +115,10 @@ export function EditAgentCard({ agent, onClose, onSaved }: { agent: AgentDetails
           <label className="flex items-start gap-2 text-sm md:col-span-2">
             <input type="checkbox" className="mt-1" checked={draft.requireTaskApproval} onChange={(e) => set("requireTaskApproval", e.target.checked)} />
             <span>Ask me before creating tasks<span className="block text-xs text-muted-foreground">Each task it plans waits on its Approvals tab and only runs once you approve it. When off, its tasks start right away.</span></span>
+          </label>
+          <label className="flex items-start gap-2 text-sm md:col-span-2">
+            <input type="checkbox" className="mt-1" checked={draft.requireMemoryApproval} onChange={(e) => set("requireMemoryApproval", e.target.checked)} />
+            <span>Ask me before saving memory notes<span className="block text-xs text-muted-foreground">Each note it wants to remember waits on its Memory tab until you approve it. When off, it saves and corrects its own notes itself; you can still edit or delete them. It never changes your pinned facts.</span></span>
           </label>
           <label className="flex items-start gap-2 text-sm md:col-span-2">
             <input type="checkbox" className="mt-1" checked={draft.triageEnabled} onChange={(e) => set("triageEnabled", e.target.checked)} />

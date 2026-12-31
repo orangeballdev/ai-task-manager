@@ -1,7 +1,7 @@
 "use client";
-// The agent page's Memory tab: pinned facts (the user's), approved learned notes (the agent's,
-// capped and forgotten after a number of unused days), notes waiting for approval, and a size meter against the cap. Every
-// change goes through PATCH /api/agents/{id}/memory (updateAgentMemory, all-or-nothing).
+// The agent page's Memory tab: pinned facts (the user's), learned notes (the agent's, capped and
+// forgotten after a number of unused days; saved by the agent itself unless requireMemoryApproval is
+// on), notes waiting for approval, and a size meter against the cap. Every change here goes through PATCH /api/agents/{id}/memory (updateAgentMemory, all-or-nothing).
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { Check, Pencil, Pin, Plus, Trash2, X } from "lucide-react";
@@ -179,9 +179,12 @@ export function MemoryTab({ agentId, onChanged }: { agentId: string; onChanged?:
         <CardContent className="flex flex-col gap-4 text-sm">
           <SizeMeter memory={memory} />
           <p className="text-muted-foreground">
-            Every cycle starts with the pinned facts and approved learned notes below, nothing else. Task history and logs
+            Every cycle starts with the pinned facts and learned notes below, nothing else. Task history and logs
             aren&apos;t memory; the agent looks them up when it needs them. Learned notes have a hard size cap, and a note no
-            cycle uses for {memory.expiryDays} days is forgotten (long enough for work that comes round monthly).
+            cycle uses for {memory.expiryDays} days is forgotten (long enough for work that comes round monthly).{" "}
+            {memory.requireApproval
+              ? "New notes wait for your approval here first."
+              : "The agent saves and corrects its learned notes itself, listed in each cycle's actions; to approve them first, turn on “Ask me before saving memory notes” in the agent's settings."}
           </p>
           <form
             className="flex flex-wrap items-end gap-3"
@@ -232,7 +235,7 @@ export function MemoryTab({ agentId, onChanged }: { agentId: string; onChanged?:
       <Card>
         <CardHeader><CardTitle className="flex items-center gap-2"><Pin className="size-4" /> Pinned facts ({memory.pinned.length})</CardTitle></CardHeader>
         <CardContent className="flex flex-col gap-3 text-sm">
-          <p className="text-muted-foreground">Yours: always loaded, never expire. E.g. “Use the Stripe connector for anything about payments” or “Brand colours are #0B3D91 and #F2A900”.</p>
+          <p className="text-muted-foreground">Yours: always loaded, never expire, and the agent can’t change them. E.g. “Use the Stripe connector for anything about payments” or “Brand colours are #0B3D91 and #F2A900”.</p>
           {memory.pinned.length > 0 && (
             <ul className="flex flex-col gap-2">
               {memory.pinned.map((n) => (
@@ -264,7 +267,9 @@ export function MemoryTab({ agentId, onChanged }: { agentId: string; onChanged?:
         <CardHeader><CardTitle>Learned notes ({memory.notes.length})</CardTitle></CardHeader>
         <CardContent className="flex flex-col gap-3 text-sm">
           {memory.notes.length === 0 ? (
-            <p className="text-muted-foreground">None yet. The agent proposes a note when it learns something worth keeping; you approve it here.</p>
+            <p className="text-muted-foreground">
+              None yet. {memory.requireApproval ? "The agent proposes a note when it learns something worth keeping; you approve it here." : "The agent saves a note when it learns something worth keeping. You can edit or delete it here."}
+            </p>
           ) : (
             <ul className="flex flex-col gap-2">
               {memory.notes.map((n) => (

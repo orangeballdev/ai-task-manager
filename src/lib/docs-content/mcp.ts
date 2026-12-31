@@ -273,16 +273,18 @@ export const MCP_USE_CASES: { id: string; title: string; intro: string; prompts:
       "tied to their task, so a run can't update, resume, wake, give tasks to or delete its own agent, set branches for any agent, edit its memory, change approval rules " +
       "or decide approvals, and no agent run can attach MCP servers or grant or revoke secrets for any agent; those calls are " +
       "refused. Memory is kept small: " +
-      "pinned facts you write (update_agent_memory) and learned notes the agent proposes (propose_memory_note) that only count " +
-      "once you approve them on the agent's Memory tab, capped in total size and forgotten after a number of days unused (60 by default). get_agent_memory " +
+      "pinned facts you write (update_agent_memory) and learned notes the agent saves itself: a cycle, or its runs with propose_memory_note, add a note or correct one of its own (noteId), " +
+      "and it counts from the next cycle. Each one is listed in the cycle's actions and you can edit or delete it on the agent's Memory tab. With requireMemoryApproval " +
+      "(\"Ask me before saving memory notes\" on the agent's page) a note only counts once you approve it there. " +
+      "Notes are capped in total size (one that doesn't fit is refused, never made room for) and forgotten after a number of days unused (60 by default). get_agent_memory " +
       "shows both, the size against the cap and the exact block each cycle starts with. " +
       "Each cycle also sees your feedback on its recent work: whether you approved a task yourself (or it was only marked done " +
       "automatically), how many times you asked for changes, your latest review comments, merged PRs and why you dismissed its " +
       "proposals (quick reasons such as \"Wrong topic\" or \"Already done\", or your own words). About once a week " +
       "(selfReviewEnabled, on by default) the agent reviews that feedback and may suggest edits to its own instructions or " +
-      "learned notes, each with an explanation and links to the evidence; review_agent_now runs one right away. Suggestions wait " +
-      "in the Inbox with a before/after diff and nothing changes until you approve one (decide_agent_suggestion, optionally with " +
-      "edited text). They never touch the goal, budgets, permissions, approval rules, connectors, secrets, repositories, " +
+      "learned notes, each with an explanation and links to the evidence; review_agent_now runs one right away. Changes to the instructions, " +
+      "and note changes that loosen a restriction, wait in the Inbox with a before/after diff until you approve them (decide_agent_suggestion, optionally with " +
+      "edited text). Other note changes are applied right away, or wait too with requireMemoryApproval on. They never touch the goal, budgets, permissions, approval rules, connectors, secrets, repositories, " +
       "schedule or pinned facts, and one that would loosen a rule is flagged. list_agent_reviews shows the reviews and " +
       "suggestions; list_agent_instruction_versions and restore_agent_instructions show and bring back earlier versions of the " +
       "instructions. Task runs can't approve suggestions or restore versions.",
@@ -310,7 +312,7 @@ export const MCP_USE_CASES: { id: string; title: string; intro: string; prompts:
       "Older ones, and each cycle's full summary, are in list_agent_cycles. " +
       "Finished tasks stay in the In Review column rather than the Inbox; type review lists them. " +
       "What an agent asks for on its own page isn't in the Inbox either: tasks it proposes or plans are under Approvals (list_task_proposals) " +
-      "and notes it wants to remember under Memory (get_agent_memory, update_agent_memory). Their ids, proposal:<id> and memory_note:<id>, still work with get_inbox_item and decide_inbox_item. " +
+      "and memory notes waiting for your approval under Memory (get_agent_memory, update_agent_memory). Their ids, proposal:<id> and memory_note:<id>, still work with get_inbox_item and decide_inbox_item. " +
       "get_inbox_item reads one item in full (the complete draft or stage output, its agent and task, and which decisions need feedback) without " +
       "marking it read. " +
       "list_agents and get_agent show each agent's live status (Working, Idle, Needs you, Blocked) and what waits for your decision (waiting: approvals, memoryNotes, other), each item counted once; inboxCount is how many of those are in the Inbox. decide_inbox_item carries out one " +

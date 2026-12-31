@@ -54,8 +54,8 @@ export function AgentApprovalsPanel({ approvals, agentName }: { approvals: Retur
     <div className="flex flex-col gap-3">
       <p className="text-sm text-muted-foreground">
         What {agentName} can&apos;t do until you say yes. Tasks it proposes or plans wait only here. Risky actions and self-review
-        suggestions are in your <Link href="/inbox" className="underline">Inbox</Link> too; deciding in one place clears both. Notes it
-        wants to remember are on the Memory tab.
+        suggestions are in your <Link href="/inbox" className="underline">Inbox</Link> too; deciding in one place clears both. Memory
+        notes that need your approval are on the Memory tab.
       </p>
       {items.length === 0 ? (
         <Card><CardContent className="py-10 text-center text-sm text-muted-foreground"><CheckCircle2 className="mx-auto mb-2 size-6" />Nothing is waiting for your approval.</CardContent></Card>

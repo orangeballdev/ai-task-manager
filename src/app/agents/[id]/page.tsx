@@ -252,6 +252,7 @@ export default function AgentPage({ params }: { params: Promise<{ id: string }> 
             <p><span className="text-muted-foreground">Max new tasks per cycle <InfoTip text={CYCLE_EXPLAINER} label="What is a cycle?" />: </span>{agent.maxNewTasksPerCycle}</p>
             <p><span className="text-muted-foreground">Triage on the fast model: </span>{agent.triageEnabled ? "on" : "off"}</p>
             <p><span className="text-muted-foreground">New tasks: </span>{agent.requireTaskApproval ? "wait for your approval" : "start right away"}</p>
+            <p><span className="text-muted-foreground">Memory notes: </span>{agent.requireMemoryApproval ? "wait for your approval" : "saved automatically"}</p>
             <p>
               <span className="text-muted-foreground">Weekly self-review: </span>
               {agent.selfReviewEnabled ? "on" : "off"}{" "}

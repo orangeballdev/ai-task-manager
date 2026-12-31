@@ -658,11 +658,11 @@ function evidenceLinks(r: InboxAgentSuggestionRow): { label: string; href: strin
 /**
  * A self-review suggestion → one item: Approve applies it as proposed (to edit it first, open the
  * agent's Self-review tab), Reject takes an optional reason the next review sees. A suggestion that
- * would remove or loosen a restriction in the instructions is flagged (tone `bad`).
+ * would remove or loosen a restriction is flagged (tone `bad`).
  */
 export function agentSuggestionItem(r: InboxAgentSuggestionRow, agent: InboxAgentRef | null): InboxItem {
   const what = r.kind === "instructions" ? "Edit its instructions" : "Tidy its learned notes";
-  const warning = r.weakensRestriction ? "⚠ This removes or loosens a restriction in the instructions. Check it carefully. " : "";
+  const warning = r.weakensRestriction ? `⚠ This removes or loosens a restriction${r.kind === "instructions" ? " in the instructions" : ""}. Check it carefully. ` : "";
   const evidence = r.evidence.length ? `Evidence: ${r.evidence.map((e) => `${e.type} “${clip(e.title, 60)}”`).join(", ")}.` : "";
   const diffText = r.diff ? r.diff.map((l) => `${l.op} ${l.text}`).join("\n") : null;
   return {

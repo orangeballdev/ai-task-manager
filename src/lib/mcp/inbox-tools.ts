@@ -45,7 +45,7 @@ const listInboxTool: Tool = {
     "item whatever the filters; workloads and repos list the filter options with counts. Read one in full with " +
     "get_inbox_item; decide one with decide_inbox_item. " +
     "Finished tasks waiting in In Review aren't part of the Inbox: type \"review\" lists them. Neither is what waits on an agent's " +
-    "own page: the tasks it proposes or plans (list_task_proposals) and the notes it wants to remember (get_agent_memory). " +
+    "own page: the tasks it proposes or plans (list_task_proposals) and memory notes waiting for approval (get_agent_memory). " +
     "list_agents' waiting counts them; get_inbox_item and decide_inbox_item take their ids too (\"proposal:<id>\", \"memory_note:<id>\"). " +
     "type \"proposal\" only finds old proposals that belong to no agent.",
   inputSchema: {
