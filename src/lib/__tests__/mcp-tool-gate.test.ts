@@ -141,6 +141,47 @@ describe("external tool gate", () => {
     assert.equal(await allowed("set_status"), false);
   });
 
+  describe("an agent saving its own memory notes", () => {
+    let a: any;
+    let b: any;
+    const call = (over = {}) => ({ server: "tasks", tool: "propose_memory_note", args: { id: a.id, text: "Use Node 20." }, readOnly: false, ownServer: true, ...over });
+    const allowed = async (over = {}, opts = {}) => (await gates.mcpToolGate(prisma, { ...gateTask(), agentId: a.id }, opts)(call(over))).allowed;
+    beforeEach(async () => {
+      [a, b] = await Promise.all(["A", "B"].map((name) => prisma.agent.create({ data: { name, goal: "g" } })));
+      await prisma.task.update({ where: { id: task.id }, data: { agentId: a.id } });
+    });
+
+    it("needs no approval under the default rule", async () => {
+      assert.equal(await allowed(), true);
+      assert.equal(await prisma.approvalRequest.count(), 0);
+    });
+
+    it("still asks for another agent, tool or server, and with requireMemoryApproval on", async () => {
+      assert.equal(await allowed({ args: { id: b.id, text: "x" } }), false);
+      assert.equal(await allowed({ args: { text: "x" } }), false);
+      assert.equal(await allowed({ tool: "update_agent_memory", args: { id: a.id, addPinned: ["x"] } }), false);
+      assert.equal(await allowed({ ownServer: false }), false, "another server's tool of the same name");
+      assert.equal(await allowed({ ownServer: undefined }), false);
+      await prisma.agent.update({ where: { id: a.id }, data: { requireMemoryApproval: true } });
+      assert.equal(await allowed(), false);
+    });
+
+    it("follows the user's own rules, and planning runs stay read-only", async () => {
+      assert.equal(await allowed({}, { planning: true }), false);
+      const named = await prisma.approvalRule.create({ data: { action: "external_tool", effect: "require", config: '{"tools":["tasks/propose_memory_note"]}' } });
+      assert.equal(await allowed(), false);
+      await prisma.approvalRule.delete({ where: { id: named.id } });
+      await prisma.approvalRequest.deleteMany({});
+      await prisma.approvalRule.create({ data: { scope: "agent", agentId: a.id, action: "external_tool", effect: "require", config: "{}" } });
+      assert.equal(await allowed(), false);
+    });
+
+    it("doesn't override a decision about that exact call", async () => {
+      await prisma.approvalRequest.create({ data: { taskId: task.id, action: "external_tool", phase: "during_run", title: "t", reason: "r", status: "rejected", fingerprint: gates.externalCallFingerprint(call()) } });
+      assert.equal(await allowed(), false);
+    });
+  });
+
   describe("always allow this tool", () => {
     const call = (over = {}) => ({ server: "support", tool: "reply", args: { body: "Hi" }, readOnly: false, ...over });
     const block = async (t: any, over = {}) => {

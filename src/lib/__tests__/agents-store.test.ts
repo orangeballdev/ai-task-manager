@@ -217,12 +217,12 @@ describe("wake and the cycle runner", () => {
     assert.equal(proposal.repoAlias, "web");
     const agent = await prisma.agent.findUnique({ where: { id: a.id } });
     assert.equal(agent.metricCurrent, 12);
-    // The proposed note waits for approval; it isn't memory yet.
+    // The note is saved without asking (requireMemoryApproval is off by default).
     assert.equal(agent.memoryCycle, 1);
     const [note] = await prisma.agentMemoryNote.findMany({ where: { agentId: a.id } });
-    assert.equal(note.status, "pending");
+    assert.equal(note.status, "active");
     assert.equal(note.cycleId, cycle.id);
-    assert.ok(recorded.some((x: { type: string; detail?: string }) => x.type === "memory" && /waiting for approval/.test(x.detail ?? "")));
+    assert.ok(recorded.some((x: { type: string; detail?: string }) => x.type === "memory" && x.detail === "Saved a memory note: “The web repo's docs build needs Node 20.”"));
   });
 
   it("without repositories set, picks them from the saved ones", async () => {
@@ -605,7 +605,7 @@ describe("memory", () => {
   }
 
   it("pinned facts via update_agent_memory, proposals via propose_memory_note, approval on the Memory tab, and the cap", async () => {
-    const a = await newAgent();
+    const a = await newAgent({ requireMemoryApproval: true });
     const pinned = await call("update_agent_memory", { id: a.id, addPinned: ["Use the Stripe connector for payments."] });
     assert.equal(pinned.isError, false, pinned.text);
     assert.equal(pinned.data.memory.pinned.length, 1);
@@ -613,6 +613,7 @@ describe("memory", () => {
     const proposed = await call("propose_memory_note", { id: a.id, text: "Staging deploys need the VPN.", reason: "Two runs timed out." });
     assert.equal(proposed.isError, false, proposed.text);
     assert.equal(proposed.data.note.status, "pending");
+    assert.equal(proposed.data.outcome, "proposed");
     assert.equal((await call("propose_memory_note", { id: a.id, text: "staging deploys need the VPN" })).isError, true, "duplicate refused");
 
     const { listInbox, decideInboxItem } = await import("../inbox-store");
@@ -648,6 +649,130 @@ describe("memory", () => {
     const discarded = await decideInboxItem({ id: `memory_note:${big.data.note.id}`, decision: "reject" });
     assert.ok(discarded.ok, JSON.stringify(discarded));
     assert.equal(await prisma.agentMemoryNote.count({ where: { status: "pending" } }), 0);
+  });
+
+  const details = (cycle: { actions: string }) => (JSON.parse(cycle.actions) as { type: string; detail?: string }[]).filter((x) => x.type === "memory" || x.type === "warning").map((x) => x.detail ?? "");
+  const learnedNotes = (agentId: string) => prisma.agentMemoryNote.findMany({ where: { agentId, kind: "learned" }, orderBy: { createdAt: "asc" } });
+  const activeNote = (agentId: string, text: string, extra: Record<string, unknown> = {}) =>
+    prisma.agentMemoryNote.create({ data: { agentId, kind: "learned", status: "active", text, lastUsedAt: new Date(), ...extra } });
+
+  it("a cycle saves and corrects its notes itself, and the next cycle starts with them", async () => {
+    const a = await newAgent({ triageEnabled: false });
+    assert.equal(a.requireMemoryApproval, false, "off by default");
+    // Unused for longer than the expiry, but the cycle corrects it: it must be updated, not forgotten.
+    const old = await activeNote(a.id, "The docs build needs Node 18.", { lastUsedAt: new Date(Date.now() - 90 * 86_400_000) });
+    const c1 = await runCycle(a.id, { memoryNotes: [
+      { id: `[${old.id}]`, text: "The docs build needs Node 22.", reason: "It was upgraded." },
+      { text: "Staging deploys need the VPN.", reason: "Two runs timed out." },
+    ] });
+    assert.deepEqual(details(c1), ["Updated a memory note: “The docs build needs Node 22.”", "Saved a memory note: “Staging deploys need the VPN.”"]);
+    const notes = await learnedNotes(a.id);
+    assert.deepEqual(notes.map((n: { id: string; status: string; text: string }) => [n.id === old.id, n.status, n.text]), [
+      [true, "active", "The docs build needs Node 22."],
+      [false, "active", "Staging deploys need the VPN."],
+    ]);
+    const plan = await prisma.task.findUnique({ where: { id: c1.taskId } });
+    assert.match(plan.description, /"id"/, "the planning run is told how to correct a note");
+
+    const c2 = await runCycle(a.id, { summary: "two" });
+    assert.match(c2.inputSummary, /Node 22/);
+    assert.match(c2.inputSummary, /Staging deploys need the VPN/);
+    assert.doesNotMatch(c2.inputSummary, /Node 18/);
+  });
+
+  it("a cycle's note that doesn't fit, repeats one or names a note it may not change is refused with the reason, and nothing is lost", async () => {
+    const a = await newAgent({ triageEnabled: false, memoryCapTokens: 100 });
+    const b = await newAgent({ name: "Other" });
+    const pin = await call("update_agent_memory", { id: a.id, addPinned: ["Always write in British English."] });
+    const pinnedId = pin.data.memory.pinned[0].id;
+    const mine = await activeNote(a.id, "m".repeat(320));
+    const theirs = await activeNote(b.id, "Theirs.");
+    const before = await prisma.agentMemoryNote.findMany({ orderBy: { id: "asc" }, select: { id: true, text: true, status: true, kind: true } });
+
+    const full = await runCycle(a.id, { memoryNotes: [{ text: "n".repeat(120) }, { id: mine.id, text: "k".repeat(480) }, { text: "m".repeat(320) }] });
+    assert.equal(full.status, "completed");
+    const [save, update, dup] = details(full);
+    assert.match(save, /^Memory note not saved: .*over the 100-token memory cap/);
+    assert.match(update, /^Memory note not updated: .*over the 100-token memory cap/);
+    assert.match(dup, /^Memory note not saved: .*already has this note/);
+
+    const others = details(await runCycle(a.id, { memoryNotes: [{ id: pinnedId, text: "Write in US English." }, { id: theirs.id, text: "Mine now." }] }));
+    assert.match(others[0], /pinned fact\. Only the user/);
+    assert.match(others[1], /no memory note with id/);
+    assert.deepEqual(await prisma.agentMemoryNote.findMany({ orderBy: { id: "asc" }, select: { id: true, text: true, status: true, kind: true } }), before);
+  });
+
+  it("with requireMemoryApproval, a cycle's notes and corrections wait and the old text stays", async () => {
+    const a = await newAgent({ triageEnabled: false, requireMemoryApproval: true });
+    const old = await activeNote(a.id, "The docs build needs Node 18.");
+    const c = await runCycle(a.id, { memoryNotes: [{ text: "Staging deploys need the VPN." }, { id: old.id, text: "The docs build needs Node 22." }] });
+    assert.ok(details(c).every((d) => /waiting for approval/.test(d)), details(c).join("; "));
+    assert.deepEqual((await learnedNotes(a.id)).map((n: { status: string; text: string }) => [n.status, n.text]), [
+      ["active", "The docs build needs Node 18."],
+      ["pending", "Staging deploys need the VPN."],
+      ["pending", "The docs build needs Node 22."],
+    ]);
+    const viaTool = await call("propose_memory_note", { id: a.id, text: "Node 22 now.", noteId: old.id });
+    assert.equal(viaTool.isError, true);
+    assert.match(viaTool.text, /need the user's approval/);
+  });
+
+  it("notes already waiting stay waiting when approval is off, and the user can still approve them", async () => {
+    const a = await newAgent({ triageEnabled: false, requireMemoryApproval: true });
+    const waiting = (await call("propose_memory_note", { id: a.id, text: "Staging deploys need the VPN." })).data.note;
+    assert.equal((await call("update_agent", { id: a.id, requireMemoryApproval: false })).data.agent.requireMemoryApproval, false);
+    const c = await runCycle(a.id, { memoryNotes: [{ id: waiting.id, text: "No VPN needed." }, { text: "CI needs a rebase first." }] });
+    assert.match(details(c)[0], /still waiting for the user's approval/);
+    assert.deepEqual((await learnedNotes(a.id)).map((n: { status: string; text: string }) => [n.status, n.text]), [["pending", "Staging deploys need the VPN."], ["active", "CI needs a rebase first."]]);
+    assert.doesNotMatch((await runCycle(a.id, {})).inputSummary, /Staging deploys/);
+    const approved = await call("update_agent_memory", { id: a.id, approve: [waiting.id] });
+    assert.equal(approved.data.memory.notes.length, 2, approved.text);
+  });
+
+  it("propose_memory_note from a run saves and corrects its own agent's notes, recorded on the cycle; another agent's wait", async () => {
+    const a = await newAgent({ triageEnabled: false });
+    const b = await newAgent({ name: "Other" });
+    const theirs = await activeNote(b.id, "Theirs.");
+    await store.wakeAgent(a.id);
+    await store.runAgentCycleTick(new Date(), deps());
+    const cycle = await prisma.agentCycle.findFirst({ where: { agentId: a.id } });
+    const ctx = { callerTaskId: cycle.taskId };
+
+    const saved = await call("propose_memory_note", { id: a.id, text: "Staging deploys need the VPN." }, ctx);
+    assert.equal(saved.isError, false, saved.text);
+    assert.deepEqual([saved.data.outcome, saved.data.note.status], ["saved", "active"]);
+    const updated = await call("propose_memory_note", { id: a.id, noteId: saved.data.note.id, text: "Staging deploys need the VPN and a token." }, ctx);
+    assert.deepEqual([updated.data.outcome, updated.data.note.id], ["updated", saved.data.note.id], updated.text);
+
+    // Another agent's memory isn't this run's to write, even with approval off there.
+    assert.equal((await call("propose_memory_note", { id: b.id, noteId: theirs.id, text: "Mine now." }, ctx)).isError, true);
+    assert.equal((await call("propose_memory_note", { id: a.id, noteId: theirs.id, text: "Mine now." }, ctx)).isError, true);
+    assert.equal((await call("propose_memory_note", { id: b.id, text: "A tip." }, ctx)).data.outcome, "proposed");
+    assert.equal((await prisma.agentMemoryNote.findUnique({ where: { id: theirs.id } })).text, "Theirs.");
+
+    await finishTask(cycle.taskId);
+    await store.runAgentCycleTick(new Date(), deps({ readActions: () => JSON.stringify({ summary: "done" }) }));
+    const done = await prisma.agentCycle.findUnique({ where: { id: cycle.id } });
+    assert.equal(done.status, "completed", done.error ?? "");
+    assert.deepEqual(details(done), ["Saved a memory note: “Staging deploys need the VPN.”", "Updated a memory note: “Staging deploys need the VPN and a token.”"]);
+  });
+
+  it("two saves at once can't both take the last of the cap", async () => {
+    const a = await newAgent({ memoryCapTokens: 100 });
+    const r = await Promise.all(["a", "b"].map((c) => call("propose_memory_note", { id: a.id, text: c.repeat(300) })));
+    assert.deepEqual(r.map((x) => x.isError).sort(), [false, true]);
+    assert.match(r.find((x) => x.isError)!.text, /over the 100-token memory cap/);
+    assert.equal((await learnedNotes(a.id)).length, 1);
+  });
+
+  it("requireMemoryApproval is returned by create, get and list, and must be a boolean", async () => {
+    const made = await call("create_agent", { name: "Careful", goal: "g", requireMemoryApproval: true });
+    assert.equal(made.isError, false, made.text);
+    const id = made.data.agent.id;
+    assert.equal(made.data.agent.requireMemoryApproval, true);
+    assert.equal((await call("get_agent", { id })).data.requireMemoryApproval, true);
+    assert.equal((await call("list_agents", {})).data.agents.find((x: { id: string }) => x.id === id).requireMemoryApproval, true);
+    assert.equal((await call("update_agent", { id, requireMemoryApproval: "no" })).isError, true);
   });
 
   it("injects the memory block at cycle start, marks cited notes used and forgets notes unused for expiryDays days", async () => {
@@ -851,6 +976,7 @@ describe("self-modification guard", () => {
 
     for (const [tool, args] of [
       ["update_agent", { id: a.id, budgets: { perWeekTokens: 1000000 } }],
+      ["update_agent", { id: a.id, requireMemoryApproval: false }],
       ["resume_agent", { id: a.id }],
       ["delete_agent", { id: a.id }],
       ["wake_agent", { id: a.id }],
@@ -918,6 +1044,7 @@ describe("self-modification guard", () => {
     ];
     const out = await withRunTokens(task.id, servers);
     assert.equal(out.minted, 1, "one run token per distinct user token");
+    assert.deepEqual(out.own, ["self", "wrapped"], "this app's own servers, not someone else's");
     const runHeader = out.servers[0].headers.Authorization;
     assert.notEqual(runHeader, `Bearer ${user.token}`);
     assert.ok(!out.servers[1].args.join(" ").includes(user.token));

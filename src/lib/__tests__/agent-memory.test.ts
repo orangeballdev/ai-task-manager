@@ -23,7 +23,9 @@ import {
   parseMemoryUpdate,
   parseNoteProposal,
   planMemoryUpdate,
+  noteActionDetail,
   proposalProblem,
+  saveProblem,
   serializeMemory,
   type MemoryNote,
   type MemorySettings,
@@ -116,6 +118,37 @@ describe("proposals", () => {
     assert.match(proposalProblem({ text: "new", reason: "" }, waiting, 100)!, /already waiting/);
     assert.equal(proposalProblem({ text: "new", reason: "" }, existing, 100), null);
   });
+  it("reads the id of the note to replace, bracketed or not", () => {
+    for (const body of [{ text: "New text", id: "[n1]" }, { text: "New text", noteId: "n1" }]) {
+      const r = parseNoteProposal(body);
+      assert.deepEqual(r.ok && r.value, { text: "New text", reason: "", id: "n1" });
+    }
+    assert.equal(parseNoteProposal({ text: "x", id: 3 }).ok, false);
+  });
+
+  it("saving without approval: only its own active learned notes, no duplicates, never past the cap", () => {
+    const notes = [pinned("p1", "Fact"), learned("n1", "x".repeat(200)), learned("n2", "Use Node 20."), learned("w1", "Waiting note", 0, "pending")];
+    const code = (p: { text: string; id?: string }, cap = 100) => saveProblem({ reason: "", ...p }, notes, cap)?.code ?? null;
+    assert.equal(code({ text: "Something new" }), null);
+    assert.equal(code({ text: "Use Node 22.", id: "n2" }), null);
+    assert.equal(code({ text: "use node 20" }), "invalid_state", "duplicate");
+    assert.equal(code({ text: "x".repeat(200), id: "n2" }), "invalid_state", "duplicate of another note");
+    assert.equal(code({ text: "Use Node 20!", id: "n2" }), null, "rewording the note itself isn't a duplicate");
+    assert.equal(code({ text: "New fact", id: "p1" }), "forbidden");
+    assert.equal(code({ text: "New text", id: "w1" }), "invalid_state");
+    assert.equal(code({ text: "New text", id: "another-agents-note" }), "not_found");
+    assert.equal(code({ text: "y".repeat(300) }), "memory_full");
+    assert.equal(code({ text: "y".repeat(300), id: "n2" }), "memory_full");
+    assert.equal(code({ text: "y".repeat(180), id: "n1" }, 20), null, "an agent already over its cap can shorten a note");
+    assert.match(saveProblem({ text: "y".repeat(300), reason: "" }, notes, 100)?.message ?? "", /128 tokens, over the 100-token memory cap/);
+  });
+
+  it("describes a saved, updated and proposed note for the cycle's actions", () => {
+    assert.equal(noteActionDetail("saved", "Use Node 20."), "Saved a memory note: “Use Node 20.”");
+    assert.equal(noteActionDetail("updated", "Use Node 20."), "Updated a memory note: “Use Node 20.”");
+    assert.match(noteActionDetail("proposed", "Use Node 20."), /waiting for approval/);
+  });
+
   it("reads memoryNotes and usedNotes from the actions file, capped per cycle", () => {
     const r = parseCycleMemory({
       memoryNotes: ["one", { text: "two", reason: "r" }, { text: "" }, "ONE", "three", "four"],

@@ -272,14 +272,54 @@ describe("deciding suggestions", () => {
     assert.equal((await prisma.agent.findUnique({ where: { id: a.id } })).instructions, INSTRUCTIONS);
   });
 
-  it("a notes suggestion goes through the memory update", async () => {
-    const a = await newAgent();
+  /** A review whose reply is one notes change, on an agent with one learned note. */
+  async function noteReview(agentExtra: Record<string, unknown>, noteText: string, change: (id: string) => Record<string, unknown>) {
+    const a = await newAgent(agentExtra);
+    const t = await agentTask(a.id, "Document /users");
+    await review.recordAgentFeedback(t.id, "changes_requested", "user", "That note is outdated.");
+    const note = await prisma.agentMemoryNote.create({ data: { agentId: a.id, kind: "learned", status: "active", text: noteText, lastUsedAt: new Date() } });
+    const { fn } = fakeCall({ summary: "s", suggestions: [{ type: "notes", title: "Update the note", explanation: "The user said so.", evidence: [`task:${t.id}`], ...change(note.id) }] });
+    const r = await review.runSelfReview(a.id, { call: fn });
+    assert.ok(r.ok && r.value.suggestions.length === 1, JSON.stringify(r));
+    return { a, r: r.value, s: r.value.suggestions[0], note: await prisma.agentMemoryNote.findUnique({ where: { id: note.id } }) };
+  }
+
+  it("applies a notes change by itself by default, and says so", async () => {
+    const { a, r, s, note } = await noteReview({}, "Examples live in docs/examples.", (id) => ({ edit: [{ id, text: "Examples live in docs/samples." }] }));
+    assert.equal(note.text, "Examples live in docs/samples.");
+    assert.deepEqual([s.status, s.decidedBy], ["approved", "auto"]);
+    assert.match(r.summary ?? "", /Applied to its notes: “Update the note”/);
+    const overview = await review.getSelfReview(a.id);
+    assert.ok(overview.ok);
+    assert.deepEqual([overview.value.requireMemoryApproval, overview.value.pending.length, overview.value.decided.length], [false, 0, 1]);
+  });
+
+  it("a notes change that loosens a restriction still waits", async () => {
+    const { s, note } = await noteReview({}, "Never edit generated files.", (id) => ({ remove: [id] }));
+    assert.deepEqual([s.status, s.weakensRestriction], ["pending", true]);
+    assert.equal(note?.text, "Never edit generated files.");
+    const d = await review.decideSuggestion(s.id, { decision: "approve" }, "user-1");
+    assert.ok(d.ok, JSON.stringify(d));
+    assert.equal(await prisma.agentMemoryNote.findUnique({ where: { id: note.id } }), null);
+  });
+
+  it("a notes change that would pass the cap isn't applied and waits, with the reason", async () => {
+    const { r, s, note } = await noteReview({ memoryCapTokens: 100 }, "Examples live in docs/examples.", (id) => ({ edit: [{ id, text: "e".repeat(480) }] }));
+    assert.equal(s.status, "pending");
+    assert.equal(note.text, "Examples live in docs/examples.");
+    assert.match(r.summary ?? "", /Not applied: “Update the note” \(.*cap/);
+  });
+
+  it("with requireMemoryApproval, a notes suggestion waits and goes through the memory update", async () => {
+    const a = await newAgent({ requireMemoryApproval: true });
     const t = await agentTask(a.id, "Document /users");
     await review.recordAgentFeedback(t.id, "changes_requested", "user", "That note is outdated: examples moved to docs/samples.");
     const note = await prisma.agentMemoryNote.create({ data: { agentId: a.id, kind: "learned", status: "active", text: "Examples live in docs/examples.", lastUsedAt: new Date() } });
     const { fn } = fakeCall({ summary: "s", suggestions: [{ type: "notes", title: "Update the examples path", explanation: "The user said so.", evidence: [`task:${t.id}`], edit: [{ id: note.id, text: "Examples live in docs/samples." }] }] });
     const r = await review.runSelfReview(a.id, { call: fn });
     assert.ok(r.ok && r.value.suggestions.length === 1, JSON.stringify(r));
+    assert.equal(r.value.suggestions[0].status, "pending");
+    assert.equal((await prisma.agentMemoryNote.findUnique({ where: { id: note.id } })).text, "Examples live in docs/examples.");
     const d = await review.decideSuggestion(r.value.suggestions[0].id, { decision: "approve" }, "user-1");
     assert.ok(d.ok, JSON.stringify(d));
     assert.equal((await prisma.agentMemoryNote.findUnique({ where: { id: note.id } })).text, "Examples live in docs/samples.");
@@ -362,7 +402,9 @@ describe("the expiry migration", () => {
     insertAgent("a_short", 10);
     insertAgent("a_long", 100);
     const old = new Date(Date.now() - 200 * 86_400_000).toISOString();
-    db.prepare(`INSERT INTO "AgentMemoryNote" ("id","agentId","kind","status","text","lastUsedCycle","lastUsedAt","createdAt","updatedAt") VALUES ('n1','a_short','learned','active','old note',0,?,?,?)`).run(old, old, old);
+    const insertNote = db.prepare(`INSERT INTO "AgentMemoryNote" ("id","agentId","kind","status","text","lastUsedCycle","lastUsedAt","createdAt","updatedAt") VALUES (?,'a_short','learned',?,'old note',0,?,?,?)`);
+    insertNote.run("n1", "active", old, old, old);
+    insertNote.run("n2", "pending", old, old, old);
 
     for (const n of names.filter((x) => x >= target)) db.exec(fs.readFileSync(path.join(dir, n, "migration.sql"), "utf8"));
 
@@ -372,6 +414,9 @@ describe("the expiry migration", () => {
     const note = db.prepare(`SELECT lastUsedAt FROM "AgentMemoryNote" WHERE id = 'n1'`).get() as { lastUsedAt: string };
     assert.ok(note, "the note survives the upgrade");
     assert.ok(Date.now() - new Date(`${note.lastUsedAt.replace(" ", "T")}${note.lastUsedAt.includes("Z") ? "" : "Z"}`).getTime() < 86_400_000, "its expiry clock restarts");
+    // Later: notes save without approval by default, but one already waiting keeps waiting.
+    assert.deepEqual(db.prepare(`SELECT DISTINCT requireMemoryApproval AS r FROM "Agent"`).all(), [{ r: 0 }]);
+    assert.deepEqual(db.prepare(`SELECT status FROM "AgentMemoryNote" WHERE id = 'n2'`).get(), { status: "pending" });
     const versions = db.prepare(`SELECT id, agentId, source FROM "AgentInstructionVersion" ORDER BY id`).all();
     assert.deepEqual(versions, [{ id: "v1_a_long", agentId: "a_long", source: "upgrade" }, { id: "v1_a_short", agentId: "a_short", source: "upgrade" }]);
     db.close();

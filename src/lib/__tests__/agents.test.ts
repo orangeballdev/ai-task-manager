@@ -322,6 +322,17 @@ describe("buildCycleDescription / serializeAgent", () => {
     assert.doesNotMatch(asks, /run right away/);
   });
 
+  it("says whether memory notes are saved or wait, and how to correct one", () => {
+    const base = { name: "Docs bot", maxActions: 2, repoAliases: [], hasTeam: false };
+    const saves = buildCycleDescription(base);
+    assert.match(saves, /saved right away/);
+    assert.match(saves, /"id": "<id of a learned note that is outdated>"/);
+    assert.match(saves, /pinned facts belong to your user/);
+    const asks = buildCycleDescription({ ...base, requireMemoryApproval: true });
+    assert.match(asks, /approves each note before it is kept/);
+    assert.doesNotMatch(asks, /saved right away|learned note that is outdated/);
+  });
+
   it("exposes stored JSON columns as lists and budgets by their API names", () => {
     const a = serializeAgent({
       id: "a1", name: "n", goal: "g", repos: JSON.stringify([{ url: "https://github.com/acme/api.git" }]), connectors: '["gmail"]',

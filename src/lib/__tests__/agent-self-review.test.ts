@@ -14,6 +14,7 @@ import {
   SELF_REVIEW_SYSTEM_PROMPT,
   allPrsMerged,
   approvedInstructions,
+  autoApplies,
   buildReviewPrompt,
   countFeedback,
   evidenceIndex,
@@ -22,6 +23,7 @@ import {
   lineDiff,
   nextSelfReviewAt,
   noteOpsToMemoryUpdate,
+  noteOpsWeaken,
   parseReviewReply,
   planRestore,
   reviewSkipReason,
@@ -243,6 +245,19 @@ describe("parsing suggestions", () => {
     assert.equal(weakensRestriction("Ask first before deleting files.", "Ask first before deleting files.\nUse tables."), false);
     const r = parseReviewReply(reply([{ type: "instructions", title: "Loosen", explanation: "x", evidence: ["task:t1"], instructions: "Write one section per endpoint.\nKeep examples short." }]), ctx);
     assert.equal(r?.suggestions[0].weakens, true);
+  });
+
+  it("applies only note changes by itself, and none that loosens a restriction or with approval on", () => {
+    assert.equal(autoApplies({ kind: "notes", weakens: false }, {}), true);
+    assert.equal(autoApplies({ kind: "notes", weakens: true }, {}), false);
+    assert.equal(autoApplies({ kind: "notes", weakens: false }, { requireMemoryApproval: true }), false);
+    assert.equal(autoApplies({ kind: "instructions", weakens: false }, {}), false);
+
+    const notes = [{ id: "a", text: "Never touch generated files." }, { id: "b", text: "Examples are short." }];
+    assert.equal(noteOpsWeaken({ edit: [], remove: ["a"] }, notes, ""), true);
+    assert.equal(noteOpsWeaken({ edit: [], remove: ["b"] }, notes, ""), false);
+    assert.equal(noteOpsWeaken({ edit: [], remove: ["a"] }, notes, "Never touch generated files."), false, "the instructions still say it");
+    assert.equal(noteOpsWeaken({ edit: [{ id: "b", text: "Examples are short.\nNever touch generated files." }], remove: ["a"] }, notes, ""), false, "merged into another note");
   });
 
   it("doesn't repeat a rejected suggestion without new evidence", () => {
